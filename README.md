@@ -1,5 +1,9 @@
 # FoodBuzz
 
+[![API](https://github.com/amizhahid/foodbuzz/actions/workflows/api.yml/badge.svg)](https://github.com/amizhahid/foodbuzz/actions/workflows/api.yml)
+[![Android](https://github.com/amizhahid/foodbuzz/actions/workflows/android.yml/badge.svg)](https://github.com/amizhahid/foodbuzz/actions/workflows/android.yml)
+[![Dashboard](https://github.com/amizhahid/foodbuzz/actions/workflows/web-dashboard.yml/badge.svg)](https://github.com/amizhahid/foodbuzz/actions/workflows/web-dashboard.yml)
+
 A food-delivery platform (foodpanda-style) for Bangladesh: customer + rider Android apps, backed entirely by **Cloudflare Free** (Workers/D1/R2/KV/Durable Objects) — $0 budget, no paid plans.
 
 - **Payments:** bKash / Nagad (manual TrxID verification) + Cash on Delivery
