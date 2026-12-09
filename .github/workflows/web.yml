@@ -1,6 +1,7 @@
 name: Web (Cloudflare Pages)
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: ["apps/web/**", ".github/workflows/web.yml"]
@@ -11,7 +12,7 @@ jobs:
   deploy:
     # PRs: deploy a preview automatically via Pages' git integration if connected;
     # this job only runs on main until secrets are configured.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
