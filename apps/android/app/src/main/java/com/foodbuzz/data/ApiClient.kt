@@ -1,0 +1,586 @@
+package com.foodbuzz.data
+
+import com.foodbuzz.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** API error carrying the server's machine-readable `error` code (e.g. "cart_has_other_restaurant"). */
+class ApiException(val code: String) : IOException(code)
+
+data class Session(
+    val accessToken: String,
+    val refreshToken: String,
+    val email: String,
+    val role: String,
+)
+
+data class Me(val email: String, val displayName: String?, val phone: String?)
+
+data class RestaurantSummary(
+    val id: String,
+    val name: String,
+    val description: String?,
+    val deliveryMode: String,
+    val ratingAvg: Double,
+    val ratingCount: Int,
+    val minOrderPoisha: Int,
+)
+
+data class MenuCategory(val id: String, val name: String)
+
+data class ModifierOption(val id: String, val name: String, val priceDeltaPoisha: Int)
+
+data class ModifierGroup(
+    val id: String,
+    val name: String,
+    val minSelect: Int,
+    val maxSelect: Int,
+    val options: List<ModifierOption>,
+)
+
+data class MenuItem(
+    val id: String,
+    val categoryId: String?,
+    val name: String,
+    val description: String?,
+    val pricePoisha: Int,
+    val isVeg: Boolean,
+    val isAvailable: Boolean,
+    val modifiers: List<ModifierGroup>,
+)
+
+data class MenuData(
+    val restaurant: RestaurantSummary,
+    val categories: List<MenuCategory>,
+    val items: List<MenuItem>,
+)
+
+data class ModifierSnapshot(
+    val optionId: String,
+    val groupName: String,
+    val name: String,
+    val priceDeltaPoisha: Int,
+)
+
+data class CartItem(
+    val id: String,
+    val menuItemId: String,
+    val name: String,
+    val unitPricePoisha: Int,
+    val qty: Int,
+    val note: String?,
+    val modifiers: List<ModifierSnapshot>,
+    val lineTotalPoisha: Int,
+)
+
+data class CartState(
+    val restaurantId: String?,
+    val restaurantName: String?,
+    val promoCode: String?,
+    val items: List<CartItem>,
+    val itemCount: Int,
+    val subtotalPoisha: Int,
+    val discountPoisha: Int,
+)
+
+data class Address(
+    val id: String,
+    val label: String?,
+    val addressText: String,
+    val area: String?,
+    val lat: Double?,
+    val lng: Double?,
+    val isDefault: Boolean,
+)
+
+data class PaymentConfig(val bkashNumber: String?, val nagadNumber: String?)
+
+data class Quote(
+    val subtotalPoisha: Int,
+    val discountPoisha: Int,
+    val deliveryFeePoisha: Int,
+    val totalPoisha: Int,
+    val distanceKm: Double,
+    val deliveryType: String,
+)
+
+data class OrderItem(
+    val name: String,
+    val unitPricePoisha: Int,
+    val qty: Int,
+    val modifiers: List<ModifierSnapshot>,
+    val note: String?,
+    val lineTotalPoisha: Int,
+)
+
+data class OrderEvent(val status: String, val note: String?, val actorType: String, val createdAt: Long)
+
+data class PaymentClaim(
+    val method: String,
+    val trxId: String,
+    val amountPoisha: Int,
+    val status: String,
+)
+
+data class Order(
+    val id: String,
+    val orderCode: String,
+    val status: String,
+    val paymentMethod: String,
+    val paymentStatus: String,
+    val deliveryType: String,
+    val restaurantName: String,
+    val customerPhone: String?,
+    val addressText: String?,
+    val subtotalPoisha: Int,
+    val discountPoisha: Int,
+    val deliveryFeePoisha: Int,
+    val totalPoisha: Int,
+    val promoCode: String?,
+    val items: List<OrderItem>,
+    val events: List<OrderEvent>,
+    val paymentClaim: PaymentClaim?,
+    val placedAt: Long,
+)
+
+/**
+ * Phase 1 API client (OkHttp + org.json). Tokens live in memory + SessionStore
+ * (see MainActivity); a 401 on an authenticated call triggers one refresh-and-retry.
+ */
+object ApiClient {
+
+    var accessToken: String? = null
+    var refreshToken: String? = null
+    /** Set by the UI layer to persist rotated tokens. */
+    var onTokensRefreshed: ((Session) -> Unit)? = null
+
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    private fun url(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
+
+    private data class Raw(val status: Int, val body: String)
+
+    private fun execute(request: Request): Raw =
+        client.newCall(request).execute().use { Raw(it.code, it.body?.string().orEmpty()) }
+
+    private fun parse(raw: Raw): JSONObject {
+        val json = runCatching { JSONObject(raw.body) }.getOrElse { JSONObject() }
+        if (raw.status !in 200..299) {
+            throw ApiException(json.optString("error").ifBlank { "http_${raw.status}" })
+        }
+        return json
+    }
+
+    private fun buildRequest(path: String, method: String, body: JSONObject?, auth: Boolean): Request {
+        val builder = Request.Builder().url(url(path))
+        if (auth) accessToken?.let { builder.header("Authorization", "Bearer $it") }
+        when {
+            body != null -> builder.method(method, body.toString().toRequestBody(jsonMedia))
+            method != "GET" -> builder.method(method, "".toRequestBody(null))
+            else -> builder.get()
+        }
+        return builder.build()
+    }
+
+    private suspend fun request(
+        path: String,
+        method: String = "GET",
+        body: JSONObject? = null,
+        auth: Boolean = false,
+    ): JSONObject = withContext(Dispatchers.IO) {
+        var raw = execute(buildRequest(path, method, body, auth))
+        if (auth && raw.status == 401 && !refreshToken.isNullOrBlank() && path != "/v1/auth/refresh") {
+            if (tryRefresh()) {
+                raw = execute(buildRequest(path, method, body, auth))
+            }
+        }
+        parse(raw)
+    }
+
+    private fun tryRefresh(): Boolean {
+        val token = refreshToken ?: return false
+        val body = JSONObject().put("refreshToken", token)
+        val req = Request.Builder()
+            .url(url("/v1/auth/refresh"))
+            .post(body.toString().toRequestBody(jsonMedia))
+            .build()
+        val raw = runCatching { execute(req) }.getOrNull() ?: return false
+        if (raw.status !in 200..299) return false
+        val json = runCatching { JSONObject(raw.body) }.getOrNull() ?: return false
+        accessToken = json.optString("accessToken").ifBlank { null }
+        refreshToken = json.optString("refreshToken").ifBlank { refreshToken }
+        val user = json.optJSONObject("user")
+        onTokensRefreshed?.invoke(
+            Session(
+                accessToken = accessToken.orEmpty(),
+                refreshToken = refreshToken.orEmpty(),
+                email = user?.optString("email").orEmpty(),
+                role = user?.optString("role").orEmpty(),
+            ),
+        )
+        return !accessToken.isNullOrBlank()
+    }
+
+    fun applySession(session: Session) {
+        accessToken = session.accessToken
+        refreshToken = session.refreshToken
+    }
+
+    suspend fun logout() {
+        val token = refreshToken
+        accessToken = null
+        refreshToken = null
+        if (!token.isNullOrBlank()) {
+            runCatching {
+                request("/v1/auth/logout", "POST", JSONObject().put("refreshToken", token))
+            }
+        }
+    }
+
+    // ── Auth ────────────────────────────────────────────────────────────────
+
+    /** Returns the dev-only OTP code when the API runs in ALLOW_DEV_OTP mode, else null. */
+    suspend fun requestOtp(email: String): String? {
+        val json = request("/v1/auth/email/otp/request", "POST", JSONObject().put("email", email))
+        return json.optString("devCode").ifBlank { null }
+    }
+
+    suspend fun verifyOtp(email: String, code: String): Session {
+        val json = request(
+            "/v1/auth/email/otp/verify", "POST",
+            JSONObject().put("email", email).put("code", code),
+        )
+        val user = json.optJSONObject("user") ?: JSONObject()
+        val session = Session(
+            accessToken = json.getString("accessToken"),
+            refreshToken = json.getString("refreshToken"),
+            email = user.optString("email", email),
+            role = user.optString("role", "customer"),
+        )
+        applySession(session)
+        return session
+    }
+
+    suspend fun fetchMe(): Me {
+        val user = request("/v1/me", auth = true).optJSONObject("user") ?: JSONObject()
+        return Me(
+            email = user.optString("email"),
+            displayName = user.optString("displayName").ifBlank { null },
+            phone = user.optString("phone").ifBlank { null },
+        )
+    }
+
+    suspend fun updatePhone(phone: String) {
+        request("/v1/me", "PATCH", JSONObject().put("phone", phone), auth = true)
+    }
+
+    // ── Browse ──────────────────────────────────────────────────────────────
+
+    private fun parseRestaurant(json: JSONObject): RestaurantSummary = RestaurantSummary(
+        id = json.optString("id"),
+        name = json.optString("name"),
+        description = json.optString("description").ifBlank { null },
+        deliveryMode = json.optString("delivery_mode", json.optString("deliveryMode", "both")),
+        ratingAvg = json.optDouble("rating_avg", json.optDouble("ratingAvg", 0.0)),
+        ratingCount = json.optInt("rating_count", json.optInt("ratingCount", 0)),
+        minOrderPoisha = json.optInt("min_order_poisha", json.optInt("minOrderPoisha", 0)),
+    )
+
+    suspend fun fetchRestaurants(query: String = ""): List<RestaurantSummary> {
+        val path = if (query.isBlank()) "/v1/restaurants" else "/v1/restaurants?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
+        val items = request(path).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseRestaurant(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun fetchMenu(restaurantId: String): MenuData {
+        val json = request("/v1/restaurants/$restaurantId/menu")
+        val restaurant = parseRestaurant(json.optJSONObject("restaurant") ?: JSONObject())
+        val catsJson = json.optJSONArray("categories") ?: JSONArray()
+        val categories = List(catsJson.length()) { i ->
+            val c = catsJson.optJSONObject(i) ?: JSONObject()
+            MenuCategory(c.optString("id"), c.optString("name"))
+        }
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val items = List(itemsJson.length()) { i ->
+            val item = itemsJson.optJSONObject(i) ?: JSONObject()
+            val groupsJson = item.optJSONArray("modifiers") ?: JSONArray()
+            val groups = List(groupsJson.length()) { g ->
+                val group = groupsJson.optJSONObject(g) ?: JSONObject()
+                val optsJson = group.optJSONArray("options") ?: JSONArray()
+                val options = List(optsJson.length()) { o ->
+                    val opt = optsJson.optJSONObject(o) ?: JSONObject()
+                    ModifierOption(
+                        opt.optString("id"),
+                        opt.optString("name"),
+                        opt.optInt("priceDeltaPoisha"),
+                    )
+                }
+                ModifierGroup(
+                    group.optString("id"),
+                    group.optString("name"),
+                    group.optInt("minSelect"),
+                    group.optInt("maxSelect"),
+                    options,
+                )
+            }
+            MenuItem(
+                id = item.optString("id"),
+                categoryId = item.optString("category_id").ifBlank { null },
+                name = item.optString("name"),
+                description = item.optString("description").ifBlank { null },
+                pricePoisha = item.optInt("price_poisha"),
+                isVeg = item.optInt("is_veg") == 1,
+                isAvailable = item.optInt("is_available") == 1,
+                modifiers = groups,
+            )
+        }
+        return MenuData(restaurant, categories, items)
+    }
+
+    // ── Cart ────────────────────────────────────────────────────────────────
+
+    private fun parseModifiers(json: JSONArray?): List<ModifierSnapshot> {
+        if (json == null) return emptyList()
+        return List(json.length()) { i ->
+            val m = json.optJSONObject(i) ?: JSONObject()
+            ModifierSnapshot(
+                m.optString("optionId"),
+                m.optString("groupName"),
+                m.optString("name"),
+                m.optInt("priceDeltaPoisha"),
+            )
+        }
+    }
+
+    private fun parseCart(json: JSONObject): CartState {
+        val restaurant = json.optJSONObject("restaurant")
+        val promo = json.optJSONObject("promo")
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val items = List(itemsJson.length()) { i ->
+            val item = itemsJson.optJSONObject(i) ?: JSONObject()
+            CartItem(
+                id = item.optString("id"),
+                menuItemId = item.optString("menuItemId"),
+                name = item.optString("name"),
+                unitPricePoisha = item.optInt("unitPricePoisha"),
+                qty = item.optInt("qty"),
+                note = item.optString("note").ifBlank { null },
+                modifiers = parseModifiers(item.optJSONArray("modifiers")),
+                lineTotalPoisha = item.optInt("lineTotalPoisha"),
+            )
+        }
+        return CartState(
+            restaurantId = restaurant?.optString("id")?.ifBlank { null },
+            restaurantName = restaurant?.optString("name"),
+            promoCode = promo?.optString("code")?.ifBlank { null },
+            items = items,
+            itemCount = json.optInt("itemCount"),
+            subtotalPoisha = json.optInt("subtotalPoisha"),
+            discountPoisha = json.optInt("discountPoisha"),
+        )
+    }
+
+    suspend fun fetchCart(): CartState = parseCart(request("/v1/cart", auth = true))
+
+    suspend fun addToCart(
+        menuItemId: String,
+        qty: Int,
+        note: String?,
+        optionIds: List<String>,
+    ): CartState {
+        val body = JSONObject()
+            .put("menuItemId", menuItemId)
+            .put("qty", qty)
+            .put("optionIds", JSONArray(optionIds))
+        if (!note.isNullOrBlank()) body.put("note", note)
+        return parseCart(request("/v1/cart/items", "POST", body, auth = true))
+    }
+
+    suspend fun patchCartItem(itemId: String, qty: Int): CartState =
+        parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("qty", qty), auth = true))
+
+    suspend fun clearCart(): CartState =
+        parseCart(request("/v1/cart/clear", "POST", JSONObject(), auth = true))
+
+    suspend fun applyPromo(code: String): CartState =
+        parseCart(request("/v1/cart/promo", "POST", JSONObject().put("code", code), auth = true))
+
+    suspend fun removePromo(): CartState =
+        parseCart(request("/v1/cart/promo", "DELETE", null, auth = true))
+
+    // ── Addresses ───────────────────────────────────────────────────────────
+
+    private fun parseAddress(json: JSONObject): Address = Address(
+        id = json.optString("id"),
+        label = json.optString("label").ifBlank { null },
+        addressText = json.optString("addressText"),
+        area = json.optString("area").ifBlank { null },
+        lat = if (json.isNull("lat")) null else json.optDouble("lat"),
+        lng = if (json.isNull("lng")) null else json.optDouble("lng"),
+        isDefault = json.optBoolean("isDefault"),
+    )
+
+    suspend fun fetchAddresses(): List<Address> {
+        val items = request("/v1/addresses", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseAddress(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun createAddress(
+        addressText: String,
+        area: String?,
+        lat: Double?,
+        lng: Double?,
+    ): Address {
+        val body = JSONObject().put("addressText", addressText)
+        if (!area.isNullOrBlank()) body.put("area", area)
+        if (lat != null && lng != null) {
+            body.put("lat", lat)
+            body.put("lng", lng)
+        }
+        val json = request("/v1/addresses", "POST", body, auth = true)
+        return parseAddress(json.optJSONObject("address") ?: JSONObject())
+    }
+
+    // ── Payments config / quote / orders ────────────────────────────────────
+
+    suspend fun fetchPaymentConfig(): PaymentConfig {
+        val json = request("/v1/payments/config")
+        return PaymentConfig(
+            bkashNumber = json.optJSONObject("bkash")?.optString("number")?.ifBlank { null },
+            nagadNumber = json.optJSONObject("nagad")?.optString("number")?.ifBlank { null },
+        )
+    }
+
+    suspend fun quoteOrder(addressId: String?, lat: Double?, lng: Double?): Quote {
+        val body = JSONObject()
+        if (addressId != null) body.put("addressId", addressId)
+        if (lat != null && lng != null) {
+            body.put("lat", lat)
+            body.put("lng", lng)
+        }
+        val json = request("/v1/orders/quote", "POST", body, auth = true)
+        return Quote(
+            subtotalPoisha = json.optInt("subtotalPoisha"),
+            discountPoisha = json.optInt("discountPoisha"),
+            deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
+            totalPoisha = json.optInt("totalPoisha"),
+            distanceKm = json.optDouble("distanceKm"),
+            deliveryType = json.optString("deliveryType"),
+        )
+    }
+
+    private fun parseOrder(json: JSONObject): Order {
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val items = List(itemsJson.length()) { i ->
+            val item = itemsJson.optJSONObject(i) ?: JSONObject()
+            OrderItem(
+                name = item.optString("name"),
+                unitPricePoisha = item.optInt("unitPricePoisha"),
+                qty = item.optInt("qty"),
+                modifiers = parseModifiers(item.optJSONArray("modifiers")),
+                note = item.optString("note").ifBlank { null },
+                lineTotalPoisha = item.optInt("lineTotalPoisha"),
+            )
+        }
+        val eventsJson = json.optJSONArray("events") ?: JSONArray()
+        val events = List(eventsJson.length()) { i ->
+            val e = eventsJson.optJSONObject(i) ?: JSONObject()
+            OrderEvent(e.optString("status"), e.optString("note").ifBlank { null }, e.optString("actorType"), e.optLong("createdAt"))
+        }
+        val claimJson = json.optJSONObject("paymentClaim")
+        val claim = claimJson?.let {
+            PaymentClaim(it.optString("method"), it.optString("trxId"), it.optInt("amountPoisha"), it.optString("status"))
+        }
+        return Order(
+            id = json.optString("id"),
+            orderCode = json.optString("orderCode"),
+            status = json.optString("status"),
+            paymentMethod = json.optString("paymentMethod"),
+            paymentStatus = json.optString("paymentStatus"),
+            deliveryType = json.optString("deliveryType"),
+            restaurantName = json.optString("restaurantName"),
+            customerPhone = json.optString("customerPhone").ifBlank { null },
+            addressText = json.optString("addressText").ifBlank { null },
+            subtotalPoisha = json.optInt("subtotalPoisha"),
+            discountPoisha = json.optInt("discountPoisha"),
+            deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
+            totalPoisha = json.optInt("totalPoisha"),
+            promoCode = json.optString("promoCode").ifBlank { null },
+            items = items,
+            events = events,
+            paymentClaim = claim,
+            placedAt = json.optLong("placedAt"),
+        )
+    }
+
+    suspend fun placeOrderWithKey(
+        paymentMethod: String,
+        customerPhone: String,
+        addressId: String?,
+        addressText: String?,
+        lat: Double?,
+        lng: Double?,
+        instructions: String?,
+        idempotencyKey: String,
+    ): Order = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("paymentMethod", paymentMethod)
+            .put("customerPhone", customerPhone)
+        if (addressId != null) body.put("addressId", addressId)
+        if (!addressText.isNullOrBlank()) body.put("addressText", addressText)
+        if (lat != null && lng != null) {
+            body.put("lat", lat)
+            body.put("lng", lng)
+        }
+        if (!instructions.isNullOrBlank()) body.put("deliveryInstructions", instructions)
+
+        fun build(): Request {
+            val b = Request.Builder()
+                .url(url("/v1/orders"))
+                .header("Authorization", "Bearer ${accessToken.orEmpty()}")
+                .header("Idempotency-Key", idempotencyKey)
+                .post(body.toString().toRequestBody(jsonMedia))
+            return b.build()
+        }
+
+        var raw = execute(build())
+        if (raw.status == 401 && tryRefresh()) raw = execute(build())
+        val json = parse(raw)
+        parseOrder(json.optJSONObject("order") ?: JSONObject())
+    }
+
+    suspend fun fetchOrders(): List<Order> {
+        val items = request("/v1/orders", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseOrder(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun fetchOrder(id: String): Order =
+        parseOrder(request("/v1/orders/$id", auth = true).optJSONObject("order") ?: JSONObject())
+
+    suspend fun claimPayment(orderId: String, method: String, trxId: String, senderNumber: String) {
+        val body = JSONObject()
+            .put("method", method)
+            .put("trxId", trxId)
+            .put("senderNumber", senderNumber)
+        request("/v1/orders/$orderId/payment/claim", "POST", body, auth = true)
+    }
+
+    suspend fun cancelOrder(id: String): Order =
+        parseOrder(
+            request("/v1/orders/$id/cancel", "POST", JSONObject(), auth = true)
+                .optJSONObject("order") ?: JSONObject(),
+        )
+}

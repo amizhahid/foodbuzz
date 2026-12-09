@@ -20,7 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.foodbuzz.data.AuthApi
+import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.Session
 import kotlinx.coroutines.launch
 
@@ -83,10 +83,10 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     scope.launch {
                         try {
                             if (!codeSent) {
-                                devCodeHint = AuthApi.requestOtp(email.trim())
+                                devCodeHint = ApiClient.requestOtp(email.trim())
                                 codeSent = true
                             } else {
-                                onLoginSuccess(AuthApi.verifyOtp(email.trim(), code.trim()))
+                                onLoginSuccess(ApiClient.verifyOtp(email.trim(), code.trim()))
                             }
                         } catch (e: Exception) {
                             error = e.message ?: "Something went wrong"

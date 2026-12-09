@@ -1,0 +1,309 @@
+package com.foodbuzz.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.foodbuzz.data.ApiClient
+import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.Order
+import kotlinx.coroutines.launch
+
+@Composable
+fun OrdersScreen(
+    onBack: () -> Unit,
+    onOpenOrder: (orderId: String) -> Unit,
+) {
+    var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        try {
+            orders = ApiClient.fetchOrders()
+        } catch (e: ApiException) {
+            error = friendlyError(e.code)
+        } catch (e: Exception) {
+            error = e.message ?: "Couldn't load orders"
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        TextButton(onClick = onBack) { Text("← Back") }
+        Text("My Orders", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        ErrorText(error)
+        when {
+            loading -> CircularProgressIndicator()
+            orders.isEmpty() -> Text("No orders yet. Hungry? Browse restaurants from Home.")
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(orders, key = { it.id }) { order ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order.id) },
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(order.orderCode, fontWeight = FontWeight.Bold)
+                                Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.Bold)
+                            }
+                            Text(order.restaurantName)
+                            Text(orderStatusLabel(order.status), fontSize = 13.sp)
+                            Text(paymentStatusLabel(order.paymentStatus), fontSize = 13.sp)
+                            Text(formatTime(order.placedAt), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OrderDetailScreen(
+    orderId: String,
+    onBack: () -> Unit,
+) {
+    var order by remember { mutableStateOf<Order?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var trxId by remember { mutableStateOf("") }
+    var senderNumber by remember { mutableStateOf("") }
+    var confirmingCancel by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun reload() {
+        scope.launch {
+            try {
+                order = ApiClient.fetchOrder(orderId)
+            } catch (e: ApiException) {
+                error = friendlyError(e.code)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't load order"
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        TextButton(onClick = onBack) { Text("← Back") }
+        val current = order
+        when {
+            loading -> CircularProgressIndicator()
+            current == null -> {
+                ErrorText(error)
+                Text("Order not found.")
+            }
+            else -> {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text(current.orderCode, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(current.restaurantName)
+                        Text(formatTime(current.placedAt), fontSize = 13.sp)
+                    }
+                    TextButton(onClick = { reload() }) { Text("Refresh") }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(orderStatusLabel(current.status), fontWeight = FontWeight.Bold)
+                Text(paymentStatusLabel(current.paymentStatus))
+                if (current.paymentMethod == "cod") {
+                    Text(deliveryModeLabel(current.deliveryType), fontSize = 13.sp)
+                }
+                info?.let { Text(it) }
+                ErrorText(error)
+                Spacer(Modifier.height(12.dp))
+
+                // Manual bKash/Nagad claim (Phase 1). Restaurant starts cooking after verification.
+                if ((current.paymentMethod == "bkash" || current.paymentMethod == "nagad") &&
+                    current.paymentStatus == "unpaid"
+                ) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                "Pay ${formatTaka(current.totalPoisha)} via ${current.paymentMethod} " +
+                                    "Send Money, then submit your TrxID.",
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = trxId,
+                                onValueChange = { trxId = it.uppercase().filter { ch -> ch.isLetterOrDigit() } },
+                                label = { Text("TrxID") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = senderNumber,
+                                onValueChange = { senderNumber = it },
+                                label = { Text("Your bKash/Nagad number") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                enabled = !busy && trxId.length >= 6 && senderNumber.isNotBlank(),
+                                onClick = {
+                                    busy = true
+                                    error = null
+                                    scope.launch {
+                                        try {
+                                            ApiClient.claimPayment(
+                                                current.id,
+                                                current.paymentMethod,
+                                                trxId.trim(),
+                                                senderNumber.trim(),
+                                            )
+                                            info = "TrxID submitted — waiting for verification. The restaurant will start after it's confirmed."
+                                            trxId = ""
+                                            senderNumber = ""
+                                            reload()
+                                        } catch (e: ApiException) {
+                                            error = friendlyError(e.code)
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Couldn't submit TrxID"
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Submit TrxID") }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (current.paymentStatus == "pending_verification") {
+                    Text("⏳ Payment under verification — we'll confirm once the TrxID matches. The restaurant starts preparing after that.")
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (current.paymentStatus == "cod_due") {
+                    Text("💵 Please keep ${formatTaka(current.totalPoisha)} ready — pay cash on delivery.")
+                    Spacer(Modifier.height(12.dp))
+                }
+                current.paymentClaim?.let { claim ->
+                    Text("TrxID: ${claim.trxId} • ${claim.method} • ${claim.status}", fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                Text("Items", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                for (item in current.items) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${item.qty} × ${item.name}")
+                            if (item.modifiers.isNotEmpty()) {
+                                Text(
+                                    item.modifiers.joinToString(", ") { it.name },
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            item.note?.let { Text("Note: $it", fontSize = 13.sp) }
+                        }
+                        Text(formatTaka(item.lineTotalPoisha))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Subtotal")
+                    Text(formatTaka(current.subtotalPoisha))
+                }
+                if (current.discountPoisha > 0) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Discount${current.promoCode?.let { " ($it)" } ?: ""}")
+                        Text("-${formatTaka(current.discountPoisha)}")
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Delivery fee")
+                    Text(formatTaka(current.deliveryFeePoisha))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Total", fontWeight = FontWeight.Bold)
+                    Text(formatTaka(current.totalPoisha), fontWeight = FontWeight.Bold)
+                }
+                current.addressText?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Deliver to: $it", fontSize = 13.sp)
+                }
+                current.customerPhone?.let {
+                    Text("Phone: $it", fontSize = 13.sp)
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Text("Tracking", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                // Live rider map lands with the rider app (Phase 2); status timeline works now.
+                for (event in current.events) {
+                    Text("• ${orderStatusLabel(event.status)} — ${formatTime(event.createdAt)}", fontSize = 14.sp)
+                    event.note?.let { Text("   $it", fontSize = 13.sp) }
+                }
+
+                if (current.status == "placed" && current.paymentStatus != "paid") {
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        enabled = !busy,
+                        onClick = {
+                            if (!confirmingCancel) {
+                                confirmingCancel = true
+                            } else {
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        ApiClient.cancelOrder(current.id)
+                                        confirmingCancel = false
+                                        reload()
+                                    } catch (e: ApiException) {
+                                        error = friendlyError(e.code)
+                                        confirmingCancel = false
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (confirmingCancel) "Tap again to confirm cancel" else "Cancel order")
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}

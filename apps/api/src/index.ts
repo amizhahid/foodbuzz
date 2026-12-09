@@ -3,13 +3,22 @@ import { cors } from "hono/cors";
 import type { Env, UserRow } from "./env";
 import { isDevOtpAllowed } from "./env";
 import { generateOtpCode, randomId, randomToken, sha256Hex, timingSafeEqual } from "./lib/crypto";
-import { signAccessToken, verifyAccessToken, type AccessTokenClaims } from "./lib/jwt";
+import { signAccessToken } from "./lib/jwt";
 import { isEmailConfigured, sendOtpEmail } from "./lib/email";
-import { normalizeEmail, isOtpCode } from "./lib/validate";
+import { normalizeEmail, isOtpCode, isValidPhone } from "./lib/validate";
+import { requireUser } from "./lib/auth";
+import cartApp from "./routes/cart";
+import ordersApp, { paymentsApp } from "./routes/orders";
+import addressesApp from "./routes/addresses";
 
 const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", cors({ origin: ["https://foodbuzz.pages.dev", "http://localhost:5173", "http://localhost:3000"] }));
+
+app.route("/v1/cart", cartApp);
+app.route("/v1/orders", ordersApp);
+app.route("/v1/addresses", addressesApp);
+app.route("/v1/payments", paymentsApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -22,12 +31,6 @@ function pepper(env: Env): string {
 
 function publicUser(user: UserRow) {
   return { id: user.id, email: user.email, displayName: user.display_name, phone: user.phone, role: user.role };
-}
-
-async function getClaims(c: { req: { header: (n: string) => string | undefined }; env: Env }): Promise<AccessTokenClaims | null> {
-  const auth = c.req.header("Authorization") ?? "";
-  if (!auth.startsWith("Bearer ")) return null;
-  return verifyAccessToken(c.env.JWT_SECRET, auth.slice(7).trim());
 }
 
 app.get("/", (c) => c.json({ service: "foodbuzz-api", status: "ok", version: "0.1.0" }));
@@ -194,11 +197,36 @@ app.post("/v1/auth/logout", async (c) => {
 });
 
 app.get("/v1/me", async (c) => {
-  const claims = await getClaims(c);
-  if (!claims) return c.json({ error: "unauthorized" }, 401);
-  const user = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(claims.sub).first<UserRow>();
+  const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   return c.json({ user: publicUser(user) });
+});
+
+app.patch("/v1/me", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof b.displayName === "string") {
+    updates.push("display_name = ?");
+    const name = b.displayName.trim().slice(0, 80);
+    values.push(name === "" ? null : name);
+  }
+  if (b.phone !== undefined) {
+    if (b.phone !== null && !isValidPhone(b.phone)) return c.json({ error: "valid_phone_required" }, 400);
+    updates.push("phone = ?");
+    values.push(b.phone === null ? null : (b.phone as string));
+  }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), user.id);
+  await c.env.DB.prepare(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`)
+    .bind(...values)
+    .run();
+  const updated = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first<UserRow>();
+  return c.json({ user: updated ? publicUser(updated) : null });
 });
 
 // ── Public browse (edge-cached; guest-friendly, saves Worker requests) ─────
@@ -263,7 +291,47 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       .bind(id)
       .all();
 
-    return c.json({ restaurant, categories: categories.results, items: menuItems.results });
+    // Modifier groups/options per item (e.g. extra cheese, size) for the menu UI.
+    const modRows = await c.env.DB.prepare(
+      `SELECT g.id AS group_id, g.menu_item_id, g.name AS group_name, g.min_select, g.max_select,
+              o.id AS option_id, o.name AS option_name, o.price_delta_poisha
+       FROM modifier_groups g
+       JOIN menu_items mi ON mi.id = g.menu_item_id
+       LEFT JOIN modifier_options o ON o.group_id = g.id AND o.is_available = 1
+       WHERE mi.restaurant_id = ?
+       ORDER BY g.sort_order, o.id`,
+    )
+      .bind(id)
+      .all<{
+        group_id: string; menu_item_id: string; group_name: string; min_select: number; max_select: number;
+        option_id: string | null; option_name: string | null; price_delta_poisha: number | null;
+      }>();
+
+    interface ModifierGroupOut {
+      id: string; name: string; minSelect: number; maxSelect: number;
+      options: Array<{ id: string; name: string; priceDeltaPoisha: number }>;
+    }
+    const byItem = new Map<string, Map<string, ModifierGroupOut>>();
+    for (const row of modRows.results ?? []) {
+      let groups = byItem.get(row.menu_item_id);
+      if (!groups) { groups = new Map(); byItem.set(row.menu_item_id, groups); }
+      let group = groups.get(row.group_id);
+      if (!group) {
+        group = { id: row.group_id, name: row.group_name, minSelect: row.min_select, maxSelect: row.max_select, options: [] };
+        groups.set(row.group_id, group);
+      }
+      if (row.option_id) {
+        group.options.push({ id: row.option_id, name: row.option_name ?? "", priceDeltaPoisha: row.price_delta_poisha ?? 0 });
+      }
+    }
+
+    const rawItems = (menuItems.results ?? []) as unknown as Array<Record<string, unknown>>;
+    const items = rawItems.map((item) => ({
+      ...item,
+      modifiers: [...(byItem.get(String(item.id))?.values() ?? [])],
+    }));
+
+    return c.json({ restaurant, categories: categories.results, items });
   });
 });
 

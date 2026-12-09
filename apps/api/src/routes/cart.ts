@@ -1,0 +1,361 @@
+import { Hono } from "hono";
+import type { Env } from "../env";
+import { requireUser } from "../lib/auth";
+import { randomId } from "../lib/crypto";
+import { computePromo } from "../lib/pricing";
+
+export interface ModifierSnapshot {
+  optionId: string;
+  groupName: string;
+  name: string;
+  priceDeltaPoisha: number;
+}
+
+export interface CartItemEnriched {
+  id: string;
+  menuItemId: string;
+  name: string;
+  imageUrl: string | null;
+  unitPricePoisha: number;
+  qty: number;
+  note: string | null;
+  modifiers: ModifierSnapshot[];
+  lineTotalPoisha: number;
+}
+
+interface CartRow {
+  id: string;
+  user_id: string;
+  restaurant_id: string | null;
+  promo_id: string | null;
+}
+
+interface CartItemRow {
+  id: string;
+  menu_item_id: string;
+  qty: number;
+  note: string | null;
+  modifiers_json: string | null;
+  unit_price_poisha: number;
+  name: string;
+  image_url: string | null;
+}
+
+export interface PromoRow {
+  id: string;
+  code: string;
+  type: "percent" | "flat" | "free_delivery";
+  value: number;
+  max_discount_poisha: number | null;
+  min_order_poisha: number;
+  starts_at: number | null;
+  ends_at: number | null;
+  usage_limit: number | null;
+  used_count: number;
+  is_active: number;
+}
+
+export async function ensureCart(db: D1Database, userId: string): Promise<CartRow> {
+  const now = Date.now();
+  await db
+    .prepare(
+      "INSERT INTO carts (id, user_id, restaurant_id, created_at, updated_at) VALUES (?, ?, NULL, ?, ?) ON CONFLICT(user_id) DO NOTHING",
+    )
+    .bind(randomId(), userId, now, now)
+    .run();
+  return (await db.prepare("SELECT * FROM carts WHERE user_id = ?").bind(userId).first<CartRow>())!;
+}
+
+export function parseModifiers(json: string | null): ModifierSnapshot[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? (parsed as ModifierSnapshot[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface CartState {
+  cart: CartRow | null;
+  items: CartItemEnriched[];
+  subtotalPoisha: number;
+  itemCount: number;
+  restaurant: { id: string; name: string; delivery_mode: string } | null;
+  promo: PromoRow | null;
+}
+
+export async function loadCartState(db: D1Database, userId: string): Promise<CartState> {
+  const cart = await db.prepare("SELECT * FROM carts WHERE user_id = ?").bind(userId).first<CartRow>();
+  if (!cart) {
+    return { cart: null, items: [], subtotalPoisha: 0, itemCount: 0, restaurant: null, promo: null };
+  }
+  const rows = await db
+    .prepare(
+      `SELECT ci.id, ci.menu_item_id, ci.qty, ci.note, ci.modifiers_json, ci.unit_price_poisha,
+              mi.name, mi.image_url
+       FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id
+       WHERE ci.cart_id = ? ORDER BY ci.created_at`,
+    )
+    .bind(cart.id)
+    .all<CartItemRow>();
+
+  const items: CartItemEnriched[] = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    menuItemId: r.menu_item_id,
+    name: r.name,
+    imageUrl: r.image_url,
+    unitPricePoisha: r.unit_price_poisha,
+    qty: r.qty,
+    note: r.note,
+    modifiers: parseModifiers(r.modifiers_json),
+    lineTotalPoisha: r.unit_price_poisha * r.qty,
+  }));
+
+  const restaurant = cart.restaurant_id
+    ? await db
+        .prepare("SELECT id, name, delivery_mode FROM restaurants WHERE id = ?")
+        .bind(cart.restaurant_id)
+        .first<{ id: string; name: string; delivery_mode: string }>()
+    : null;
+  const promo = cart.promo_id
+    ? await db.prepare("SELECT * FROM promos WHERE id = ?").bind(cart.promo_id).first<PromoRow>()
+    : null;
+
+  return {
+    cart,
+    items,
+    subtotalPoisha: items.reduce((s, i) => s + i.lineTotalPoisha, 0),
+    itemCount: items.reduce((s, i) => s + i.qty, 0),
+    restaurant,
+    promo,
+  };
+}
+
+export function serializeCart(state: CartState) {
+  // Preview discount: free_delivery needs the fee (known only at checkout) so it previews as 0 here.
+  const preview = state.promo
+    ? computePromo(state.promo, state.subtotalPoisha, 0)
+    : { applicable: false, itemDiscountPoisha: 0 };
+  return {
+    restaurant: state.restaurant,
+    promo: state.promo
+      ? { code: state.promo.code, type: state.promo.type, value: state.promo.value }
+      : null,
+    items: state.items,
+    itemCount: state.itemCount,
+    subtotalPoisha: state.subtotalPoisha,
+    discountPoisha: preview.applicable ? preview.itemDiscountPoisha : 0,
+  };
+}
+
+export function isPromoCurrentlyValid(promo: PromoRow, now = Date.now()): boolean {
+  if (promo.is_active !== 1) return false;
+  if (promo.starts_at != null && now < promo.starts_at) return false;
+  if (promo.ends_at != null && now > promo.ends_at) return false;
+  if (promo.usage_limit != null && promo.used_count >= promo.usage_limit) return false;
+  return true;
+}
+
+const app = new Hono<{ Bindings: Env }>();
+
+app.get("/", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
+});
+
+app.post("/clear", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const cart = await ensureCart(c.env.DB, user.id);
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM cart_items WHERE cart_id = ?").bind(cart.id),
+    c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
+      .bind(Date.now(), cart.id),
+  ]);
+  return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
+});
+
+app.post("/items", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+  const menuItemId = typeof b.menuItemId === "string" ? b.menuItemId : "";
+  const qty = b.qty === undefined ? 1 : b.qty;
+  const note = typeof b.note === "string" ? b.note.slice(0, 200) : null;
+  const optionIdsRaw = Array.isArray(b.optionIds) ? b.optionIds.filter((x): x is string => typeof x === "string") : [];
+  if (!menuItemId || typeof qty !== "number" || !Number.isInteger(qty) || qty < 1 || qty > 20) {
+    return c.json({ error: "menu_item_and_valid_qty_required" }, 400);
+  }
+
+  const item = await c.env.DB.prepare(
+    "SELECT id, restaurant_id, name, price_poisha, is_available FROM menu_items WHERE id = ?",
+  )
+    .bind(menuItemId)
+    .first<{ id: string; restaurant_id: string; name: string; price_poisha: number; is_available: number }>();
+  if (!item || item.is_available !== 1) return c.json({ error: "item_unavailable" }, 404);
+
+  const restaurant = await c.env.DB.prepare(
+    "SELECT id, name, is_open, is_active FROM restaurants WHERE id = ?",
+  )
+    .bind(item.restaurant_id)
+    .first<{ id: string; name: string; is_open: number; is_active: number }>();
+  if (!restaurant || restaurant.is_active !== 1) return c.json({ error: "restaurant_unavailable" }, 404);
+  if (restaurant.is_open !== 1) return c.json({ error: "restaurant_closed" }, 409);
+
+  // Modifiers: validate against this item's groups, enforce min/max per group.
+  let snapshot: ModifierSnapshot[] = [];
+  if (optionIdsRaw.length > 0) {
+    const uniqueIds = [...new Set(optionIdsRaw)];
+    const placeholders = uniqueIds.map(() => "?").join(",");
+    const optRows = await c.env.DB.prepare(
+      `SELECT o.id AS option_id, o.name AS option_name, o.price_delta_poisha,
+              g.id AS group_id, g.name AS group_name, g.min_select, g.max_select
+       FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id
+       WHERE o.id IN (${placeholders}) AND g.menu_item_id = ? AND o.is_available = 1`,
+    )
+      .bind(...uniqueIds, menuItemId)
+      .all<{
+        option_id: string; option_name: string; price_delta_poisha: number;
+        group_id: string; group_name: string; min_select: number; max_select: number;
+      }>();
+    const opts = optRows.results ?? [];
+    if (opts.length !== uniqueIds.length) return c.json({ error: "invalid_modifier" }, 422);
+
+    const byGroup = new Map<string, { count: number; min: number; max: number }>();
+    for (const o of opts) {
+      const g = byGroup.get(o.group_id) ?? { count: 0, min: o.min_select, max: o.max_select };
+      g.count += 1;
+      byGroup.set(o.group_id, g);
+      snapshot.push({
+        optionId: o.option_id,
+        groupName: o.group_name,
+        name: o.option_name,
+        priceDeltaPoisha: o.price_delta_poisha,
+      });
+    }
+    for (const g of byGroup.values()) {
+      if (g.count < g.min || g.count > g.max) return c.json({ error: "invalid_modifier_selection" }, 422);
+    }
+    snapshot.sort((a, b2) => a.optionId.localeCompare(b2.optionId));
+  }
+
+  const cart = await ensureCart(c.env.DB, user.id);
+  if (cart.restaurant_id && cart.restaurant_id !== item.restaurant_id) {
+    return c.json({ error: "cart_has_other_restaurant", cartRestaurantId: cart.restaurant_id }, 409);
+  }
+
+  const unitPrice = item.price_poisha + snapshot.reduce((s, m) => s + m.priceDeltaPoisha, 0);
+  const modifiersJson = JSON.stringify(snapshot);
+  const now = Date.now();
+
+  const existing = await c.env.DB.prepare(
+    "SELECT id, qty FROM cart_items WHERE cart_id = ? AND menu_item_id = ? AND modifiers_json = ? AND IFNULL(note,'') = IFNULL(?, '')",
+  )
+    .bind(cart.id, menuItemId, modifiersJson, note)
+    .first<{ id: string; qty: number }>();
+
+  if (existing) {
+    const newQty = existing.qty + qty;
+    if (newQty > 20) return c.json({ error: "qty_limit_exceeded" }, 422);
+    await c.env.DB.prepare("UPDATE cart_items SET qty = ?, unit_price_poisha = ? WHERE id = ?")
+      .bind(newQty, unitPrice, existing.id)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(randomId(), cart.id, menuItemId, qty, note, modifiersJson, unitPrice, now)
+      .run();
+  }
+  await c.env.DB.prepare("UPDATE carts SET restaurant_id = ?, updated_at = ? WHERE id = ?")
+    .bind(item.restaurant_id, now, cart.id)
+    .run();
+
+  return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
+});
+
+app.patch("/items/:itemId", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const qty = (body as Record<string, unknown>).qty;
+  if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 0 || qty > 20) {
+    return c.json({ error: "valid_qty_required" }, 400);
+  }
+  const cart = await ensureCart(c.env.DB, user.id);
+  const itemId = c.req.param("itemId");
+  if (qty === 0) {
+    await c.env.DB.prepare("DELETE FROM cart_items WHERE id = ? AND cart_id = ?").bind(itemId, cart.id).run();
+  } else {
+    await c.env.DB.prepare("UPDATE cart_items SET qty = ? WHERE id = ? AND cart_id = ?")
+      .bind(qty, itemId, cart.id)
+      .run();
+  }
+  // If the last item was removed, detach the restaurant/promo so a fresh cart can start.
+  const remaining = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM cart_items WHERE cart_id = ?")
+    .bind(cart.id)
+    .first<{ n: number }>();
+  if ((remaining?.n ?? 0) === 0) {
+    await c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
+      .bind(Date.now(), cart.id)
+      .run();
+  }
+  return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
+});
+
+app.delete("/items/:itemId", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const cart = await ensureCart(c.env.DB, user.id);
+  await c.env.DB.prepare("DELETE FROM cart_items WHERE id = ? AND cart_id = ?")
+    .bind(c.req.param("itemId"), cart.id)
+    .run();
+  const remaining = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM cart_items WHERE cart_id = ?")
+    .bind(cart.id)
+    .first<{ n: number }>();
+  if ((remaining?.n ?? 0) === 0) {
+    await c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
+      .bind(Date.now(), cart.id)
+      .run();
+  }
+  return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
+});
+
+app.post("/promo", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const code = typeof (body as Record<string, unknown>).code === "string"
+    ? ((body as Record<string, unknown>).code as string).trim().toUpperCase()
+    : "";
+  if (!code) return c.json({ error: "promo_code_required" }, 400);
+
+  const promo = await c.env.DB.prepare("SELECT * FROM promos WHERE code = ?").bind(code).first<PromoRow>();
+  if (!promo || !isPromoCurrentlyValid(promo)) return c.json({ error: "invalid_promo" }, 422);
+
+  const state = await loadCartState(c.env.DB, user.id);
+  if (!state.cart || state.items.length === 0) return c.json({ error: "cart_empty" }, 422);
+  const check = computePromo(promo, state.subtotalPoisha, 0);
+  if (!check.applicable) return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
+
+  await c.env.DB.prepare("UPDATE carts SET promo_id = ?, updated_at = ? WHERE id = ?")
+    .bind(promo.id, Date.now(), state.cart.id)
+    .run();
+  return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
+});
+
+app.delete("/promo", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const cart = await ensureCart(c.env.DB, user.id);
+  await c.env.DB.prepare("UPDATE carts SET promo_id = NULL, updated_at = ? WHERE id = ?")
+    .bind(Date.now(), cart.id)
+    .run();
+  return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
+});
+
+export default app;

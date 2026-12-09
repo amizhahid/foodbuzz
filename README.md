@@ -10,10 +10,10 @@ A food-delivery platform (foodpanda-style) for Bangladesh: customer + rider Andr
 > 📋 **Plan & architecture:** see [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md) — $0 stack, free-tier budget engineering, dual delivery model, payment flow, data model, API outline, and roadmap.
 > 🆓 **Free accounts to create:** [`docs/FREE_ACCOUNTS.md`](docs/FREE_ACCOUNTS.md) — Cloudflare + Brevo, no credit card.
 
-## Status — Phase 0 scaffold ✅
+## Status — Phase 1 (customer ordering) ✅
 
-- `apps/api` — Cloudflare Worker (Hono + D1): health, **Email OTP auth** (Brevo, dev-mode code locally), JWT access/refresh rotation, public restaurant browse (edge-cached), full D1 schema + demo seed. Local dev works with zero accounts.
-- `apps/android` — Kotlin/Jetpack Compose project with **customer** + **rider** flavours and an Email-OTP login shell wired to the API. CI builds both APKs.
+- `apps/api` — Cloudflare Worker (Hono + D1): Email OTP auth (Brevo), JWT access/refresh rotation, restaurant browse + menus with modifiers (edge-cached), **cart** (single-restaurant, server-priced modifiers, promos), **checkout** (zone distance fees, idempotency, COD + manual bKash/Nagad TrxID claims), orders + cancellation, saved addresses. 14 unit tests + 29-check local integration suite passing. Local dev works with zero accounts.
+- `apps/android` — Kotlin/Jetpack Compose: **customer app complete for ordering** (login → browse/search → menu with modifier dialog → cart/promo → checkout with saved/new pin addresses + payment choice → order status + TrxID submission), session persistence with token refresh; **rider flavour** builds with a placeholder home (full rider app is Phase 2). Both debug APKs compile.
 - `apps/web` — marketing landing page (deploys to Cloudflare Pages).
 - GitHub Actions: API typecheck/tests + staging deploy, Android APK build, Pages deploy.
 

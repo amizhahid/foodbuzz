@@ -23,3 +23,15 @@ VALUES
   ('item-4', 'rest-2', 'cat-2a', 'Double Smash Burger', 'Two patties, cheddar, house sauce', 42000, 0, 1, 1, 1700000000000, 1700000000000),
   ('item-5', 'rest-2', 'cat-2b', 'Loaded Fries', 'Cheese sauce & jalapeño', 18000, 1, 1, 2, 1700000000000, 1700000000000),
   ('item-6', 'rest-3', 'cat-3a', 'Grilled Chicken Buddha Bowl', 'Quinoa, veggies, tahini', 45000, 0, 1, 1, 1700000000000, 1700000000000);
+
+-- Demo modifier: extra cheese on the smash burger (+৳50, pick at most 1... used by menu/cart tests)
+INSERT OR IGNORE INTO modifier_groups (id, menu_item_id, name, min_select, max_select, sort_order)
+VALUES ('mg-1', 'item-4', 'Add extras', 0, 3, 1);
+INSERT OR IGNORE INTO modifier_options (id, group_id, name, price_delta_poisha, is_available)
+VALUES ('mo-1', 'mg-1', 'Extra cheese slice', 5000, 1),
+       ('mo-2', 'mg-1', 'Caramelised onions', 2500, 1);
+
+INSERT OR IGNORE INTO promos (id, code, description, type, value, max_discount_poisha, min_order_poisha, is_active, created_at)
+VALUES
+  ('promo-1', 'WELCOME10', '10% off up to ৳100 on orders ৳300+', 'percent', 10, 10000, 30000, 1, 1700000000000),
+  ('promo-2', 'FREEDEL', 'Free delivery on orders ৳500+', 'free_delivery', 0, NULL, 50000, 1, 1700000000000);

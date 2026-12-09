@@ -7,6 +7,9 @@ export interface Env {
   BREVO_SENDER_NAME?: string;
   ALLOW_DEV_OTP?: string;
   ENVIRONMENT?: string;
+  /** Business wallet numbers shown to customers for manual bKash/Nagad payment. */
+  BKASH_BUSINESS_NUMBER?: string;
+  NAGAD_BUSINESS_NUMBER?: string;
 }
 
 export interface UserRow {

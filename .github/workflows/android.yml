@@ -21,10 +21,10 @@ jobs:
           java-version: 17
       - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
-      # Repo ships without the Gradle wrapper jar; generate it in CI until a dev machine commits one.
+      # Wrapper is committed (Gradle 8.10.2, required by AGP 8.8); this is only a fallback.
       - name: Generate Gradle wrapper if missing
         run: |
-          if [ ! -f gradlew ]; then gradle wrapper --gradle-version 8.9 --distribution-type bin; fi
+          if [ ! -f gradlew ]; then gradle wrapper --gradle-version 8.10.2 --distribution-type bin; fi
       - name: Build debug APKs (customer + rider)
         run: ./gradlew :app:assembleCustomerDebug :app:assembleRiderDebug --stacktrace
       - name: Upload customer APK artifact

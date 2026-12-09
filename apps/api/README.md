@@ -57,4 +57,17 @@ Never set `ALLOW_DEV_OTP=true` outside local `.dev.vars`.
 | POST | `/v1/auth/logout` | — (revokes refresh token) |
 | GET | `/v1/me` | Bearer access token |
 | GET | `/v1/restaurants?q=&deliveryMode=` | — (edge-cached 60s) |
-| GET | `/v1/restaurants/:id/menu` | — (edge-cached 60s) |
+| GET | `/v1/restaurants/:id/menu` | — (edge-cached 60s, incl. modifier groups) |
+| PATCH | `/v1/me` | Bearer — update displayName/phone |
+| GET/POST/DELETE | `/v1/addresses` | Bearer — saved addresses (pin lat/lng + text) |
+| GET | `/v1/cart` | Bearer |
+| POST | `/v1/cart/items` | Bearer — single-restaurant cart, modifiers validated server-side |
+| PATCH/DELETE | `/v1/cart/items/:itemId` | Bearer — qty (0 removes) |
+| POST/DELETE | `/v1/cart/promo` | Bearer |
+| POST | `/v1/cart/clear` | Bearer |
+| GET | `/v1/payments/config` | — wallet numbers for manual bKash/Nagad |
+| POST | `/v1/orders/quote` | Bearer — zone fee + totals preview |
+| POST | `/v1/orders` | Bearer — checkout (Idempotency-Key header supported); server recomputes all prices |
+| GET | `/v1/orders`, `/v1/orders/:id` | Bearer (owner) |
+| POST | `/v1/orders/:id/payment/claim` | Bearer — submit bKash/Nagad TrxID for verification |
+| POST | `/v1/orders/:id/cancel` | Bearer — cancel while `placed` & unpaid |

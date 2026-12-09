@@ -1,0 +1,504 @@
+import { Hono } from "hono";
+import type { Env, UserRow } from "../env";
+import { requireUser } from "../lib/auth";
+import { randomId } from "../lib/crypto";
+import {
+  computeTotals,
+  deliveryFeePoisha,
+  haversineKm,
+  pointInPolygon,
+  type LatLng,
+} from "../lib/pricing";
+import { isValidLatLng, isValidPhone } from "../lib/validate";
+import {
+  isPromoCurrentlyValid,
+  loadCartState,
+  parseModifiers,
+  type PromoRow,
+} from "./cart";
+
+interface OrderRow {
+  id: string;
+  order_code: string;
+  user_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  address_text: string | null;
+  lat: number | null;
+  lng: number | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  delivery_instructions: string | null;
+  subtotal_poisha: number;
+  discount_poisha: number;
+  delivery_fee_poisha: number;
+  total_poisha: number;
+  promo_code: string | null;
+  distance_km: number | null;
+  payment_method: string;
+  payment_status: string;
+  status: string;
+  delivery_type: string;
+  placed_at: number;
+  updated_at: number;
+}
+
+const ORDER_SELECT = `
+  SELECT o.*, r.name AS restaurant_name
+  FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+  WHERE o.id = ?`;
+
+async function serializeOrder(db: D1Database, orderId: string) {
+  const order = await db.prepare(ORDER_SELECT).bind(orderId).first<OrderRow>();
+  if (!order) return null;
+  const items = await db
+    .prepare(
+      "SELECT name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id = ? ORDER BY rowid",
+    )
+    .bind(orderId)
+    .all<{ name: string; unit_price_poisha: number; qty: number; modifiers_json: string | null; note: string | null }>();
+  const events = await db
+    .prepare(
+      "SELECT status, note, actor_type, created_at FROM order_events WHERE order_id = ? ORDER BY created_at, rowid",
+    )
+    .bind(orderId)
+    .all<{ status: string; note: string | null; actor_type: string; created_at: number }>();
+  const claim = await db
+    .prepare(
+      "SELECT id, method, trx_id, sender_number, amount_poisha, status, created_at FROM payment_claims WHERE order_id = ? ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(orderId)
+    .first<Record<string, unknown>>();
+
+  return {
+    id: order.id,
+    orderCode: order.order_code,
+    status: order.status,
+    paymentMethod: order.payment_method,
+    paymentStatus: order.payment_status,
+    deliveryType: order.delivery_type,
+    restaurantId: order.restaurant_id,
+    restaurantName: order.restaurant_name,
+    customerName: order.customer_name,
+    customerPhone: order.customer_phone,
+    addressText: order.address_text,
+    lat: order.lat,
+    lng: order.lng,
+    deliveryInstructions: order.delivery_instructions,
+    subtotalPoisha: order.subtotal_poisha,
+    discountPoisha: order.discount_poisha,
+    deliveryFeePoisha: order.delivery_fee_poisha,
+    totalPoisha: order.total_poisha,
+    promoCode: order.promo_code,
+    distanceKm: order.distance_km,
+    placedAt: order.placed_at,
+    updatedAt: order.updated_at,
+    items: (items.results ?? []).map((i) => ({
+      name: i.name,
+      unitPricePoisha: i.unit_price_poisha,
+      qty: i.qty,
+      modifiers: parseModifiers(i.modifiers_json),
+      note: i.note,
+      lineTotalPoisha: i.unit_price_poisha * i.qty,
+    })),
+    events: (events.results ?? []).map((e) => ({
+      status: e.status,
+      note: e.note,
+      actorType: e.actor_type,
+      createdAt: e.created_at,
+    })),
+    paymentClaim: claim
+      ? {
+          id: claim.id,
+          method: claim.method,
+          trxId: claim.trx_id,
+          senderNumber: claim.sender_number,
+          amountPoisha: claim.amount_poisha,
+          status: claim.status,
+          createdAt: claim.created_at,
+        }
+      : null,
+  };
+}
+
+function genOrderCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  let code = "";
+  for (const b of bytes) code += alphabet[b % alphabet.length];
+  return `FB-${code}`;
+}
+
+interface ZoneRow {
+  id: string;
+  polygon_json: string;
+  fee_base_poisha: number;
+  fee_per_km_poisha: number;
+}
+
+async function findZoneAndFee(
+  db: D1Database,
+  restaurant: { lat: number | null; lng: number | null },
+  dropoff: LatLng,
+): Promise<{ feePoisha: number; distanceKm: number } | null> {
+  if (restaurant.lat == null || restaurant.lng == null) return null;
+  const distanceKm = haversineKm({ lat: restaurant.lat, lng: restaurant.lng }, dropoff);
+  const zones = await db
+    .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1")
+    .all<ZoneRow>();
+  let best: number | null = null;
+  for (const z of zones.results ?? []) {
+    let polygon: Array<[number, number]>;
+    try {
+      polygon = JSON.parse(z.polygon_json) as Array<[number, number]>;
+    } catch {
+      continue;
+    }
+    if (pointInPolygon(dropoff, polygon)) {
+      const fee = deliveryFeePoisha(distanceKm, z.fee_base_poisha, z.fee_per_km_poisha);
+      if (best == null || fee < best) best = fee;
+    }
+  }
+  return best == null ? null : { feePoisha: best, distanceKm };
+}
+
+const app = new Hono<{ Bindings: Env }>();
+
+// POST /v1/orders/quote — fee/total preview for the checkout screen (same math as checkout)
+app.post("/quote", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+
+  const state = await loadCartState(c.env.DB, user.id);
+  if (!state.cart || state.items.length === 0 || !state.restaurant) {
+    return c.json({ error: "cart_empty" }, 422);
+  }
+  const restaurant = await c.env.DB.prepare(
+    "SELECT id, lat, lng, delivery_mode FROM restaurants WHERE id = ?",
+  )
+    .bind(state.restaurant.id)
+    .first<{ id: string; lat: number | null; lng: number | null; delivery_mode: string }>();
+  if (!restaurant) return c.json({ error: "restaurant_unavailable" }, 404);
+
+  let lat: number | null = null;
+  let lng: number | null = null;
+  if (typeof b.addressId === "string" && b.addressId) {
+    const saved = await c.env.DB.prepare("SELECT lat, lng FROM addresses WHERE id = ? AND user_id = ?")
+      .bind(b.addressId, user.id)
+      .first<{ lat: number | null; lng: number | null }>();
+    if (!saved) return c.json({ error: "address_not_found" }, 404);
+    lat = saved.lat;
+    lng = saved.lng;
+  } else if (isValidLatLng(b.lat, b.lng)) {
+    lat = b.lat as number;
+    lng = b.lng as number;
+  }
+  if (lat == null || lng == null) return c.json({ error: "address_pin_required" }, 422);
+
+  const zoneFee = await findZoneAndFee(c.env.DB, restaurant, { lat, lng });
+  if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+
+  let promo: PromoRow | null = null;
+  if (state.promo) {
+    if (!isPromoCurrentlyValid(state.promo)) return c.json({ error: "promo_no_longer_valid" }, 422);
+    promo = state.promo;
+  }
+  const totals = computeTotals({
+    subtotalPoisha: state.subtotalPoisha,
+    deliveryFeePoisha: zoneFee.feePoisha,
+    promo,
+  });
+  if (promo && !totals.promoApplicable) {
+    return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
+  }
+
+  const deliveryType =
+    restaurant.delivery_mode === "restaurant"
+      ? "restaurant"
+      : restaurant.delivery_mode === "platform"
+        ? "platform"
+        : b.deliveryType === "restaurant"
+          ? "restaurant"
+          : "platform";
+
+  return c.json({
+    subtotalPoisha: state.subtotalPoisha,
+    discountPoisha: totals.discountPoisha,
+    deliveryFeePoisha: zoneFee.feePoisha,
+    totalPoisha: totals.totalPoisha,
+    distanceKm: Math.round(zoneFee.distanceKm * 100) / 100,
+    deliveryType,
+    promoCode: promo?.code ?? null,
+  });
+});
+
+// POST /v1/orders — checkout (server recomputes every price; client totals are never trusted)
+app.post("/", async (c) => {
+  const user: UserRow | null = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+
+  const paymentMethod = typeof b.paymentMethod === "string" ? b.paymentMethod : "";
+  if (!["cod", "bkash", "nagad"].includes(paymentMethod)) {
+    return c.json({ error: "valid_payment_method_required" }, 400);
+  }
+  const customerPhone = typeof b.customerPhone === "string" ? b.customerPhone.trim() : "";
+  if (!isValidPhone(customerPhone)) return c.json({ error: "valid_customer_phone_required" }, 400);
+  const customerName =
+    typeof b.customerName === "string" && b.customerName.trim()
+      ? b.customerName.trim().slice(0, 80)
+      : user.display_name;
+  const instructions = typeof b.deliveryInstructions === "string" ? b.deliveryInstructions.slice(0, 300) : null;
+
+  // Idempotent retry: same key + user returns the order created the first time.
+  const idempotencyKey = c.req.header("Idempotency-Key");
+  if (idempotencyKey) {
+    const existing = await c.env.DB.prepare(
+      "SELECT order_id FROM idempotency_keys WHERE user_id = ? AND key = ?",
+    )
+      .bind(user.id, idempotencyKey)
+      .first<{ order_id: string }>();
+    if (existing) {
+      const order = await serializeOrder(c.env.DB, existing.order_id);
+      if (order) return c.json({ order, reused: true });
+    }
+  }
+
+  const state = await loadCartState(c.env.DB, user.id);
+  if (!state.cart || state.items.length === 0 || !state.restaurant) {
+    return c.json({ error: "cart_empty" }, 422);
+  }
+  const restaurant = await c.env.DB.prepare(
+    "SELECT id, name, lat, lng, delivery_mode, is_open, is_active FROM restaurants WHERE id = ?",
+  )
+    .bind(state.restaurant.id)
+    .first<{ id: string; name: string; lat: number | null; lng: number | null; delivery_mode: string; is_open: number; is_active: number }>();
+  if (!restaurant || restaurant.is_active !== 1) return c.json({ error: "restaurant_unavailable" }, 404);
+  if (restaurant.is_open !== 1) return c.json({ error: "restaurant_closed" }, 409);
+
+  // Delivery type: restaurant mode constrains it; 'both' lets the customer choose (default platform).
+  let deliveryType: "platform" | "restaurant";
+  if (restaurant.delivery_mode === "platform") deliveryType = "platform";
+  else if (restaurant.delivery_mode === "restaurant") deliveryType = "restaurant";
+  else deliveryType = b.deliveryType === "restaurant" ? "restaurant" : "platform";
+
+  // Address: saved addressId or inline pin + text.
+  let addressId: string | null = null;
+  let addressText = typeof b.addressText === "string" ? b.addressText.trim().slice(0, 300) : "";
+  let lat: number | null = null;
+  let lng: number | null = null;
+  if (typeof b.addressId === "string" && b.addressId) {
+    const saved = await c.env.DB.prepare("SELECT * FROM addresses WHERE id = ? AND user_id = ?")
+      .bind(b.addressId, user.id)
+      .first<{ id: string; address_text: string; lat: number | null; lng: number | null }>();
+    if (!saved) return c.json({ error: "address_not_found" }, 404);
+    addressId = saved.id;
+    addressText = saved.address_text;
+    lat = saved.lat;
+    lng = saved.lng;
+  } else {
+    if (!addressText) return c.json({ error: "address_text_required" }, 400);
+    if (isValidLatLng(b.lat, b.lng)) {
+      lat = b.lat as number;
+      lng = b.lng as number;
+    }
+  }
+  if (lat == null || lng == null) return c.json({ error: "address_pin_required" }, 422);
+
+  const zoneFee = await findZoneAndFee(c.env.DB, restaurant, { lat, lng });
+  if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+
+  // Promo revalidation at checkout (applicability + usage limits may have changed).
+  let promo: PromoRow | null = null;
+  if (state.promo) {
+    if (!isPromoCurrentlyValid(state.promo)) return c.json({ error: "promo_no_longer_valid" }, 422);
+    promo = state.promo;
+  }
+  const totals = computeTotals({
+    subtotalPoisha: state.subtotalPoisha,
+    deliveryFeePoisha: zoneFee.feePoisha,
+    promo,
+  });
+  if (promo && !totals.promoApplicable) {
+    return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
+  }
+
+  const now = Date.now();
+  const orderId = randomId();
+  const paymentStatus = paymentMethod === "cod" ? "cod_due" : "unpaid";
+
+  const statements: D1PreparedStatement[] = [
+    c.env.DB.prepare(
+      `INSERT INTO orders (id, order_code, user_id, restaurant_id, address_id, address_text, lat, lng,
+         customer_name, customer_phone, delivery_instructions,
+         subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
+         promo_id, promo_code, distance_km,
+         payment_method, payment_status, status, delivery_type, placed_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?)`,
+    ).bind(
+      orderId, genOrderCode(), user.id, restaurant.id, addressId, addressText, lat, lng,
+      customerName, customerPhone, instructions,
+      state.subtotalPoisha, totals.discountPoisha, zoneFee.feePoisha, totals.totalPoisha,
+      promo?.id ?? null, promo?.code ?? null, Math.round(zoneFee.distanceKm * 100) / 100,
+      paymentMethod, paymentStatus, deliveryType, now, now,
+    ),
+    c.env.DB.prepare(
+      "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'placed', ?, 'customer', ?, ?)",
+    ).bind(randomId(), orderId, paymentMethod === "cod" ? "Cash on delivery" : "Awaiting bKash/Nagad payment", user.id, now),
+  ];
+
+  for (const item of state.items) {
+    statements.push(
+      c.env.DB.prepare(
+        "INSERT INTO order_items (id, order_id, menu_item_id, name, unit_price_poisha, qty, modifiers_json, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(
+        randomId(), orderId, item.menuItemId, item.name, item.unitPricePoisha, item.qty,
+        JSON.stringify(item.modifiers), item.note,
+      ),
+    );
+  }
+  if (promo) {
+    statements.push(
+      c.env.DB.prepare("UPDATE promos SET used_count = used_count + 1 WHERE id = ?").bind(promo.id),
+    );
+  }
+  statements.push(
+    c.env.DB.prepare("DELETE FROM cart_items WHERE cart_id = ?").bind(state.cart.id),
+    c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
+      .bind(now, state.cart.id),
+  );
+  if (idempotencyKey) {
+    statements.push(
+      c.env.DB.prepare("INSERT INTO idempotency_keys (key, user_id, order_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(idempotencyKey, user.id, orderId, now),
+    );
+  }
+
+  await c.env.DB.batch(statements);
+  const order = await serializeOrder(c.env.DB, orderId);
+  return c.json({ order }, 201);
+});
+
+app.get("/", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "50", 10) || 50, 1), 100);
+  const offset = Math.max(parseInt(c.req.query("offset") ?? "0", 10) || 0, 0);
+  const rows = await c.env.DB.prepare(
+    "SELECT id FROM orders WHERE user_id = ? ORDER BY placed_at DESC LIMIT ? OFFSET ?",
+  )
+    .bind(user.id, limit, offset)
+    .all<{ id: string }>();
+  const orders = [];
+  for (const r of rows.results ?? []) {
+    const o = await serializeOrder(c.env.DB, r.id);
+    if (o) orders.push(o);
+  }
+  return c.json({ items: orders });
+});
+
+app.get("/:id", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const row = await c.env.DB.prepare("SELECT user_id FROM orders WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ user_id: string }>();
+  if (!row || (row.user_id !== user.id && user.role !== "admin")) {
+    return c.json({ error: "order_not_found" }, 404);
+  }
+  return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
+});
+
+// Manual bKash/Nagad: customer submits TrxID; admin verifies before the restaurant preps (Phase 2 UI).
+app.post("/:id/payment/claim", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const orderId = c.req.param("id");
+  const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
+    .bind(orderId, user.id)
+    .first<{ id: string; payment_method: string; payment_status: string; total_poisha: number; status: string }>();
+  if (!order) return c.json({ error: "order_not_found" }, 404);
+  if (order.status === "cancelled") return c.json({ error: "order_cancelled" }, 409);
+  if (order.payment_status !== "unpaid") {
+    return c.json({ error: "order_not_awaiting_manual_payment", paymentStatus: order.payment_status }, 409);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+  const method = typeof b.method === "string" ? b.method : "";
+  const trxId = typeof b.trxId === "string" ? b.trxId.trim().toUpperCase() : "";
+  const senderNumber = typeof b.senderNumber === "string" ? b.senderNumber.trim() : "";
+  if (method !== order.payment_method || (method !== "bkash" && method !== "nagad")) {
+    return c.json({ error: "payment_method_mismatch" }, 422);
+  }
+  if (!/^[A-Z0-9]{6,20}$/.test(trxId)) return c.json({ error: "valid_trx_id_required" }, 400);
+  if (!isValidPhone(senderNumber)) return c.json({ error: "valid_sender_number_required" }, 400);
+  if (b.amountPoisha !== undefined && b.amountPoisha !== order.total_poisha) {
+    return c.json({ error: "amount_mismatch", expectedPoisha: order.total_poisha }, 422);
+  }
+
+  const now = Date.now();
+  const claimId = randomId();
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        "INSERT INTO payment_claims (id, order_id, method, trx_id, sender_number, amount_poisha, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+      ).bind(claimId, orderId, method, trxId, senderNumber, order.total_poisha, now),
+      c.env.DB.prepare("UPDATE orders SET payment_status = 'pending_verification', updated_at = ? WHERE id = ?")
+        .bind(now, orderId),
+      c.env.DB.prepare(
+        "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'payment_claimed', ?, 'customer', ?, ?)",
+      ).bind(randomId(), orderId, `${method} TrxID submitted for verification`, user.id, now),
+    ]);
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("UNIQUE")) {
+      return c.json({ error: "trx_already_used" }, 409);
+    }
+    throw e;
+  }
+  return c.json({
+    claim: { id: claimId, method, trxId, senderNumber, amountPoisha: order.total_poisha, status: "pending" },
+    paymentStatus: "pending_verification",
+  }, 201);
+});
+
+app.post("/:id/cancel", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const orderId = c.req.param("id");
+  const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
+    .bind(orderId, user.id)
+    .first<{ id: string; status: string; payment_status: string }>();
+  if (!order) return c.json({ error: "order_not_found" }, 404);
+  if (order.status !== "placed") return c.json({ error: "order_cannot_be_cancelled" }, 409);
+  if (order.payment_status === "paid") {
+    return c.json({ error: "paid_order_needs_support" }, 409);
+  }
+  const now = Date.now();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'unpaid', updated_at = ? WHERE id = ?")
+      .bind(now, orderId),
+    c.env.DB.prepare(
+      "UPDATE payment_claims SET status = 'rejected', reject_reason = 'cancelled_by_customer' WHERE order_id = ? AND status = 'pending'",
+    ).bind(orderId),
+    c.env.DB.prepare(
+      "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'cancelled', 'Cancelled by customer', 'customer', ?, ?)",
+    ).bind(randomId(), orderId, user.id, now),
+  ]);
+  return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+});
+
+export default app;
+
+/** Public wallet config for the manual bKash/Nagad checkout screen. */
+export const paymentsApp = new Hono<{ Bindings: Env }>();
+paymentsApp.get("/config", (c) =>
+  c.json({
+    methods: ["cod", "bkash", "nagad"],
+    bkash: { number: c.env.BKASH_BUSINESS_NUMBER ?? null },
+    nagad: { number: c.env.NAGAD_BUSINESS_NUMBER ?? null },
+  }),
+);

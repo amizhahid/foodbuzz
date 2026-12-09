@@ -1,0 +1,374 @@
+package com.foodbuzz.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.foodbuzz.data.Address
+import com.foodbuzz.data.ApiClient
+import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.CartState
+import com.foodbuzz.data.PaymentConfig
+import com.foodbuzz.data.Quote
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+@Composable
+fun CheckoutScreen(
+    onBack: () -> Unit,
+    onOrderPlaced: (orderId: String) -> Unit,
+) {
+    var cart by remember { mutableStateOf<CartState?>(null) }
+    var addresses by remember { mutableStateOf<List<Address>>(emptyList()) }
+    var selectedAddressId by remember { mutableStateOf<String?>(null) }
+    var useNewAddress by remember { mutableStateOf(true) }
+    var newAddressText by remember { mutableStateOf("") }
+    var area by remember { mutableStateOf("") }
+    var latText by remember { mutableStateOf("") }
+    var lngText by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var instructions by remember { mutableStateOf("") }
+    var paymentMethod by remember { mutableStateOf("cod") }
+    var config by remember { mutableStateOf<PaymentConfig?>(null) }
+    var quote by remember { mutableStateOf<Quote?>(null) }
+    var quoteError by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    // One key per checkout attempt: retrying "Place order" can't double-charge/double-order.
+    val idempotencyKey = remember { UUID.randomUUID().toString() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    fun refreshQuote() {
+        val lat = if (useNewAddress) latText.trim().toDoubleOrNull() else null
+        val lng = if (useNewAddress) lngText.trim().toDoubleOrNull() else null
+        if (!useNewAddress && selectedAddressId == null) return
+        if (useNewAddress && (lat == null || lng == null)) {
+            quoteError = "Enter coordinates (or use my location) to see the delivery fee."
+            quote = null
+            return
+        }
+        scope.launch {
+            quoteError = null
+            try {
+                quote = ApiClient.quoteOrder(
+                    addressId = if (useNewAddress) null else selectedAddressId,
+                    lat = lat,
+                    lng = lng,
+                )
+            } catch (e: ApiException) {
+                quote = null
+                quoteError = friendlyError(e.code)
+            } catch (e: Exception) {
+                quote = null
+                quoteError = e.message ?: "Couldn't calculate delivery"
+            }
+        }
+    }
+
+    fun fillFromDeviceLocation() {
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val best = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER,
+        ).mapNotNull { provider ->
+            runCatching { manager?.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time }
+        if (best == null) {
+            error = "Couldn't get your location. Turn on GPS, or type coordinates (e.g. Mirpur: 23.8150, 90.3700)."
+        } else {
+            latText = "%.6f".format(best.latitude)
+            lngText = "%.6f".format(best.longitude)
+            error = null
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            fillFromDeviceLocation()
+        } else {
+            error = "Location permission denied. Enter coordinates manually."
+        }
+    }
+
+    fun useMyLocation() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            fillFromDeviceLocation()
+        } else {
+            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { cart = ApiClient.fetchCart() }
+            .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
+        runCatching { ApiClient.fetchAddresses() }
+            .onSuccess { list ->
+                addresses = list
+                val first = list.firstOrNull()
+                if (first != null) {
+                    selectedAddressId = first.id
+                    useNewAddress = false
+                    // The saved-address quote loads via the LaunchedEffect below.
+                }
+            }
+        runCatching { config = ApiClient.fetchPaymentConfig() }
+        runCatching { ApiClient.fetchMe().phone } .onSuccess { phone = it.orEmpty() }
+    }
+
+    LaunchedEffect(selectedAddressId, useNewAddress) {
+        if (!useNewAddress && selectedAddressId != null) refreshQuote()
+    }
+
+    fun placeOrder() {
+        val lat = latText.trim().toDoubleOrNull()
+        val lng = lngText.trim().toDoubleOrNull()
+        when {
+            phone.isBlank() -> error = "Enter your phone number — the rider needs to call you."
+            useNewAddress && newAddressText.isBlank() -> error = "Enter your delivery address."
+            useNewAddress && (lat == null || lng == null) -> error = "Set the location pin (coordinates) for this address."
+            !useNewAddress && selectedAddressId == null -> error = "Choose a saved address or add a new one."
+            else -> {
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        val addressId = if (useNewAddress) {
+                            ApiClient.createAddress(newAddressText.trim(), area.ifBlank { null }, lat, lng).id
+                        } else {
+                            selectedAddressId
+                        }
+                        val order = ApiClient.placeOrderWithKey(
+                            paymentMethod = paymentMethod,
+                            customerPhone = phone.trim(),
+                            addressId = addressId,
+                            addressText = if (useNewAddress) newAddressText.trim() else null,
+                            lat = if (useNewAddress) lat else null,
+                            lng = if (useNewAddress) lng else null,
+                            instructions = instructions.ifBlank { null },
+                            idempotencyKey = idempotencyKey,
+                        )
+                        onOrderPlaced(order.id)
+                    } catch (e: ApiException) {
+                        error = friendlyError(e.code)
+                    } catch (e: Exception) {
+                        error = e.message ?: "Couldn't place order"
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        TextButton(onClick = onBack) { Text("← Back to cart") }
+        Text("Checkout", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        ErrorText(error)
+
+        Text("Delivery address", fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        for (address in addresses) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    selectedAddressId = address.id
+                    useNewAddress = false
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = !useNewAddress && selectedAddressId == address.id,
+                    onClick = {
+                        selectedAddressId = address.id
+                        useNewAddress = false
+                    },
+                )
+                Column {
+                    Text(address.addressText)
+                    val areaText = address.area
+                    if (!areaText.isNullOrBlank()) Text(areaText, fontSize = 13.sp)
+                    if (address.lat != null && address.lng != null) {
+                        Text("${address.lat}, ${address.lng}", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { useNewAddress = true },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = useNewAddress, onClick = { useNewAddress = true })
+            Text("New address")
+        }
+        if (useNewAddress) {
+            OutlinedTextField(
+                value = newAddressText,
+                onValueChange = { newAddressText = it },
+                label = { Text("House / flat, road, landmark") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = area,
+                onValueChange = { area = it },
+                label = { Text("Area (e.g. Mirpur 10)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = latText,
+                    onValueChange = { latText = it },
+                    label = { Text("Latitude") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = lngText,
+                    onValueChange = { lngText = it },
+                    label = { Text("Longitude") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            // TODO(Phase 1.5): replace coordinate fields with a MapLibre pin-drop map (tiles on R2, see BUILD_PLAN).
+            TextButton(onClick = { useMyLocation() }) { Text("Use my current location") }
+            TextButton(onClick = { refreshQuote() }) { Text("Check delivery fee") }
+        }
+        ErrorText(quoteError)
+
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            label = { Text("Phone (rider will call)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = instructions,
+            onValueChange = { instructions = it },
+            label = { Text("Delivery instructions (optional)") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(Modifier.height(16.dp))
+        Text("Payment", fontWeight = FontWeight.Bold)
+        PaymentOption("cod", "Cash on Delivery", "Pay cash when your food arrives", paymentMethod) { paymentMethod = it }
+        PaymentOption("bkash", "bKash", config?.bkashNumber?.let { "Send money to $it, then enter the TrxID" } ?: "Pay with bKash, then enter the TrxID", paymentMethod) { paymentMethod = it }
+        PaymentOption("nagad", "Nagad", config?.nagadNumber?.let { "Send money to $it, then enter the TrxID" } ?: "Pay with Nagad, then enter the TrxID", paymentMethod) { paymentMethod = it }
+
+        Spacer(Modifier.height(16.dp))
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("Order summary", fontWeight = FontWeight.Bold)
+                val c = cart
+                if (c != null) {
+                    SummaryRow("Subtotal", formatTaka(c.subtotalPoisha))
+                    if (c.discountPoisha > 0) SummaryRow("Discount", "-${formatTaka(c.discountPoisha)}")
+                }
+                val q = quote
+                if (q != null) {
+                    SummaryRow("Delivery fee", formatTaka(q.deliveryFeePoisha))
+                    if (q.discountPoisha > c?.discountPoisha.toIntOrZero()) {
+                        SummaryRow("Promo (incl. free delivery)", "-${formatTaka(q.discountPoisha)}")
+                    }
+                    SummaryRow("Distance", "${q.distanceKm} km")
+                    SummaryRow("Total", formatTaka(q.totalPoisha))
+                } else {
+                    Text("Check the delivery fee to see your total.", fontSize = 13.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        if (busy) {
+            CircularProgressIndicator()
+        } else {
+            Button(onClick = { placeOrder() }, modifier = Modifier.fillMaxWidth()) {
+                val q = quote
+                Text(if (q != null) "Place Order • ${formatTaka(q.totalPoisha)}" else "Place Order")
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+private fun Int?.toIntOrZero(): Int = this ?: 0
+
+@Composable
+private fun PaymentOption(
+    value: String,
+    title: String,
+    subtitle: String,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onSelect(value) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected == value, onClick = { onSelect(value) })
+        Column {
+            Text(title, fontWeight = FontWeight.Bold)
+            Text(subtitle, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun SummaryRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label)
+        Text(value, fontWeight = FontWeight.Bold)
+    }
+}

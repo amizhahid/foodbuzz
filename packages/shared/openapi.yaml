@@ -84,6 +84,52 @@ paths:
       responses:
         '200': { description: Menu }
         '404': { description: Restaurant not found }
+  /v1/addresses:
+    get:
+      summary: List saved addresses (Bearer)
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: Addresses } }
+    post:
+      summary: Create address with pin lat/lng + text (Bearer)
+      security: [{ bearerAuth: [] }]
+      responses: { '201': { description: Created } }
+  /v1/cart:
+    get:
+      summary: Current cart with server-computed totals (Bearer)
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: Cart } }
+  /v1/cart/items:
+    post:
+      summary: Add item (qty, note, modifier optionIds validated server-side; 409 on other-restaurant cart)
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: Cart } }
+  /v1/orders/quote:
+    post:
+      summary: Delivery-fee + total preview for checkout (Bearer)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Quote }
+        '422': { description: Outside delivery zone / pin required }
+  /v1/orders:
+    get:
+      summary: My orders (Bearer)
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: Orders } }
+    post:
+      summary: Checkout — COD or manual bKash/Nagad; all prices recomputed server-side. Send Idempotency-Key to retry safely.
+      security: [{ bearerAuth: [] }]
+      responses: { '201': { description: Order placed } }
+  /v1/orders/{id}/payment/claim:
+    post:
+      summary: Submit bKash/Nagad TrxID + sender number for admin verification (Bearer, owner)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses: { '201': { description: Claim pending verification } }
+  /v1/payments/config:
+    get:
+      summary: Business wallet numbers for manual bKash/Nagad checkout
+      responses: { '200': { description: Payment config } }
 components:
   securitySchemes:
     bearerAuth:

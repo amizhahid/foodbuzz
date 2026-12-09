@@ -11,6 +11,10 @@ BREVO_API_KEY=""
 BREVO_SENDER_EMAIL="you@example.com"
 BREVO_SENDER_NAME="FoodBuzz"
 
+# Business wallet numbers shown at checkout for manual bKash/Nagad payment (demo values — replace!).
+BKASH_BUSINESS_NUMBER="01700000000"
+NAGAD_BUSINESS_NUMBER="01700000000"
+
 # Local/dev only: return the OTP code in the API response so you can test without email.
 # NEVER set this in production. Wrangler/GitHub staging must leave it unset/false.
 ALLOW_DEV_OTP="true"
