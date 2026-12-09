@@ -33,6 +33,8 @@ import com.foodbuzz.ui.LoginScreen
 import com.foodbuzz.ui.OrderDetailScreen
 import com.foodbuzz.ui.OrdersScreen
 import com.foodbuzz.ui.RestaurantScreen
+import com.foodbuzz.ui.AdminMobileScreen
+import com.foodbuzz.ui.RestaurantMobileScreen
 import com.foodbuzz.ui.RiderScreen
 import kotlinx.coroutines.launch
 
@@ -49,8 +51,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sessionStore = SessionStore(this)
-        val isRider = packageName.endsWith(".rider")
-        val appTitle = if (isRider) "FoodBuzz Rider" else "FoodBuzz"
+        // One codebase, four apps (product flavours): customer / rider / restaurant / admin.
+        val flavor = when {
+            packageName.endsWith(".restaurant") -> "restaurant"
+            packageName.endsWith(".admin") -> "admin"
+            packageName.endsWith(".rider") -> "rider"
+            else -> "customer"
+        }
+        val appTitle = when (flavor) {
+            "rider" -> "FoodBuzz Rider"
+            "restaurant" -> "FoodBuzz Partner"
+            "admin" -> "FoodBuzz Admin"
+            else -> "FoodBuzz"
+        }
 
         setContent {
             MaterialTheme {
@@ -95,8 +108,12 @@ class MainActivity : ComponentActivity() {
                             session = loggedIn
                             screen = CustomerScreen.Home
                         }
-                    } else if (isRider) {
+                    } else if (flavor == "rider") {
                         RiderScreen(email = currentSession.email, onLogout = { logout() })
+                    } else if (flavor == "restaurant") {
+                        RestaurantMobileScreen(email = currentSession.email, onLogout = { logout() })
+                    } else if (flavor == "admin") {
+                        AdminMobileScreen(email = currentSession.email, onLogout = { logout() })
                     } else {
                         BackHandler(enabled = screen !is CustomerScreen.Home) {
                             screen = when (val s = screen) {

@@ -26,15 +26,15 @@ jobs:
       - name: Generate Gradle wrapper if missing
         run: |
           if [ ! -f gradlew ]; then gradle wrapper --gradle-version 8.10.2 --distribution-type bin; fi
-      - name: Build debug APKs (customer + rider)
-        run: ./gradlew :app:assembleCustomerDebug :app:assembleRiderDebug --stacktrace
-      - name: Upload customer APK artifact
+      - name: Build debug APKs (customer + rider + restaurant + admin)
+        run: ./gradlew :app:assembleCustomerDebug :app:assembleRiderDebug :app:assembleRestaurantDebug :app:assembleAdminDebug --stacktrace
+      - name: Upload debug APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: foodbuzz-customer-debug-apk
-          path: apps/android/app/build/outputs/apk/customer/debug/*.apk
-      - name: Upload rider APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: foodbuzz-rider-debug-apk
-          path: apps/android/app/build/outputs/apk/rider/debug/*.apk
+          name: foodbuzz-debug-apks
+          path: |
+            apps/android/app/build/outputs/apk/customer/debug/*.apk
+            apps/android/app/build/outputs/apk/rider/debug/*.apk
+            apps/android/app/build/outputs/apk/restaurant/debug/*.apk
+            apps/android/app/build/outputs/apk/admin/debug/*.apk
+          if-no-files-found: error

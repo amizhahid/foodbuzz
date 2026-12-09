@@ -130,6 +130,75 @@ data class PaymentClaim(
     val status: String,
 )
 
+data class PartnerRestaurant(
+    val id: String,
+    val name: String,
+    val deliveryMode: String,
+    val commissionPercent: Double,
+    val isOpen: Boolean,
+    val isActive: Boolean,
+    val minOrderPoisha: Int,
+)
+
+data class PartnerMenuItem(
+    val id: String,
+    val categoryId: String?,
+    val name: String,
+    val description: String?,
+    val pricePoisha: Int,
+    val isVeg: Boolean,
+    val isAvailable: Boolean,
+)
+
+data class PartnerMenu(
+    val categories: List<MenuCategory>,
+    val items: List<PartnerMenuItem>,
+)
+
+data class AdminStats(
+    val ordersToday: Int,
+    val pendingClaims: Int,
+    val activeOrders: Int,
+    val ridersOnline: Int,
+    val paidRevenuePoisha: Int,
+    val codDuePoisha: Int,
+)
+
+data class AdminPaymentClaim(
+    val id: String,
+    val orderId: String,
+    val orderCode: String,
+    val method: String,
+    val trxId: String,
+    val senderNumber: String?,
+    val amountPoisha: Int,
+    val createdAt: Long,
+    val customerEmail: String?,
+    val restaurantName: String,
+)
+
+data class AdminRider(
+    val id: String,
+    val name: String?,
+    val email: String,
+    val phone: String?,
+    val vehicleType: String?,
+    val vehicleNumber: String?,
+    val isOnline: Boolean,
+    val isVerified: Boolean,
+    val isActive: Boolean,
+)
+
+data class AdminRestaurant(
+    val id: String,
+    val name: String,
+    val deliveryMode: String,
+    val commissionPercent: Double,
+    val isOpen: Boolean,
+    val isActive: Boolean,
+    val ownerEmail: String?,
+)
+
 data class TrackingInfo(
     val available: Boolean,
     val status: String,
@@ -172,6 +241,9 @@ data class Order(
     val deliveryFeePoisha: Int,
     val totalPoisha: Int,
     val promoCode: String?,
+    val riderId: String?,
+    val restaurantRiderName: String?,
+    val restaurantRiderPhone: String?,
     val items: List<OrderItem>,
     val events: List<OrderEvent>,
     val paymentClaim: PaymentClaim?,
@@ -549,6 +621,9 @@ object ApiClient {
             deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
             totalPoisha = json.optInt("totalPoisha"),
             promoCode = json.optString("promoCode").ifBlank { null },
+            riderId = json.optString("riderId").ifBlank { null },
+            restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
+            restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
             items = items,
             events = events,
             paymentClaim = claim,
@@ -684,6 +759,192 @@ object ApiClient {
             deliveredCount = json.optInt("deliveredCount"),
             deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
             codCollectedPoisha = json.optInt("codCollectedPoisha"),
+        )
+    }
+
+    // ── Restaurant partner (mobile) ─────────────────────────────────────────
+
+    private fun parsePartnerRestaurant(json: JSONObject): PartnerRestaurant = PartnerRestaurant(
+        id = json.optString("id"),
+        name = json.optString("name"),
+        deliveryMode = json.optString("deliveryMode", "both"),
+        commissionPercent = json.optDouble("commissionPercent"),
+        isOpen = json.optBoolean("isOpen"),
+        isActive = json.optBoolean("isActive"),
+        minOrderPoisha = json.optInt("minOrderPoisha"),
+    )
+
+    suspend fun fetchPartnerRestaurant(): PartnerRestaurant =
+        parsePartnerRestaurant(request("/v1/partner/restaurant", auth = true).optJSONObject("restaurant") ?: JSONObject())
+
+    suspend fun setPartnerOpen(isOpen: Boolean): PartnerRestaurant =
+        parsePartnerRestaurant(
+            request("/v1/partner/restaurant", "PATCH", JSONObject().put("isOpen", isOpen), auth = true)
+                .optJSONObject("restaurant") ?: JSONObject(),
+        )
+
+    suspend fun fetchPartnerOrders(filter: String): List<Order> {
+        val items = request("/v1/partner/orders?filter=$filter", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseOrder(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun partnerTransition(
+        orderId: String,
+        action: String,
+        prepTimeMin: Int? = null,
+        reason: String? = null,
+        riderName: String? = null,
+        riderPhone: String? = null,
+    ): Order {
+        val body = JSONObject().put("action", action)
+        if (prepTimeMin != null) body.put("prepTimeMin", prepTimeMin)
+        if (reason != null) body.put("reason", reason)
+        if (riderName != null) body.put("riderName", riderName)
+        if (riderPhone != null) body.put("riderPhone", riderPhone)
+        return parseOrder(
+            request("/v1/partner/orders/$orderId/transition", "POST", body, auth = true)
+                .optJSONObject("order") ?: JSONObject(),
+        )
+    }
+
+    suspend fun generateTrackingLink(orderId: String): String =
+        request("/v1/partner/orders/$orderId/tracking-link", "POST", JSONObject(), auth = true)
+            .optString("path")
+
+    suspend fun fetchPartnerMenu(): PartnerMenu {
+        val json = request("/v1/partner/menu", auth = true)
+        val catsJson = json.optJSONArray("categories") ?: JSONArray()
+        val categories = List(catsJson.length()) { i ->
+            val c = catsJson.optJSONObject(i) ?: JSONObject()
+            MenuCategory(c.optString("id"), c.optString("name"))
+        }
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val items = List(itemsJson.length()) { i ->
+            val item = itemsJson.optJSONObject(i) ?: JSONObject()
+            PartnerMenuItem(
+                id = item.optString("id"),
+                categoryId = item.optString("category_id").ifBlank { null },
+                name = item.optString("name"),
+                description = item.optString("description").ifBlank { null },
+                pricePoisha = item.optInt("price_poisha"),
+                isVeg = item.optInt("is_veg") == 1,
+                isAvailable = item.optInt("is_available") == 1,
+            )
+        }
+        return PartnerMenu(categories, items)
+    }
+
+    suspend fun setPartnerItemAvailable(itemId: String, available: Boolean) {
+        request(
+            "/v1/partner/menu-items/$itemId", "PATCH",
+            JSONObject().put("isAvailable", available), auth = true,
+        )
+    }
+
+    // ── Admin (mobile) ──────────────────────────────────────────────────────
+
+    suspend fun fetchAdminStats(): AdminStats {
+        val json = request("/v1/admin/stats", auth = true)
+        return AdminStats(
+            ordersToday = json.optInt("ordersToday"),
+            pendingClaims = json.optInt("pendingClaims"),
+            activeOrders = json.optInt("activeOrders"),
+            ridersOnline = json.optInt("ridersOnline"),
+            paidRevenuePoisha = json.optInt("paidRevenuePoisha"),
+            codDuePoisha = json.optInt("codDuePoisha"),
+        )
+    }
+
+    suspend fun fetchAdminPaymentClaims(): List<AdminPaymentClaim> {
+        val items = request("/v1/admin/payment-claims?status=pending", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val c = items.optJSONObject(i) ?: JSONObject()
+            AdminPaymentClaim(
+                id = c.optString("id"),
+                orderId = c.optString("orderId"),
+                orderCode = c.optString("orderCode"),
+                method = c.optString("method"),
+                trxId = c.optString("trxId"),
+                senderNumber = c.optString("senderNumber").ifBlank { null },
+                amountPoisha = c.optInt("amountPoisha"),
+                createdAt = c.optLong("createdAt"),
+                customerEmail = c.optString("customerEmail").ifBlank { null },
+                restaurantName = c.optString("restaurantName"),
+            )
+        }
+    }
+
+    suspend fun verifyPaymentClaim(claimId: String) {
+        request("/v1/admin/payment-claims/$claimId/verify", "POST", JSONObject(), auth = true)
+    }
+
+    suspend fun rejectPaymentClaim(claimId: String, reason: String = "Could not verify") {
+        request("/v1/admin/payment-claims/$claimId/reject", "POST", JSONObject().put("reason", reason), auth = true)
+    }
+
+    suspend fun fetchAdminOrders(status: String = ""): List<Order> {
+        val path = if (status.isBlank()) "/v1/admin/orders" else "/v1/admin/orders?status=$status"
+        val items = request(path, auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseOrder(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun autoDispatch(orderId: String): Order =
+        parseOrder(
+            request("/v1/admin/orders/$orderId/auto-dispatch", "POST", JSONObject(), auth = true)
+                .optJSONObject("order") ?: JSONObject(),
+        )
+
+    suspend fun cancelAdminOrder(orderId: String): Order =
+        parseOrder(
+            request("/v1/admin/orders/$orderId/cancel", "POST", JSONObject(), auth = true)
+                .optJSONObject("order") ?: JSONObject(),
+        )
+
+    suspend fun fetchAdminRiders(): List<AdminRider> {
+        val items = request("/v1/admin/riders", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            AdminRider(
+                id = r.optString("id"),
+                name = r.optString("name").ifBlank { null },
+                email = r.optString("email"),
+                phone = r.optString("phone").ifBlank { null },
+                vehicleType = r.optString("vehicleType").ifBlank { null },
+                vehicleNumber = r.optString("vehicleNumber").ifBlank { null },
+                isOnline = r.optBoolean("isOnline"),
+                isVerified = r.optBoolean("isVerified"),
+                isActive = r.optBoolean("isActive"),
+            )
+        }
+    }
+
+    suspend fun patchAdminRider(riderId: String, isVerified: Boolean? = null, isActive: Boolean? = null) {
+        val body = JSONObject()
+        if (isVerified != null) body.put("isVerified", isVerified)
+        if (isActive != null) body.put("isActive", isActive)
+        request("/v1/admin/riders/$riderId", "PATCH", body, auth = true)
+    }
+
+    suspend fun fetchAdminRestaurants(): List<AdminRestaurant> {
+        val items = request("/v1/admin/restaurants", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            AdminRestaurant(
+                id = r.optString("id"),
+                name = r.optString("name"),
+                deliveryMode = r.optString("deliveryMode"),
+                commissionPercent = r.optDouble("commissionPercent"),
+                isOpen = r.optBoolean("isOpen"),
+                isActive = r.optBoolean("isActive"),
+                ownerEmail = r.optString("ownerEmail").ifBlank { null },
+            )
+        }
+    }
+
+    suspend fun patchAdminRestaurant(restaurantId: String, isOpen: Boolean) {
+        request(
+            "/v1/admin/restaurants/$restaurantId", "PATCH",
+            JSONObject().put("isOpen", isOpen), auth = true,
         )
     }
 }

@@ -32,6 +32,14 @@ android {
             dimension = "app"
             applicationIdSuffix = ".rider"
         }
+        create("restaurant") {
+            dimension = "app"
+            applicationIdSuffix = ".restaurant"
+        }
+        create("admin") {
+            dimension = "app"
+            applicationIdSuffix = ".admin"
+        }
     }
 
     buildTypes {
