@@ -1,4 +1,4 @@
-const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8787";
+const API_BASE: string = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8787").replace(/\/+$/, "");
 
 export interface SessionUser {
   email: string;
