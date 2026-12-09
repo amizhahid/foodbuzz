@@ -7,6 +7,7 @@ import { haversineKm } from "../lib/pricing";
 import { getOrderLocation, putOrderLocation } from "../lib/tracking";
 import { isValidLatLng } from "../lib/validate";
 import { serializeOrder } from "./orders";
+import { pushInBackground, sendPushToUser } from "../lib/push";
 
 interface RiderRow {
   id: string;
@@ -217,6 +218,17 @@ app.post("/orders/:id/transition", async (c) => {
     );
   }
   await c.env.DB.batch(statements);
+  pushInBackground(
+    c,
+    sendPushToUser(
+      c.env.DB,
+      c.env,
+      String(order.user_id),
+      `Order ${String(order.order_code)} update`,
+      notes[action],
+      { orderId, type: "order_status", status: toStatus },
+    ),
+  );
   return c.json({ order: await serializeOrder(c.env.DB, orderId) });
 });
 

@@ -13,6 +13,8 @@ import addressesApp from "./routes/addresses";
 import partnerApp from "./routes/partner";
 import adminApp from "./routes/admin";
 import riderApp, { publicTrackApp } from "./routes/rider";
+import socialApp from "./routes/social";
+import devicesApp from "./routes/devices";
 
 export { OrderTracker } from "./lib/tracking";
 
@@ -50,6 +52,8 @@ app.route("/v1/partner", partnerApp);
 app.route("/v1/admin", adminApp);
 app.route("/v1/rider", riderApp);
 app.route("/v1/public/track", publicTrackApp);
+app.route("/v1", socialApp);
+app.route("/v1/devices", devicesApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;

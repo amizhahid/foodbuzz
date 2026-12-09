@@ -4,6 +4,7 @@ import { requireUser } from "../lib/auth";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { serializeOrder } from "./orders";
+import { pushInBackground, sendPushToUser } from "../lib/push";
 
 interface RestaurantRow {
   id: string;
@@ -278,6 +279,17 @@ app.post("/orders/:id/transition", async (c) => {
     );
   }
   await c.env.DB.batch(statements);
+  pushInBackground(
+    c,
+    sendPushToUser(
+      c.env.DB,
+      c.env,
+      String(order.user_id),
+      `Order ${String(order.order_code)} update`,
+      notes[action] ?? toStatus,
+      { orderId, type: "order_status", status: toStatus },
+    ),
+  );
   return c.json({ order: await serializeOrder(c.env.DB, orderId) });
 });
 

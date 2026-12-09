@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, formatTaka, formatTime, friendlyError } from "../api";
+import { PaymentPill, StatusPill } from "../ui";
 
 // Orders arrive in the API's camelCase serializer shape (see apps/api/src/routes/orders.ts).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -185,7 +186,7 @@ export default function PartnerDashboard() {
       );
       if (awaitingPayment) {
         buttons.push(
-          <span key="wait" className="badge warn">
+          <span key="wait" className="pill s-pending_verification">
             Waiting for {order.paymentMethod.toUpperCase()} verification by admin
           </span>,
         );
@@ -231,10 +232,10 @@ export default function PartnerDashboard() {
         <div className="card">
           <h3>
             {restaurant.name}{" "}
-            <span className={`badge ${restaurant.isOpen ? "ok" : "danger"}`}>
+            <span className={`pill ${restaurant.isOpen ? "s-delivered" : "s-cancelled"}`}>
               {restaurant.isOpen ? "Open" : "Closed"}
             </span>{" "}
-            <span className="badge">{restaurant.deliveryMode} delivery</span>
+            <span className="pill neutral">{restaurant.deliveryMode} delivery</span>
           </h3>
           <p className="muted">
             Commission {restaurant.commissionPercent}% • Rating ★{restaurant.ratingAvg} (
@@ -268,16 +269,15 @@ export default function PartnerDashboard() {
             <strong>
               {order.orderCode} — {order.restaurantName}
             </strong>
-            <span>
-              <span className="badge">{order.status}</span>{" "}
-              <span className={`badge ${order.paymentStatus === "paid" ? "ok" : "warn"}`}>
-                {order.paymentMethod.toUpperCase()} • {order.paymentStatus}
-              </span>
+            <span className="row" style={{ gap: 6 }}>
+              <StatusPill status={order.status} />
+              <PaymentPill method={order.paymentMethod} status={order.paymentStatus} />
             </span>
           </div>
           <p className="muted">
             {formatTime(order.placedAt)} • {order.customerName ?? "Customer"} • {order.customerPhone ?? ""} •{" "}
             {order.deliveryType} delivery
+            {order.scheduledAt ? ` • Scheduled ${formatTime(order.scheduledAt)}` : ""}
           </p>
           <p style={{ margin: "2px 0" }}>{order.addressText}</p>
           <ul style={{ margin: "6px 0", paddingLeft: 18 }}>

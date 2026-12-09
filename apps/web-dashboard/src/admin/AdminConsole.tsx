@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, formatTaka, formatTime, friendlyError } from "../api";
+import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
+import { StatusPill } from "../ui";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRow = any;
@@ -70,13 +72,31 @@ export default function AdminConsole() {
       {success && <p className="success">{success}</p>}
 
       {stats && (
-        <div className="grid-stats">
-          <div className="card"><h3>{stats.ordersToday}</h3><p className="muted">Orders (24h)</p></div>
-          <div className="card"><h3>{stats.activeOrders}</h3><p className="muted">Active orders</p></div>
-          <div className="card"><h3>{stats.pendingClaims}</h3><p className="muted">Payments to verify</p></div>
-          <div className="card"><h3>{stats.ridersOnline}</h3><p className="muted">Riders online</p></div>
-          <div className="card"><h3>{formatTaka(stats.paidRevenuePoisha)}</h3><p className="muted">Paid revenue</p></div>
-          <div className="card"><h3>{formatTaka(stats.codDuePoisha)}</h3><p className="muted">COD outstanding</p></div>
+        <div className="stat-grid">
+          <div className="stat-card">
+            <div className="stat-icon"><PackageIcon size={21} /></div>
+            <div><div className="stat-value">{stats.ordersToday}</div><div className="stat-label">Orders (24h)</div></div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon blue"><ClockIcon size={21} /></div>
+            <div><div className="stat-value">{stats.activeOrders}</div><div className="stat-label">Active orders</div></div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon amber"><ShieldIcon size={21} /></div>
+            <div><div className="stat-value">{stats.pendingClaims}</div><div className="stat-label">Payments to verify</div></div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon teal"><BikeIcon size={21} /></div>
+            <div><div className="stat-value">{stats.ridersOnline}</div><div className="stat-label">Riders online</div></div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon green"><BanknoteIcon size={21} /></div>
+            <div><div className="stat-value">{formatTaka(stats.paidRevenuePoisha)}</div><div className="stat-label">Paid revenue</div></div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon amber"><BanknoteIcon size={21} /></div>
+            <div><div className="stat-value">{formatTaka(stats.codDuePoisha)}</div><div className="stat-label">COD outstanding</div></div>
+          </div>
         </div>
       )}
 
@@ -164,7 +184,7 @@ export default function AdminConsole() {
                   <div className="muted">{order.customerPhone ?? ""}</div>
                 </td>
                 <td>
-                  <span className="badge">{order.status}</span>
+                  <StatusPill status={order.status} />
                 </td>
                 <td>
                   {order.paymentMethod.toUpperCase()} • {order.paymentStatus}
@@ -172,6 +192,7 @@ export default function AdminConsole() {
                 <td>
                   {order.deliveryType}
                   {order.riderId ? " • rider assigned" : order.restaurantRiderName ? ` • ${order.restaurantRiderName}` : ""}
+                  {order.scheduledAt ? <div className="muted">Scheduled {formatTime(order.scheduledAt)}</div> : null}
                 </td>
                 <td>{formatTaka(order.totalPoisha)}</td>
                 <td>
@@ -235,11 +256,13 @@ export default function AdminConsole() {
                   <div className="muted">{rider.vehicleNumber ?? ""}</div>
                 </td>
                 <td>
-                  <span className={`badge ${rider.isOnline ? "ok" : ""}`}>{rider.isOnline ? "Online" : "Offline"}</span>{" "}
-                  <span className={`badge ${rider.isVerified ? "ok" : "warn"}`}>
+                  <span className={`pill ${rider.isOnline ? "s-delivered" : "neutral"}`}>
+                    {rider.isOnline ? "Online" : "Offline"}
+                  </span>{" "}
+                  <span className={`pill ${rider.isVerified ? "s-delivered" : "s-pending_verification"}`}>
                     {rider.isVerified ? "Verified" : "Unverified"}
                   </span>{" "}
-                  {!rider.isActive && <span className="badge danger">Inactive</span>}
+                  {!rider.isActive && <span className="pill s-cancelled">Inactive</span>}
                 </td>
                 <td className="muted">
                   {rider.currentLat != null && rider.currentLng != null

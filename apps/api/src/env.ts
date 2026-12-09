@@ -12,6 +12,8 @@ export interface Env {
   NAGAD_BUSINESS_NUMBER?: string;
   /** Durable Objects binding: one OrderTracker per active order (live GPS, ephemeral). */
   TRACKING: DurableObjectNamespace;
+  /** Optional Firebase service-account JSON for FCM HTTP v1 push. Push is skipped when unset. */
+  FIREBASE_SERVICE_ACCOUNT_JSON?: string;
 }
 
 export interface UserRow {

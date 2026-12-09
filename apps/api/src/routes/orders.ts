@@ -17,6 +17,7 @@ import {
   type PromoRow,
 } from "./cart";
 import { getOrderLocation } from "../lib/tracking";
+import { pushInBackground, sendPushToUser } from "../lib/push";
 
 interface OrderRow {
   id: string;
@@ -43,6 +44,7 @@ interface OrderRow {
   rider_id: string | null;
   restaurant_rider_name: string | null;
   restaurant_rider_phone: string | null;
+  scheduled_at: number | null;
   placed_at: number;
   updated_at: number;
 }
@@ -98,6 +100,7 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     riderId: order.rider_id,
     restaurantRiderName: order.restaurant_rider_name,
     restaurantRiderPhone: order.restaurant_rider_phone,
+    scheduledAt: order.scheduled_at,
     placedAt: order.placed_at,
     updatedAt: order.updated_at,
     items: (items.results ?? []).map((i) => ({
@@ -260,6 +263,21 @@ app.post("/", async (c) => {
       : user.display_name;
   const instructions = typeof b.deliveryInstructions === "string" ? b.deliveryInstructions.slice(0, 300) : null;
 
+  // Optional scheduled order: epoch ms, at least 1 minute ahead, at most 7 days out.
+  let scheduledAt: number | null = null;
+  if (b.scheduledAt !== undefined && b.scheduledAt !== null) {
+    const now0 = Date.now();
+    if (
+      typeof b.scheduledAt !== "number" ||
+      !Number.isInteger(b.scheduledAt) ||
+      b.scheduledAt < now0 + 60_000 ||
+      b.scheduledAt > now0 + 7 * 24 * 60 * 60 * 1000
+    ) {
+      return c.json({ error: "invalid_scheduled_time" }, 422);
+    }
+    scheduledAt = b.scheduledAt;
+  }
+
   // Idempotent retry: same key + user returns the order created the first time.
   const idempotencyKey = c.req.header("Idempotency-Key");
   if (idempotencyKey) {
@@ -335,6 +353,7 @@ app.post("/", async (c) => {
 
   const now = Date.now();
   const orderId = randomId();
+  const orderCode = genOrderCode();
   const paymentStatus = paymentMethod === "cod" ? "cod_due" : "unpaid";
 
   const statements: D1PreparedStatement[] = [
@@ -343,14 +362,14 @@ app.post("/", async (c) => {
          customer_name, customer_phone, delivery_instructions,
          subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
          promo_id, promo_code, distance_km,
-         payment_method, payment_status, status, delivery_type, placed_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?)`,
+         payment_method, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?)`,
     ).bind(
-      orderId, genOrderCode(), user.id, restaurant.id, addressId, addressText, lat, lng,
+      orderId, orderCode, user.id, restaurant.id, addressId, addressText, lat, lng,
       customerName, customerPhone, instructions,
       state.subtotalPoisha, totals.discountPoisha, zoneFee.feePoisha, totals.totalPoisha,
       promo?.id ?? null, promo?.code ?? null, Math.round(zoneFee.distanceKm * 100) / 100,
-      paymentMethod, paymentStatus, deliveryType, now, now,
+      paymentMethod, paymentStatus, deliveryType, scheduledAt, now, now,
     ),
     c.env.DB.prepare(
       "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'placed', ?, 'customer', ?, ?)",
@@ -385,6 +404,28 @@ app.post("/", async (c) => {
   }
 
   await c.env.DB.batch(statements);
+
+  const ownerRow = await c.env.DB.prepare("SELECT owner_user_id FROM restaurants WHERE id = ?")
+    .bind(restaurant.id)
+    .first<{ owner_user_id: string | null }>();
+  if (ownerRow?.owner_user_id) {
+    pushInBackground(
+      c,
+      sendPushToUser(
+        c.env.DB,
+        c.env,
+        ownerRow.owner_user_id,
+        `New order ${orderCode}`,
+        scheduledAt
+          ? `Scheduled order placed (${paymentMethod.toUpperCase()})`
+          : paymentMethod === "cod"
+            ? "Cash on delivery order placed"
+            : "Prepaid order — verify payment before accepting",
+        { orderId, type: "order_placed" },
+      ),
+    );
+  }
+
   const order = await serializeOrder(c.env.DB, orderId);
   return c.json({ order }, 201);
 });
@@ -453,7 +494,7 @@ app.post("/:id/payment/claim", async (c) => {
   const orderId = c.req.param("id");
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
     .bind(orderId, user.id)
-    .first<{ id: string; payment_method: string; payment_status: string; total_poisha: number; status: string }>();
+    .first<{ id: string; payment_method: string; payment_status: string; total_poisha: number; status: string; restaurant_id: string }>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (order.status === "cancelled") return c.json({ error: "order_cancelled" }, 409);
   if (order.payment_status !== "unpaid") {
@@ -493,6 +534,23 @@ app.post("/:id/payment/claim", async (c) => {
     }
     throw e;
   }
+  const claimOwner = await c.env.DB.prepare("SELECT owner_user_id FROM restaurants WHERE id = ?")
+    .bind(order.restaurant_id)
+    .first<{ owner_user_id: string | null }>();
+  if (claimOwner?.owner_user_id) {
+    pushInBackground(
+      c,
+      sendPushToUser(
+        c.env.DB,
+        c.env,
+        claimOwner.owner_user_id,
+        "Payment submitted",
+        `${method.toUpperCase()} TrxID submitted — waiting for admin verification`,
+        { orderId, type: "payment_claimed" },
+      ),
+    );
+  }
+
   return c.json({
     claim: { id: claimId, method, trxId, senderNumber, amountPoisha: order.total_poisha, status: "pending" },
     paymentStatus: "pending_verification",
@@ -505,7 +563,7 @@ app.post("/:id/cancel", async (c) => {
   const orderId = c.req.param("id");
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
     .bind(orderId, user.id)
-    .first<{ id: string; status: string; payment_status: string }>();
+    .first<{ id: string; status: string; payment_status: string; restaurant_id: string }>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (order.status !== "placed") return c.json({ error: "order_cannot_be_cancelled" }, 409);
   if (order.payment_status === "paid") {
@@ -522,6 +580,15 @@ app.post("/:id/cancel", async (c) => {
       "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'cancelled', 'Cancelled by customer', 'customer', ?, ?)",
     ).bind(randomId(), orderId, user.id, now),
   ]);
+  const cancelOwner = await c.env.DB.prepare("SELECT owner_user_id FROM restaurants WHERE id = ?")
+    .bind(order.restaurant_id)
+    .first<{ owner_user_id: string | null }>();
+  if (cancelOwner?.owner_user_id) {
+    pushInBackground(
+      c,
+      sendPushToUser(c.env.DB, c.env, cancelOwner.owner_user_id, "Order cancelled", "The customer cancelled an order", { orderId, type: "order_cancelled" }),
+    );
+  }
   return c.json({ order: await serializeOrder(c.env.DB, orderId) });
 });
 

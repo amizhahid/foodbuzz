@@ -88,6 +88,11 @@ Never set `ALLOW_DEV_OTP=true` outside local `.dev.vars`.
 | POST | `/v1/rider/location` | Bearer (rider) — GPS ping → rider row + order Durable Object |
 | GET | `/v1/rider/orders`, `/v1/rider/orders/:id`, `/v1/rider/earnings` | Bearer (rider) |
 | POST | `/v1/rider/orders/:id/transition` | Bearer (rider) — pickup / on-the-way / deliver (COD marked paid) |
+| POST/GET | `/v1/orders/:id/review` | Bearer (owner) — rate a delivered order (updates restaurant rating) |
+| GET | `/v1/restaurants/:id/reviews` | — public reviews + average rating |
+| GET/POST/DELETE | `/v1/favourites`, `/v1/favourites/:restaurantId` | Bearer — favourite restaurants |
+| GET/POST/DELETE | `/v1/devices` | Bearer — FCM push token registration (push sends only when `FIREBASE_SERVICE_ACCOUNT_JSON` is set) |
+| POST | `/v1/orders` (body `scheduledAt`) | Bearer — optional scheduled delivery (1 min–7 days ahead) |
 
 **Promoting an admin** (after the user signs up once via OTP):
 `npx wrangler d1 execute foodbuzz-db --remote --command="UPDATE users SET role='admin' WHERE email='you@example.com'"`

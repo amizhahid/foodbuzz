@@ -4,6 +4,7 @@ import { requireUser } from "../lib/auth";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
 import { serializeOrder } from "./orders";
+import { pushInBackground, sendPushToUser } from "../lib/push";
 
 type Ctx = Context<{ Bindings: Env }>;
 
@@ -90,6 +91,15 @@ app.post("/payment-claims/:id/verify", async (c) => {
       .bind(now, String(claim.order_id)),
     eventStatement(c.env.DB, String(claim.order_id), "payment_verified", `${String(claim.method).toUpperCase()} payment verified (TrxID ${String(claim.trx_id)})`, "admin", user.id, now),
   ]);
+  const verifiedOrder = await c.env.DB.prepare("SELECT user_id FROM orders WHERE id = ?")
+    .bind(String(claim.order_id))
+    .first<{ user_id: string }>();
+  if (verifiedOrder) {
+    pushInBackground(
+      c,
+      sendPushToUser(c.env.DB, c.env, verifiedOrder.user_id, "Payment verified", "Your payment is confirmed — the restaurant can now start your order.", { orderId: String(claim.order_id), type: "payment_verified" }),
+    );
+  }
   return c.json({ ok: true, order: await serializeOrder(c.env.DB, String(claim.order_id)) });
 });
 
@@ -111,6 +121,15 @@ app.post("/payment-claims/:id/reject", async (c) => {
       .bind(now, String(claim.order_id)),
     eventStatement(c.env.DB, String(claim.order_id), "payment_rejected", reason, "admin", user.id, now),
   ]);
+  const rejectedOrder = await c.env.DB.prepare("SELECT user_id FROM orders WHERE id = ?")
+    .bind(String(claim.order_id))
+    .first<{ user_id: string }>();
+  if (rejectedOrder) {
+    pushInBackground(
+      c,
+      sendPushToUser(c.env.DB, c.env, rejectedOrder.user_id, "Payment needs attention", reason, { orderId: String(claim.order_id), type: "payment_rejected" }),
+    );
+  }
   return c.json({ ok: true, order: await serializeOrder(c.env.DB, String(claim.order_id)) });
 });
 

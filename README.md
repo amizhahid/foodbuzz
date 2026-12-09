@@ -14,11 +14,11 @@ A food-delivery platform (foodpanda-style) for Bangladesh: customer + rider Andr
 > 📋 **Plan & architecture:** see [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md) — $0 stack, free-tier budget engineering, dual delivery model, payment flow, data model, API outline, and roadmap.
 > 🆓 **Free accounts to create:** [`docs/FREE_ACCOUNTS.md`](docs/FREE_ACCOUNTS.md) — Cloudflare + Brevo, no credit card.
 
-## Status — Phase 2 (restaurant + admin + riders) ✅
+## Status — Phase 3 (maps, push-ready, reviews/favourites/scheduled) ✅
 
-- `apps/api` — Cloudflare Worker (Hono + D1 + Durable Objects): Email OTP auth, browse/menus, cart/promos, checkout (zone fees, idempotency, COD + manual bKash/Nagad), **partner APIs** (menu management, order board transitions with payment gate, own-rider assignment + tracking links), **admin APIs** (payment verification queue, nearest-rider auto-dispatch, rider verification, commissions, stats), **rider APIs** (register/online/GPS pings, pickup→deliver, COD collection, earnings), **live GPS in Durable Objects** (per-order tracking + public restaurant-rider tracking tokens). 14 unit tests + 49-check Phase-2 integration suite passing locally.
-- `apps/web-dashboard` — React console (Cloudflare Pages): restaurant dashboard (order board, menu CRUD, own-rider tracking links) and admin console (verify payments, dispatch, riders, restaurants). Demo logins: `partner@` / `admin@` / `rider@foodbuzz.demo`.
-- `apps/android` — Kotlin/Jetpack Compose: **customer app** (ordering + live rider tracking card with map link) and **rider app** (registration, online toggle, assigned orders, call/navigate intents, GPS sharing while delivering, earnings). Both debug APKs compile.
+- `apps/api` — Cloudflare Worker (Hono + D1 + Durable Objects): everything from Phase 2, plus **reviews** (with restaurant rating recompute), **favourites**, **scheduled orders** (`scheduledAt`), **device registration + FCM HTTP v1 push sender** (activates when `FIREBASE_SERVICE_ACCOUNT_JSON` is set; order transitions notify customers/restaurants best-effort). 14 unit tests + 19-check Phase-3 integration suite passing locally.
+- `apps/web-dashboard` — React console (Cloudflare Pages) with a redesigned UI (sidebar shell, status pills, stat cards): restaurant dashboard and admin console from Phase 2, now with scheduled-order labels. Demo logins: `partner@` / `admin@` / `rider@foodbuzz.demo`.
+- `apps/android` — Kotlin/Jetpack Compose, **four apps from one codebase**: Customer (ordering, MapLibre pin-drop checkout + live tracking map, favourites, reviews, scheduled orders), Rider (deliveries, GPS sharing, earnings), Restaurant Partner (mobile order board, menu toggles, own-rider tracking links), Admin (payment verification, dispatch, rider verification). Opt-in FCM client (inactive until Firebase project values are supplied as Gradle properties). All four debug APKs compile.
 - `apps/web` — marketing landing page + public tracking page (`track.html`), deploys to Cloudflare Pages.
 - GitHub Actions: API typecheck/tests + staging deploy, Android APK build, Pages deploys (landing + dashboard).
 

@@ -1,6 +1,6 @@
 # FoodBuzz — Build Plan v2 (foodpanda-style, Bangladesh, $0 budget)
 
-> Status: **Phase 2 implemented** (Phase 0–1 below are superseded by the repo state) — rewritten for **Cloudflare Free only, zero investment**
+> Status: **Phase 3 implemented** (maps, push-ready FCM, reviews, favourites, scheduled orders; wallet/subscription/chat remain) — rewritten for **Cloudflare Free only, zero investment**
 > Market: Bangladesh · Payments: **bKash / Nagad / COD** · Auth: **Email OTP** · Maps: **decided below (free stack)**
 > Delivery: **both models** — FoodBuzz's own riders *and* restaurant's own riders
 
