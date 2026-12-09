@@ -104,7 +104,7 @@ jobs:
 
       - name: Seed demo data (staging)
         if: ${{ inputs.seed_demo }}
-        run: npx wrangler d1 execute foodbuzz-db-staging --remote --env staging --file=migrations/seed_demo.sql
+        run: npx wrangler d1 execute foodbuzz-db-staging --remote --env staging --file=seed/seed_demo.sql
 
       - name: Set Worker secrets (staging)
         run: |

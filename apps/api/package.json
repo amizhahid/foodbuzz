@@ -11,9 +11,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply foodbuzz-db --local",
-    "db:seed:local": "wrangler d1 execute foodbuzz-db --local --file=migrations/seed_demo.sql",
+    "db:seed:local": "wrangler d1 execute foodbuzz-db --local --file=seed/seed_demo.sql",
     "db:migrate:remote": "wrangler d1 migrations apply foodbuzz-db --remote --env production",
-    "db:seed:remote": "wrangler d1 execute foodbuzz-db --remote --file=migrations/seed_demo.sql"
+    "db:seed:remote": "wrangler d1 execute foodbuzz-db --remote --file=seed/seed_demo.sql"
   },
   "dependencies": {
     "hono": "^4.6.14"

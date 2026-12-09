@@ -90,7 +90,7 @@ npx wrangler d1 create foodbuzz-db-staging  # note its database_id
 2. Apply migrations to staging:
    ```bash
    npx wrangler d1 migrations apply foodbuzz-db-staging --remote --env staging
-   npx wrangler d1 execute foodbuzz-db-staging --remote --env staging --file=migrations/seed_demo.sql   # optional demo data
+   npx wrangler d1 execute foodbuzz-db-staging --remote --env staging --file=seed/seed_demo.sql   # optional demo data
    ```
    (The workflow re-applies migrations on every deploy, so this is mainly to seed.)
 3. Worker secrets for staging (repeat with `--env production` when you launch prod):
