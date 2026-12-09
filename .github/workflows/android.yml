@@ -39,8 +39,12 @@ jobs:
       - name: Build debug APKs (customer + rider + restaurant + admin)
         run: ./gradlew :app:assembleCustomerDebug :app:assembleRiderDebug :app:assembleRestaurantDebug :app:assembleAdminDebug --stacktrace
       - name: Upload debug APK artifacts
+        # Account artifact storage quota is currently full (other repos) — build success is the gate,
+        # artifact upload is best-effort. APKs are also attached to GitHub Releases.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: foodbuzz-debug-apks
           path: |
             apps/android/app/build/outputs/apk/customer/debug/*.apk
