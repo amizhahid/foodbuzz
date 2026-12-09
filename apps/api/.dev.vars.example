@@ -1,0 +1,16 @@
+# Copy to .dev.vars for LOCAL development only (`wrangler dev`).
+# Real values in production go to GitHub Secrets / `wrangler secret put`. Never commit .dev.vars.
+
+# Long random string (>=32 chars) used to sign JWTs:
+JWT_SECRET="change-me-local-dev-secret-at-least-32-chars"
+# Optional extra pepper for OTP hashing (falls back to JWT_SECRET):
+OTP_PEPPER=""
+
+# Brevo (free tier: 300 emails/day, no card). Leave empty locally -> use ALLOW_DEV_OTP.
+BREVO_API_KEY=""
+BREVO_SENDER_EMAIL="you@example.com"
+BREVO_SENDER_NAME="FoodBuzz"
+
+# Local/dev only: return the OTP code in the API response so you can test without email.
+# NEVER set this in production. Wrangler/GitHub staging must leave it unset/false.
+ALLOW_DEV_OTP="true"

@@ -1,0 +1,92 @@
+openapi: 3.1.0
+info:
+  title: FoodBuzz API
+  version: 0.1.0
+  description: >
+    Phase 0 surface. Expands per BUILD_PLAN.md §12 as phases land.
+    All money values are integer poisha (1/100 BDT).
+servers:
+  - url: http://localhost:8787
+    description: Local wrangler dev
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: OK
+  /v1/auth/email/otp/request:
+    post:
+      summary: Request an email OTP code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200':
+          description: Code sent (dev mode also returns devCode)
+        '429':
+          description: Rate limited (cooldown / per-email / per-IP caps)
+  /v1/auth/email/otp/verify:
+    post:
+      summary: Verify OTP -> access + refresh tokens (creates user on first login)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, pattern: '^\d{6}$' }
+                displayName: { type: string }
+      responses:
+        '200':
+          description: Session issued
+  /v1/auth/refresh:
+    post:
+      summary: Rotate refresh token -> new token pair
+      responses:
+        '200': { description: New tokens }
+        '401': { description: Invalid refresh token }
+  /v1/auth/logout:
+    post:
+      summary: Revoke refresh token
+      responses:
+        '200': { description: OK }
+  /v1/me:
+    get:
+      summary: Current user (Bearer access token)
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { description: User }
+        '401': { description: Unauthorized }
+  /v1/restaurants:
+    get:
+      summary: Public restaurant list (edge-cached)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: deliveryMode, in: query, schema: { type: string, enum: [platform, restaurant, both] } }
+      responses:
+        '200': { description: Restaurants }
+  /v1/restaurants/{id}/menu:
+    get:
+      summary: Restaurant + categories + menu items (edge-cached)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Menu }
+        '404': { description: Restaurant not found }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

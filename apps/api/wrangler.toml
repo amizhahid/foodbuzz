@@ -1,0 +1,39 @@
+name = "foodbuzz-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Local D1 (wrangler dev) uses migrations/ automatically.
+# After `wrangler d1 create foodbuzz-db`, paste the real database_id below
+# (and in [env.staging] / [env.production]) before deploying.
+[[d1_databases]]
+binding = "DB"
+database_name = "foodbuzz-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# No top-level [vars]: `wrangler dev` (local) has no ENVIRONMENT, so ALLOW_DEV_OTP
+# in .dev.vars works locally. Production MUST be deployed with --env production
+# (sets ENVIRONMENT=production, which hard-blocks dev OTP even if misconfigured).
+
+[env.production]
+name = "foodbuzz-api"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "foodbuzz-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[env.production.vars]
+ENVIRONMENT = "production"
+
+[env.staging]
+name = "foodbuzz-api-staging"
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "foodbuzz-db-staging"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"

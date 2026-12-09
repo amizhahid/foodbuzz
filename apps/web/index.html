@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FoodBuzz — What's Buzzing in Food</title>
+  <meta name="description" content="FoodBuzz: discover trending foods, recipes, and restaurants near you." />
+  <link rel="stylesheet" href="src/styles.css" />
+</head>
+<body>
+  <header>
+    <nav>
+      <a class="logo" href="#">🍔 FoodBuzz</a>
+      <ul>
+        <li><a href="#trending">Trending</a></li>
+        <li><a href="#recipes">Recipes</a></li>
+        <li><a href="#about">About</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>What's buzzing in food today?</h1>
+      <p>Discover trending dishes, viral recipes, and local gems — all in one place.</p>
+      <a class="cta" href="#trending">Start Exploring</a>
+    </section>
+
+    <section id="trending">
+      <h2>Trending Now</h2>
+      <div class="grid" id="trending-grid">
+        <!-- Populated by src/main.js -->
+      </div>
+    </section>
+
+    <section id="recipes">
+      <h2>Quick Recipes</h2>
+      <div class="grid" id="recipes-grid">
+        <!-- Populated by src/main.js -->
+      </div>
+    </section>
+
+    <section id="about">
+      <h2>About FoodBuzz</h2>
+      <p>FoodBuzz is a fresh new project to track what's hot, delicious, and worth trying — from street food to fine dining.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>&copy; 2026 FoodBuzz. Built with appetite.</p>
+  </footer>
+
+  <script src="src/main.js"></script>
+</body>
+</html>

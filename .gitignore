@@ -1,0 +1,24 @@
+# deps / build output
+node_modules/
+dist/
+build/
+.gradle/
+
+# Cloudflare / Wrangler
+.wrangler/
+.dev.vars
+
+# secrets & env (never commit real values; see .dev.vars.example)
+.env
+.env.*
+!.env.example
+
+# Android
+local.properties
+*.apk
+*.aab
+captures/
+
+# misc
+.DS_Store
+*.log

@@ -1,0 +1,39 @@
+name: Android (customer + rider)
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/android/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["apps/android/**", ".github/workflows/android.yml"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      # Repo ships without the Gradle wrapper jar; generate it in CI until a dev machine commits one.
+      - name: Generate Gradle wrapper if missing
+        run: |
+          if [ ! -f gradlew ]; then gradle wrapper --gradle-version 8.9 --distribution-type bin; fi
+      - name: Build debug APKs (customer + rider)
+        run: ./gradlew :app:assembleCustomerDebug :app:assembleRiderDebug --stacktrace
+      - name: Upload customer APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: foodbuzz-customer-debug-apk
+          path: apps/android/app/build/outputs/apk/customer/debug/*.apk
+      - name: Upload rider APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: foodbuzz-rider-debug-apk
+          path: apps/android/app/build/outputs/apk/rider/debug/*.apk

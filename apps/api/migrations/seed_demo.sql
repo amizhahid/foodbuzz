@@ -1,0 +1,25 @@
+-- Demo seed (idempotent-ish: safe to run once on a fresh DB).
+-- Prices in poisha: 35000 = ৳350. One restaurant per delivery model.
+
+INSERT OR IGNORE INTO delivery_zones (id, name, polygon_json, fee_base_poisha, fee_per_km_poisha, avg_speed_kmh, is_active, created_at)
+VALUES ('zone-mirpur', 'Mirpur demo zone', '[[90.35,23.78],[90.40,23.78],[90.40,23.83],[90.35,23.83]]', 4000, 1500, 20, 1, 1700000000000);
+
+INSERT OR IGNORE INTO restaurants (id, name, slug, description, address_text, lat, lng, zone_id, delivery_mode, commission_percent, rating_avg, rating_count, min_order_poisha, created_at, updated_at)
+VALUES
+  ('rest-1', 'Sultan Biryani House', 'sultan-biryani-house', 'Kacchi & tehari classics', 'Mirpur 10, Dhaka', 23.8069, 90.3687, 'zone-mirpur', 'both', 15, 4.8, 1204, 15000, 1700000000000, 1700000000000),
+  ('rest-2', 'Burger Barn', 'burger-barn', 'Smash burgers & fries (platform riders only)', 'Mirpur 11, Dhaka', 23.8280, 90.3650, 'zone-mirpur', 'platform', 18, 4.6, 842, 20000, 1700000000000, 1700000000000),
+  ('rest-3', 'Green Bowl', 'green-bowl', 'Salads & healthy bowls (restaurant delivery)', 'Pallabi, Dhaka', 23.8350, 90.3550, 'zone-mirpur', 'restaurant', 10, 4.7, 517, 25000, 1700000000000, 1700000000000);
+
+INSERT OR IGNORE INTO categories (id, restaurant_id, name, sort_order) VALUES
+  ('cat-1a', 'rest-1', 'Biryani', 1), ('cat-1b', 'rest-1', 'Sides', 2),
+  ('cat-2a', 'rest-2', 'Burgers', 1), ('cat-2b', 'rest-2', 'Fries', 2),
+  ('cat-3a', 'rest-3', 'Bowls', 1);
+
+INSERT OR IGNORE INTO menu_items (id, restaurant_id, category_id, name, description, price_poisha, is_veg, is_available, sort_order, created_at, updated_at)
+VALUES
+  ('item-1', 'rest-1', 'cat-1a', 'Kacchi Biryani (Beef)', 'With aloo and salad', 35000, 0, 1, 1, 1700000000000, 1700000000000),
+  ('item-2', 'rest-1', 'cat-1a', 'Tehari (Chicken)', 'Old Dhaka style', 30000, 0, 1, 2, 1700000000000, 1700000000000),
+  ('item-3', 'rest-1', 'cat-1b', 'Borhani', 'Sweet spicy yogurt drink', 8000, 1, 1, 3, 1700000000000, 1700000000000),
+  ('item-4', 'rest-2', 'cat-2a', 'Double Smash Burger', 'Two patties, cheddar, house sauce', 42000, 0, 1, 1, 1700000000000, 1700000000000),
+  ('item-5', 'rest-2', 'cat-2b', 'Loaded Fries', 'Cheese sauce & jalapeño', 18000, 1, 1, 2, 1700000000000, 1700000000000),
+  ('item-6', 'rest-3', 'cat-3a', 'Grilled Chicken Buddha Bowl', 'Quinoa, veggies, tahini', 45000, 0, 1, 1, 1700000000000, 1700000000000);

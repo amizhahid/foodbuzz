@@ -1,0 +1,49 @@
+# FoodBuzz
+
+A food-delivery platform (foodpanda-style) for Bangladesh: customer + rider Android apps, backed entirely by **Cloudflare Free** (Workers/D1/R2/KV/Durable Objects) — $0 budget, no paid plans.
+
+- **Payments:** bKash / Nagad (manual TrxID verification) + Cash on Delivery
+- **Delivery:** both models — FoodBuzz's own riders *and* restaurants' own riders
+- **Auth:** Email OTP (Brevo free)
+- **Maps:** MapLibre + OpenStreetMap tiles hosted on R2
+
+> 📋 **Plan & architecture:** see [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md) — $0 stack, free-tier budget engineering, dual delivery model, payment flow, data model, API outline, and roadmap.
+> 🆓 **Free accounts to create:** [`docs/FREE_ACCOUNTS.md`](docs/FREE_ACCOUNTS.md) — Cloudflare + Brevo, no credit card.
+
+## Status — Phase 0 scaffold ✅
+
+- `apps/api` — Cloudflare Worker (Hono + D1): health, **Email OTP auth** (Brevo, dev-mode code locally), JWT access/refresh rotation, public restaurant browse (edge-cached), full D1 schema + demo seed. Local dev works with zero accounts.
+- `apps/android` — Kotlin/Jetpack Compose project with **customer** + **rider** flavours and an Email-OTP login shell wired to the API. CI builds both APKs.
+- `apps/web` — marketing landing page (deploys to Cloudflare Pages).
+- GitHub Actions: API typecheck/tests + staging deploy, Android APK build, Pages deploy.
+
+## Quick start
+
+```bash
+# API (local, no accounts needed):
+cd apps/api && cp .dev.vars.example .dev.vars && npm install
+npm run db:migrate:local && npm run db:seed:local && npm run dev   # http://localhost:8787
+
+# Landing page:
+npm run web:serve                                                  # http://localhost:8000
+```
+
+Android: open `apps/android` in Android Studio (needs SDK) or just push to
+GitHub and download the debug APKs from the Actions run.
+
+## Project Structure
+
+```
+foodbuzz/
+├── apps/
+│   ├── android/   # Customer + Rider Android apps (Kotlin/Compose, flavours)
+│   ├── api/       # Cloudflare Worker API (Hono, D1 migrations, tests)
+│   └── web/       # Landing page -> Cloudflare Pages
+├── packages/shared/   # OpenAPI spec
+├── docs/              # BUILD_PLAN.md · FREE_ACCOUNTS.md
+└── .github/workflows/ # api.yml · android.yml · web.yml
+```
+
+## License
+
+MIT
