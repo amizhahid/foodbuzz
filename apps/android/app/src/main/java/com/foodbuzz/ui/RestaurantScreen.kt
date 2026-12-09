@@ -36,6 +36,7 @@ import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.MenuData
 import com.foodbuzz.data.MenuItem
+import com.foodbuzz.data.ReviewsData
 import kotlinx.coroutines.launch
 
 private data class PendingAdd(
@@ -55,6 +56,7 @@ fun RestaurantScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var cartCount by remember { mutableStateOf(0) }
+    var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var selectedItem by remember { mutableStateOf<MenuItem?>(null) }
     var pendingAdd by remember { mutableStateOf<PendingAdd?>(null) }
@@ -85,6 +87,7 @@ fun RestaurantScreen(
     LaunchedEffect(Unit) {
         try {
             menu = ApiClient.fetchMenu(restaurantId)
+            runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId) }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
         } catch (e: Exception) {
@@ -102,6 +105,17 @@ fun RestaurantScreen(
         }
         Text(menu?.restaurant?.name ?: "Restaurant", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         menu?.restaurant?.description?.let { Text(it) }
+        reviewsData?.let { data ->
+            if (data.ratingCount > 0) {
+                Text("★ ${data.ratingAvg} (${data.ratingCount} reviews)", fontWeight = FontWeight.Bold)
+                for (review in data.items.take(3)) {
+                    Text(
+                        "★${review.rating} ${review.comment ?: ""} — ${review.customerName}",
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(4.dp))
         ErrorText(error)
         status?.let { Text(it) }

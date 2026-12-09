@@ -63,6 +63,7 @@ fun CheckoutScreen(
     var phone by remember { mutableStateOf("") }
     var instructions by remember { mutableStateOf("") }
     var paymentMethod by remember { mutableStateOf("cod") }
+    var scheduledAtMs by remember { mutableStateOf<Long?>(null) }
     var config by remember { mutableStateOf<PaymentConfig?>(null) }
     var quote by remember { mutableStateOf<Quote?>(null) }
     var quoteError by remember { mutableStateOf<String?>(null) }
@@ -188,6 +189,7 @@ fun CheckoutScreen(
                             lng = if (useNewAddress) lng else null,
                             instructions = instructions.ifBlank { null },
                             idempotencyKey = idempotencyKey,
+                            scheduledAt = scheduledAtMs,
                         )
                         onOrderPlaced(order.id)
                     } catch (e: ApiException) {
@@ -279,9 +281,20 @@ fun CheckoutScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
-            // TODO(Phase 1.5): replace coordinate fields with a MapLibre pin-drop map (tiles on R2, see BUILD_PLAN).
             TextButton(onClick = { useMyLocation() }) { Text("Use my current location") }
             TextButton(onClick = { refreshQuote() }) { Text("Check delivery fee") }
+            Spacer(Modifier.height(8.dp))
+            Text("Tap the map to drop your pin", fontWeight = FontWeight.Bold)
+            MapPinPicker(
+                initialLat = latText.trim().toDoubleOrNull() ?: 23.815,
+                initialLng = lngText.trim().toDoubleOrNull() ?: 90.37,
+                onPinSelected = { lat, lng ->
+                    latText = "%.6f".format(lat)
+                    lngText = "%.6f".format(lng)
+                    error = null
+                },
+            )
+            Spacer(Modifier.height(8.dp))
         }
         ErrorText(quoteError)
 
@@ -300,6 +313,32 @@ fun CheckoutScreen(
             label = { Text("Delivery instructions (optional)") },
             modifier = Modifier.fillMaxWidth(),
         )
+
+        Spacer(Modifier.height(16.dp))
+        Text("When", fontWeight = FontWeight.Bold)
+        val nowMs = System.currentTimeMillis()
+        val tonightMs = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 20)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            if (timeInMillis <= nowMs) add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+        val scheduleOptions: List<Pair<String, Long?>> = listOf(
+            "Now" to null,
+            "In 1 hour" to (nowMs + 3_600_000L),
+            "In 2 hours" to (nowMs + 7_200_000L),
+            "Tonight 8 PM" to tonightMs,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, ms) in scheduleOptions) {
+                Button(
+                    enabled = scheduledAtMs != ms,
+                    onClick = { scheduledAtMs = ms },
+                ) { Text(label, fontSize = 13.sp) }
+            }
+        }
+        scheduledAtMs?.let { Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp) }
 
         Spacer(Modifier.height(16.dp))
         Text("Payment", fontWeight = FontWeight.Bold)

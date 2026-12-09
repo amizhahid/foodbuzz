@@ -19,6 +19,25 @@ android {
         // Emulator -> local Worker (`npm run dev` in apps/api). For a physical phone,
         // change to your PC's LAN IP, e.g. http://192.168.0.10:8787/
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8787/\"")
+        // Map tiles style URL (Phase 3). Default: free OpenFreeMap liberty style.
+        // Production plan: self-hosted Protomaps PMTiles on R2, e.g. https://images.example.com/bd.pmtiles
+        buildConfigField(
+            "String",
+            "MAP_STYLE_URL",
+            "\"${project.findProperty("map.style.url") ?: "https://tiles.openfreemap.org/styles/liberty"}\"",
+        )
+        // Firebase push is opt-in (needs a Firebase project). Enable with
+        // -Pfirebase.enabled=true -Pfirebase.api.key=... -Pfirebase.app.id=...
+        // -Pfirebase.project.id=... -Pfirebase.gcm.sender.id=... (see docs/BUILD_PLAN.md Phase 3).
+        buildConfigField(
+            "Boolean",
+            "FIREBASE_ENABLED",
+            project.findProperty("firebase.enabled")?.toString() ?: "false",
+        )
+        buildConfigField("String", "FIREBASE_API_KEY", "\"${project.findProperty("firebase.api.key") ?: "placeholder"}\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"${project.findProperty("firebase.app.id") ?: "placeholder"}\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${project.findProperty("firebase.project.id") ?: "placeholder"}\"")
+        buildConfigField("String", "FIREBASE_GCM_SENDER_ID", "\"${project.findProperty("firebase.gcm.sender.id") ?: "placeholder"}\"")
     }
 
     // ONE codebase, TWO apps: customer orders food, rider delivers it.
@@ -73,5 +92,8 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.maplibre.android)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

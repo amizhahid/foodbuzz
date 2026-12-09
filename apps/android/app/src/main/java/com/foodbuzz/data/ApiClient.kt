@@ -130,6 +130,20 @@ data class PaymentClaim(
     val status: String,
 )
 
+data class RestaurantReview(
+    val id: String,
+    val rating: Int,
+    val comment: String?,
+    val customerName: String,
+    val createdAt: Long,
+)
+
+data class ReviewsData(
+    val ratingAvg: Double,
+    val ratingCount: Int,
+    val items: List<RestaurantReview>,
+)
+
 data class PartnerRestaurant(
     val id: String,
     val name: String,
@@ -241,6 +255,7 @@ data class Order(
     val deliveryFeePoisha: Int,
     val totalPoisha: Int,
     val promoCode: String?,
+    val scheduledAt: Long?,
     val riderId: String?,
     val restaurantRiderName: String?,
     val restaurantRiderPhone: String?,
@@ -621,6 +636,7 @@ object ApiClient {
             deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
             totalPoisha = json.optInt("totalPoisha"),
             promoCode = json.optString("promoCode").ifBlank { null },
+            scheduledAt = if (json.isNull("scheduledAt")) null else json.optLong("scheduledAt"),
             riderId = json.optString("riderId").ifBlank { null },
             restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
             restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
@@ -640,6 +656,7 @@ object ApiClient {
         lng: Double?,
         instructions: String?,
         idempotencyKey: String,
+        scheduledAt: Long? = null,
     ): Order = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("paymentMethod", paymentMethod)
@@ -651,6 +668,7 @@ object ApiClient {
             body.put("lng", lng)
         }
         if (!instructions.isNullOrBlank()) body.put("deliveryInstructions", instructions)
+        if (scheduledAt != null) body.put("scheduledAt", scheduledAt)
 
         fun build(): Request {
             val b = Request.Builder()
@@ -945,6 +963,63 @@ object ApiClient {
         request(
             "/v1/admin/restaurants/$restaurantId", "PATCH",
             JSONObject().put("isOpen", isOpen), auth = true,
+        )
+    }
+
+    // ── Favourites ──────────────────────────────────────────────────────────
+
+    suspend fun fetchFavourites(): List<RestaurantSummary> {
+        val items = request("/v1/favourites", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseRestaurant(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun addFavourite(restaurantId: String) {
+        request("/v1/favourites", "POST", JSONObject().put("restaurantId", restaurantId), auth = true)
+    }
+
+    suspend fun removeFavourite(restaurantId: String) {
+        request("/v1/favourites/$restaurantId", "DELETE", null, auth = true)
+    }
+
+    // ── Reviews ─────────────────────────────────────────────────────────────
+
+    private fun parseReview(json: JSONObject): RestaurantReview = RestaurantReview(
+        id = json.optString("id"),
+        rating = json.optInt("rating"),
+        comment = json.optString("comment").ifBlank { null },
+        customerName = json.optString("customerName").ifBlank { "Customer" },
+        createdAt = json.optLong("createdAt"),
+    )
+
+    suspend fun fetchRestaurantReviews(restaurantId: String): ReviewsData {
+        val json = request("/v1/restaurants/$restaurantId/reviews")
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        return ReviewsData(
+            ratingAvg = json.optDouble("ratingAvg"),
+            ratingCount = json.optInt("ratingCount"),
+            items = List(itemsJson.length()) { i -> parseReview(itemsJson.optJSONObject(i) ?: JSONObject()) },
+        )
+    }
+
+    suspend fun fetchOwnReview(orderId: String): RestaurantReview? {
+        val review = request("/v1/orders/$orderId/review", auth = true).optJSONObject("review")
+            ?: return null
+        return parseReview(review)
+    }
+
+    suspend fun submitReview(orderId: String, rating: Int, comment: String?) {
+        val body = JSONObject().put("rating", rating)
+        if (!comment.isNullOrBlank()) body.put("comment", comment)
+        request("/v1/orders/$orderId/review", "POST", body, auth = true)
+    }
+
+    // ── Push devices ────────────────────────────────────────────────────────
+
+    suspend fun registerDevice(token: String) {
+        request(
+            "/v1/devices", "POST",
+            JSONObject().put("token", token).put("platform", "android"),
+            auth = true,
         )
     }
 }

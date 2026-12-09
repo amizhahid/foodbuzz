@@ -46,6 +46,8 @@ fun HomeScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var cartCount by remember { mutableStateOf(0) }
+    var favIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var favouritesOnly by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -54,6 +56,7 @@ fun HomeScreen(
             error = null
             try {
                 restaurants = ApiClient.fetchRestaurants(query.trim())
+                runCatching { favIds = ApiClient.fetchFavourites().map { it.id }.toSet() }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: Exception) {
@@ -96,6 +99,13 @@ fun HomeScreen(
             Button(onClick = { load() }) { Text("Search") }
         }
         Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = favouritesOnly, onClick = { favouritesOnly = false }) { Text("All") }
+            Button(enabled = !favouritesOnly, onClick = { favouritesOnly = true }) {
+                Text("♥ Favourites")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
 
         when {
             loading -> CircularProgressIndicator()
@@ -104,9 +114,13 @@ fun HomeScreen(
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = { load() }) { Text("Retry") }
             }
-            restaurants.isEmpty() -> Text("No restaurants found. Try another search.")
+            (if (favouritesOnly) restaurants.none { it.id in favIds } else restaurants.isEmpty()) ->
+                Text(if (favouritesOnly) "No favourites yet — tap ♡ on a restaurant to save it." else "No restaurants found. Try another search.")
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(restaurants, key = { it.id }) { restaurant ->
+                items(
+                    if (favouritesOnly) restaurants.filter { it.id in favIds } else restaurants,
+                    key = { it.id },
+                ) { restaurant ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -121,6 +135,26 @@ fun HomeScreen(
                                     "Min ${formatTaka(restaurant.minOrderPoisha)} • " +
                                     deliveryModeLabel(restaurant.deliveryMode),
                             )
+                            TextButton(onClick = {
+                                val isFav = restaurant.id in favIds
+                                scope.launch {
+                                    try {
+                                        if (isFav) {
+                                            ApiClient.removeFavourite(restaurant.id)
+                                            favIds = favIds - restaurant.id
+                                        } else {
+                                            ApiClient.addFavourite(restaurant.id)
+                                            favIds = favIds + restaurant.id
+                                        }
+                                    } catch (e: ApiException) {
+                                        error = friendlyError(e.code)
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Couldn't update favourite"
+                                    }
+                                }
+                            }) {
+                                Text(if (restaurant.id in favIds) "♥ Favourite" else "♡ Favourite")
+                            }
                         }
                     }
                 }

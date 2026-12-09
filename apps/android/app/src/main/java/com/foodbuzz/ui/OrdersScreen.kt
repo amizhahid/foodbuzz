@@ -105,6 +105,10 @@ fun OrderDetailScreen(
     var senderNumber by remember { mutableStateOf("") }
     var confirmingCancel by remember { mutableStateOf(false) }
     var tracking by remember { mutableStateOf<TrackingInfo?>(null) }
+    var ownReview by remember { mutableStateOf<com.foodbuzz.data.RestaurantReview?>(null) }
+    var reviewRating by remember { mutableStateOf(5) }
+    var reviewComment by remember { mutableStateOf("") }
+    var reviewBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -112,6 +116,7 @@ fun OrderDetailScreen(
         scope.launch {
             try {
                 order = ApiClient.fetchOrder(orderId)
+                runCatching { ownReview = ApiClient.fetchOwnReview(orderId) }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: Exception) {
@@ -161,6 +166,7 @@ fun OrderDetailScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(orderStatusLabel(current.status), fontWeight = FontWeight.Bold)
                 Text(paymentStatusLabel(current.paymentStatus))
+                current.scheduledAt?.let { Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp) }
                 if (current.paymentMethod == "cod") {
                     Text(deliveryModeLabel(current.deliveryType), fontSize = 13.sp)
                 }
@@ -242,7 +248,12 @@ fun OrderDetailScreen(
                 }
 
                 if (current.status == "picked_up" || current.status == "on_the_way") {
-                    TrackingCard(tracking = tracking, context = context)
+                    TrackingCard(
+                        tracking = tracking,
+                        context = context,
+                        customerLat = current.lat,
+                        customerLng = current.lng,
+                    )
                     Spacer(Modifier.height(12.dp))
                 }
 
@@ -289,6 +300,50 @@ fun OrderDetailScreen(
                     Text("Phone: $it", fontSize = 13.sp)
                 }
 
+                if (current.status == "delivered") {
+                    Spacer(Modifier.height(16.dp))
+                    Text("Rate your order", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    val existing = ownReview
+                    if (existing != null) {
+                        Text("Your rating: ${"★".repeat(existing.rating)}${"☆".repeat(5 - existing.rating)}")
+                        existing.comment?.let { Text(it, fontSize = 13.sp) }
+                    } else {
+                        Row {
+                            for (star in 1..5) {
+                                TextButton(onClick = { reviewRating = star }) {
+                                    Text(if (star <= reviewRating) "★" else "☆", fontSize = 26.sp)
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = reviewComment,
+                            onValueChange = { reviewComment = it },
+                            label = { Text("Comment (optional)") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            enabled = !reviewBusy,
+                            onClick = {
+                                reviewBusy = true
+                                scope.launch {
+                                    try {
+                                        ApiClient.submitReview(orderId, reviewRating, reviewComment.ifBlank { null })
+                                        info = "Thanks for your review!"
+                                        reload()
+                                    } catch (e: ApiException) {
+                                        error = friendlyError(e.code)
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Couldn't submit review"
+                                    } finally {
+                                        reviewBusy = false
+                                    }
+                                }
+                            },
+                        ) { Text("Submit review") }
+                    }
+                }
+
                 Spacer(Modifier.height(16.dp))
                 Text("Tracking", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 // Live rider map lands with the rider app (Phase 2); status timeline works now.
@@ -332,7 +387,12 @@ fun OrderDetailScreen(
 }
 
 @Composable
-private fun TrackingCard(tracking: TrackingInfo?, context: android.content.Context) {
+private fun TrackingCard(
+    tracking: TrackingInfo?,
+    context: android.content.Context,
+    customerLat: Double?,
+    customerLng: Double?,
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text("Live tracking", fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -340,6 +400,13 @@ private fun TrackingCard(tracking: TrackingInfo?, context: android.content.Conte
             if (t != null && t.available && t.lat != null && t.lng != null) {
                 t.distanceKm?.let { Text("Rider is about $it km away") }
                 Text("Last update: ${formatTime(t.updatedAt)}", fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                TrackingMapView(
+                    riderLat = t.lat,
+                    riderLng = t.lng,
+                    customerLat = customerLat,
+                    customerLng = customerLng,
+                )
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = {
                     val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${t.lat},${t.lng}")

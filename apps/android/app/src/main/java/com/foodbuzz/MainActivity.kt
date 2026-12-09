@@ -23,7 +23,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import com.foodbuzz.data.ApiClient
+import com.foodbuzz.data.PushRegistrar
 import com.foodbuzz.data.Session
 import com.foodbuzz.data.SessionStore
 import com.foodbuzz.ui.CartScreen
@@ -97,6 +99,13 @@ class MainActivity : ComponentActivity() {
                             sessionStore.clear()
                             session = null
                             screen = CustomerScreen.Home
+                        }
+                    }
+
+                    // Register the FCM token once signed in (no-op unless Firebase is configured).
+                    LaunchedEffect(session) {
+                        if (session != null) {
+                            PushRegistrar.registerCurrentToken(this@MainActivity.applicationContext)
                         }
                     }
 
