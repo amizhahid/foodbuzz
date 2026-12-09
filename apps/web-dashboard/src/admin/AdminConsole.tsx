@@ -1,0 +1,337 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, formatTaka, formatTime, friendlyError } from "../api";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyRow = any;
+
+export default function AdminConsole() {
+  const [stats, setStats] = useState<AnyRow>(null);
+  const [claims, setClaims] = useState<AnyRow[]>([]);
+  const [orders, setOrders] = useState<AnyRow[]>([]);
+  const [riders, setRiders] = useState<AnyRow[]>([]);
+  const [restaurants, setRestaurants] = useState<AnyRow[]>([]);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const loadOrders = useCallback(async () => {
+    const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
+    const data = await api.get(`/v1/admin/orders${query}`);
+    setOrders(data.items ?? []);
+  }, [statusFilter]);
+
+  const loadAll = useCallback(async () => {
+    setError(null);
+    try {
+      const [s, c, o, r, rest] = await Promise.all([
+        api.get("/v1/admin/stats"),
+        api.get("/v1/admin/payment-claims?status=pending"),
+        api.get("/v1/admin/orders"),
+        api.get("/v1/admin/riders"),
+        api.get("/v1/admin/restaurants"),
+      ]);
+      setStats(s);
+      setClaims(c.items ?? []);
+      setOrders(o.items ?? []);
+      setRiders(r.items ?? []);
+      setRestaurants(rest.items ?? []);
+    } catch (e) {
+      setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    void loadOrders().catch(() => undefined);
+  }, [loadOrders]);
+
+  async function act(id: string, run: () => Promise<unknown>, successText?: string) {
+    setBusyId(id);
+    setError(null);
+    setSuccess(null);
+    try {
+      await run();
+      if (successText) setSuccess(successText);
+      await loadAll();
+    } catch (e) {
+      setError(friendlyError(e instanceof Error ? e.message : "action_failed"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div>
+      {error && <p className="error">{error}</p>}
+      {success && <p className="success">{success}</p>}
+
+      {stats && (
+        <div className="grid-stats">
+          <div className="card"><h3>{stats.ordersToday}</h3><p className="muted">Orders (24h)</p></div>
+          <div className="card"><h3>{stats.activeOrders}</h3><p className="muted">Active orders</p></div>
+          <div className="card"><h3>{stats.pendingClaims}</h3><p className="muted">Payments to verify</p></div>
+          <div className="card"><h3>{stats.ridersOnline}</h3><p className="muted">Riders online</p></div>
+          <div className="card"><h3>{formatTaka(stats.paidRevenuePoisha)}</h3><p className="muted">Paid revenue</p></div>
+          <div className="card"><h3>{formatTaka(stats.codDuePoisha)}</h3><p className="muted">COD outstanding</p></div>
+        </div>
+      )}
+
+      <div className="card">
+        <h3>Payment verification queue (bKash / Nagad)</h3>
+        <p className="muted">
+          Verify each TrxID against the wallet statement, then tap Verify — the restaurant can then accept the order.
+        </p>
+        {claims.length === 0 && <p className="muted">Nothing waiting. 🎉</p>}
+        {claims.map((claim) => (
+          <div key={claim.id} style={{ borderTop: "1px solid var(--border)", padding: "10px 0" }}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <strong>
+                {claim.orderCode} • {claim.method.toUpperCase()} • {formatTaka(claim.amountPoisha)}
+              </strong>
+              <span className="muted">{formatTime(claim.createdAt)}</span>
+            </div>
+            <p>
+              TrxID: <code>{claim.trxId}</code> • From: {claim.senderNumber} • Customer: {claim.customerEmail} •{" "}
+              {claim.restaurantName}
+            </p>
+            <div className="row">
+              <button
+                disabled={busyId === claim.id}
+                onClick={() => void act(claim.id, () => api.post(`/v1/admin/payment-claims/${claim.id}/verify`, {}), "Payment verified.")}
+              >
+                Verify payment
+              </button>
+              <button
+                className="danger"
+                disabled={busyId === claim.id}
+                onClick={() => {
+                  const reason = window.prompt("Reject reason (shown to operations log)");
+                  if (reason != null) {
+                    void act(claim.id, () => api.post(`/v1/admin/payment-claims/${claim.id}/reject`, { reason: reason || "Could not verify" }), "Claim rejected; customer can re-submit.");
+                  }
+                }}
+              >
+                Reject
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h3 style={{ margin: 0 }}>Orders & dispatch</h3>
+          <label className="field">
+            Status filter
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="">All</option>
+              <option value="placed">Placed</option>
+              <option value="accepted">Accepted</option>
+              <option value="preparing">Preparing</option>
+              <option value="ready">Ready</option>
+              <option value="picked_up">Picked up</option>
+              <option value="on_the_way">On the way</option>
+              <option value="delivered">Delivered</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </label>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>Restaurant / customer</th>
+              <th>Status</th>
+              <th>Payment</th>
+              <th>Delivery</th>
+              <th>Total</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {orders.map((order) => (
+              <tr key={order.id}>
+                <td>
+                  <strong>{order.orderCode}</strong>
+                  <div className="muted">{formatTime(order.placedAt)}</div>
+                </td>
+                <td>
+                  {order.restaurantName}
+                  <div className="muted">{order.customerPhone ?? ""}</div>
+                </td>
+                <td>
+                  <span className="badge">{order.status}</span>
+                </td>
+                <td>
+                  {order.paymentMethod.toUpperCase()} • {order.paymentStatus}
+                </td>
+                <td>
+                  {order.deliveryType}
+                  {order.riderId ? " • rider assigned" : order.restaurantRiderName ? ` • ${order.restaurantRiderName}` : ""}
+                </td>
+                <td>{formatTaka(order.totalPoisha)}</td>
+                <td>
+                  <div className="row">
+                    {order.deliveryType === "platform" &&
+                      ["accepted", "preparing", "ready"].includes(order.status) &&
+                      !order.riderId && (
+                        <button
+                          className="small"
+                          disabled={busyId === order.id}
+                          onClick={() => void act(order.id, () => api.post(`/v1/admin/orders/${order.id}/auto-dispatch`, {}), "Nearest rider assigned.")}
+                        >
+                          Auto-dispatch
+                        </button>
+                      )}
+                    {!["delivered", "cancelled", "rejected"].includes(order.status) && (
+                      <button
+                        className="danger small"
+                        disabled={busyId === order.id}
+                        onClick={() => {
+                          if (window.confirm(`Cancel order ${order.orderCode}?`)) {
+                            void act(order.id, () => api.post(`/v1/admin/orders/${order.id}/cancel`, {}), "Order cancelled.");
+                          }
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {orders.length === 0 && <p className="muted">No orders match.</p>}
+      </div>
+
+      <div className="card">
+        <h3>Riders</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Rider</th>
+              <th>Vehicle</th>
+              <th>Status</th>
+              <th>Last location</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {riders.map((rider) => (
+              <tr key={rider.id}>
+                <td>
+                  <strong>{rider.name ?? rider.email}</strong>
+                  <div className="muted">
+                    {rider.email} • {rider.phone ?? ""}
+                  </div>
+                </td>
+                <td>
+                  {rider.vehicleType ?? "—"}
+                  <div className="muted">{rider.vehicleNumber ?? ""}</div>
+                </td>
+                <td>
+                  <span className={`badge ${rider.isOnline ? "ok" : ""}`}>{rider.isOnline ? "Online" : "Offline"}</span>{" "}
+                  <span className={`badge ${rider.isVerified ? "ok" : "warn"}`}>
+                    {rider.isVerified ? "Verified" : "Unverified"}
+                  </span>{" "}
+                  {!rider.isActive && <span className="badge danger">Inactive</span>}
+                </td>
+                <td className="muted">
+                  {rider.currentLat != null && rider.currentLng != null
+                    ? `${Number(rider.currentLat).toFixed(4)}, ${Number(rider.currentLng).toFixed(4)}`
+                    : "—"}
+                  {rider.lastSeenAt ? <div>{formatTime(rider.lastSeenAt)}</div> : null}
+                </td>
+                <td>
+                  <div className="row">
+                    <button
+                      className="secondary small"
+                      onClick={() =>
+                        void act(rider.id, () => api.patch(`/v1/admin/riders/${rider.id}`, { isVerified: !rider.isVerified }))
+                      }
+                    >
+                      {rider.isVerified ? "Unverify" : "Verify"}
+                    </button>
+                    <button
+                      className="secondary small"
+                      onClick={() =>
+                        void act(rider.id, () => api.patch(`/v1/admin/riders/${rider.id}`, { isActive: !rider.isActive }))
+                      }
+                    >
+                      {rider.isActive ? "Deactivate" : "Activate"}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {riders.length === 0 && <p className="muted">No riders registered yet.</p>}
+      </div>
+
+      <div className="card">
+        <h3>Restaurants</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Restaurant</th>
+              <th>Delivery</th>
+              <th>Commission</th>
+              <th>Open</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {restaurants.map((r) => (
+              <tr key={r.id}>
+                <td>
+                  <strong>{r.name}</strong>
+                  <div className="muted">{r.ownerEmail ?? "No owner account"}</div>
+                </td>
+                <td>{r.deliveryMode}</td>
+                <td>{r.commissionPercent}%</td>
+                <td>{r.isOpen && r.isActive ? "Yes" : "No"}</td>
+                <td>
+                  <div className="row">
+                    <button
+                      className="secondary small"
+                      onClick={() => {
+                        const entered = window.prompt("Commission percent (0–50)", String(r.commissionPercent));
+                        if (entered == null) return;
+                        const value = parseFloat(entered);
+                        if (Number.isNaN(value) || value < 0 || value > 50) {
+                          setError("Commission must be between 0 and 50.");
+                          return;
+                        }
+                        void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}`, { commissionPercent: value }));
+                      }}
+                    >
+                      Commission
+                    </button>
+                    <button
+                      className="secondary small"
+                      onClick={() => void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}`, { deliveryMode: r.deliveryMode === "platform" ? "restaurant" : r.deliveryMode === "restaurant" ? "both" : "platform" }))}
+                    >
+                      Delivery: {r.deliveryMode}
+                    </button>
+                    <button
+                      className="secondary small"
+                      onClick={() => void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}`, { isOpen: !r.isOpen }))}
+                    >
+                      {r.isOpen ? "Close" : "Open"}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

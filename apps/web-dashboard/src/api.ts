@@ -1,0 +1,163 @@
+const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8787";
+
+export interface SessionUser {
+  email: string;
+  role: string;
+}
+
+const ACCESS_KEY = "fb_access";
+const REFRESH_KEY = "fb_refresh";
+const USER_KEY = "fb_user";
+
+export function getStoredUser(): SessionUser | null {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as SessionUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeSession(accessToken: string, refreshToken: string, user: SessionUser) {
+  localStorage.setItem(ACCESS_KEY, accessToken);
+  localStorage.setItem(REFRESH_KEY, refreshToken);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+export function clearSession() {
+  localStorage.removeItem(ACCESS_KEY);
+  localStorage.removeItem(REFRESH_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
+export async function requestOtp(email: string): Promise<string | null> {
+  const json = await rawFetch("/v1/auth/email/otp/request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+  return typeof json.devCode === "string" ? json.devCode : null;
+}
+
+export async function verifyOtp(email: string, code: string): Promise<SessionUser> {
+  const json = await rawFetch("/v1/auth/email/otp/verify", {
+    method: "POST",
+    body: JSON.stringify({ email, code }),
+  });
+  const user: SessionUser = {
+    email: json.user?.email ?? email,
+    role: json.user?.role ?? "customer",
+  };
+  storeSession(json.accessToken as string, json.refreshToken as string, user);
+  return user;
+}
+
+export async function logout() {
+  const refreshToken = localStorage.getItem(REFRESH_KEY);
+  clearSession();
+  if (refreshToken) {
+    try {
+      await rawFetch("/v1/auth/logout", {
+        method: "POST",
+        body: JSON.stringify({ refreshToken }),
+      });
+    } catch {
+      // already signed out locally
+    }
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+async function rawFetch(path: string, init: RequestInit): Promise<Json> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+  });
+  const json = (await res.json().catch(() => ({}))) as Json;
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+  }
+  return json;
+}
+
+async function tryRefresh(): Promise<boolean> {
+  const refreshToken = localStorage.getItem(REFRESH_KEY);
+  if (!refreshToken) return false;
+  try {
+    const json = await rawFetch("/v1/auth/refresh", {
+      method: "POST",
+      body: JSON.stringify({ refreshToken }),
+    });
+    const previous = getStoredUser();
+    storeSession(json.accessToken as string, json.refreshToken as string, {
+      email: json.user?.email ?? previous?.email ?? "",
+      role: json.user?.role ?? previous?.role ?? "customer",
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function apiFetch<T = Json>(
+  path: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<T> {
+  const send = () => {
+    const accessToken = localStorage.getItem(ACCESS_KEY);
+    return fetch(`${API_BASE}${path}`, {
+      method: options.method ?? "GET",
+      headers: {
+        "Content-Type": "application/json",
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  };
+
+  let res = await send();
+  if (res.status === 401 && (await tryRefresh())) {
+    res = await send();
+  }
+  const json = (await res.json().catch(() => ({}))) as Json;
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+  }
+  return json as T;
+}
+
+export const api = {
+  get: <T = Json>(path: string) => apiFetch<T>(path),
+  post: <T = Json>(path: string, body?: unknown) =>
+    apiFetch<T>(path, { method: "POST", body: body ?? {} }),
+  patch: <T = Json>(path: string, body: unknown) => apiFetch<T>(path, { method: "PATCH", body }),
+};
+
+export function friendlyError(code: string): string {
+  const map: Record<string, string> = {
+    payment_not_verified: "Waiting for bKash/Nagad payment verification before accepting.",
+    invalid_status_transition: "That action isn't available for the order's current status.",
+    assign_rider_first: "Assign your delivery rider first.",
+    no_rider_available: "No online verified rider free right now.",
+    not_a_partner: "This account is not linked to a restaurant.",
+    admin_only: "Admin access only.",
+    unauthorized: "Session expired — please sign in again.",
+  };
+  return map[code] ?? code.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+export function formatTaka(poisha: number): string {
+  const taka = Math.floor(poisha / 100);
+  const remainder = Math.abs(poisha % 100);
+  return remainder === 0 ? `৳${taka}` : `৳${taka}.${String(remainder).padStart(2, "0")}`;
+}
+
+export function formatTime(epochMs: number): string {
+  return new Date(epochMs).toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}

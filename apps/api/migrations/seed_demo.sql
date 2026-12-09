@@ -31,6 +31,16 @@ INSERT OR IGNORE INTO modifier_options (id, group_id, name, price_delta_poisha, 
 VALUES ('mo-1', 'mg-1', 'Extra cheese slice', 5000, 1),
        ('mo-2', 'mg-1', 'Caramelised onions', 2500, 1);
 
+-- Demo accounts (log in with these emails via OTP in local dev):
+-- partner@foodbuzz.demo (owns rest-1), rider@foodbuzz.demo (seed rider), admin@foodbuzz.demo (admin)
+INSERT OR IGNORE INTO users (id, email, display_name, role, is_active, created_at, updated_at) VALUES
+  ('user-partner', 'partner@foodbuzz.demo', 'Demo Restaurant Partner', 'restaurant', 1, 1700000000000, 1700000000000),
+  ('user-rider', 'rider@foodbuzz.demo', 'Demo Rider', 'rider', 1, 1700000000000, 1700000000000),
+  ('user-admin', 'admin@foodbuzz.demo', 'Demo Admin', 'admin', 1, 1700000000000, 1700000000000);
+UPDATE restaurants SET owner_user_id = 'user-partner' WHERE id = 'rest-1';
+INSERT OR IGNORE INTO riders (id, user_id, vehicle_type, vehicle_number, is_online, is_verified, is_active, current_lat, current_lng, last_seen_at, created_at, updated_at)
+VALUES ('seed-rider', 'user-rider', 'Motorbike', 'DHAKA-M-1234', 1, 1, 1, 23.8100, 90.3700, 1700000000000, 1700000000000, 1700000000000);
+
 INSERT OR IGNORE INTO promos (id, code, description, type, value, max_discount_poisha, min_order_poisha, is_active, created_at)
 VALUES
   ('promo-1', 'WELCOME10', '10% off up to ৳100 on orders ৳300+', 'percent', 10, 10000, 30000, 1, 1700000000000),

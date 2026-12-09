@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,12 +29,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Order
+import com.foodbuzz.data.TrackingInfo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -99,7 +104,9 @@ fun OrderDetailScreen(
     var trxId by remember { mutableStateOf("") }
     var senderNumber by remember { mutableStateOf("") }
     var confirmingCancel by remember { mutableStateOf(false) }
+    var tracking by remember { mutableStateOf<TrackingInfo?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     fun reload() {
         scope.launch {
@@ -116,6 +123,17 @@ fun OrderDetailScreen(
     }
 
     LaunchedEffect(Unit) { reload() }
+
+    // Poll live rider GPS while the delivery is moving (Durable Object-backed endpoint).
+    val currentStatus = order?.status
+    LaunchedEffect(orderId, currentStatus) {
+        if (currentStatus == "picked_up" || currentStatus == "on_the_way") {
+            while (true) {
+                runCatching { tracking = ApiClient.fetchTracking(orderId) }
+                delay(10_000)
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -223,6 +241,11 @@ fun OrderDetailScreen(
                     Spacer(Modifier.height(12.dp))
                 }
 
+                if (current.status == "picked_up" || current.status == "on_the_way") {
+                    TrackingCard(tracking = tracking, context = context)
+                    Spacer(Modifier.height(12.dp))
+                }
+
                 Text("Items", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 for (item in current.items) {
                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -303,6 +326,27 @@ fun OrderDetailScreen(
                     }
                 }
                 Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackingCard(tracking: TrackingInfo?, context: android.content.Context) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("Live tracking", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            val t = tracking
+            if (t != null && t.available && t.lat != null && t.lng != null) {
+                t.distanceKm?.let { Text("Rider is about $it km away") }
+                Text("Last update: ${formatTime(t.updatedAt)}", fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = {
+                    val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${t.lat},${t.lng}")
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                }) { Text("View rider on map") }
+            } else {
+                Text("Waiting for the rider's location… it appears here once they're moving.", fontSize = 14.sp)
             }
         }
     }

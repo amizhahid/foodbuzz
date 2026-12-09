@@ -10,6 +10,11 @@ import { requireUser } from "./lib/auth";
 import cartApp from "./routes/cart";
 import ordersApp, { paymentsApp } from "./routes/orders";
 import addressesApp from "./routes/addresses";
+import partnerApp from "./routes/partner";
+import adminApp from "./routes/admin";
+import riderApp, { publicTrackApp } from "./routes/rider";
+
+export { OrderTracker } from "./lib/tracking";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -19,6 +24,10 @@ app.route("/v1/cart", cartApp);
 app.route("/v1/orders", ordersApp);
 app.route("/v1/addresses", addressesApp);
 app.route("/v1/payments", paymentsApp);
+app.route("/v1/partner", partnerApp);
+app.route("/v1/admin", adminApp);
+app.route("/v1/rider", riderApp);
+app.route("/v1/public/track", publicTrackApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;

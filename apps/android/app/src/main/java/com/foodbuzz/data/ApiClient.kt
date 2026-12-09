@@ -130,6 +130,30 @@ data class PaymentClaim(
     val status: String,
 )
 
+data class TrackingInfo(
+    val available: Boolean,
+    val status: String,
+    val lat: Double?,
+    val lng: Double?,
+    val updatedAt: Long,
+    val distanceKm: Double?,
+)
+
+data class RiderInfo(
+    val id: String,
+    val vehicleType: String?,
+    val vehicleNumber: String?,
+    val isOnline: Boolean,
+    val isVerified: Boolean,
+    val isActive: Boolean,
+)
+
+data class RiderEarnings(
+    val deliveredCount: Int,
+    val deliveryFeePoisha: Int,
+    val codCollectedPoisha: Int,
+)
+
 data class Order(
     val id: String,
     val orderCode: String,
@@ -138,8 +162,11 @@ data class Order(
     val paymentStatus: String,
     val deliveryType: String,
     val restaurantName: String,
+    val customerName: String?,
     val customerPhone: String?,
     val addressText: String?,
+    val lat: Double?,
+    val lng: Double?,
     val subtotalPoisha: Int,
     val discountPoisha: Int,
     val deliveryFeePoisha: Int,
@@ -512,8 +539,11 @@ object ApiClient {
             paymentStatus = json.optString("paymentStatus"),
             deliveryType = json.optString("deliveryType"),
             restaurantName = json.optString("restaurantName"),
+            customerName = json.optString("customerName").ifBlank { null },
             customerPhone = json.optString("customerPhone").ifBlank { null },
             addressText = json.optString("addressText").ifBlank { null },
+            lat = if (json.isNull("lat")) null else json.optDouble("lat"),
+            lng = if (json.isNull("lng")) null else json.optDouble("lng"),
             subtotalPoisha = json.optInt("subtotalPoisha"),
             discountPoisha = json.optInt("discountPoisha"),
             deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
@@ -583,4 +613,77 @@ object ApiClient {
             request("/v1/orders/$id/cancel", "POST", JSONObject(), auth = true)
                 .optJSONObject("order") ?: JSONObject(),
         )
+
+    /** Latest rider GPS for an order (Durable Object via the API). */
+    suspend fun fetchTracking(orderId: String): TrackingInfo {
+        val json = request("/v1/orders/$orderId/track", auth = true)
+        return TrackingInfo(
+            available = json.optBoolean("available"),
+            status = json.optString("status"),
+            lat = if (json.isNull("lat")) null else json.optDouble("lat"),
+            lng = if (json.isNull("lng")) null else json.optDouble("lng"),
+            updatedAt = json.optLong("updatedAt"),
+            distanceKm = if (json.isNull("distanceKm")) null else json.optDouble("distanceKm"),
+        )
+    }
+
+    // ── Rider ───────────────────────────────────────────────────────────────
+
+    private fun parseRider(json: JSONObject): RiderInfo = RiderInfo(
+        id = json.optString("id"),
+        vehicleType = json.optString("vehicleType").ifBlank { null },
+        vehicleNumber = json.optString("vehicleNumber").ifBlank { null },
+        isOnline = json.optBoolean("isOnline"),
+        isVerified = json.optBoolean("isVerified"),
+        isActive = json.optBoolean("isActive"),
+    )
+
+    suspend fun fetchRiderMe(): RiderInfo =
+        parseRider(request("/v1/rider/me", auth = true).optJSONObject("rider") ?: JSONObject())
+
+    suspend fun registerRider(vehicleType: String, vehicleNumber: String): RiderInfo {
+        val body = JSONObject()
+            .put("vehicleType", vehicleType)
+            .put("vehicleNumber", vehicleNumber)
+        return parseRider(request("/v1/rider/register", "POST", body, auth = true).optJSONObject("rider") ?: JSONObject())
+    }
+
+    suspend fun setRiderStatus(online: Boolean, lat: Double?, lng: Double?): RiderInfo {
+        val body = JSONObject().put("online", online)
+        if (lat != null && lng != null) {
+            body.put("lat", lat)
+            body.put("lng", lng)
+        }
+        return parseRider(request("/v1/rider/status", "POST", body, auth = true).optJSONObject("rider") ?: JSONObject())
+    }
+
+    suspend fun fetchRiderOrders(history: Boolean): List<Order> {
+        val path = if (history) "/v1/rider/orders?history=1" else "/v1/rider/orders"
+        val items = request(path, auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseOrder(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun fetchRiderOrder(id: String): Order =
+        parseOrder(request("/v1/rider/orders/$id", auth = true).optJSONObject("order") ?: JSONObject())
+
+    suspend fun riderTransition(orderId: String, action: String): Order =
+        parseOrder(
+            request("/v1/rider/orders/$orderId/transition", "POST", JSONObject().put("action", action), auth = true)
+                .optJSONObject("order") ?: JSONObject(),
+        )
+
+    suspend fun postRiderLocation(lat: Double, lng: Double, orderId: String?) {
+        val body = JSONObject().put("lat", lat).put("lng", lng)
+        if (orderId != null) body.put("orderId", orderId)
+        request("/v1/rider/location", "POST", body, auth = true)
+    }
+
+    suspend fun fetchRiderEarnings(): RiderEarnings {
+        val json = request("/v1/rider/earnings", auth = true)
+        return RiderEarnings(
+            deliveredCount = json.optInt("deliveredCount"),
+            deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
+            codCollectedPoisha = json.optInt("codCollectedPoisha"),
+        )
+    }
 }

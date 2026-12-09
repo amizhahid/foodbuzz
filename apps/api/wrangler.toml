@@ -11,6 +11,15 @@ database_name = "foodbuzz-db"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 
+# Live GPS: one Durable Object (SQLite storage) per active order.
+# (Environments inherit this binding; DO migrations below are top-level only.)
+[durable_objects]
+bindings = [{ name = "TRACKING", class_name = "OrderTracker" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OrderTracker"]
+
 # No top-level [vars]: `wrangler dev` (local) has no ENVIRONMENT, so ALLOW_DEV_OTP
 # in .dev.vars works locally. Production MUST be deployed with --env production
 # (sets ENVIRONMENT=production, which hard-blocks dev OTP even if misconfigured).

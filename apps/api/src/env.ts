@@ -10,6 +10,8 @@ export interface Env {
   /** Business wallet numbers shown to customers for manual bKash/Nagad payment. */
   BKASH_BUSINESS_NUMBER?: string;
   NAGAD_BUSINESS_NUMBER?: string;
+  /** Durable Objects binding: one OrderTracker per active order (live GPS, ephemeral). */
+  TRACKING: DurableObjectNamespace;
 }
 
 export interface UserRow {

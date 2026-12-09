@@ -1,0 +1,266 @@
+import { Hono } from "hono";
+import type { Env } from "../env";
+import { requireUser } from "../lib/auth";
+import { randomId, sha256Hex } from "../lib/crypto";
+import { canTransition, eventStatement } from "../lib/orderStatus";
+import { haversineKm } from "../lib/pricing";
+import { getOrderLocation, putOrderLocation } from "../lib/tracking";
+import { isValidLatLng } from "../lib/validate";
+import { serializeOrder } from "./orders";
+
+interface RiderRow {
+  id: string;
+  user_id: string;
+  vehicle_type: string | null;
+  vehicle_number: string | null;
+  is_online: number;
+  is_verified: number;
+  is_active: number;
+  current_lat: number | null;
+  current_lng: number | null;
+  last_seen_at: number | null;
+}
+
+const serializeRider = (r: RiderRow) => ({
+  id: r.id,
+  vehicleType: r.vehicle_type,
+  vehicleNumber: r.vehicle_number,
+  isOnline: r.is_online === 1,
+  isVerified: r.is_verified === 1,
+  isActive: r.is_active === 1,
+  currentLat: r.current_lat,
+  currentLng: r.current_lng,
+  lastSeenAt: r.last_seen_at,
+});
+
+async function riderForUser(db: D1Database, userId: string): Promise<RiderRow | null> {
+  return db.prepare("SELECT * FROM riders WHERE user_id = ?").bind(userId).first<RiderRow>();
+}
+
+const app = new Hono<{ Bindings: Env }>();
+
+app.post("/register", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const existing = await riderForUser(c.env.DB, user.id);
+  if (existing) return c.json({ rider: serializeRider(existing) });
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+  const vehicleType = typeof b.vehicleType === "string" ? b.vehicleType.slice(0, 40) : null;
+  const vehicleNumber = typeof b.vehicleNumber === "string" ? b.vehicleNumber.trim().slice(0, 20) : null;
+  const now = Date.now();
+  const id = randomId();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO riders (id, user_id, vehicle_type, vehicle_number, is_online, is_verified, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0, 1, ?, ?)",
+    ).bind(id, user.id, vehicleType, vehicleNumber, now, now),
+    c.env.DB.prepare("UPDATE users SET role = 'rider', updated_at = ? WHERE id = ? AND role = 'customer'")
+      .bind(now, user.id),
+  ]);
+  const rider = await riderForUser(c.env.DB, user.id);
+  return c.json({ rider: rider ? serializeRider(rider) : null }, 201);
+});
+
+app.get("/me", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  return c.json({ rider: serializeRider(rider) });
+});
+
+app.post("/status", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+  if (typeof b.online !== "boolean") return c.json({ error: "online_boolean_required" }, 400);
+  const hasCoords = b.lat !== undefined && b.lng !== undefined;
+  if (hasCoords && !isValidLatLng(b.lat, b.lng)) return c.json({ error: "invalid_coordinates" }, 400);
+  await c.env.DB.prepare(
+    "UPDATE riders SET is_online = ?, current_lat = COALESCE(?, current_lat), current_lng = COALESCE(?, current_lng), last_seen_at = ?, updated_at = ? WHERE id = ?",
+  )
+    .bind(
+      b.online ? 1 : 0,
+      hasCoords ? (b.lat as number) : null,
+      hasCoords ? (b.lng as number) : null,
+      Date.now(), Date.now(), rider.id,
+    )
+    .run();
+  const updated = await riderForUser(c.env.DB, user.id);
+  return c.json({ rider: updated ? serializeRider(updated) : null });
+});
+
+// GPS ping: updates the rider row (for dispatch distance) and, during a delivery,
+// the order's Durable Object (for customer tracking). App throttles to ~20-30s.
+app.post("/location", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+  if (!isValidLatLng(b.lat, b.lng)) return c.json({ error: "valid_lat_lng_required" }, 400);
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "UPDATE riders SET current_lat = ?, current_lng = ?, last_seen_at = ?, updated_at = ? WHERE id = ?",
+  ).bind(b.lat as number, b.lng as number, now, now, rider.id).run();
+
+  if (typeof b.orderId === "string" && b.orderId) {
+    const order = await c.env.DB.prepare(
+      "SELECT id, status FROM orders WHERE id = ? AND rider_id = ?",
+    ).bind(b.orderId, rider.id).first<{ id: string; status: string }>();
+    if (order && ["picked_up", "on_the_way", "ready"].includes(order.status)) {
+      await putOrderLocation(c.env, order.id, {
+        lat: b.lat as number,
+        lng: b.lng as number,
+        updatedAt: now,
+        riderId: rider.id,
+      });
+    }
+  }
+  return c.json({ ok: true });
+});
+
+app.get("/orders", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const history = c.req.query("history") === "1";
+  const rows = await c.env.DB.prepare(
+    history
+      ? "SELECT id FROM orders WHERE rider_id = ? AND status = 'delivered' ORDER BY placed_at DESC LIMIT 50"
+      : "SELECT id FROM orders WHERE rider_id = ? AND status NOT IN ('delivered','cancelled','rejected') ORDER BY placed_at ASC LIMIT 50",
+  ).bind(rider.id).all<{ id: string }>();
+  const orders = [];
+  for (const r of rows.results ?? []) {
+    const o = await serializeOrder(c.env.DB, r.id);
+    if (o) orders.push(o);
+  }
+  return c.json({ items: orders });
+});
+
+app.get("/orders/:id", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const row = await c.env.DB.prepare("SELECT id FROM orders WHERE id = ? AND rider_id = ?")
+    .bind(c.req.param("id"), rider.id)
+    .first<{ id: string }>();
+  if (!row) return c.json({ error: "order_not_found" }, 404);
+  return c.json({ order: await serializeOrder(c.env.DB, row.id) });
+});
+
+app.get("/earnings", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const row = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS delivered_count,
+            IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
+            IFNULL(SUM(CASE WHEN payment_method = 'cod' THEN total_poisha ELSE 0 END),0) AS cod_collected
+     FROM orders WHERE rider_id = ? AND status = 'delivered'`,
+  ).bind(rider.id).first<{ delivered_count: number; fee_total: number; cod_collected: number }>();
+  return c.json({
+    deliveredCount: row?.delivered_count ?? 0,
+    deliveryFeePoisha: row?.fee_total ?? 0,
+    codCollectedPoisha: row?.cod_collected ?? 0,
+  });
+});
+
+const ACTION_TO_STATUS: Record<string, string> = {
+  pickup: "picked_up",
+  "on-the-way": "on_the_way",
+  deliver: "delivered",
+};
+
+app.post("/orders/:id/transition", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const orderId = c.req.param("id");
+  const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND rider_id = ?")
+    .bind(orderId, rider.id)
+    .first<Record<string, unknown>>();
+  if (!order) return c.json({ error: "order_not_found" }, 404);
+
+  const body = await c.req.json().catch(() => ({}));
+  const action = typeof (body as Record<string, unknown>).action === "string"
+    ? (body as Record<string, unknown>).action as string
+    : "";
+  const toStatus = ACTION_TO_STATUS[action];
+  if (!toStatus) return c.json({ error: "invalid_action" }, 400);
+  if (!canTransition(String(order.status), toStatus)) {
+    return c.json({ error: "invalid_status_transition", from: order.status, to: toStatus }, 409);
+  }
+
+  const now = Date.now();
+  const notes: Record<string, string> = {
+    pickup: "Rider picked up the order",
+    "on-the-way": "Rider is on the way",
+    deliver: "Delivered by rider",
+  };
+  const statements: D1PreparedStatement[] = [
+    c.env.DB.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").bind(toStatus, now, orderId),
+    eventStatement(c.env.DB, orderId, toStatus, notes[action], "rider", user.id, now),
+  ];
+  // COD cash changes hands at the door: mark collected (platform reconciliation is Phase 3).
+  if (action === "deliver" && order.payment_method === "cod" && order.payment_status === "cod_due") {
+    statements.push(
+      c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, orderId),
+    );
+  }
+  await c.env.DB.batch(statements);
+  return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+});
+
+export default app;
+
+/** Public restaurant-rider tracking link endpoints (token-authenticated, no account). */
+export const publicTrackApp = new Hono<{ Bindings: Env }>();
+
+publicTrackApp.get("/:token/location", async (c) => {
+  const tokenHash = await sha256Hex(c.req.param("token"));
+  const order = await c.env.DB.prepare(
+    "SELECT id, order_code, status, lat, lng FROM orders WHERE tracking_token_hash = ?",
+  ).bind(tokenHash).first<{ id: string; order_code: string; status: string; lat: number | null; lng: number | null }>();
+  if (!order) return c.json({ error: "invalid_tracking_link" }, 404);
+  const loc = await getOrderLocation(c.env, order.id);
+  const distanceKm =
+    loc && order.lat != null && order.lng != null
+      ? Math.round(haversineKm({ lat: order.lat, lng: order.lng }, loc) * 100) / 100
+      : null;
+  return c.json({
+    orderCode: order.order_code,
+    status: order.status,
+    available: Boolean(loc),
+    lat: loc?.lat ?? null,
+    lng: loc?.lng ?? null,
+    updatedAt: loc?.updatedAt ?? null,
+    distanceKm,
+  });
+});
+
+publicTrackApp.post("/:token/location", async (c) => {
+  const tokenHash = await sha256Hex(c.req.param("token"));
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+  if (!isValidLatLng(b.lat, b.lng)) return c.json({ error: "valid_lat_lng_required" }, 400);
+  const order = await c.env.DB.prepare("SELECT id FROM orders WHERE tracking_token_hash = ?")
+    .bind(tokenHash)
+    .first<{ id: string }>();
+  if (!order) return c.json({ error: "invalid_tracking_link" }, 404);
+  await putOrderLocation(c.env, order.id, {
+    lat: b.lat as number,
+    lng: b.lng as number,
+    updatedAt: Date.now(),
+    riderId: null,
+  });
+  return c.json({ ok: true });
+});

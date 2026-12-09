@@ -16,6 +16,7 @@ import {
   parseModifiers,
   type PromoRow,
 } from "./cart";
+import { getOrderLocation } from "../lib/tracking";
 
 interface OrderRow {
   id: string;
@@ -39,6 +40,9 @@ interface OrderRow {
   payment_status: string;
   status: string;
   delivery_type: string;
+  rider_id: string | null;
+  restaurant_rider_name: string | null;
+  restaurant_rider_phone: string | null;
   placed_at: number;
   updated_at: number;
 }
@@ -48,7 +52,7 @@ const ORDER_SELECT = `
   FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
   WHERE o.id = ?`;
 
-async function serializeOrder(db: D1Database, orderId: string) {
+export async function serializeOrder(db: D1Database, orderId: string) {
   const order = await db.prepare(ORDER_SELECT).bind(orderId).first<OrderRow>();
   if (!order) return null;
   const items = await db
@@ -91,6 +95,9 @@ async function serializeOrder(db: D1Database, orderId: string) {
     totalPoisha: order.total_poisha,
     promoCode: order.promo_code,
     distanceKm: order.distance_km,
+    riderId: order.rider_id,
+    restaurantRiderName: order.restaurant_rider_name,
+    restaurantRiderPhone: order.restaurant_rider_phone,
     placedAt: order.placed_at,
     updatedAt: order.updated_at,
     items: (items.results ?? []).map((i) => ({
@@ -410,6 +417,33 @@ app.get("/:id", async (c) => {
     return c.json({ error: "order_not_found" }, 404);
   }
   return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
+});
+
+// GET /v1/orders/:id/track — latest rider GPS from the order's Durable Object (owner/admin).
+// Pols every ~10s from the customer app while picked_up/on_the_way (WebSocket upgrade is Phase 3).
+app.get("/:id/track", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const order = await c.env.DB.prepare("SELECT user_id, status, lat, lng FROM orders WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ user_id: string; status: string; lat: number | null; lng: number | null }>();
+  if (!order || (order.user_id !== user.id && user.role !== "admin")) {
+    return c.json({ error: "order_not_found" }, 404);
+  }
+  const loc = await getOrderLocation(c.env, c.req.param("id"));
+  if (!loc) return c.json({ available: false, status: order.status });
+  const distanceKm =
+    order.lat != null && order.lng != null
+      ? Math.round(haversineKm({ lat: order.lat, lng: order.lng }, loc) * 100) / 100
+      : null;
+  return c.json({
+    available: true,
+    status: order.status,
+    lat: loc.lat,
+    lng: loc.lng,
+    updatedAt: loc.updatedAt,
+    distanceKm,
+  });
 });
 
 // Manual bKash/Nagad: customer submits TrxID; admin verifies before the restaurant preps (Phase 2 UI).

@@ -33,6 +33,7 @@ import com.foodbuzz.ui.LoginScreen
 import com.foodbuzz.ui.OrderDetailScreen
 import com.foodbuzz.ui.OrdersScreen
 import com.foodbuzz.ui.RestaurantScreen
+import com.foodbuzz.ui.RiderScreen
 import kotlinx.coroutines.launch
 
 private sealed interface CustomerScreen {
@@ -95,7 +96,7 @@ class MainActivity : ComponentActivity() {
                             screen = CustomerScreen.Home
                         }
                     } else if (isRider) {
-                        RiderPlaceholder(session = currentSession, onLogout = { logout() })
+                        RiderScreen(email = currentSession.email, onLogout = { logout() })
                     } else {
                         BackHandler(enabled = screen !is CustomerScreen.Home) {
                             screen = when (val s = screen) {
@@ -145,40 +146,3 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Rider app Phase 2 placeholder. Proves login + API connectivity for now. */
-@Composable
-private fun RiderPlaceholder(session: Session, onLogout: () -> Unit) {
-    var names by remember { mutableStateOf<List<String>>(emptyList()) }
-    var status by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-
-    Column(modifier = Modifier.padding(24.dp)) {
-        Text("FoodBuzz Rider (Phase 0)")
-        Spacer(Modifier.height(8.dp))
-        Text("Signed in as ${session.email} (${session.role})")
-        Spacer(Modifier.height(8.dp))
-        Text("Rider offers, navigation and earnings arrive in Phase 2.")
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = {
-            scope.launch {
-                status = "Loading restaurants…"
-                try {
-                    names = ApiClient.fetchRestaurants().map { it.name }
-                    status = if (names.isEmpty()) "No restaurants yet — run the seed." else "Connected to API ✓"
-                } catch (e: Exception) {
-                    status = "Error: ${e.message}"
-                }
-            }
-        }) {
-            Text("Test API connection")
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(status)
-        names.forEach { name ->
-            Spacer(Modifier.height(6.dp))
-            Text("• $name")
-        }
-        Spacer(Modifier.height(16.dp))
-        TextButton(onClick = onLogout) { Text("Logout") }
-    }
-}

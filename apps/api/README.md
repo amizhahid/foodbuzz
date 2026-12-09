@@ -71,3 +71,24 @@ Never set `ALLOW_DEV_OTP=true` outside local `.dev.vars`.
 | GET | `/v1/orders`, `/v1/orders/:id` | Bearer (owner) |
 | POST | `/v1/orders/:id/payment/claim` | Bearer — submit bKash/Nagad TrxID for verification |
 | POST | `/v1/orders/:id/cancel` | Bearer — cancel while `placed` & unpaid |
+| GET | `/v1/orders/:id/track` | Bearer (owner) — latest rider GPS from Durable Object |
+| GET/PATCH | `/v1/partner/restaurant` | Bearer (restaurant owner) — settings, open/closed |
+| GET/POST/PATCH | `/v1/partner/menu`, `/categories`, `/menu-items` | Bearer (owner) — menu management |
+| GET | `/v1/partner/orders?filter=active\|history\|new` | Bearer (owner) |
+| POST | `/v1/partner/orders/:id/transition` | Bearer (owner) — accept (blocked until prepaid verified) / reject / preparing / ready / assign-rider / handover / on-the-way / delivered |
+| POST | `/v1/partner/orders/:id/tracking-link` | Bearer (owner) — browser tracking token for restaurant's own rider |
+| GET/POST | `/v1/public/track/:token/location` | — token-authenticated rider location sharing + customer view |
+| GET | `/v1/admin/stats` | Bearer (admin) |
+| GET/POST | `/v1/admin/payment-claims`, `/:id/verify`, `/:id/reject` | Bearer (admin) — bKash/Nagad verification queue |
+| GET | `/v1/admin/orders` | Bearer (admin) |
+| POST | `/v1/admin/orders/:id/auto-dispatch` | Bearer (admin) — nearest online verified free rider |
+| POST | `/v1/admin/orders/:id/assign-rider` · `/:id/cancel` | Bearer (admin) |
+| GET/PATCH | `/v1/admin/riders`, `/v1/admin/restaurants` | Bearer (admin) — verify riders, commission/delivery-mode |
+| POST/GET | `/v1/rider/register`, `/v1/rider/me`, `/v1/rider/status` | Bearer — rider onboarding (admin verifies) |
+| POST | `/v1/rider/location` | Bearer (rider) — GPS ping → rider row + order Durable Object |
+| GET | `/v1/rider/orders`, `/v1/rider/orders/:id`, `/v1/rider/earnings` | Bearer (rider) |
+| POST | `/v1/rider/orders/:id/transition` | Bearer (rider) — pickup / on-the-way / deliver (COD marked paid) |
+
+**Promoting an admin** (after the user signs up once via OTP):
+`npx wrangler d1 execute foodbuzz-db --remote --command="UPDATE users SET role='admin' WHERE email='you@example.com'"`
+(local demo seed already includes `admin@foodbuzz.demo`.)
