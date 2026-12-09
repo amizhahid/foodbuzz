@@ -210,7 +210,7 @@ annoying, never a bill. Cache rules should be tightened before that day arrives.
 
 - Flow: email → 6-digit code (10 min expiry) → verify → JWT (15 min) + rotating
   refresh token (hashed in D1, 30 days). Code stored **hashed** in D1 `otp_codes`.
-- Limits: 60 s resend cooldown · max 5 codes/email/hour · per-IP/hour cap ·
+- Limits: 60 s resend cooldown · max 10 codes/email/hour · per-IP/hour cap ·
   max 3 verify attempts per code. All enforced with cheap D1 counters.
 - Sending: **Brevo free API** via Worker `fetch` — 300 emails/day, no credit card,
   no domain needed (verify your sender email once). Provider interface

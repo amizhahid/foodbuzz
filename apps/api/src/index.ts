@@ -53,6 +53,7 @@ app.route("/v1/public/track", publicTrackApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_PER_EMAIL_PER_HOUR = 10;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const ACCESS_TTL_SEC = 15 * 60;
 
@@ -92,7 +93,9 @@ app.post("/v1/auth/email/otp/request", async (c) => {
   if (recentForEmail?.last_at && now - recentForEmail.last_at < 60_000) {
     return c.json({ error: "please_wait_before_resending" }, 429);
   }
-  if ((recentForEmail?.n ?? 0) >= 5) return c.json({ error: "too_many_codes_for_email" }, 429);
+  if ((recentForEmail?.n ?? 0) >= OTP_MAX_PER_EMAIL_PER_HOUR) {
+    return c.json({ error: "too_many_codes_for_email" }, 429);
+  }
 
   const recentForIp = await c.env.DB.prepare(
     "SELECT COUNT(*) AS n FROM otp_codes WHERE requested_ip_hash = ? AND created_at > ?",
