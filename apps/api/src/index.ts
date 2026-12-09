@@ -18,7 +18,29 @@ export { OrderTracker } from "./lib/tracking";
 
 const app = new Hono<{ Bindings: Env }>();
 
-app.use("*", cors({ origin: ["https://foodbuzz.pages.dev", "http://localhost:5173", "http://localhost:3000"] }));
+const ALLOWED_ORIGINS = new Set([
+  "https://foodbuzz-web-dashboard.pages.dev",
+  "https://foodbuzz-web.pages.dev",
+  "https://foodbuzz.pages.dev",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:3000",
+]);
+
+app.use(
+  "*",
+  cors({
+    origin: (origin) => {
+      if (!origin) return "";
+      if (ALLOWED_ORIGINS.has(origin)) return origin;
+      // Cloudflare Pages preview deployments: <branch>.<project>.pages.dev
+      if (/^https:\/\/[a-z0-9-]+\.(foodbuzz|foodbuzz-web|foodbuzz-web-dashboard)\.pages\.dev$/.test(origin)) {
+        return origin;
+      }
+      return "";
+    },
+  }),
+);
 
 app.route("/v1/cart", cartApp);
 app.route("/v1/orders", ordersApp);

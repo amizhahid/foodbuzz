@@ -73,6 +73,8 @@ async function rawFetch(path: string, init: RequestInit): Promise<Json> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+  }).catch(() => {
+    throw new Error("network_error");
   });
   const json = (await res.json().catch(() => ({}))) as Json;
   if (!res.ok) {
@@ -116,9 +118,18 @@ export async function apiFetch<T = Json>(
     });
   };
 
-  let res = await send();
-  if (res.status === 401 && (await tryRefresh())) {
+  let res;
+  try {
     res = await send();
+  } catch {
+    throw new Error("network_error");
+  }
+  if (res.status === 401 && (await tryRefresh())) {
+    try {
+      res = await send();
+    } catch {
+      throw new Error("network_error");
+    }
   }
   const json = (await res.json().catch(() => ({}))) as Json;
   if (!res.ok) {
@@ -143,6 +154,7 @@ export function friendlyError(code: string): string {
     not_a_partner: "This account is not linked to a restaurant.",
     admin_only: "Admin access only.",
     unauthorized: "Session expired — please sign in again.",
+    network_error: "Could not reach the server. Check your connection and try again.",
   };
   return map[code] ?? code.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
