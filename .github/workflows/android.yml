@@ -20,7 +20,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
       - uses: gradle/actions/setup-gradle@v4
       # Wrapper is committed (Gradle 8.10.2, required by AGP 8.8); this is only a fallback.
       - name: Generate Gradle wrapper if missing
