@@ -720,6 +720,8 @@ private fun CustomerShell(
             onBack = { screen = CustomerScreen.Home },
             onBrowseRestaurants = { screen = CustomerScreen.Home },
             onCheckout = { screen = CustomerScreen.Checkout },
+            onOpenOrders = { screen = CustomerScreen.Orders },
+            onOpenAccount = { screen = CustomerScreen.Account },
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
@@ -732,10 +734,14 @@ private fun CustomerShell(
         is CustomerScreen.Search -> com.foodbuzz.ui.SearchScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             onOpenGrocery = { screen = CustomerScreen.Grocery },
+            onOpenOrders = { screen = CustomerScreen.Orders },
+            onOpenAccount = { screen = CustomerScreen.Account },
         )
         is CustomerScreen.Grocery -> com.foodbuzz.ui.GroceryScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             onOpenCart = { screen = CustomerScreen.Cart },
+            onOpenOrders = { screen = CustomerScreen.Orders },
+            onOpenAccount = { screen = CustomerScreen.Account },
         )
         is CustomerScreen.Account -> com.foodbuzz.ui.AccountScreen(
             email = email,

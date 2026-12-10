@@ -59,6 +59,8 @@ private val POPULAR_SHOP_SEARCHES = listOf("chips", "biscuit", "coffee", "drinks
 fun SearchScreen(
     onOpenRestaurant: (RestaurantSummary) -> Unit,
     onOpenGrocery: () -> Unit = {},
+    onOpenOrders: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
@@ -90,16 +92,17 @@ fun SearchScreen(
         runCatching { featured = ApiClient.fetchRestaurants("") }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(PandaPinkDark, Color(0xFF3B2548))), RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                .padding(16.dp),
+                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
         ) {
             Column {
-                Text("Search", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.height(12.dp))
+                CustomerMiniHeaderRow(onBellClick = onOpenOrders, onAvatarClick = onOpenAccount)
+                Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                    Text("Search", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -122,25 +125,36 @@ fun SearchScreen(
                     keyboardActions = KeyboardActions(onSearch = { doSearch(query) }),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                }
             }
         }
 
         Row(
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.White)
-                    .padding(vertical = 11.dp),
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Maroon)
+                    .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Restaurants", fontWeight = FontWeight.Bold, color = PandaPink, fontSize = 14.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🍴", fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restaurants", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.5.sp)
+                }
             }
             Box(
-                modifier = Modifier.weight(1f).clickable { onOpenGrocery() }.padding(vertical = 11.dp),
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Color.White)
+                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                    .clickable { onOpenGrocery() }.padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Grocery", fontWeight = FontWeight.SemiBold, color = Color(0xFF6B6159), fontSize = 14.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🧺", fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Grocery", fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450), fontSize = 13.5.sp)
+                }
             }
         }
 
@@ -167,7 +181,11 @@ fun SearchScreen(
             } else {
                 item {
                     Column {
-                        Text("Cuisines", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("🍴", fontSize = 16.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cuisines", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             items(HOME_CATEGORIES, key = { it.label }) { category ->
@@ -192,41 +210,53 @@ fun SearchScreen(
                 if (featured.isNotEmpty()) {
                     item {
                         Column {
-                            Text("Featured on FoodBuzz", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("⭐", fontSize = 16.sp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Featured on FoodBuzz", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                            }
                             Spacer(Modifier.height(10.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(featured.take(6), key = { it.id }) { restaurant ->
-                                    Column(
-                                        modifier = Modifier
-                                            .width(220.dp)
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(Color.White)
-                                            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(18.dp))
-                                            .clickable { onOpenRestaurant(restaurant) },
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth().height(96.dp)
-                                                .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(categoryEmoji(restaurant), fontSize = 44.sp)
-                                            if (!restaurant.imageUrl.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = restaurant.imageUrl,
-                                                    contentDescription = restaurant.name,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                featured.take(6).chunked(2).forEach { pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                        pair.forEach { restaurant ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(18.dp))
+                                                    .background(Color.White)
+                                                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
+                                                    .clickable { onOpenRestaurant(restaurant) },
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxWidth().height(92.dp)
+                                                        .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(categoryEmoji(restaurant), fontSize = 40.sp)
+                                                    if (!restaurant.imageUrl.isNullOrBlank()) {
+                                                        AsyncImage(
+                                                            model = restaurant.imageUrl,
+                                                            contentDescription = restaurant.name,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                    Text(restaurant.name, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text("★", color = BrandGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                        Text(
+                                                            " ${restaurant.ratingAvg} · Min ${formatTaka(restaurant.minOrderPoisha)}",
+                                                            fontSize = 12.sp,
+                                                            color = Color(0xFF756B78),
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
-                                        Column(modifier = Modifier.padding(12.dp)) {
-                                            Text(restaurant.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(
-                                                "★ ${restaurant.ratingAvg} • Min ${formatTaka(restaurant.minOrderPoisha)}",
-                                                fontSize = 12.5.sp,
-                                                color = Color(0xFF756B78),
-                                            )
-                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
@@ -235,7 +265,7 @@ fun SearchScreen(
                 }
                 item {
                     Column {
-                        Text("Popular searches in restaurants", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("🔥 Popular searches in restaurants", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(POPULAR_RESTAURANT_SEARCHES) { term ->
@@ -243,7 +273,7 @@ fun SearchScreen(
                             }
                         }
                         Spacer(Modifier.height(18.dp))
-                        Text("Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("🏪 Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(POPULAR_SHOP_SEARCHES) { term ->
@@ -289,6 +319,14 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
             contentAlignment = Alignment.Center,
         ) {
             Text(categoryEmoji(restaurant), fontSize = 26.sp)
+            if (!restaurant.imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = restaurant.imageUrl,
+                    contentDescription = restaurant.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

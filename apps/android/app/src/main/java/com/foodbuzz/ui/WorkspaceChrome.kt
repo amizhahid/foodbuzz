@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,12 +22,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.foodbuzz.R
 
 /** Deep maroon palette from the FoodBuzz cloche artwork (workspace screens).
  * Spec: burgundy #780020, deep burgundy #390014, orange #FF7100, gold #FFB629. */
@@ -280,5 +285,65 @@ fun SectionHeading(icon: String, title: String) {
         Text(icon, fontSize = 18.sp, color = BrandOrangeHi)
         Spacer(Modifier.width(7.dp))
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+    }
+}
+
+/**
+ * Customer-app mini header row (reference): standalone cloche logo +
+ * FoodBuzz wordmark on the left, notification bell with badge and a
+ * profile avatar on the right. Hosts provide the burgundy background.
+ */
+@Composable
+fun CustomerMiniHeaderRow(
+    onBellClick: (() -> Unit)? = null,
+    onAvatarClick: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.logo_cloche),
+            contentDescription = "FoodBuzz logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.height(36.dp).width(54.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = androidx.compose.ui.text.buildAnnotatedString {
+                withStyle(
+                    androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                ) { append("Food") }
+                withStyle(
+                    androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                ) { append("Buzz") }
+            },
+            fontSize = 20.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Spacer(Modifier.weight(1f))
+        Box(
+            modifier = Modifier.clickable { onBellClick?.invoke() },
+            contentAlignment = Alignment.TopEnd,
+        ) {
+            Text("🔔", fontSize = 23.sp)
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(BrandOrange),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                .clickable { onAvatarClick?.invoke() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("👤", fontSize = 20.sp)
+        }
     }
 }

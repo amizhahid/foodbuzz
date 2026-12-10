@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -95,21 +97,34 @@ fun AccountScreen(
         ?: email.substringBefore("@")
     val initial = displayName.take(1).uppercase()
 
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                .padding(bottom = 8.dp),
+        ) {
+            CustomerMiniHeaderRow(onBellClick = onOpenOrders, onAvatarClick = null)
+        }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
             Column {
-                Text("Account", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("👤", fontSize = 21.sp)
+                    Spacer(Modifier.width(7.dp))
+                    Text("Account", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                }
                 ErrorText(error)
             }
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Box(
-                    modifier = Modifier.size(58.dp).clip(CircleShape).background(PandaPink),
+                    modifier = Modifier.size(58.dp).clip(CircleShape).background(Color(0xFFF5A623)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(initial, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
@@ -118,7 +133,7 @@ fun AccountScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(displayName, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(email, fontSize = 13.sp, color = Color(0xFF756B78))
-                    Text("View profile", fontSize = 12.5.sp, color = PandaPink, fontWeight = FontWeight.SemiBold)
+                    Text("View profile →", fontSize = 12.5.sp, color = BrandOrange, fontWeight = FontWeight.SemiBold)
                 }
                 me?.role?.takeIf { it.isNotBlank() && it != "customer" }?.let { role ->
                     Box(
@@ -131,32 +146,48 @@ fun AccountScreen(
             }
         }
         item {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF7C3AED), Color(0xFFA855F7))))
-                    .clickable { showPro = !showPro }
-                    .padding(18.dp),
+                    .background(MaroonGradient)
+                    .clickable { showPro = !showPro },
             ) {
-                Text("Save on your future orders with FoodBuzz Pro", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 21.sp)
-                Spacer(Modifier.height(6.dp))
-                Text("Learn more  ›", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                if (showPro) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Members get free delivery on larger orders and member-only vouchers. Launching soon — the codes below already work in your cart today.",
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 44.dp, y = 52.dp)
+                        .size(150.dp)
+                        .clip(CircleShape)
+                        .background(BrandOrange.copy(alpha = 0.16f)),
+                )
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("👑", fontSize = 26.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Save on your future orders with FoodBuzz Pro", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 21.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Learn more →", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text("👑", fontSize = 42.sp)
+                    }
+                    if (showPro) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Members get free delivery on larger orders and member-only vouchers. Launching soon — the codes below already work in your cart today.",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
                 }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 AccountShortcut(modifier = Modifier.weight(1f), icon = "🧾", label = "Orders") { onOpenOrders() }
-                AccountShortcut(modifier = Modifier.weight(1f), icon = "♥", label = "Favourites") { onOpenFavourites() }
+                AccountShortcut(modifier = Modifier.weight(1f), icon = "♥", label = "Favourites", iconColor = Color(0xFFE11D48)) { onOpenFavourites() }
                 AccountShortcut(modifier = Modifier.weight(1f), icon = "📍", label = "Addresses") { onOpenAddresses() }
             }
         }
@@ -165,12 +196,14 @@ fun AccountScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text("৳0", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = PandaPink)
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("👛", fontSize = 26.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Refund account — wallet top-up & refunds are coming in the next release.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
                     }
-                    Text("Refund account — wallet top-up & refunds are coming in the next release.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                    Text("৳0", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BrandOrange)
                 }
             }
         }
@@ -181,6 +214,8 @@ fun AccountScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("✉️", fontSize = 19.sp)
+                        Spacer(Modifier.width(8.dp))
                         Text("Email verification", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         if (me?.emailVerified == true) {
                             Box(
@@ -201,12 +236,12 @@ fun AccountScreen(
                             color = Color(0xFF756B78),
                         )
                         Spacer(Modifier.height(10.dp))
-                        Button(
-                            enabled = !verifyBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = PandaPink, contentColor = Color(0xFF24132F)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                .clickable(enabled = !verifyBusy) {
                                 verifyBusy = true
                                 scope.launch {
                                     try {
@@ -220,8 +255,18 @@ fun AccountScreen(
                                         verifyBusy = false
                                     }
                                 }
-                            },
-                        ) { Text("Send verification code", fontWeight = FontWeight.Bold) }
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("➤", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                Spacer(Modifier.width(7.dp))
+                                Text("Send verification code", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF390014))
+                            }
+                        }
                     } else {
                         Text("Enter the 6-digit code sent to your email.", fontSize = 13.sp, color = Color(0xFF756B78))
                         verifyDevCode?.let { Text("Dev mode code: $it", fontSize = 13.sp) }
@@ -235,12 +280,15 @@ fun AccountScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(10.dp))
-                        Button(
-                            enabled = !verifyBusy && verifyCode.length == 6,
-                            colors = ButtonDefaults.buttonColors(containerColor = PandaPink, contentColor = Color(0xFF24132F)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    brush = if (verifyBusy || verifyCode.length != 6) SolidColor(Color(0xFFF3E4D8))
+                                    else Brush.horizontalGradient(listOf(BrandGold, BrandOrange)),
+                                )
+                                .clickable(enabled = !verifyBusy && verifyCode.length == 6) {
                                 verifyBusy = true
                                 scope.launch {
                                     try {
@@ -256,15 +304,19 @@ fun AccountScreen(
                                         verifyBusy = false
                                     }
                                 }
-                            },
-                        ) { Text("Verify email", fontWeight = FontWeight.Bold) }
+                            }
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                                Text("Verify email", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF390014))
+                            }
+                        }
                     }
                 }
             }
         }
         item {
             Column {
-                Text("Perks for you", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("🎁 Perks for you", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(8.dp))
                 PerkRow("👑", "Become a pro") { showPro = !showPro }
                 if (showPro) {
@@ -305,7 +357,7 @@ fun AccountScreen(
         }
         item {
             Column {
-                Text("General", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("General", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(8.dp))
                 PerkRow("💬", "Help center") { showTerms = !showTerms }
                 if (showTerms) {
@@ -328,18 +380,19 @@ fun AccountScreen(
         item {
             Button(
                 onClick = onLogout,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = PandaPink),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp).border(1.dp, PandaPink, RoundedCornerShape(14.dp)),
-            ) { Text("Logout", fontWeight = FontWeight.Bold) }
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Maroon),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp).border(1.5.dp, Maroon, RoundedCornerShape(999.dp)),
+            ) { Text("↪ Logout", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
             Spacer(Modifier.height(8.dp))
             Text("FoodBuzz • Version 0.3.0 (demo)", fontSize = 11.5.sp, color = Color(0xFF9A909D), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
+    }
 }
 
 @Composable
-private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: String, onClick: () -> Unit) {
+private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: String, iconColor: Color = Color.Unspecified, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -349,7 +402,7 @@ private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: 
             .clickable(onClick = onClick)
             .padding(vertical = 16.dp),
     ) {
-        Text(icon, fontSize = 24.sp)
+        Text(icon, fontSize = 24.sp, color = iconColor)
         Spacer(Modifier.height(6.dp))
         Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
@@ -357,13 +410,22 @@ private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: 
 
 @Composable
 private fun PerkRow(icon: String, label: String, onClick: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 11.dp),
-    ) {
-        Text(icon, fontSize = 19.sp, modifier = Modifier.width(34.dp))
-        Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White)
+                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+        ) {
+            Text(icon, fontSize = 20.sp, modifier = Modifier.width(36.dp))
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 

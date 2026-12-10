@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +59,8 @@ private val GROCERY_CATEGORIES = listOf("All", "Grocery", "Convenience", "Health
 fun GroceryScreen(
     onOpenRestaurant: (RestaurantSummary) -> Unit,
     onOpenCart: () -> Unit,
+    onOpenOrders: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     var shops by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var featuredShop by remember { mutableStateOf<RestaurantSummary?>(null) }
@@ -98,17 +101,20 @@ fun GroceryScreen(
         else -> shops
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        // ── Burgundy header: mini brand row + screen title ───────────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(PandaPinkDark, Color(0xFF3B2548))), RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                .padding(16.dp),
+                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
         ) {
             Column {
-                Text("Grocery", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.height(4.dp))
-                Text("Everyday essentials from nearby shops", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                CustomerMiniHeaderRow(onBellClick = onOpenOrders, onAvatarClick = onOpenAccount)
+                Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 18.dp)) {
+                    Text("Grocery", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(3.dp))
+                    Text("Everyday essentials from nearby shops", color = Color.White.copy(alpha = 0.78f), fontSize = 13.5.sp)
+                }
             }
         }
 
@@ -123,8 +129,8 @@ fun GroceryScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (category == label) PandaPink else Color.White)
-                                .border(1.dp, if (category == label) PandaPink else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                .background(if (category == label) BrandGold else Color.White)
+                                .border(1.dp, if (category == label) BrandGold else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
                                 .clickable { category = label }
                                 .padding(horizontal = 15.dp, vertical = 9.dp),
                         ) {
@@ -132,7 +138,7 @@ fun GroceryScreen(
                                 label,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (category == label) Color.White else Color(0xFF6B6159),
+                                color = if (category == label) Color(0xFF390014) else Color(0xFF6B6159),
                             )
                         }
                     }
@@ -149,27 +155,68 @@ fun GroceryScreen(
                 else -> {
                     featuredShop?.let { shop ->
                         item {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Color.White)
-                                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(20.dp))
+                                    .height(134.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(MaroonGradient)
                                     .clickable { onOpenRestaurant(shop) },
                             ) {
+                                Column(
+                                    modifier = Modifier.weight(1.05f).fillMaxHeight().padding(start = 16.dp, top = 14.dp, bottom = 14.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Text(
+                                        shop.name,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        lineHeight = 23.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("★", color = BrandGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            " ${shop.ratingAvg} · Min ${formatTaka(shop.minOrderPoisha)}",
+                                            fontSize = 12.5.sp,
+                                            color = Color.White.copy(alpha = 0.92f),
+                                        )
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        "🛵 ${deliveryModeLabel(shop.deliveryMode)}",
+                                        fontSize = 12.5.sp,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                    )
+                                }
                                 Box(
-                                    modifier = Modifier.fillMaxWidth().height(110.dp)
-                                        .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                    modifier = Modifier.weight(0.95f).fillMaxHeight(),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(categoryEmoji(shop), fontSize = 52.sp)
-                                }
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Text(shop.name, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        "★ ${shop.ratingAvg} • Min ${formatTaka(shop.minOrderPoisha)} • ${deliveryModeLabel(shop.deliveryMode)}",
-                                        fontSize = 12.5.sp,
-                                        color = Color(0xFF6B6159),
+                                    if (!shop.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = shop.imageUrl,
+                                            contentDescription = shop.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        Color(0xFF390014).copy(alpha = 0.9f),
+                                                        Color(0xFF390014).copy(alpha = 0.2f),
+                                                        Color.Transparent,
+                                                    ),
+                                                ),
+                                            ),
                                     )
                                 }
                             }
@@ -179,26 +226,34 @@ fun GroceryScreen(
                     if (products.isNotEmpty()) {
                         item {
                             Column {
-                                Text("Featured products", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Text("🎁", fontSize = 17.sp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Featured products", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                                    Text(
+                                        "See All →",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BrandOrange,
+                                        modifier = Modifier.clickable { featuredShop?.let { onOpenRestaurant(it) } }.padding(4.dp),
+                                    )
+                                }
                                 Spacer(Modifier.height(10.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     items(products, key = { it.id }) { item ->
                                         Column(
                                             modifier = Modifier
-                                                .width(158.dp)
-                                                .height(202.dp)
-                                                .clip(RoundedCornerShape(18.dp))
+                                                .width(152.dp)
+                                                .clip(RoundedCornerShape(20.dp))
                                                 .background(Color.White)
-                                                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
-                                                .padding(12.dp),
+                                                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(20.dp)),
                                         ) {
                                             Box(
-                                                modifier = Modifier.fillMaxWidth().height(76.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                modifier = Modifier.fillMaxWidth().height(94.dp)
                                                     .background(Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                Text(dishEmoji(item.name), fontSize = 34.sp)
+                                                Text(dishEmoji(item.name), fontSize = 40.sp)
                                                 if (!item.imageUrl.isNullOrBlank()) {
                                                     AsyncImage(
                                                         model = item.imageUrl,
@@ -208,7 +263,7 @@ fun GroceryScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(Modifier.height(8.dp))
+                                            Column(modifier = Modifier.padding(10.dp)) {
                                             Text(
                                                 item.name,
                                                 fontSize = 13.5.sp,
@@ -218,28 +273,40 @@ fun GroceryScreen(
                                                 modifier = Modifier.height(34.dp),
                                             )
                                             Spacer(Modifier.height(2.dp))
-                                            Text(formatTaka(item.pricePoisha), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = PandaPinkDark)
-                                            Spacer(Modifier.weight(1f))
-                                            Button(
-                                                onClick = {
-                                                    busyItemId = item.id
-                                                    scope.launch {
-                                                        try {
-                                                            ApiClient.addToCart(item.id, 1, null, emptyList())
-                                                            addedNote = "${item.name} added — tap Carts to check out"
-                                                        } catch (e: ApiException) {
-                                                            addedNote = friendlyError(e.code)
-                                                        } catch (e: Exception) {
-                                                            addedNote = e.message ?: "Couldn't add item"
-                                                        } finally {
-                                                            busyItemId = null
+                                            Text(formatTaka(item.pricePoisha), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                                            Spacer(Modifier.height(8.dp))
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                                    .clickable(enabled = busyItemId != item.id) {
+                                                        busyItemId = item.id
+                                                        scope.launch {
+                                                            try {
+                                                                ApiClient.addToCart(item.id, 1, null, emptyList())
+                                                                addedNote = "${item.name} added — tap Carts to check out"
+                                                            } catch (e: ApiException) {
+                                                                addedNote = friendlyError(e.code)
+                                                            } catch (e: Exception) {
+                                                                addedNote = e.message ?: "Couldn't add item"
+                                                            } finally {
+                                                                busyItemId = null
+                                                            }
                                                         }
                                                     }
-                                                },
-                                                enabled = busyItemId != item.id,
-                                                colors = ButtonDefaults.buttonColors(containerColor = PandaPink, contentColor = Color(0xFF24132F)),
-                                                modifier = Modifier.fillMaxWidth().height(42.dp),
-                                            ) { Text("Add", fontWeight = FontWeight.Bold) }
+                                                    .padding(vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    if (busyItemId == item.id) "Adding…" else "🛒 Add",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFF390014),
+                                                )
+                                            }
+                                            }
                                         }
                                     }
                                 }
@@ -251,7 +318,13 @@ fun GroceryScreen(
                         }
                     }
 
-                    item { Text("All shops", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("🏪", fontSize = 17.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("All shops", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
                     if (visibleShops.isEmpty()) {
                         item { Text("No shops in this category yet in the demo catalog.", color = Color(0xFF6B6159)) }
                     }
@@ -272,6 +345,14 @@ fun GroceryScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(categoryEmoji(shop), fontSize = 25.sp)
+                                if (!shop.imageUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = shop.imageUrl,
+                                        contentDescription = shop.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
