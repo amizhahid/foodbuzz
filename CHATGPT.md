@@ -162,7 +162,7 @@ Locally, OTP codes are returned in API responses (`devCode`) — **never** enabl
 
 ## 7. Android app map (unified)
 
-- `MainActivity` — restores session → `UnifiedShell`: probes capabilities (`GET /v1/me` role, `GET /v1/rider/me`, `GET /v1/partner/restaurant`) → **WorkspacePicker** (Order Food always; Rider always — registration inside; Restaurant shows “not linked” state if none; Admin card only if `role=admin`) → each workspace has a **Workspaces** button to go back.
+- `MainActivity` — restores session → `UnifiedShell`: probes capabilities (`GET /v1/me` role, `GET /v1/rider/me`, `GET /v1/partner/restaurant`). **Plain customer accounts (customer-only) skip the picker entirely** and land straight in ordering with no Workspaces button; accounts with a rider/restaurant/admin capability get the **WorkspacePicker** (Order Food always; Rider registration inside if not yet a rider; Restaurant shows “not linked” state if none; Admin card only if `role=admin`) and **Workspaces** buttons in each workspace header to switch back.
 - `CustomerShell` — own nav stack (Home/Restaurant/Cart/Checkout/Orders/Search/Grocery/Account/Addresses/Favourites) + bottom nav + first-run location explainer + promo popup.
 - All HTTP via `data/ApiClient.kt` (OkHttp + org.json). Access token in memory + `SessionStore` (SharedPreferences — *TODO: move to EncryptedSharedPreferences before production*); a 401 on an authenticated call triggers **one refresh-and-retry**.
 - Themes: brand orange global; customer screens use foodpanda pink (`PandaPink #D70F64` in `ui/Logo.kt`, same file as `LogoMark`/`LogoWordmark`).

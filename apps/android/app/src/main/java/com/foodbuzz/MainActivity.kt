@@ -66,6 +66,7 @@ import com.foodbuzz.ui.CheckoutScreen
 import com.foodbuzz.ui.HomeScreen
 import com.foodbuzz.ui.LoginScreen
 import com.foodbuzz.ui.LocationExplainer
+import com.foodbuzz.ui.LogoMark
 import com.foodbuzz.ui.LogoWordmark
 import com.foodbuzz.ui.PandaPink
 import com.foodbuzz.ui.OrderDetailScreen
@@ -199,12 +200,27 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
         hasRider = runCatching { ApiClient.fetchRiderMe() }.isSuccess
         hasPartner = runCatching { ApiClient.fetchPartnerRestaurant() }.isSuccess
         probing = false
+        // Regular customer accounts skip the workspace picker entirely and land
+        // straight in ordering. The picker is only for accounts with a rider,
+        // restaurant, or admin capability.
+        if (!hasRider && !hasPartner && !isAdmin && workspace == Workspace.Picker) {
+            workspace = Workspace.Customer
+        }
     }
 
     val backToPicker: () -> Unit = { workspace = Workspace.Picker }
 
-    when (workspace) {
-        Workspace.Picker -> WorkspacePicker(
+    when {
+        probing && workspace == Workspace.Picker -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    LogoMark(size = 72.dp)
+                    Spacer(Modifier.height(16.dp))
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        workspace == Workspace.Picker -> WorkspacePicker(
             email = session.email,
             probing = probing,
             hasRider = hasRider,
@@ -213,22 +229,23 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
             onOpen = { workspace = it },
             onLogout = onLogout,
         )
-        Workspace.Customer -> CustomerShell(
+        workspace == Workspace.Customer -> CustomerShell(
+            email = session.email,
+            onLogout = onLogout,
+            // Pure customer accounts never see the picker or a Workspaces button.
+            onSwitchWorkspace = if (hasRider || hasPartner || isAdmin) backToPicker else null,
+        )
+        workspace == Workspace.Rider -> RiderScreen(
             email = session.email,
             onLogout = onLogout,
             onSwitchWorkspace = backToPicker,
         )
-        Workspace.Rider -> RiderScreen(
+        workspace == Workspace.Partner -> RestaurantMobileScreen(
             email = session.email,
             onLogout = onLogout,
             onSwitchWorkspace = backToPicker,
         )
-        Workspace.Partner -> RestaurantMobileScreen(
-            email = session.email,
-            onLogout = onLogout,
-            onSwitchWorkspace = backToPicker,
-        )
-        Workspace.Admin -> AdminMobileScreen(
+        workspace == Workspace.Admin -> AdminMobileScreen(
             email = session.email,
             onLogout = onLogout,
             onSwitchWorkspace = backToPicker,
