@@ -68,7 +68,7 @@ function LoginForm({ onSuccess }: { onSuccess: (user: SessionUser) => void }) {
   return (
     <div className="login-bg">
       <div className="login-card">
-        <div className="brand-mark">FB</div>
+        <img className="brand-mark" src="/foodbuzz-icon.svg" alt="" />
         <h2>{title}</h2>
         <p className="muted" style={{ marginTop: 0 }}>{subtitle}</p>
 
@@ -395,7 +395,7 @@ export default function App() {
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">FB</div>
+          <img className="brand-mark" src="/foodbuzz-icon.svg" alt="" />
           <div>
             <div className="brand-name">FoodBuzz</div>
             <div className="brand-sub">Console</div>
