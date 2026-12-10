@@ -106,7 +106,7 @@ body {
     background: #fff; color: var(--text); border: 1px solid var(--border); border-radius: 12px;
     padding: 10px 12px; font-weight: 600; cursor: pointer; font-size: 14px;
   }
-  .mobile-nav button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .mobile-nav button.active { background: var(--accent); border-color: var(--accent); color: #24132f; }
   .topbar { padding: 14px 16px; }
   .content { padding: 16px 16px 40px; }
 }
@@ -135,7 +135,7 @@ body {
 .break-all { word-break: break-all; }
 
 button {
-  background: var(--accent); color: #fff; border: 0; border-radius: 11px;
+  background: var(--accent); color: #24132f; border: 0; border-radius: 11px;
   padding: 9px 17px; font-weight: 600; cursor: pointer; font-size: 14px;
   transition: background 0.15s ease, transform 0.05s ease;
 }
