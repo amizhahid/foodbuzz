@@ -892,7 +892,7 @@ private fun CategoryPill(label: String, selected: Boolean, onClick: () -> Unit) 
 
 /** Shared Add / quantity-stepper / sold-out control for grid cards and list rows. */
 @Composable
-private fun MenuAddControl(
+internal fun MenuAddControl(
     item: MenuItem,
     cartQty: Int,
     onAdd: () -> Unit,
@@ -1089,7 +1089,7 @@ private fun MenuGridRow(
 }
 
 @Composable
-private fun ModifierDialog(
+internal fun ModifierDialog(
     item: MenuItem,
     onDismiss: () -> Unit,
     onConfirm: (qty: Int, note: String?, optionIds: List<String>) -> Unit,

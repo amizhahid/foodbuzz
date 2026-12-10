@@ -6,6 +6,8 @@ import com.foodbuzz.ui.Maroon
 import com.foodbuzz.ui.MaroonGradient
 import com.foodbuzz.ui.CustomerNavItem
 import com.foodbuzz.ui.FoodBuzzBottomNavigation
+import com.foodbuzz.ui.ExploreFilterState
+import com.foodbuzz.ui.RestaurantExploreScreen
 import com.foodbuzz.ui.profile.ProfileRepository
 import com.foodbuzz.ui.FoodBuzzIcon
 import com.foodbuzz.ui.FoodBuzzIcons
@@ -136,6 +138,7 @@ private sealed interface CustomerScreen {
     object Account : CustomerScreen
     object Addresses : CustomerScreen
     object Favourites : CustomerScreen
+    data class Explore(val presetSort: String = "") : CustomerScreen
 }
 
 private enum class Workspace { Picker, Customer, Rider, Partner, Admin }
@@ -607,6 +610,8 @@ private fun CustomerShell(
 ) {
     var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
     var cartCount by remember { mutableStateOf(0) }
+    var cartRefreshTick by remember { mutableStateOf(0) }
+    val exploreState = remember { ExploreFilterState() }
     val context = LocalContext.current
     var showExplainer by remember {
         mutableStateOf(
@@ -629,7 +634,7 @@ private fun CustomerShell(
         showExplainer = false
     }
 
-    LaunchedEffect(screen) {
+    LaunchedEffect(screen, cartRefreshTick) {
         runCatching { cartCount = ApiClient.fetchCart().itemCount }
     }
 
@@ -704,6 +709,8 @@ private fun CustomerShell(
             onSwitchWorkspace = onSwitchWorkspace,
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenGrocery = { screen = CustomerScreen.Grocery },
+            onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
+            onCartChanged = { cartRefreshTick++ },
         )
         is CustomerScreen.Restaurant -> RestaurantScreen(
             restaurantId = s.id,
@@ -760,6 +767,14 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             initialFavouritesOnly = true,
+            onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
+            onCartChanged = { cartRefreshTick++ },
+        )
+        is CustomerScreen.Explore -> RestaurantExploreScreen(
+            state = exploreState,
+            presetSort = s.presetSort,
+            onBack = { screen = CustomerScreen.Home },
+            onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
         )
         is CustomerScreen.OrderDetail -> OrderDetailScreen(
             orderId = s.id,

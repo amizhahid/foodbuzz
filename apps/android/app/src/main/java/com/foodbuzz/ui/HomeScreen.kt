@@ -130,10 +130,13 @@ fun HomeScreen(
     onOpenAccount: (() -> Unit)? = null,
     onOpenGrocery: (() -> Unit)? = null,
     initialFavouritesOnly: Boolean = false,
+    onOpenExplore: (String) -> Unit = {},
+    onCartChanged: () -> Unit = {},
 ) {
     var restaurants by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var banners by remember { mutableStateOf<List<HomeBanner>>(emptyList()) }
     var coupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
+    var discoverySections by remember { mutableStateOf<List<com.foodbuzz.data.DiscoverySection>>(emptyList()) }
     var copiedCode by remember { mutableStateOf<String?>(null) }
     var expandedCategories by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -161,6 +164,7 @@ fun HomeScreen(
                 restaurants = ApiClient.fetchRestaurants(query.trim())
                 runCatching { banners = ApiClient.fetchHomeBanners() }
                 runCatching { coupons = ApiClient.fetchHomeCoupons() }
+                runCatching { discoverySections = ApiClient.fetchDiscoveryHome() }
                 runCatching { favIds = ApiClient.fetchFavourites().map { it.id }.toSet() }
                 runCatching {
                     val first = ApiClient.fetchAddresses().firstOrNull()
@@ -216,7 +220,7 @@ fun HomeScreen(
     val headerCollapse = rememberHeaderCollapseProgress(listState)
 
     // Index of the filter-pills row in the LazyColumn (for the search filter button).
-    val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + 1 + (if (coupons.isNotEmpty()) 1 else 0)
+    val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + 1 + (if (coupons.isNotEmpty()) 1 else 0) + discoverySections.size
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Unified global header (location variant + search slot) ───────
@@ -433,6 +437,18 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // ── Discovery sections (one payload, data-driven) ────────
+            discoverySections.forEach { section ->
+                item(key = "disc-" + section.key) {
+                    DiscoverySectionBlock(
+                        section = section,
+                        onOpenRestaurant = onOpenRestaurant,
+                        onOpenExplore = onOpenExplore,
+                        onCartChanged = onCartChanged,
+                    )
                 }
             }
 

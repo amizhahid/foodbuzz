@@ -38,6 +38,9 @@ data class RestaurantSummary(
     val imageUrl: String?,
     val logoUrl: String? = null,
     val coverUrl: String? = null,
+    val etaMinutes: Int? = null,
+    val cuisine: String? = null,
+    val offer: DiscoveryOffer? = null,
     val addressText: String?,
     val deliveryMode: String,
     val ratingAvg: Double,
@@ -337,6 +340,82 @@ data class HomeBanner(
     val targetValue: String?,
     val sortOrder: Int = 0,
     val isActive: Boolean = true,
+)
+
+data class DiscoveryOffer(
+    val id: String = "",
+    val code: String,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int? = null,
+    val minOrderPoisha: Int = 0,
+    val description: String? = null,
+    val campaignName: String? = null,
+    val endsAt: Long? = null,
+)
+
+data class DiscoveryProduct(
+    val id: String,
+    val name: String,
+    val imageUrl: String?,
+    val pricePoisha: Int,
+    val compareAtPoisha: Int?,
+    val isVeg: Boolean,
+    val isAvailable: Boolean,
+    val stockStatus: String,
+    val prepTimeMin: Int?,
+    val modifiers: List<ModifierGroup>,
+    val restaurantId: String,
+    val restaurantName: String,
+) {
+    val isSoldOut: Boolean get() = stockStatus == "out_of_stock" || !isAvailable
+
+    fun toMenuItem(): MenuItem = MenuItem(
+        id = id,
+        categoryId = null,
+        name = name,
+        description = null,
+        pricePoisha = pricePoisha,
+        imageUrl = imageUrl,
+        isVeg = isVeg,
+        isAvailable = isAvailable,
+        modifiers = modifiers,
+        compareAtPoisha = compareAtPoisha,
+        stockStatus = stockStatus,
+        prepTimeMin = prepTimeMin,
+        isFeatured = true,
+    )
+}
+
+data class DiscoveryPromo(
+    val id: String,
+    val code: String,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int? = null,
+    val minOrderPoisha: Int = 0,
+    val description: String? = null,
+    val campaignName: String? = null,
+    val endsAt: Long? = null,
+    val restaurantId: String? = null,
+    val restaurantName: String? = null,
+    val restaurantImageUrl: String? = null,
+)
+
+data class DiscoverySection(
+    val key: String,
+    val title: String,
+    val type: String,
+    val order: Int,
+    val restaurants: List<RestaurantSummary> = emptyList(),
+    val products: List<DiscoveryProduct> = emptyList(),
+    val promos: List<DiscoveryPromo> = emptyList(),
+)
+
+data class ExploredPage(
+    val items: List<RestaurantSummary>,
+    val total: Int,
+    val cuisines: List<String>,
 )
 
 data class HomeCoupon(
@@ -648,6 +727,10 @@ object ApiClient {
         imageUrl = json.optString("image_url", json.optString("imageUrl")).ifBlank { null },
         logoUrl = json.optString("logoUrl").ifBlank { null },
         coverUrl = json.optString("coverUrl").ifBlank { null },
+        etaMinutes = if (json.isNull("etaMinutes") && json.isNull("eta_minutes")) null
+            else json.optInt("etaMinutes", json.optInt("eta_minutes")),
+        cuisine = json.optString("cuisine").ifBlank { null },
+        offer = json.optJSONObject("offer")?.let { parseDiscoveryOffer(it) },
         addressText = json.optString("address_text", json.optString("addressText")).ifBlank { null },
         deliveryMode = json.optString("delivery_mode", json.optString("deliveryMode", "both")),
         ratingAvg = json.optDouble("rating_avg", json.optDouble("ratingAvg", 0.0)),
@@ -674,6 +757,128 @@ object ApiClient {
         sortOrder = json.optInt("sortOrder"),
         isActive = json.optBoolean("isActive", true),
     )
+
+    private fun parseDiscoveryOffer(json: JSONObject): DiscoveryOffer = DiscoveryOffer(
+        id = json.optString("id"),
+        code = json.optString("code"),
+        type = json.optString("type"),
+        value = json.optInt("value"),
+        maxDiscountPoisha = if (json.isNull("maxDiscountPoisha")) null else json.optInt("maxDiscountPoisha"),
+        minOrderPoisha = json.optInt("minOrderPoisha"),
+        description = json.optString("description").ifBlank { null },
+        campaignName = json.optString("campaignName").ifBlank { null },
+        endsAt = if (json.isNull("endsAt")) null else json.optLong("endsAt"),
+    )
+
+    private fun parseModifierGroups(json: JSONArray?): List<ModifierGroup> {
+        if (json == null) return emptyList()
+        return List(json.length()) { g ->
+            val group = json.optJSONObject(g) ?: JSONObject()
+            val optsJson = group.optJSONArray("options") ?: JSONArray()
+            val options = List(optsJson.length()) { o ->
+                val opt = optsJson.optJSONObject(o) ?: JSONObject()
+                ModifierOption(opt.optString("id"), opt.optString("name"), opt.optInt("priceDeltaPoisha"))
+            }
+            ModifierGroup(
+                group.optString("id"),
+                group.optString("name"),
+                group.optInt("minSelect"),
+                group.optInt("maxSelect"),
+                options,
+            )
+        }
+    }
+
+    private fun parseDiscoveryProduct(json: JSONObject): DiscoveryProduct = DiscoveryProduct(
+        id = json.optString("id"),
+        name = json.optString("name"),
+        imageUrl = json.optString("imageUrl").ifBlank { null },
+        pricePoisha = json.optInt("pricePoisha"),
+        compareAtPoisha = if (json.isNull("compareAtPoisha")) null else json.optInt("compareAtPoisha"),
+        isVeg = json.optBoolean("isVeg"),
+        isAvailable = json.optBoolean("isAvailable"),
+        stockStatus = json.optString("stockStatus", "in_stock"),
+        prepTimeMin = if (json.isNull("prepTimeMin")) null else json.optInt("prepTimeMin"),
+        modifiers = parseModifierGroups(json.optJSONArray("modifiers")),
+        restaurantId = json.optString("restaurantId"),
+        restaurantName = json.optString("restaurantName"),
+    )
+
+    private fun parseDiscoveryPromo(json: JSONObject): DiscoveryPromo {
+        val offer = parseDiscoveryOffer(json)
+        return DiscoveryPromo(
+            id = offer.id,
+            code = offer.code,
+            type = offer.type,
+            value = offer.value,
+            maxDiscountPoisha = offer.maxDiscountPoisha,
+            minOrderPoisha = offer.minOrderPoisha,
+            description = offer.description,
+            campaignName = offer.campaignName,
+            endsAt = offer.endsAt,
+            restaurantId = json.optString("restaurantId").ifBlank { null },
+            restaurantName = json.optString("restaurantName").ifBlank { null },
+            restaurantImageUrl = json.optString("restaurantImageUrl").ifBlank { null },
+        )
+    }
+
+    /** One homepage discovery request for every merchandising section. */
+    suspend fun fetchDiscoveryHome(): List<DiscoverySection> {
+        val sectionsJson = request("/v1/discovery/home").optJSONArray("sections") ?: JSONArray()
+        return List(sectionsJson.length()) { i ->
+            val sec = sectionsJson.optJSONObject(i) ?: JSONObject()
+            val itemsJson = sec.optJSONArray("items") ?: JSONArray()
+            val type = sec.optString("type")
+            DiscoverySection(
+                key = sec.optString("key"),
+                title = sec.optString("title"),
+                type = type,
+                order = sec.optInt("order"),
+                restaurants = if (type == "restaurant_carousel" || type == "banner") {
+                    List(itemsJson.length()) { j -> parseRestaurant(itemsJson.optJSONObject(j) ?: JSONObject()) }
+                } else {
+                    emptyList()
+                },
+                products = if (type == "product_carousel") {
+                    List(itemsJson.length()) { j -> parseDiscoveryProduct(itemsJson.optJSONObject(j) ?: JSONObject()) }
+                } else {
+                    emptyList()
+                },
+                promos = if (type == "promo_carousel") {
+                    List(itemsJson.length()) { j -> parseDiscoveryPromo(itemsJson.optJSONObject(j) ?: JSONObject()) }
+                } else {
+                    emptyList()
+                },
+            )
+        }
+    }
+
+    /** Restaurant exploration with real backend filters/sort/pagination. */
+    suspend fun fetchExploredRestaurants(
+        sort: String = "recommended",
+        minRating: Float? = null,
+        cuisine: String? = null,
+        offersOnly: Boolean = false,
+        freeDelivery: Boolean = false,
+        openOnly: Boolean = false,
+        maxMinOrder: Int? = null,
+        limit: Int = 20,
+        offset: Int = 0,
+    ): ExploredPage {
+        val params = mutableListOf("sort=$sort", "limit=$limit", "offset=$offset")
+        if (minRating != null && minRating > 0f) params.add("minRating=$minRating")
+        if (!cuisine.isNullOrBlank()) params.add("cuisine=${java.net.URLEncoder.encode(cuisine, "UTF-8")}")
+        if (offersOnly) params.add("offersOnly=1")
+        if (freeDelivery) params.add("freeDelivery=1")
+        if (openOnly) params.add("openOnly=1")
+        if (maxMinOrder != null) params.add("maxMinOrder=$maxMinOrder")
+        val json = request("/v1/restaurants?" + params.joinToString("&"))
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val items = List(itemsJson.length()) { i -> parseRestaurant(itemsJson.optJSONObject(i) ?: JSONObject()) }
+        val cuisinesJson = json.optJSONArray("cuisines") ?: JSONArray()
+        val cuisines = List(cuisinesJson.length()) { i -> cuisinesJson.optString(i) }.filter { it.isNotBlank() }
+        return ExploredPage(items = items, total = json.optInt("total", items.size), cuisines = cuisines)
+    }
 
     suspend fun fetchHomeBanners(): List<HomeBanner> {
         val items = request("/v1/home/banners").optJSONArray("items") ?: JSONArray()
