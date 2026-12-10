@@ -48,6 +48,7 @@ fun IconCatalogScreen(onClose: () -> Unit) {
             FoodBuzzIcons.Heart to "Favourites",
             FoodBuzzIcons.Pin to "Addresses",
             FoodBuzzIcons.Gear to "Settings",
+            FoodBuzzIcons.Back to "Back",
             FoodBuzzIcons.Logout to "Logout",
         ),
         "Food categories" to listOf(
@@ -124,6 +125,7 @@ fun IconCatalogScreen(onClose: () -> Unit) {
             FoodBuzzIcons.Pin to "Location",
             FoodBuzzIcons.Star to "Rating",
             FoodBuzzIcons.Globe to "Internet",
+            FoodBuzzIcons.ListIcon to "List",
             FoodBuzzIcons.Chat to "Support",
         ),
     )

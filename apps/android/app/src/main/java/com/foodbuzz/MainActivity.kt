@@ -703,6 +703,8 @@ private fun CustomerShell(
             restaurantId = s.id,
             onBack = { screen = CustomerScreen.Home },
             onOpenCart = { screen = CustomerScreen.Cart },
+            onOpenOrders = { screen = CustomerScreen.Orders },
+            onOpenAccount = { screen = CustomerScreen.Account },
         )
         is CustomerScreen.Cart -> CartScreen(
             onBack = { screen = CustomerScreen.Home },

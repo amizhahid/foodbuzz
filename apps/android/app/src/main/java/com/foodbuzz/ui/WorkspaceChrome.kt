@@ -498,8 +498,6 @@ fun FoodBuzzAppHeader(
                                     .clickable { onWorkspacesClick() }
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                             ) {
-                                FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = BrandGold, size = 13.dp)
-                                Spacer(Modifier.width(5.dp))
                                 Text(
                                     "Workspaces",
                                     color = Color.White,
@@ -810,6 +808,8 @@ object FoodBuzzIcons {
     val Refresh = R.drawable.ic_fb_refresh
     val Globe = R.drawable.ic_fb_globe
     val Package = R.drawable.ic_fb_package
+    val Back = R.drawable.ic_fb_back
+    val ListIcon = R.drawable.ic_fb_list
 
     // Extended food categories
     val Chicken = R.drawable.ic_cat_chicken
