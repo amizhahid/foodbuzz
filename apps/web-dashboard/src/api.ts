@@ -51,6 +51,53 @@ export async function verifyOtp(email: string, code: string): Promise<SessionUse
   return user;
 }
 
+export async function loginPassword(email: string, password: string): Promise<SessionUser> {
+  const json = await rawFetch("/v1/auth/login/password", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+  const user: SessionUser = {
+    email: json.user?.email ?? email,
+    role: json.user?.role ?? "customer",
+  };
+  storeSession(json.accessToken as string, json.refreshToken as string, user);
+  return user;
+}
+
+export async function registerAccount(
+  payload: Record<string, unknown>,
+): Promise<SessionUser> {
+  const json = await rawFetch("/v1/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  const user: SessionUser = {
+    email: json.user?.email ?? (payload.email as string),
+    role: json.user?.role ?? "customer",
+  };
+  storeSession(json.accessToken as string, json.refreshToken as string, user);
+  return user;
+}
+
+export async function requestPasswordReset(email: string): Promise<string | null> {
+  const json = await rawFetch("/v1/auth/password/forgot/request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+  return typeof json.devCode === "string" ? json.devCode : null;
+}
+
+export async function confirmPasswordReset(
+  email: string,
+  code: string,
+  newPassword: string,
+): Promise<void> {
+  await rawFetch("/v1/auth/password/forgot/confirm", {
+    method: "POST",
+    body: JSON.stringify({ email, code, newPassword }),
+  });
+}
+
 export async function logout() {
   const refreshToken = localStorage.getItem(REFRESH_KEY);
   clearSession();

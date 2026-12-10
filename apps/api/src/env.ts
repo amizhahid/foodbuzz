@@ -14,6 +14,8 @@ export interface Env {
   TRACKING: DurableObjectNamespace;
   /** Optional Firebase service-account JSON for FCM HTTP v1 push. Push is skipped when unset. */
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+  /** Optional extra pepper for password hashing (falls back to JWT_SECRET). */
+  PASSWORD_PEPPER?: string;
 }
 
 export interface UserRow {
@@ -23,6 +25,8 @@ export interface UserRow {
   phone: string | null;
   role: string;
   is_active: number;
+  password_hash?: string | null;
+  email_verified_at?: number | null;
   created_at: number;
 }
 

@@ -372,20 +372,97 @@ object ApiClient {
         return json.optString("devCode").ifBlank { null }
     }
 
+    private fun parseSession(json: JSONObject, emailFallback: String): Session {
+        val user = json.optJSONObject("user") ?: JSONObject()
+        val session = Session(
+            accessToken = json.getString("accessToken"),
+            refreshToken = json.getString("refreshToken"),
+            email = user.optString("email", emailFallback),
+            role = user.optString("role", "customer"),
+        )
+        applySession(session)
+        return session
+    }
+
     suspend fun verifyOtp(email: String, code: String): Session {
         val json = request(
             "/v1/auth/email/otp/verify", "POST",
             JSONObject().put("email", email).put("code", code),
         )
-        val user = json.optJSONObject("user") ?: JSONObject()
-        val session = Session(
-            accessToken = json.getString("accessToken"),
-            refreshToken = json.getString("refreshToken"),
-            email = user.optString("email", email),
-            role = user.optString("role", "customer"),
+        return parseSession(json, email)
+    }
+
+    suspend fun loginPassword(email: String, password: String): Session {
+        val json = request(
+            "/v1/auth/login/password", "POST",
+            JSONObject().put("email", email).put("password", password),
         )
-        applySession(session)
-        return session
+        return parseSession(json, email)
+    }
+
+    suspend fun registerAccount(
+        name: String,
+        email: String,
+        password: String,
+        phone: String?,
+        accountType: String,
+        restaurantName: String? = null,
+        restaurantAddress: String? = null,
+        restaurantLat: Double? = null,
+        restaurantLng: Double? = null,
+        deliveryMode: String? = null,
+        vehicleType: String? = null,
+        vehicleNumber: String? = null,
+    ): Session {
+        val body = JSONObject()
+            .put("name", name)
+            .put("email", email)
+            .put("password", password)
+            .put("accountType", accountType)
+        if (!phone.isNullOrBlank()) body.put("phone", phone)
+        if (accountType == "restaurant") {
+            val restaurant = JSONObject()
+                .put("name", restaurantName.orEmpty())
+                .put("addressText", restaurantAddress.orEmpty())
+                .put("deliveryMode", deliveryMode ?: "both")
+            if (restaurantLat != null && restaurantLng != null) {
+                restaurant.put("lat", restaurantLat)
+                restaurant.put("lng", restaurantLng)
+            }
+            body.put("restaurant", restaurant)
+        }
+        if (accountType == "rider") {
+            body.put(
+                "vehicle",
+                JSONObject()
+                    .put("type", vehicleType.orEmpty())
+                    .put("number", vehicleNumber.orEmpty()),
+            )
+        }
+        val json = request("/v1/auth/register", "POST", body)
+        return parseSession(json, email)
+    }
+
+    /** Returns the dev-only reset code in local dev mode, else null. */
+    suspend fun requestPasswordReset(email: String): String? {
+        val json = request("/v1/auth/password/forgot/request", "POST", JSONObject().put("email", email))
+        return json.optString("devCode").ifBlank { null }
+    }
+
+    suspend fun confirmPasswordReset(email: String, code: String, newPassword: String) {
+        request(
+            "/v1/auth/password/forgot/confirm", "POST",
+            JSONObject().put("email", email).put("code", code).put("newPassword", newPassword),
+        )
+    }
+
+    suspend fun requestEmailVerification(): String? {
+        val json = request("/v1/auth/email/verification/request", "POST", JSONObject(), auth = true)
+        return json.optString("devCode").ifBlank { null }
+    }
+
+    suspend fun verifyEmailCode(code: String) {
+        request("/v1/auth/email/verify", "POST", JSONObject().put("code", code), auth = true)
     }
 
     suspend fun fetchMe(): Me {

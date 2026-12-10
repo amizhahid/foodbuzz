@@ -16,7 +16,13 @@ export interface SendResult {
 export const isEmailConfigured = (env: Env): boolean =>
   Boolean(env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL);
 
-export async function sendOtpEmail(env: Env, to: string, code: string): Promise<SendResult> {
+async function sendTransactional(
+  env: Env,
+  to: string,
+  subject: string,
+  intro: string,
+  code: string,
+): Promise<SendResult> {
   if (!isEmailConfigured(env)) return { ok: false, error: "email_not_configured" };
   try {
     const res = await fetch("https://api.brevo.com/v3/smtp/email", {
@@ -29,13 +35,13 @@ export async function sendOtpEmail(env: Env, to: string, code: string): Promise<
       body: JSON.stringify({
         sender: { email: env.BREVO_SENDER_EMAIL, name: env.BREVO_SENDER_NAME ?? "FoodBuzz" },
         to: [{ email: to }],
-        subject: "Your FoodBuzz login code",
+        subject,
         textContent:
-          `Your FoodBuzz login code is ${code}.\n\n` +
+          `${intro} ${code}.\n\n` +
           `It expires in 10 minutes. If you didn't request this, ignore this email — ` +
           `someone may have mistyped their address.`,
         htmlContent:
-          `<p>Your FoodBuzz login code is:</p>` +
+          `<p>${intro}</p>` +
           `<p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p>` +
           `<p>It expires in 10 minutes. If you didn't request this, ignore this email.</p>`,
       }),
@@ -45,4 +51,28 @@ export async function sendOtpEmail(env: Env, to: string, code: string): Promise<
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "fetch_failed" };
   }
+}
+
+export function sendOtpEmail(env: Env, to: string, code: string): Promise<SendResult> {
+  return sendTransactional(env, to, "Your FoodBuzz login code", "Your FoodBuzz login code is", code);
+}
+
+export function sendPasswordResetEmail(env: Env, to: string, code: string): Promise<SendResult> {
+  return sendTransactional(
+    env,
+    to,
+    "Reset your FoodBuzz password",
+    "Your FoodBuzz password reset code is",
+    code,
+  );
+}
+
+export function sendEmailVerificationEmail(env: Env, to: string, code: string): Promise<SendResult> {
+  return sendTransactional(
+    env,
+    to,
+    "Verify your FoodBuzz email",
+    "Your FoodBuzz email verification code is",
+    code,
+  );
 }

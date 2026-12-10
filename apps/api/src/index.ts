@@ -7,6 +7,7 @@ import { signAccessToken } from "./lib/jwt";
 import { isEmailConfigured, sendOtpEmail } from "./lib/email";
 import { normalizeEmail, isOtpCode, isValidPhone } from "./lib/validate";
 import { requireUser } from "./lib/auth";
+import { issueSession, publicUser } from "./lib/session";
 import cartApp from "./routes/cart";
 import ordersApp, { paymentsApp } from "./routes/orders";
 import addressesApp from "./routes/addresses";
@@ -14,6 +15,7 @@ import partnerApp from "./routes/partner";
 import adminApp from "./routes/admin";
 import riderApp, { publicTrackApp } from "./routes/rider";
 import socialApp from "./routes/social";
+import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
 
 export { OrderTracker } from "./lib/tracking";
@@ -54,6 +56,7 @@ app.route("/v1/rider", riderApp);
 app.route("/v1/public/track", publicTrackApp);
 app.route("/v1", socialApp);
 app.route("/v1/devices", devicesApp);
+app.route("/v1/auth", passwordAuthApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -65,9 +68,7 @@ function pepper(env: Env): string {
   return env.OTP_PEPPER || env.JWT_SECRET;
 }
 
-function publicUser(user: UserRow) {
-  return { id: user.id, email: user.email, displayName: user.display_name, phone: user.phone, role: user.role };
-}
+// publicUser is imported from lib/session (single source of truth).
 
 app.get("/", (c) => c.json({ service: "foodbuzz-api", status: "ok", version: "0.1.0" }));
 app.get("/health", (c) => c.json({ status: "ok", env: c.env.ENVIRONMENT ?? "local", ts: nowMs() }));
@@ -135,7 +136,7 @@ app.post("/v1/auth/email/otp/verify", async (c) => {
 
   const now = nowMs();
   const otp = await c.env.DB.prepare(
-    "SELECT id, code_hash, attempts, expires_at FROM otp_codes WHERE email = ? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1",
+    "SELECT id, code_hash, attempts, expires_at FROM otp_codes WHERE email = ? AND purpose = 'login' AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1",
   )
     .bind(email)
     .first<{ id: string; code_hash: string; attempts: number; expires_at: number }>();
@@ -167,26 +168,7 @@ app.post("/v1/auth/email/otp/verify", async (c) => {
   const user = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first<UserRow>();
   if (!user || user.is_active !== 1) return c.json({ error: "account_disabled" }, 403);
 
-  const refreshToken = randomToken(32);
-  await c.env.DB.prepare(
-    "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
-  )
-    .bind(randomId(), user.id, await sha256Hex(refreshToken), now + REFRESH_TTL_MS, now)
-    .run();
-
-  const accessToken = await signAccessToken(
-    c.env.JWT_SECRET,
-    { sub: user.id, email: user.email, role: user.role },
-    ACCESS_TTL_SEC,
-  );
-
-  return c.json({
-    accessToken,
-    refreshToken,
-    tokenType: "Bearer",
-    expiresIn: ACCESS_TTL_SEC,
-    user: publicUser(user),
-  });
+  return c.json(await issueSession(c.env.DB, c.env, user));
 });
 
 app.post("/v1/auth/refresh", async (c) => {
@@ -208,19 +190,7 @@ app.post("/v1/auth/refresh", async (c) => {
 
   // Rotate: revoke old token, issue a fresh pair.
   await c.env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?").bind(now, row.id).run();
-  const refreshToken = randomToken(32);
-  await c.env.DB.prepare(
-    "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
-  )
-    .bind(randomId(), user.id, await sha256Hex(refreshToken), now + REFRESH_TTL_MS, now)
-    .run();
-
-  const accessToken = await signAccessToken(
-    c.env.JWT_SECRET,
-    { sub: user.id, email: user.email, role: user.role },
-    ACCESS_TTL_SEC,
-  );
-  return c.json({ accessToken, refreshToken, tokenType: "Bearer", expiresIn: ACCESS_TTL_SEC, user: publicUser(user) });
+  return c.json(await issueSession(c.env.DB, c.env, user));
 });
 
 app.post("/v1/auth/logout", async (c) => {
