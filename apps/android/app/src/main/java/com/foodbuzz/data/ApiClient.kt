@@ -260,6 +260,7 @@ data class AdminPaymentClaim(
 data class AdminRider(
     val id: String,
     val name: String?,
+    val avatarUrl: String? = null,
     val email: String,
     val phone: String?,
     val vehicleType: String?,
@@ -414,6 +415,7 @@ data class Order(
     val events: List<OrderEvent>,
     val paymentClaim: PaymentClaim?,
     val placedAt: Long,
+    val riderAvatarUrl: String? = null,
 )
 
 /**
@@ -927,6 +929,7 @@ object ApiClient {
             promoCode = json.optString("promoCode").ifBlank { null },
             scheduledAt = if (json.isNull("scheduledAt")) null else json.optLong("scheduledAt"),
             riderId = json.optString("riderId").ifBlank { null },
+            riderAvatarUrl = json.optString("riderAvatarUrl").ifBlank { null },
             restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
             restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
             items = items,
@@ -1300,6 +1303,11 @@ object ApiClient {
         request("/v1/profile/password", "POST", body, auth = true)
     }
 
+    /** Removes the signed-in user's avatar (own account only, enforced server-side). */
+    suspend fun deleteAvatar() {
+        request("/v1/profile/photo", "DELETE", null, auth = true)
+    }
+
     /** Uploads the signed-in user's avatar through the shared image infrastructure. */
     suspend fun uploadAvatar(bytes: ByteArray, mime: String): String =
         uploadImageMultipart("/v1/profile/photo", bytes, mime).optString("avatarUrl")
@@ -1449,6 +1457,7 @@ object ApiClient {
             AdminRider(
                 id = r.optString("id"),
                 name = r.optString("name").ifBlank { null },
+                avatarUrl = r.optString("avatarUrl").ifBlank { null },
                 email = r.optString("email"),
                 phone = r.optString("phone").ifBlank { null },
                 vehicleType = r.optString("vehicleType").ifBlank { null },

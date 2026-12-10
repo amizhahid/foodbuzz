@@ -6,6 +6,7 @@ import com.foodbuzz.ui.Maroon
 import com.foodbuzz.ui.MaroonGradient
 import com.foodbuzz.ui.CustomerNavItem
 import com.foodbuzz.ui.FoodBuzzBottomNavigation
+import com.foodbuzz.ui.profile.ProfileRepository
 import com.foodbuzz.ui.FoodBuzzIcon
 import com.foodbuzz.ui.FoodBuzzIcons
 import com.foodbuzz.ui.BrandGold
@@ -218,6 +219,7 @@ class MainActivity : ComponentActivity() {
                         scope.launch {
                             runCatching { ApiClient.logout() }
                             sessionStore.clear()
+                            ProfileRepository.clear()
                             session = null
                         }
                     }
@@ -630,6 +632,10 @@ private fun CustomerShell(
     LaunchedEffect(screen) {
         runCatching { cartCount = ApiClient.fetchCart().itemCount }
     }
+
+    // Load the unified profile once so the shared header avatar (and later
+    // screens) show the uploaded photo without per-screen requests.
+    LaunchedEffect(Unit) { runCatching { ProfileRepository.load(email) } }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),

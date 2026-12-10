@@ -77,6 +77,15 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     .bind(orderId)
     .first<Record<string, unknown>>();
 
+  let riderAvatarUrl: string | null = null;
+  if (order.rider_id) {
+    const riderRow = await db
+      .prepare("SELECT u.avatar_url AS avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?")
+      .bind(order.rider_id)
+      .first<{ avatar_url: string | null }>();
+    riderAvatarUrl = riderRow?.avatar_url ?? null;
+  }
+
   return {
     id: order.id,
     orderCode: order.order_code,
@@ -99,6 +108,7 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     promoCode: order.promo_code,
     distanceKm: order.distance_km,
     riderId: order.rider_id,
+    riderAvatarUrl,
     restaurantRiderName: order.restaurant_rider_name,
     restaurantRiderPhone: order.restaurant_rider_phone,
     scheduledAt: order.scheduled_at,

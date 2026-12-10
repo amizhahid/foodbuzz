@@ -7,6 +7,7 @@ import {
   MAX_IMAGE_BYTES,
   buildProfile,
   decodeImageBlob,
+  deleteAvatar,
   saveAvatar,
   updateProfileDetails,
   updateSettings,
@@ -69,6 +70,13 @@ app.post("/photo", async (c) => {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const path = await saveAvatar(c.env.DB, user.id, bytes, file.type);
   return c.json({ avatarUrl: `${originOf(c)}${path}` }, 201);
+});
+
+app.delete("/photo", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  await deleteAvatar(c.env.DB, user.id);
+  return c.json({ ok: true });
 });
 
 app.patch("/settings", async (c) => {

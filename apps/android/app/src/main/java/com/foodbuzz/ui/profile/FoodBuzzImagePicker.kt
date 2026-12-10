@@ -42,13 +42,14 @@ fun FoodBuzzImagePicker(
     modifier: Modifier = Modifier,
     galleryLabel: String = "Gallery",
     cameraLabel: String = "Camera",
+    squareCrop: Boolean = false,
 ) {
     val context = LocalContext.current
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        uri?.let { bytesFromUri(context, it)?.let { bytes -> onImage(bytes, "image/jpeg") } }
+        uri?.let { bytesFromUri(context, it, squareCrop)?.let { bytes -> onImage(bytes, "image/jpeg") } }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp: Bitmap? ->
-        bmp?.let { bytesFromBitmap(it)?.let { bytes -> onImage(bytes, "image/jpeg") } }
+        bmp?.let { bytesFromBitmap(it, squareCrop)?.let { bytes -> onImage(bytes, "image/jpeg") } }
     }
 
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -62,7 +63,7 @@ fun FoodBuzzImagePicker(
         ) {
             FoodBuzzIcon(FoodBuzzIcons.ImageIcon, tint = Color.White, size = 16.dp)
             Spacer(Modifier.width(6.dp))
-            Text(galleryLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(galleryLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -75,18 +76,26 @@ fun FoodBuzzImagePicker(
         ) {
             FoodBuzzIcon(FoodBuzzIcons.Camera, tint = Maroon, size = 16.dp)
             Spacer(Modifier.width(6.dp))
-            Text(cameraLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+            Text(cameraLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F), maxLines = 1, softWrap = false)
         }
     }
 }
 
-private fun bytesFromUri(context: Context, uri: Uri): ByteArray? {
+private fun bytesFromUri(context: Context, uri: Uri, squareCrop: Boolean): ByteArray? {
     val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
         ?: return null
-    return bytesFromBitmap(bitmap)
+    return bytesFromBitmap(bitmap, squareCrop)
 }
 
-private fun bytesFromBitmap(source: Bitmap): ByteArray? {
+private fun bytesFromBitmap(input: Bitmap, squareCrop: Boolean): ByteArray? {
+    // Avatar photos are center-cropped to a square before scaling so the
+    // circular display never distorts; branding keeps its aspect ratio.
+    val source = if (squareCrop && input.width != input.height) {
+        val size = minOf(input.width, input.height)
+        Bitmap.createBitmap(input, (input.width - size) / 2, (input.height - size) / 2, size, size)
+    } else {
+        input
+    }
     val maxDim = 1024
     val scaled = if (source.width > maxDim || source.height > maxDim) {
         val scale = maxDim.toFloat() / maxOf(source.width, source.height)

@@ -217,6 +217,11 @@ export function avatarPath(userId: string): string {
   return `/v1/users/${userId}/avatar`;
 }
 
+export async function deleteAvatar(db: D1Database, userId: string): Promise<void> {
+  await db.prepare("DELETE FROM user_avatars WHERE user_id = ?").bind(userId).run();
+  await db.prepare("UPDATE users SET avatar_url = NULL, updated_at = ? WHERE id = ?").bind(Date.now(), userId).run();
+}
+
 export function avatarPublicUrl(origin: string, user: UserRow): string | null {
   const stored = user.avatar_url;
   if (!stored) return null;

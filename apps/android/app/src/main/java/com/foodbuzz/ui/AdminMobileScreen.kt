@@ -7,6 +7,7 @@ import com.foodbuzz.ui.profile.ProfileRepository
 import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
 
 import com.foodbuzz.ui.profile.BrandingTarget
+import com.foodbuzz.ui.profile.FoodBuzzAvatar
 
 import androidx.compose.foundation.verticalScroll
 
@@ -415,7 +416,7 @@ fun AdminMobileScreen(
             }
         }
 
-        LazyColumn(state = headerListState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(state = headerListState, modifier = Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (tab) {
                 AdminTab.Payments -> {
                     if (claims.isEmpty()) {
@@ -497,8 +498,14 @@ fun AdminMobileScreen(
                     items(visibleRiders, key = { it.id }) { rider ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text(rider.name ?: rider.email, fontWeight = FontWeight.Bold)
-                                Text("${rider.email} • ${rider.phone ?: ""}", fontSize = 13.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzAvatar(avatarUrl = rider.avatarUrl, name = rider.name ?: rider.email, size = 44.dp, fallbackIcon = FoodBuzzIcons.Scooter)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(rider.name ?: rider.email, fontWeight = FontWeight.Bold)
+                                        Text("${rider.email} • ${rider.phone ?: ""}", fontSize = 13.sp)
+                                    }
+                                }
                                 Text(
                                     "${rider.vehicleType ?: "Vehicle"} ${rider.vehicleNumber ?: ""} • " +
                                         "${if (rider.isOnline) "Online" else "Offline"} • " +

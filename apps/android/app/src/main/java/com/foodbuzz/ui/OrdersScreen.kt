@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.ui.profile.FoodBuzzAvatar
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.ContentScale
@@ -516,11 +518,15 @@ fun OrderDetailScreen(
                             elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
                             Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 21.dp)
+                                if (!current.riderAvatarUrl.isNullOrBlank()) {
+                                    FoodBuzzAvatar(avatarUrl = current.riderAvatarUrl, name = current.restaurantRiderName, size = 40.dp, fallbackIcon = FoodBuzzIcons.Scooter)
+                                } else {
+                                    Box(
+                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 21.dp)
+                                    }
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {

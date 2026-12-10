@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.R
 import com.foodbuzz.ui.profile.FoodBuzzAvatar
+import com.foodbuzz.ui.profile.ProfileRepository
 
 /** Deep maroon palette from the FoodBuzz cloche artwork (workspace screens).
  * Spec: burgundy #780020, deep burgundy #390014, orange #FF7100, gold #FFB629. */
@@ -377,6 +378,10 @@ fun FoodBuzzAppHeader(
     bottomContent: (@Composable () -> Unit)? = null,
 ) {
     val p = collapseProgress.coerceIn(0f, 1f)
+    // Photo sync: fall back to the shared repository cache (loaded once by
+    // the shell / workspace screens) so every page's header avatar shows
+    // the uploaded photo without per-screen network requests.
+    val shellProfile = ProfileRepository.cached
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -460,8 +465,8 @@ fun FoodBuzzAppHeader(
                 if (showAvatar) {
                     Spacer(Modifier.width(12.dp))
                     FoodBuzzAvatar(
-                        avatarUrl = avatarUrl,
-                        name = avatarName,
+                        avatarUrl = avatarUrl ?: shellProfile?.avatarUrl,
+                        name = avatarName ?: shellProfile?.displayLabel,
                         size = headerLerp(42f, 38f, p).dp,
                         background = Color.White.copy(alpha = 0.16f),
                         foreground = Color.White,

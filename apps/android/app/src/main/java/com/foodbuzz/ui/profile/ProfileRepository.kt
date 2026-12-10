@@ -1,5 +1,8 @@
 package com.foodbuzz.ui.profile
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.foodbuzz.data.ApiClient
 
 /**
@@ -13,8 +16,9 @@ import com.foodbuzz.data.ApiClient
  * capabilities (returned with the profile) are authoritative.
  */
 object ProfileRepository {
-    @Volatile
-    var cached: ProfileUi? = null
+    // Compose state so shared chrome (global header avatar) recomposes when
+    // the profile syncs, without any screen doing its own fetch.
+    var cached: ProfileUi? by mutableStateOf(null)
         private set
 
     suspend fun load(emailHint: String? = null, force: Boolean = false): ProfileUi {
@@ -46,6 +50,17 @@ object ProfileRepository {
                 notificationsEnabled = notificationsEnabled,
                 offersEnabled = offersEnabled,
             )
+            cached = updated
+            return updated
+        }
+        return load(force = true)
+    }
+
+    suspend fun deleteAvatar(): ProfileUi {
+        ApiClient.deleteAvatar()
+        val current = cached
+        if (current != null) {
+            val updated = current.copy(avatarUrl = null)
             cached = updated
             return updated
         }

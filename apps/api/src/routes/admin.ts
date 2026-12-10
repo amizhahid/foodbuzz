@@ -302,7 +302,7 @@ app.get("/riders", async (c) => {
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const rows = await c.env.DB.prepare(
     `SELECT rd.id, rd.user_id, rd.vehicle_type, rd.vehicle_number, rd.is_online, rd.is_verified, rd.is_active,
-            rd.current_lat, rd.current_lng, rd.last_seen_at, u.email, u.display_name, u.phone
+            rd.current_lat, rd.current_lng, rd.last_seen_at, u.email, u.display_name, u.phone, u.avatar_url
      FROM riders rd JOIN users u ON u.id = rd.user_id
      ORDER BY rd.created_at DESC LIMIT 100`,
   ).all<Record<string, unknown>>();
@@ -311,6 +311,7 @@ app.get("/riders", async (c) => {
     userId: r.user_id,
     name: r.display_name,
     email: r.email,
+    avatarUrl: r.avatar_url ?? null,
     phone: r.phone,
     vehicleType: r.vehicle_type,
     vehicleNumber: r.vehicle_number,

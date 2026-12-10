@@ -125,20 +125,33 @@ fun FoodBuzzProfileSettings(
         if (profile.canEditPhoto) {
             SettingsCard {
                 SectionHeading(FoodBuzzIcons.Person, "Profile photo")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FoodBuzzAvatar(avatarUrl = profile.avatarUrl, name = profile.displayLabel, size = 64.dp)
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text("Shown across FoodBuzz for your account.", fontSize = 12.5.sp, color = Color(0xFF756B78))
-                        Spacer(Modifier.height(8.dp))
-                        FoodBuzzImagePicker(
-                            onImage = { bytes, mime ->
-                                run("Photo updated") { ProfileRepository.uploadAvatar(bytes, mime) }
-                            },
-                            galleryLabel = "Change photo",
-                            cameraLabel = "Camera",
-                        )
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FoodBuzzAvatar(avatarUrl = profile.avatarUrl, name = profile.displayLabel, size = 64.dp)
+                        Spacer(Modifier.width(14.dp))
+                        Text("Shown across FoodBuzz for your account.", fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.weight(1f), lineHeight = 17.sp)
                     }
+                    Spacer(Modifier.height(10.dp))
+                    FoodBuzzImagePicker(
+                        onImage = { bytes, mime ->
+                            run("Photo updated") { ProfileRepository.uploadAvatar(bytes, mime) }
+                        },
+                        galleryLabel = "Change photo",
+                        cameraLabel = "Camera",
+                        squareCrop = true,
+                    )
+                        if (!profile.avatarUrl.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Remove photo",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFB4232E),
+                                modifier = Modifier.clickable(enabled = !busy) {
+                                    run("Photo removed") { ProfileRepository.deleteAvatar() }
+                                },
+                            )
+                        }
                 }
             }
         }
@@ -253,6 +266,14 @@ fun FoodBuzzProfileSettings(
 
                 BrandingImageRow(
                     label = "Logo",
+                    onRemove = if (logoId != null) {
+                        {
+                            logoId = null
+                            persistBranding(null, coverId, galleryIds)
+                        }
+                    } else {
+                        null
+                    },
                     url = if (logoId == target.logoImageId) target.logoUrl else logoId?.let { ApiClient.absoluteImageUrl("/v1/partner/images/$it") },
                     busy = busy,
                     onImage = { bytes, mime ->
@@ -265,6 +286,14 @@ fun FoodBuzzProfileSettings(
                 )
                 BrandingImageRow(
                     label = "Cover",
+                    onRemove = if (coverId != null) {
+                        {
+                            coverId = null
+                            persistBranding(logoId, null, galleryIds)
+                        }
+                    } else {
+                        null
+                    },
                     url = if (coverId == target.coverImageId) target.coverUrl else coverId?.let { ApiClient.absoluteImageUrl("/v1/partner/images/$it") },
                     busy = busy,
                     onImage = { bytes, mime ->
@@ -411,6 +440,7 @@ private fun BrandingImageRow(
     url: String?,
     busy: Boolean,
     onImage: (ByteArray, String) -> Unit,
+    onRemove: (() -> Unit)? = null,
 ) {
     Column {
         Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
@@ -444,8 +474,18 @@ private fun BrandingImageRow(
                     )
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            FoodBuzzImagePicker(onImage = onImage, galleryLabel = "Change", cameraLabel = "Camera")
+        }
+        Spacer(Modifier.height(8.dp))
+        FoodBuzzImagePicker(onImage = onImage, galleryLabel = "Change", cameraLabel = "Camera")
+        if (onRemove != null && !url.isNullOrBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Remove $label",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFB4232E),
+                modifier = Modifier.clickable(enabled = !busy) { onRemove() },
+            )
         }
     }
 }
