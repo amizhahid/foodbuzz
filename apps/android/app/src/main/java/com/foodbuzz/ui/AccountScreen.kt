@@ -101,29 +101,18 @@ fun AccountScreen(
     val initial = displayName.take(1).uppercase()
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                .padding(bottom = 8.dp),
-        ) {
-            CustomerMiniHeaderRow(onBellClick = onOpenOrders, onAvatarClick = null)
-        }
+        BrandedPageHeader(
+            title = "Account",
+            titleIcon = "👤",
+            onBellClick = onOpenOrders,
+            onAvatarClick = null,
+        )
     LazyColumn(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("👤", fontSize = 21.sp)
-                    Spacer(Modifier.width(7.dp))
-                    Text("Account", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
-                }
-                ErrorText(error)
-            }
-        }
+        item { ErrorText(error) }
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Box(

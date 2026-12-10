@@ -783,6 +783,7 @@ private fun CustomerShell(
             onCheckout = { screen = CustomerScreen.Checkout },
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },

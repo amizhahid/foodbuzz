@@ -60,6 +60,7 @@ fun CartScreen(
     onCheckout: () -> Unit,
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
+    onOpenRestaurant: ((String, String) -> Unit)? = null,
 ) {
     var cart by remember { mutableStateOf<CartState?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -106,24 +107,14 @@ fun CartScreen(
     LaunchedEffect(Unit) { reload() }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                .padding(bottom = 6.dp),
-        ) {
-            CustomerMiniHeaderRow(onBellClick = onOpenOrders, onAvatarClick = onOpenAccount)
-        }
+        BrandedPageHeader(
+            title = "Your Cart",
+            titleIcon = "🛒",
+            onBellClick = onOpenOrders,
+            onAvatarClick = onOpenAccount,
+        )
         Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
-        TextButton(onClick = onBack) {
-            Text("← Back", color = Maroon, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("🛒", fontSize = 26.sp)
-            Spacer(Modifier.width(8.dp))
-            Text("Your Cart", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
-        }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(2.dp))
         ErrorText(error)
         Spacer(Modifier.height(4.dp))
 
@@ -162,22 +153,54 @@ fun CartScreen(
                 }
             }
             else -> {
-                current.restaurantName?.let {
-                    Text("From $it", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = Color(0xFF24132F))
-                }
-                deliverTo?.let {
-                    Spacer(Modifier.height(3.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("📍", fontSize = 13.sp)
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "Deliver to: $it",
-                            fontSize = 13.5.sp,
-                            color = Color(0xFF756B78),
-                        )
+                current.restaurantName?.let { restaurantName ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = onOpenRestaurant != null && current.restaurantId != null) {
+                                val rid = current.restaurantId
+                                if (rid != null) onOpenRestaurant?.invoke(rid, restaurantName)
+                            },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("🏪", fontSize = 19.sp)
+                                }
+                                Spacer(Modifier.width(11.dp))
+                                Text(
+                                    "From $restaurantName",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.5.sp,
+                                    color = Color(0xFF24132F),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (onOpenRestaurant != null && current.restaurantId != null) {
+                                    Text("›", fontSize = 26.sp, color = Color(0xFF780020))
+                                }
+                            }
+                            deliverTo?.let {
+                                Spacer(Modifier.height(10.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("📍", fontSize = 15.sp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Deliver to: $it",
+                                        fontSize = 13.5.sp,
+                                        color = Color(0xFF756B78),
+                                    )
+                                }
+                            }
+                        }
                     }
+                    Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(8.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                     items(current.items, key = { it.id }) { item ->
                         Card(
@@ -288,16 +311,18 @@ fun CartScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    brush = if (busy || promoInput.isBlank()) SolidColor(Color(0xFFF3E4D8))
-                                    else Brush.horizontalGradient(listOf(BrandGold, BrandOrange)),
-                                )
+                                .background(if (busy || promoInput.isBlank()) Color(0xFFF6E8E0) else Color(0xFFFDECEC))
                                 .clickable(enabled = !busy && promoInput.isNotBlank()) {
                                     runBusy { ApiClient.applyPromo(promoInput.trim()) }
                                 }
                                 .padding(horizontal = 20.dp, vertical = 13.dp),
                         ) {
-                            Text("Apply", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                            Text(
+                                "Apply",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (busy || promoInput.isBlank()) Color(0xFFB8AB9E) else Color(0xFF780020),
+                            )
                         }
                     }
                 }

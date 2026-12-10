@@ -1,6 +1,8 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -350,6 +352,105 @@ fun CustomerMiniHeaderRow(
             contentAlignment = Alignment.Center,
         ) {
             Text("👤", fontSize = 20.sp)
+        }
+    }
+}
+
+/**
+ * Shared branded header for Account / Cart (reference design): cloche logo,
+ * FoodBuzz wordmark with GOOD FOOD, GOOD MOOD motto, bell + profile on the
+ * first row; page title with icon on the second row, over a gold wave.
+ * Status-bar inset padding is provided by the shell (UnifiedShell).
+ */
+@Composable
+fun BrandedPageHeader(
+    title: String,
+    titleIcon: String,
+    onBellClick: (() -> Unit)? = null,
+    onAvatarClick: (() -> Unit)? = null,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaroonGradient),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.logo_cloche),
+                    contentDescription = "FoodBuzz logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.height(42.dp).width(62.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = androidx.compose.ui.text.buildAnnotatedString {
+                            withStyle(
+                                androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                            ) { append("Food") }
+                            withStyle(
+                                androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                            ) { append("Buzz") }
+                        },
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        "GOOD FOOD, GOOD MOOD",
+                        fontSize = 9.5.sp,
+                        letterSpacing = 2.sp,
+                        color = Color.White.copy(alpha = 0.72f),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier.clickable { onBellClick?.invoke() },
+                    contentAlignment = Alignment.TopEnd,
+                ) {
+                    Text("🔔", fontSize = 23.sp)
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(BrandOrange),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                        .clickable { onAvatarClick?.invoke() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("👤", fontSize = 20.sp)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(titleIcon, fontSize = 24.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(title, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            }
+        }
+        // Curved gold wave along the header bottom edge
+        Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp)) {
+            val wave = Path().apply {
+                moveTo(0f, size.height * 0.60f)
+                quadraticBezierTo(size.width * 0.30f, size.height * 1.25f, size.width * 0.58f, size.height * 0.78f)
+                quadraticBezierTo(size.width * 0.82f, size.height * 0.40f, size.width, size.height * 0.68f)
+                lineTo(size.width, size.height)
+                lineTo(0f, size.height)
+                close()
+            }
+            drawPath(wave, Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
         }
     }
 }
