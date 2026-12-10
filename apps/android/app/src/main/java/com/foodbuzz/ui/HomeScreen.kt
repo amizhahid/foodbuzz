@@ -464,7 +464,7 @@ private fun RestaurantCard(
                 } else {
                     Text(categoryEmoji(restaurant), fontSize = 44.sp)
                 }
-                if (restaurant.ratingAvg >= 4.7) {
+                if (restaurant.ratingAvg >= 4.5 && restaurant.ratingCount >= 20) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -473,7 +473,7 @@ private fun RestaurantCard(
                             .background(Color.White.copy(alpha = 0.92f))
                             .padding(horizontal = 7.dp, vertical = 3.dp),
                     ) {
-                        Text("Sponsored", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF756B78))
+                        Text("Top Rated", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6D4E19))
                     }
                 }
             }
