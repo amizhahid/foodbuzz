@@ -97,16 +97,16 @@ private enum class Workspace { Picker, Customer, Rider, Partner, Admin }
  * still enforces permissions on every call).
  */
 private val FoodBuzzColors = lightColorScheme(
-    primary = androidx.compose.ui.graphics.Color(0xFFE85D04),
+    primary = androidx.compose.ui.graphics.Color(0xFFC79A45),
     onPrimary = androidx.compose.ui.graphics.Color.White,
-    primaryContainer = androidx.compose.ui.graphics.Color(0xFFFFF1E6),
-    onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFF9A3B00),
-    secondary = androidx.compose.ui.graphics.Color(0xFF171210),
-    background = androidx.compose.ui.graphics.Color(0xFFFFFAF5),
+    primaryContainer = androidx.compose.ui.graphics.Color(0xFFF8EFD9),
+    onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFF6D4E19),
+    secondary = androidx.compose.ui.graphics.Color(0xFF24132F),
+    background = androidx.compose.ui.graphics.Color(0xFFF8F3EA),
     surface = androidx.compose.ui.graphics.Color.White,
-    surfaceVariant = androidx.compose.ui.graphics.Color(0xFFF7EEE4),
-    onSurface = androidx.compose.ui.graphics.Color(0xFF1F1A17),
-    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFF6B6159),
+    surfaceVariant = androidx.compose.ui.graphics.Color(0xFFF0E8DD),
+    onSurface = androidx.compose.ui.graphics.Color(0xFF241F27),
+    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFF756B78),
     error = androidx.compose.ui.graphics.Color(0xFFB3261E),
 )
 
