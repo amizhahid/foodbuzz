@@ -53,27 +53,31 @@ fun MaroonHeader(subtitle: String) {
             .background(MaroonGradient),
     ) {
         // Soft wave decorations (screenshot-style arcs, bottom-right).
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 30.dp, y = 36.dp)
-                .size(150.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.05f)),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 70.dp, y = 60.dp)
-                .size(120.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.04f)),
-        )
+        // matchParentSize + clip: decorations paint inside the header bounds
+        // but never inflate its measured height (the row below decides it).
+        Box(modifier = Modifier.matchParentSize().clip(androidx.compose.ui.graphics.RectangleShape)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 30.dp, y = 36.dp)
+                    .size(150.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.05f)),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 70.dp, y = 60.dp)
+                    .size(120.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.04f)),
+            )
+        }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LogoWordmark(subtitle = subtitle, markSize = 44.dp, darkBackground = true)
+            LogoWordmark(subtitle = subtitle, markSize = 52.dp, darkBackground = true)
             Spacer(Modifier.weight(1f))
             Box(contentAlignment = Alignment.TopEnd) {
                 Text("🔔", fontSize = 24.sp)
