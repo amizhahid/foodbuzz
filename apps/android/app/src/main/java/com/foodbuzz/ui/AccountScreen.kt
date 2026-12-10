@@ -112,7 +112,7 @@ fun AccountScreen(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(displayName, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text(email, fontSize = 13.sp, color = Color(0xFF6B6159))
+                    Text(email, fontSize = 13.sp, color = Color(0xFF756B78))
                     Text("View profile", fontSize = 12.5.sp, color = PandaPink, fontWeight = FontWeight.SemiBold)
                 }
                 me?.role?.takeIf { it.isNotBlank() && it != "customer" }?.let { role ->
@@ -120,7 +120,7 @@ fun AccountScreen(
                         modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF3EDE6))
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
-                        Text(role.replaceFirstChar { it.uppercase() }, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B6159))
+                        Text(role.replaceFirstChar { it.uppercase() }, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF756B78))
                     }
                 }
             }
@@ -165,7 +165,7 @@ fun AccountScreen(
                         Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text("৳0", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = PandaPink)
                     }
-                    Text("Refund account — wallet top-up & refunds are coming in the next release.", fontSize = 12.5.sp, color = Color(0xFF6B6159))
+                    Text("Refund account — wallet top-up & refunds are coming in the next release.", fontSize = 12.5.sp, color = Color(0xFF756B78))
                 }
             }
         }
@@ -177,7 +177,7 @@ fun AccountScreen(
                 if (showPro) {
                     Text(
                         "FoodBuzz Pro: free delivery on orders over ৳500 plus member vouchers. Coming soon.",
-                        fontSize = 13.sp, color = Color(0xFF6B6159), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
+                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
                 PerkRow("🎟️", "Vouchers") { showVouchers = !showVouchers }
@@ -205,7 +205,7 @@ fun AccountScreen(
                 if (showHelp) {
                     Text(
                         "Earn points on every order and redeem them for food. Launching soon.",
-                        fontSize = 13.sp, color = Color(0xFF6B6159), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
+                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
             }
@@ -218,7 +218,7 @@ fun AccountScreen(
                 if (showTerms) {
                     Text(
                         "Need help with an order? Email support@foodbuzz.demo (demo address) with your order code and we'll sort it out.",
-                        fontSize = 13.sp, color = Color(0xFF6B6159), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
+                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
                 PerkRow("🏪", "Become a partner") { onOpenAddresses() }
@@ -226,7 +226,7 @@ fun AccountScreen(
                 if (showTerms) {
                     Text(
                         "Demo terms: prices include all charges shown at checkout. bKash/Nagad payments are confirmed by TrxID verification before preparation; COD is collected on delivery. Scheduled orders are prepared at their scheduled time where possible.",
-                        fontSize = 13.sp, color = Color(0xFF6B6159), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
+                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
             }
@@ -239,7 +239,7 @@ fun AccountScreen(
                 modifier = Modifier.fillMaxWidth().height(50.dp).border(1.dp, PandaPink, RoundedCornerShape(14.dp)),
             ) { Text("Logout", fontWeight = FontWeight.Bold) }
             Spacer(Modifier.height(8.dp))
-            Text("FoodBuzz • Version 0.3.0 (demo)", fontSize = 11.5.sp, color = Color(0xFF9A8B84), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text("FoodBuzz • Version 0.3.0 (demo)", fontSize = 11.5.sp, color = Color(0xFF9A909D), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
@@ -251,7 +251,7 @@ private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: 
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Color.White)
-            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 16.dp),
     ) {
@@ -269,7 +269,7 @@ private fun PerkRow(icon: String, label: String, onClick: () -> Unit) {
     ) {
         Text(icon, fontSize = 19.sp, modifier = Modifier.width(34.dp))
         Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text("›", fontSize = 22.sp, color = Color(0xFF9A8B84))
+        Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
     }
 }
 
@@ -280,14 +280,14 @@ private fun VoucherRow(code: String, detail: String, onCopy: (String) -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
     ) {
         Box(
-            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFFFF1E6))
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFF8EFD9))
                 .clickable { onCopy(code) }
                 .padding(horizontal = 12.dp, vertical = 7.dp),
         ) {
             Text(code, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = PandaPinkDark)
         }
         Spacer(Modifier.width(10.dp))
-        Text(detail, fontSize = 13.sp, color = Color(0xFF6B6159), modifier = Modifier.weight(1f))
+        Text(detail, fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.weight(1f))
         Text("Copy", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PandaPink, modifier = Modifier.clickable { onCopy(code) })
     }
 }
@@ -348,7 +348,7 @@ fun AddressesScreen(onBack: () -> Unit) {
         if (loading) {
             item { Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = PandaPink) } }
         } else if (addresses.isEmpty()) {
-            item { Text("No saved addresses yet. Add your home or office below.", color = Color(0xFF6B6159)) }
+            item { Text("No saved addresses yet. Add your home or office below.", color = Color(0xFF756B78)) }
         }
         items(addresses, key = { it.id }) { address ->
             Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -371,9 +371,9 @@ fun AddressesScreen(onBack: () -> Unit) {
                             },
                         ) { Text("Delete", color = PandaPink) }
                     }
-                    address.area?.let { Text(it, fontSize = 13.sp, color = Color(0xFF6B6159)) }
+                    address.area?.let { Text(it, fontSize = 13.sp, color = Color(0xFF756B78)) }
                     if (address.lat != null && address.lng != null) {
-                        Text("${address.lat}, ${address.lng}", fontSize = 12.sp, color = Color(0xFF9A8B84))
+                        Text("${address.lat}, ${address.lng}", fontSize = 12.sp, color = Color(0xFF9A909D))
                     }
                 }
             }
