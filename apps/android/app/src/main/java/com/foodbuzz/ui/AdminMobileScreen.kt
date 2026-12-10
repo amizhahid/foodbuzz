@@ -102,8 +102,7 @@ fun AdminMobileScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
-                Text("FoodBuzz Admin", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(email, fontSize = 13.sp)
+                LogoWordmark(subtitle = "Admin workspace • $email", markSize = 38.dp)
             }
             if (onSwitchWorkspace != null) {
                 TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }

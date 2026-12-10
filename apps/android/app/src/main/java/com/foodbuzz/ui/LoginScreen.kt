@@ -317,7 +317,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(if (selected) Color(0xFFFFF1E6) else Color.White)
+                                .background(if (selected) Color(0xFFF8EFD9) else Color.White)
                                 .border(
                                     if (selected) 2.dp else 1.dp,
                                     if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,

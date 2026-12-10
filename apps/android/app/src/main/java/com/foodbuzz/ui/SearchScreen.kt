@@ -98,7 +98,7 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search FoodBuzz", color = Color(0xFF9A8B84)) },
+                    placeholder = { Text("Search FoodBuzz", color = Color(0xFF9A909D)) },
                     leadingIcon = { Text("🔍", fontSize = 17.sp) },
                     trailingIcon = {
                         if (query.isNotBlank()) {
@@ -135,7 +135,7 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                 when {
                     loading -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = PandaPink) } }
                     error != null -> item { ErrorText(error) }
-                    results.isEmpty() -> item { Text("No restaurants match “${query}”. Try biryani, burger or coffee.", color = Color(0xFF6B6159)) }
+                    results.isEmpty() -> item { Text("No restaurants match “${query}”. Try biryani, burger or coffee.", color = Color(0xFF756B78)) }
                     else -> items(results, key = { it.id }) { restaurant ->
                         SearchRestaurantRow(restaurant = restaurant, onClick = { onOpenRestaurant(restaurant) })
                     }
@@ -153,7 +153,7 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                                 ) {
                                     Box(
                                         modifier = Modifier.size(64.dp).clip(CircleShape).background(Color.White)
-                                            .border(1.dp, Color(0xFFF0E2D6), CircleShape),
+                                            .border(1.dp, Color(0xFFE9E0D4), CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(category.emoji, fontSize = 28.sp)
@@ -177,7 +177,7 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                                             .width(220.dp)
                                             .clip(RoundedCornerShape(18.dp))
                                             .background(Color.White)
-                                            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
+                                            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(18.dp))
                                             .clickable { onOpenRestaurant(restaurant) },
                                     ) {
                                         Box(
@@ -192,7 +192,7 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                                             Text(
                                                 "★ ${restaurant.ratingAvg} • Min ${formatTaka(restaurant.minOrderPoisha)}",
                                                 fontSize = 12.5.sp,
-                                                color = Color(0xFF6B6159),
+                                                color = Color(0xFF756B78),
                                             )
                                         }
                                     }
@@ -231,11 +231,11 @@ private fun SearchChip(term: String, onClick: () -> Unit) {
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(Color.White)
-            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 9.dp),
     ) {
-        Text(term, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6B6159))
+        Text(term, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
     }
 }
 
@@ -246,7 +246,7 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(Color.White)
-            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
+            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -264,11 +264,11 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
             Text(
                 "★ ${restaurant.ratingAvg} • Min ${formatTaka(restaurant.minOrderPoisha)} • ${deliveryModeLabel(restaurant.deliveryMode)}",
                 fontSize = 12.5.sp,
-                color = Color(0xFF6B6159),
+                color = Color(0xFF756B78),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text("›", fontSize = 24.sp, color = Color(0xFF9A8B84))
+        Text("›", fontSize = 24.sp, color = Color(0xFF9A909D))
     }
 }

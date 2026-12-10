@@ -135,8 +135,7 @@ fun RiderScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
-                Text("FoodBuzz Rider", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(email, fontSize = 13.sp)
+                LogoWordmark(subtitle = "Rider workspace • $email", markSize = 38.dp)
             }
             if (onSwitchWorkspace != null) {
                 TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }

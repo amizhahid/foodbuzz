@@ -110,7 +110,7 @@ fun CartScreen(
                         modifier = Modifier
                             .size(110.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFFFF1E6)),
+                            .background(Color(0xFFF8EFD9)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("🧺", fontSize = 52.sp)
