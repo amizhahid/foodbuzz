@@ -1,4 +1,4 @@
-name: Android (customer + rider)
+name: Android (unified app)
 
 on:
   push:
@@ -36,8 +36,8 @@ jobs:
       - name: Generate Gradle wrapper if missing
         run: |
           if [ ! -f gradlew ]; then gradle wrapper --gradle-version 8.10.2 --distribution-type bin; fi
-      - name: Build debug APKs (customer + rider + restaurant + admin)
-        run: ./gradlew :app:assembleCustomerDebug :app:assembleRiderDebug :app:assembleRestaurantDebug :app:assembleAdminDebug --stacktrace
+      - name: Build debug APK (unified app)
+        run: ./gradlew :app:assembleDebug --stacktrace
       - name: Upload debug APK artifacts
         # Account artifact storage quota is currently full (other repos) — build success is the gate,
         # artifact upload is best-effort. APKs are also attached to GitHub Releases.
@@ -45,10 +45,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           retention-days: 1
-          name: foodbuzz-debug-apks
-          path: |
-            apps/android/app/build/outputs/apk/customer/debug/*.apk
-            apps/android/app/build/outputs/apk/rider/debug/*.apk
-            apps/android/app/build/outputs/apk/restaurant/debug/*.apk
-            apps/android/app/build/outputs/apk/admin/debug/*.apk
+          name: foodbuzz-unified-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

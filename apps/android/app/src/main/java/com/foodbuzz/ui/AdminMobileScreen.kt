@@ -42,7 +42,11 @@ private enum class AdminTab { Payments, Orders, Riders, Restaurants }
  * Uses the same /v1/admin APIs as the web console. Requires role=admin.
  */
 @Composable
-fun AdminMobileScreen(email: String, onLogout: () -> Unit) {
+fun AdminMobileScreen(
+    email: String,
+    onLogout: () -> Unit,
+    onSwitchWorkspace: (() -> Unit)? = null,
+) {
     var stats by remember { mutableStateOf<AdminStats?>(null) }
     var claims by remember { mutableStateOf<List<AdminPaymentClaim>>(emptyList()) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
@@ -100,6 +104,9 @@ fun AdminMobileScreen(email: String, onLogout: () -> Unit) {
             Column {
                 Text("FoodBuzz Admin", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(email, fontSize = 13.sp)
+            }
+            if (onSwitchWorkspace != null) {
+                TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
             }
             TextButton(onClick = onLogout) { Text("Logout") }
         }

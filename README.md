@@ -18,7 +18,7 @@ A food-delivery platform (foodpanda-style) for Bangladesh: customer + rider Andr
 
 - `apps/api` — Cloudflare Worker (Hono + D1 + Durable Objects): everything from Phase 2, plus **reviews** (with restaurant rating recompute), **favourites**, **scheduled orders** (`scheduledAt`), **device registration + FCM HTTP v1 push sender** (activates when `FIREBASE_SERVICE_ACCOUNT_JSON` is set; order transitions notify customers/restaurants best-effort). 14 unit tests + 19-check Phase-3 integration suite passing locally.
 - `apps/web-dashboard` — React console (Cloudflare Pages) with a redesigned UI (sidebar shell, status pills, stat cards): restaurant dashboard and admin console from Phase 2, now with scheduled-order labels. Demo logins: `partner@` / `admin@` / `rider@foodbuzz.demo`.
-- `apps/android` — Kotlin/Jetpack Compose, **four apps from one codebase**: Customer (ordering, MapLibre pin-drop checkout + live tracking map, favourites, reviews, scheduled orders), Rider (deliveries, GPS sharing, earnings), Restaurant Partner (mobile order board, menu toggles, own-rider tracking links), Admin (payment verification, dispatch, rider verification). Opt-in FCM client (inactive until Firebase project values are supplied as Gradle properties). All four debug APKs compile.
+- `apps/android` — Kotlin/Jetpack Compose, **one unified app** (`com.foodbuzz`): after email-OTP login a workspace picker shows every service the account qualifies for — Customer (ordering, MapLibre pin-drop checkout + live tracking map, favourites, reviews, scheduled orders), Rider (deliveries, GPS sharing, earnings), Restaurant Partner (mobile order board, menu toggles, own-rider tracking links), Admin (payment verification, dispatch, rider verification). Opt-in FCM client (inactive until Firebase project values are supplied as Gradle properties). Single debug APK; build with `-Papi.base.url=<worker-url>` for physical devices.
 - `apps/web` — marketing landing page + public tracking page (`track.html`), deploys to Cloudflare Pages.
 - GitHub Actions: API typecheck/tests + staging deploy, Android APK build, Pages deploys (landing + dashboard).
 
@@ -41,7 +41,7 @@ GitHub and download the debug APKs from the Actions run.
 ```
 foodbuzz/
 ├── apps/
-│   ├── android/   # Customer + Rider Android apps (Kotlin/Compose, flavours)
+│   ├── android/   # Unified Android app (Kotlin/Compose): customer + rider + restaurant + admin workspaces
 │   ├── api/       # Cloudflare Worker API (Hono, D1 migrations, tests)
 │   └── web/       # Landing page -> Cloudflare Pages
 ├── packages/shared/   # OpenAPI spec

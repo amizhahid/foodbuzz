@@ -45,26 +45,10 @@ android {
         buildConfigField("String", "FIREBASE_GCM_SENDER_ID", "\"${project.findProperty("firebase.gcm.sender.id") ?: "placeholder"}\"")
     }
 
-    // ONE codebase, TWO apps: customer orders food, rider delivers it.
-    flavorDimensions += "app"
-    productFlavors {
-        create("customer") {
-            dimension = "app"
-            applicationIdSuffix = ".customer"
-        }
-        create("rider") {
-            dimension = "app"
-            applicationIdSuffix = ".rider"
-        }
-        create("restaurant") {
-            dimension = "app"
-            applicationIdSuffix = ".restaurant"
-        }
-        create("admin") {
-            dimension = "app"
-            applicationIdSuffix = ".admin"
-        }
-    }
+    // ONE unified app: customer / rider / restaurant / admin workspaces chosen after
+    // login by account capabilities (see MainActivity.UnifiedShell). The former
+    // per-role flavours (com.foodbuzz.customer/.rider/.restaurant/.admin) were
+    // replaced by this single package id (com.foodbuzz).
 
     buildTypes {
         release {

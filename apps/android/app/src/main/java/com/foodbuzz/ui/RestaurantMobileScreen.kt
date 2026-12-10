@@ -43,7 +43,11 @@ import kotlinx.coroutines.launch
  * Uses the same /v1/partner APIs as the web dashboard.
  */
 @Composable
-fun RestaurantMobileScreen(email: String, onLogout: () -> Unit) {
+fun RestaurantMobileScreen(
+    email: String,
+    onLogout: () -> Unit,
+    onSwitchWorkspace: (() -> Unit)? = null,
+) {
     var restaurant by remember { mutableStateOf<PartnerRestaurant?>(null) }
     var notPartner by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -121,6 +125,9 @@ fun RestaurantMobileScreen(email: String, onLogout: () -> Unit) {
             Column {
                 Text("FoodBuzz Partner", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(email, fontSize = 13.sp)
+            }
+            if (onSwitchWorkspace != null) {
+                TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
             }
             TextButton(onClick = onLogout) { Text("Logout") }
         }

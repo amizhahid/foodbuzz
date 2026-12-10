@@ -40,6 +40,7 @@ fun HomeScreen(
     onOpenCart: () -> Unit,
     onOpenOrders: () -> Unit,
     onLogout: () -> Unit,
+    onSwitchWorkspace: (() -> Unit)? = null,
 ) {
     var restaurants by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -75,6 +76,9 @@ fun HomeScreen(
             Column {
                 Text("FoodBuzz", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(email, fontSize = 13.sp)
+            }
+            if (onSwitchWorkspace != null) {
+                TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
             }
             TextButton(onClick = onLogout) { Text("Logout") }
         }

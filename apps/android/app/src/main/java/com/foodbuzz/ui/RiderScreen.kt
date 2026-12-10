@@ -69,7 +69,11 @@ internal fun hasLocationPermission(context: Context): Boolean =
         PackageManager.PERMISSION_GRANTED
 
 @Composable
-fun RiderScreen(email: String, onLogout: () -> Unit) {
+fun RiderScreen(
+    email: String,
+    onLogout: () -> Unit,
+    onSwitchWorkspace: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     var rider by remember { mutableStateOf<RiderInfo?>(null) }
     var notRegistered by remember { mutableStateOf(false) }
@@ -133,6 +137,9 @@ fun RiderScreen(email: String, onLogout: () -> Unit) {
             Column {
                 Text("FoodBuzz Rider", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(email, fontSize = 13.sp)
+            }
+            if (onSwitchWorkspace != null) {
+                TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
             }
             TextButton(onClick = onLogout) { Text("Logout") }
         }

@@ -22,7 +22,7 @@ data class Session(
     val role: String,
 )
 
-data class Me(val email: String, val displayName: String?, val phone: String?)
+data class Me(val email: String, val displayName: String?, val phone: String?, val role: String = "")
 
 data class RestaurantSummary(
     val id: String,
@@ -394,6 +394,7 @@ object ApiClient {
             email = user.optString("email"),
             displayName = user.optString("displayName").ifBlank { null },
             phone = user.optString("phone").ifBlank { null },
+            role = user.optString("role"),
         )
     }
 
