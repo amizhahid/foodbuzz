@@ -63,7 +63,7 @@ fun OrdersScreen(
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         TextButton(onClick = onBack) { Text("← Back") }
-        Text("My Orders", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        LogoWordmark(subtitle = "Your orders", markSize = 38.dp)
         Spacer(Modifier.height(8.dp))
         ErrorText(error)
         when {
