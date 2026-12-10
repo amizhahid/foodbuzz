@@ -1,5 +1,6 @@
 package com.foodbuzz
 
+import com.foodbuzz.ui.PandaPinkDark
 import android.Manifest
 import android.content.Context
 import android.os.Bundle
@@ -106,6 +107,9 @@ private val FoodBuzzColors = lightColorScheme(
     secondary = androidx.compose.ui.graphics.Color(0xFF24132F),
     background = androidx.compose.ui.graphics.Color(0xFFF8F3EA),
     surface = androidx.compose.ui.graphics.Color.White,
+    surfaceContainerLow = androidx.compose.ui.graphics.Color.White,
+    surfaceContainer = androidx.compose.ui.graphics.Color.White,
+    surfaceContainerHigh = androidx.compose.ui.graphics.Color(0xFFF8F3EA),
     surfaceVariant = androidx.compose.ui.graphics.Color(0xFFF0E8DD),
     onSurface = androidx.compose.ui.graphics.Color(0xFF241F27),
     onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFF756B78),
@@ -123,6 +127,11 @@ private val FoodBuzzShapes = Shapes(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Status bar: cream background with dark icons so system icons stay readable
+        // over the porcelain app background (white icons on cream were invisible).
+        window.statusBarColor = android.graphics.Color.parseColor("#F8F3EA")
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+            .isAppearanceLightStatusBars = true
         val sessionStore = SessionStore(this)
 
         setContent {
@@ -534,7 +543,20 @@ private fun CustomerShell(
         val clipboard = LocalClipboardManager.current
         AlertDialog(
             onDismissRequest = { showPromo = false },
-            title = { Text("Hurry! Save up to Tk. 160") },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = androidx.compose.ui.graphics.Color.White,
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(androidx.compose.ui.graphics.Color(0xFFF8EFD9)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("🍕", fontSize = 38.sp)
+                }
+            },
+            title = { Text("Hurry! Save up to Tk. 160", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column {
                     Box(
@@ -553,7 +575,7 @@ private fun CustomerShell(
                                 .background(MaterialTheme.colorScheme.primaryContainer)
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                         ) {
-                            Text("WELCOME10", fontWeight = FontWeight.Bold, color = PandaPink)
+                            Text("WELCOME10", fontWeight = FontWeight.Bold, color = PandaPinkDark)
                         }
                         TextButton(onClick = {
                             clipboard.setText(AnnotatedString("WELCOME10"))

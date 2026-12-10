@@ -85,7 +85,7 @@ fun HomeScreen(
     var query by remember { mutableStateOf("") }
     var favIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var filterMode by remember { mutableStateOf(if (initialFavouritesOnly) "fav" else "all") }
-    var locationLabel by remember { mutableStateOf("Dhaka") }
+    var locationLabel by remember { mutableStateOf("Chandpur") }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -360,7 +360,7 @@ fun HomeScreen(
             when {
                 loading -> item {
                     Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = PandaPink)
+                        BrandLoader()
                     }
                 }
                 error != null -> item {

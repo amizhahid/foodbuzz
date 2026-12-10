@@ -74,6 +74,26 @@ fun CheckoutScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    /**
+     * Auto-save a newly typed address exactly once: after this runs the address
+     * lives in the account's saved addresses and is selected for this checkout.
+     */
+    suspend fun saveNewAddressIfNeeded(): String? {
+        if (!useNewAddress) return selectedAddressId
+        val text = newAddressText.trim()
+        if (text.isEmpty()) return null
+        val created = ApiClient.createAddress(
+            text,
+            area.ifBlank { null },
+            latText.trim().toDoubleOrNull(),
+            lngText.trim().toDoubleOrNull(),
+        )
+        addresses = ApiClient.fetchAddresses()
+        selectedAddressId = created.id
+        useNewAddress = false
+        return created.id
+    }
+
     fun refreshQuote() {
         val lat = if (useNewAddress) latText.trim().toDoubleOrNull() else null
         val lng = if (useNewAddress) lngText.trim().toDoubleOrNull() else null
@@ -86,10 +106,12 @@ fun CheckoutScreen(
         scope.launch {
             quoteError = null
             try {
+                val wasNewAddress = useNewAddress
+                val addrId = saveNewAddressIfNeeded()
                 quote = ApiClient.quoteOrder(
-                    addressId = if (useNewAddress) null else selectedAddressId,
-                    lat = lat,
-                    lng = lng,
+                    addressId = addrId,
+                    lat = if (wasNewAddress && addrId != null) null else lat,
+                    lng = if (wasNewAddress && addrId != null) null else lng,
                 )
             } catch (e: ApiException) {
                 quote = null
@@ -111,7 +133,7 @@ fun CheckoutScreen(
             runCatching { manager?.getLastKnownLocation(provider) }.getOrNull()
         }.maxByOrNull { it.time }
         if (best == null) {
-            error = "Couldn't get your location. Turn on GPS, or type coordinates (e.g. Mirpur: 23.8150, 90.3700)."
+            error = "Couldn't get your location. Turn on GPS, or type coordinates (e.g. Chandpur: 23.2392, 90.6807)."
         } else {
             latText = "%.6f".format(best.latitude)
             lngText = "%.6f".format(best.longitude)
@@ -175,18 +197,14 @@ fun CheckoutScreen(
                 error = null
                 scope.launch {
                     try {
-                        val addressId = if (useNewAddress) {
-                            ApiClient.createAddress(newAddressText.trim(), area.ifBlank { null }, lat, lng).id
-                        } else {
-                            selectedAddressId
-                        }
+                        val addressId = saveNewAddressIfNeeded() ?: selectedAddressId
                         val order = ApiClient.placeOrderWithKey(
                             paymentMethod = paymentMethod,
                             customerPhone = phone.trim(),
                             addressId = addressId,
-                            addressText = if (useNewAddress) newAddressText.trim() else null,
-                            lat = if (useNewAddress) lat else null,
-                            lng = if (useNewAddress) lng else null,
+                            addressText = null,
+                            lat = null,
+                            lng = null,
                             instructions = instructions.ifBlank { null },
                             idempotencyKey = idempotencyKey,
                             scheduledAt = scheduledAtMs,
@@ -260,7 +278,7 @@ fun CheckoutScreen(
             OutlinedTextField(
                 value = area,
                 onValueChange = { area = it },
-                label = { Text("Area (e.g. Mirpur 10)") },
+                label = { Text("Area (e.g. Chandpur)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -286,8 +304,8 @@ fun CheckoutScreen(
             Spacer(Modifier.height(8.dp))
             Text("Tap the map to drop your pin", fontWeight = FontWeight.Bold)
             MapPinPicker(
-                initialLat = latText.trim().toDoubleOrNull() ?: 23.815,
-                initialLng = lngText.trim().toDoubleOrNull() ?: 90.37,
+                initialLat = latText.trim().toDoubleOrNull() ?: 23.239157,
+                initialLng = lngText.trim().toDoubleOrNull() ?: 90.680671,
                 onPinSelected = { lat, lng ->
                     latText = "%.6f".format(lat)
                     lngText = "%.6f".format(lng)
@@ -371,7 +389,7 @@ fun CheckoutScreen(
 
         Spacer(Modifier.height(16.dp))
         if (busy) {
-            CircularProgressIndicator()
+            BrandLoader()
         } else {
             Button(
                 onClick = { placeOrder() },

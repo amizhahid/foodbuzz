@@ -209,7 +209,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     }
                 }
                 if (busy) {
-                    CircularProgressIndicator()
+                    BrandLoader()
                 } else {
                     Button(
                         onClick = {
@@ -448,7 +448,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
 
                 Spacer(Modifier.height(20.dp))
                 if (busy) {
-                    CircularProgressIndicator()
+                    BrandLoader()
                 } else {
                     Button(
                         onClick = {

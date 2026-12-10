@@ -102,7 +102,7 @@ fun GroceryScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(PandaPink, PandaPinkDark)), RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                .background(Brush.verticalGradient(listOf(PandaPinkDark, Color(0xFF3B2548))), RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
                 .padding(16.dp),
         ) {
             Column {
@@ -142,7 +142,7 @@ fun GroceryScreen(
             when {
                 loading -> item {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = PandaPink)
+                        BrandLoader()
                     }
                 }
                 error != null -> item { ErrorText(error) }
@@ -186,13 +186,14 @@ fun GroceryScreen(
                                         Column(
                                             modifier = Modifier
                                                 .width(158.dp)
+                                                .height(202.dp)
                                                 .clip(RoundedCornerShape(18.dp))
                                                 .background(Color.White)
                                                 .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
                                                 .padding(12.dp),
                                         ) {
                                             Box(
-                                                modifier = Modifier.fillMaxWidth().height(74.dp)
+                                                modifier = Modifier.fillMaxWidth().height(76.dp)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))),
                                                 contentAlignment = Alignment.Center,
@@ -205,14 +206,21 @@ fun GroceryScreen(
                                                         modifier = Modifier.fillMaxSize(),
                                                     )
                                                 } else {
-                                                    Text("🛒", fontSize = 30.sp)
+                                                    Text(dishEmoji(item.name), fontSize = 34.sp)
                                                 }
                                             }
                                             Spacer(Modifier.height(8.dp))
-                                            Text(item.name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                item.name,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.height(34.dp),
+                                            )
                                             Spacer(Modifier.height(2.dp))
-                                            Text(formatTaka(item.pricePoisha), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = PandaPink)
-                                            Spacer(Modifier.height(8.dp))
+                                            Text(formatTaka(item.pricePoisha), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = PandaPinkDark)
+                                            Spacer(Modifier.weight(1f))
                                             Button(
                                                 onClick = {
                                                     busyItemId = item.id
@@ -230,9 +238,9 @@ fun GroceryScreen(
                                                     }
                                                 },
                                                 enabled = busyItemId != item.id,
-                                                colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) { Text("Add") }
+                                                colors = ButtonDefaults.buttonColors(containerColor = PandaPink, contentColor = Color(0xFF24132F)),
+                                                modifier = Modifier.fillMaxWidth().height(42.dp),
+                                            ) { Text("Add", fontWeight = FontWeight.Bold) }
                                         }
                                     }
                                 }

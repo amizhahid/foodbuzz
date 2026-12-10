@@ -113,7 +113,7 @@ fun OrdersScreen(
             }
         }
         when {
-            loading -> CircularProgressIndicator()
+            loading -> BrandLoader()
             visibleOrders.isEmpty() -> Text(
                 if (orders.isEmpty()) "No orders yet. Hungry? Browse restaurants from Home."
                 else "No orders in this filter.",
@@ -227,7 +227,7 @@ fun OrderDetailScreen(
         TextButton(onClick = onBack) { Text("← Back") }
         val current = order
         when {
-            loading -> CircularProgressIndicator()
+            loading -> BrandLoader()
             current == null -> {
                 ErrorText(error)
                 Text("Order not found.")

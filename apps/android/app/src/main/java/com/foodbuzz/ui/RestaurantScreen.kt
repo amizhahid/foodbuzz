@@ -313,12 +313,12 @@ fun RestaurantScreen(
                     val selected = selectedTab == tab
                     Box(
                         modifier = Modifier
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(999.dp))
                             .background(if (selected) PandaPinkDark else Color.White)
                             .border(
                                 1.dp,
                                 if (selected) PandaPinkDark else Color(0xFFE9E0D4),
-                                androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                                RoundedCornerShape(999.dp),
                             )
                             .clickable { selectedTab = tab }
                             .padding(horizontal = 15.dp, vertical = 9.dp),
@@ -346,7 +346,7 @@ fun RestaurantScreen(
             Spacer(Modifier.height(8.dp))
 
             when {
-                loading -> CircularProgressIndicator(color = PandaPink)
+                loading -> BrandLoader()
                 menu == null -> Text("Menu unavailable.")
                 else -> {
                     val data = menu!!
@@ -371,9 +371,9 @@ fun RestaurantScreen(
                                     itemsIndexed(sections, key = { _, section -> section.first }) { secIdx, (title, _) ->
                                         Box(
                                             modifier = Modifier
-                                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                                .clip(RoundedCornerShape(999.dp))
                                                 .background(Color.White)
-                                                .border(1.dp, Color(0xFFE9E0D4), androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                                .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
                                                 .clickable {
                                                     var target = 1
                                                     for (i in 0 until secIdx) {
@@ -660,7 +660,7 @@ private fun MenuItemRow(
     }
 }
 
-private fun dishEmoji(name: String): String {
+internal fun dishEmoji(name: String): String {
     val text = name.lowercase()
     return when {
         "biryani" in text || "kacchi" in text -> "🍛"

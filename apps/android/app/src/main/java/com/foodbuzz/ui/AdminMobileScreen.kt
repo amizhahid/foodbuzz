@@ -1,5 +1,15 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.foodbuzz.data.AdminUser
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.layout.Arrangement
@@ -105,29 +115,36 @@ fun AdminMobileScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                LogoWordmark(subtitle = "Admin workspace • $email", markSize = 38.dp)
+        Column {
+            LogoWordmark(subtitle = email, markSize = 44.dp)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                if (onSwitchWorkspace != null) {
+                    TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onLogout) { Text("Logout") }
             }
-            if (onSwitchWorkspace != null) {
-                TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
-            }
-            TextButton(onClick = onLogout) { Text("Logout") }
         }
         Spacer(Modifier.height(8.dp))
         ErrorText(error)
 
         if (loading) {
-            CircularProgressIndicator()
+            BrandLoader()
             return@Column
         }
 
         stats?.let { s ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                StatMini(modifier = Modifier.weight(1f), label = "Orders 24h", value = "${s.ordersToday}")
-                StatMini(modifier = Modifier.weight(1f), label = "To verify", value = "${s.pendingClaims}")
-                StatMini(modifier = Modifier.weight(1f), label = "Active", value = "${s.activeOrders}")
-                StatMini(modifier = Modifier.weight(1f), label = "Riders on", value = "${s.ridersOnline}")
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    StatMini(modifier = Modifier.weight(1f), label = "Orders today", value = "${s.ordersToday}")
+                    StatMini(modifier = Modifier.weight(1f), label = "Payments to verify", value = "${s.pendingClaims}")
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    StatMini(modifier = Modifier.weight(1f), label = "Active orders", value = "${s.activeOrders}")
+                    StatMini(modifier = Modifier.weight(1f), label = "Riders online", value = "${s.ridersOnline}")
+                }
             }
             Spacer(Modifier.height(4.dp))
             Text(
@@ -153,13 +170,28 @@ fun AdminMobileScreen(
         }
 
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            for (t in AdminTab.entries) {
-                Button(
-                    onClick = { tab = t },
-                    enabled = tab != t,
-                    modifier = Modifier.weight(1f),
-                ) { Text(t.name, fontSize = 12.sp) }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(AdminTab.entries, key = { it.name }) { t ->
+                val selected = tab == t
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (selected) PandaPinkDark else Color.White)
+                        .border(
+                            1.dp,
+                            if (selected) PandaPinkDark else Color(0xFFE9E0D4),
+                            RoundedCornerShape(999.dp),
+                        )
+                        .clickable { tab = t }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        t.name,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) Color.White else Color(0xFF756B78),
+                    )
+                }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -367,10 +399,16 @@ fun AdminMobileScreen(
 
 @Composable
 private fun StatMini(modifier: Modifier = Modifier, label: String, value: String) {
-    Card(modifier = modifier) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Text(value, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text(label, fontSize = 12.sp)
+    Card(
+        modifier = modifier.height(92.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color(0xFF24132F))
+            Spacer(Modifier.height(4.dp))
+            Text(label, fontSize = 12.sp, color = Color(0xFF756B78), maxLines = 2)
         }
     }
 }

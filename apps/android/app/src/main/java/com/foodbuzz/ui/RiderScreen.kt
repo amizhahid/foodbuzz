@@ -161,7 +161,7 @@ fun RiderScreen(
         ErrorText(error)
 
         when {
-            loading -> CircularProgressIndicator()
+            loading -> BrandLoader()
             notRegistered -> {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -371,7 +371,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
         TextButton(onClick = onBack) { Text("← Back") }
         val current = order
         when {
-            loading -> CircularProgressIndicator()
+            loading -> BrandLoader()
             current == null -> {
                 ErrorText(error)
                 Text("Order not found.")
@@ -457,7 +457,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
 
                 Spacer(Modifier.height(16.dp))
                 if (busy) {
-                    CircularProgressIndicator()
+                    BrandLoader()
                 } else {
                     when (current.status) {
                         "ready" -> Button(onClick = { transition("pickup") }, modifier = Modifier.fillMaxWidth()) {

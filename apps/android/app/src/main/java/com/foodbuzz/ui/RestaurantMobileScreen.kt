@@ -140,7 +140,7 @@ fun RestaurantMobileScreen(
         ErrorText(error)
 
         when {
-            loading -> CircularProgressIndicator()
+            loading -> BrandLoader()
             notPartner -> Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("No restaurant linked", fontWeight = FontWeight.Bold)

@@ -94,7 +94,7 @@ fun SearchScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(PandaPink, PandaPinkDark)), RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                .background(Brush.verticalGradient(listOf(PandaPinkDark, Color(0xFF3B2548))), RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
                 .padding(16.dp),
         ) {
             Column {
@@ -157,7 +157,7 @@ fun SearchScreen(
                     }
                 }
                 when {
-                    loading -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = PandaPink) } }
+                    loading -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
                     error != null -> item { ErrorText(error) }
                     results.isEmpty() -> item { Text("No restaurants match “${query}”. Try biryani, burger or coffee.", color = Color(0xFF756B78)) }
                     else -> items(results, key = { it.id }) { restaurant ->

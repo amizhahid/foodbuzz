@@ -440,7 +440,7 @@ fun AddressesScreen(onBack: () -> Unit) {
             ErrorText(error)
         }
         if (loading) {
-            item { Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = PandaPink) } }
+            item { Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
         } else if (addresses.isEmpty()) {
             item { Text("No saved addresses yet. Add your home or office below.", color = Color(0xFF756B78)) }
         }
@@ -487,7 +487,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                     OutlinedTextField(
                         value = area,
                         onValueChange = { area = it },
-                        label = { Text("Area (e.g. Mirpur 10)") },
+                        label = { Text("Area (e.g. Chandpur)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )

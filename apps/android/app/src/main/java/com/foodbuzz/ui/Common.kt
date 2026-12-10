@@ -1,5 +1,20 @@
 package com.foodbuzz.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.scale
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -95,5 +110,42 @@ fun StatusPill(label: String, status: String) {
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = fg)
+    }
+}
+
+/** Unique FoodBuzz loading indicator: pulsing logo mark (replaces the stock spinner). */
+@Composable
+fun BrandLoader(label: String? = null, modifier: Modifier = Modifier) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "brand-loader")
+    val scale by transition.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.08f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "pulse",
+    )
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier.scale(scale).size(64.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            // Ring backdrop in brand gold behind the pulsing logo tile.
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .border(2.dp, Color(0xFFC79A45).copy(alpha = 0.45f), CircleShape),
+            )
+            LogoMark(size = 52.dp)
+        }
+        if (label != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(label, fontSize = 13.sp, color = Color(0xFF756B78))
+        }
     }
 }

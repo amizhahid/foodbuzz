@@ -100,7 +100,7 @@ fun CartScreen(
 
         val current = cart
         when {
-            loading -> CircularProgressIndicator()
+            loading -> BrandLoader()
             current == null || current.items.isEmpty() -> {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
