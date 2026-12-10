@@ -16,9 +16,14 @@ android {
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Emulator -> local Worker (`npm run dev` in apps/api). For a physical phone,
-        // change to your PC's LAN IP, e.g. http://192.168.0.10:8787/
-        buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8787/\"")
+        // API base URL: override with -Papi.base.url=https://your-worker.workers.dev/
+        // Default is emulator -> local Worker (`npm run dev` in apps/api, 10.0.2.2 = host machine).
+        // Physical phones must use a real URL (staging Worker or your PC's LAN IP + `wrangler dev --host 0.0.0.0`).
+        buildConfigField(
+            "String",
+            "API_BASE_URL",
+            "\"${project.findProperty("api.base.url") ?: "http://10.0.2.2:8787/"}\"",
+        )
         // Map tiles style URL (Phase 3). Default: free OpenFreeMap liberty style.
         // Production plan: self-hosted Protomaps PMTiles on R2, e.g. https://images.example.com/bd.pmtiles
         buildConfigField(
