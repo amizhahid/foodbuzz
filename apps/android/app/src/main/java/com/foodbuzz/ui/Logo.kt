@@ -29,7 +29,10 @@ import androidx.compose.ui.unit.sp
 
 /** Brand orange gradient used by the logo mark, buttons and accents. */
 val BrandGradient = Brush.linearGradient(listOf(Color(0xFFF4D58D), Color(0xFFC79A45)))
-val BrandOrange = Color(0xFFC79A45)
+val BrandOrange = Color(0xFFF97316)
+
+/** Deep maroon from the FoodBuzz cloche logo artwork. */
+val BrandMaroon = Color(0xFF7D0A2B)
 
 /** Customer accent (Warm Gold in the premium palette; name kept for compatibility). */
 val PandaPink = Color(0xFFC79A45)
@@ -37,8 +40,8 @@ val PandaPinkDark = Color(0xFF24132F)
 val PandaGradient = Brush.horizontalGradient(listOf(Color(0xFF24132F), Color(0xFF4A3156)))
 
 /**
- * FoodBuzz logo mark: midnight-plum tile with the gold chef-hat + F emblem
- * (same artwork as the launcher icon foreground).
+ * FoodBuzz logo mark: the gold serving-cloche artwork on maroon
+ * (same artwork as the launcher icon).
  */
 @Composable
 fun LogoMark(size: Dp = 48.dp) {
@@ -46,14 +49,14 @@ fun LogoMark(size: Dp = 48.dp) {
         modifier = Modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.28f))
-            .background(Brush.linearGradient(listOf(Color(0xFF3B2548), Color(0xFF24132F))))
-            .border(1.dp, Color(0xFFC79A45).copy(alpha = 0.45f), RoundedCornerShape(size * 0.28f)),
+            .border(1.dp, Color(0xFFF97316).copy(alpha = 0.5f), RoundedCornerShape(size * 0.28f)),
         contentAlignment = Alignment.Center,
     ) {
         androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground),
+            painter = androidx.compose.ui.res.painterResource(R.drawable.logo_mark),
             contentDescription = "FoodBuzz logo",
-            modifier = Modifier.size(size * 0.82f),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.size(size),
         )
     }
 }
@@ -67,12 +70,15 @@ fun LogoWordmark(subtitle: String? = null, markSize: Dp = 46.dp, darkBackground:
         Column {
             Text(
                 text = buildAnnotatedString {
-                    append("Food")
-                    withStyle(SpanStyle(color = BrandOrange)) { append("Buzz") }
+                    withStyle(
+                        SpanStyle(color = if (darkBackground) Color.White else BrandMaroon),
+                    ) { append("Food") }
+                    withStyle(
+                        SpanStyle(color = if (darkBackground) Color(0xFFFB923C) else BrandOrange),
+                    ) { append("Buzz") }
                 },
                 fontSize = 23.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = if (darkBackground) Color.White else MaterialTheme.colorScheme.onBackground,
             )
             if (subtitle != null) {
                 Text(

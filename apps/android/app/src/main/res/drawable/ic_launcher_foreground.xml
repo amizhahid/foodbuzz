@@ -1,40 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FoodBuzz launcher foreground (owner logo): white chef-hat outline + orange-gold
-     swoosh F with speed lines, inside the adaptive-icon safe zone on midnight plum. -->
+<!-- Adaptive-icon foreground intentionally transparent: the full FoodBuzz
+     artwork (gold cloche + wordmark on maroon) lives in the background
+     bitmap (drawable-nodpi/ic_launcher_background.png) so the system
+     squircle/circle mask frames the complete logo. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Speed lines -->
-    <path
-        android:fillColor="#F59E0B"
-        android:pathData="M21,57 L31,57 L29,61 L21,61 Z" />
-    <path
-        android:fillColor="#F59E0B"
-        android:pathData="M24,65 L33,65 L31,69 L24,69 Z" />
-    <path
-        android:fillColor="#F59E0B"
-        android:pathData="M27,73 L34,73 L32,77 L27,77 Z" />
-    <!-- Chef hat (white outline) -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4.5"
-        android:strokeLineCap="round"
-        android:pathData="M36,46 a8.5,8.5 0 1,1 7,-12.5 a10.5,10.5 0 0,1 22,0 a8.5,8.5 0 1,1 7,12.5 Z" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4.5"
-        android:strokeLineCap="round"
-        android:pathData="M36,46 L72,46" />
-    <!-- Swoosh F -->
-    <path
-        android:fillColor="#F97316"
-        android:pathData="M30,88 L43,54 L85,46 L71,58 L54,60 L50,68 L63,68 L59,76 L47,76 L42,88 Z" />
-    <!-- F top-arm highlight -->
-    <path
-        android:fillColor="#FBBF24"
-        android:pathData="M43,54 L85,46 L71,58 L52,60 Z" />
-</vector>
+    android:viewportHeight="108" />
