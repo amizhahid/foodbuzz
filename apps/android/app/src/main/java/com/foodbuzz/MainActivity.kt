@@ -4,6 +4,8 @@ import com.foodbuzz.ui.PandaPinkDark
 import com.foodbuzz.R
 import com.foodbuzz.ui.Maroon
 import com.foodbuzz.ui.MaroonGradient
+import com.foodbuzz.ui.BrandGold
+import com.foodbuzz.ui.BrandOrange
 import com.foodbuzz.ui.CreamBg
 import android.Manifest
 import android.content.Context
@@ -17,18 +19,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -54,6 +60,10 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,11 +74,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import com.foodbuzz.data.HomeCoupon
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -77,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
@@ -146,6 +166,8 @@ private val FoodBuzzShapes = Shapes(
     large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
     extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
 )
+
+private fun formatTakaPublic(poisha: Int): String = com.foodbuzz.ui.formatTaka(poisha)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -587,6 +609,12 @@ private fun CustomerShell(
         )
     }
     var showPromo by remember { mutableStateOf(true) }
+    var promoCoupon by remember { mutableStateOf<HomeCoupon?>(null) }
+    LaunchedEffect(showPromo) {
+        if (showPromo && promoCoupon == null) {
+            runCatching { promoCoupon = ApiClient.fetchHomeCoupons().firstOrNull { it.type == "percent" } ?: ApiClient.fetchHomeCoupons().firstOrNull() }
+        }
+    }
     val locPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) {
@@ -792,65 +820,291 @@ private fun CustomerShell(
         )
     }
 
-    if (!showExplainer && showPromo && screen is CustomerScreen.Home) {
+    val activePromo = promoCoupon
+    if (!showExplainer && showPromo && screen is CustomerScreen.Home && activePromo != null) {
         val clipboard = LocalClipboardManager.current
-        AlertDialog(
+        var copied by remember { mutableStateOf(false) }
+        val scaleAnim = androidx.compose.runtime.remember { Animatable(0.85f) }
+        val alphaAnim = androidx.compose.runtime.remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            alphaAnim.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+            scaleAnim.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 260f))
+        }
+        LaunchedEffect(copied) {
+            if (copied) {
+                kotlinx.coroutines.delay(2400)
+                copied = false
+            }
+        }
+        val coupon = activePromo
+        val savingsText = when (coupon.type) {
+            "free_delivery" -> "Free Delivery"
+            "percent" -> coupon.maxDiscountPoisha?.let { "Tk. ${it / 100}" } ?: "${coupon.value}% OFF"
+            else -> if (coupon.value % 100 == 0) "Tk. ${coupon.value / 100}" else formatTakaPublic(coupon.value)
+        }
+        val ticketRightTop = when (coupon.type) {
+            "percent" -> "${coupon.value}% OFF"
+            "free_delivery" -> "FREE"
+            else -> "${formatTakaPublic(coupon.value)} OFF"
+        }
+        val ticketRightBottom = when (coupon.type) {
+            "percent" -> coupon.maxDiscountPoisha?.let { "up to ${formatTakaPublic(it)}" }
+            "free_delivery" -> "DELIVERY"
+            else -> null
+        }
+        val saveFact = when (coupon.type) {
+            "free_delivery" -> "Free delivery included"
+            "percent" -> coupon.maxDiscountPoisha?.let { "Save up to ${formatTakaPublic(it)}" } ?: "Save ${coupon.value}%"
+            else -> "Save ${formatTakaPublic(coupon.value)}"
+        }
+        Dialog(
             onDismissRequest = { showPromo = false },
-            shape = RoundedCornerShape(28.dp),
-            containerColor = androidx.compose.ui.graphics.Color.White,
-            icon = {
-                Box(
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                // ── Premium promotional modal (dynamic coupon data) ───────
+                Column(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(androidx.compose.ui.graphics.Color(0xFFF8EFD9)),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .widthIn(max = 400.dp)
+                        .graphicsLayer(scaleX = scaleAnim.value, scaleY = scaleAnim.value, alpha = alphaAnim.value)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(CreamBg),
                 ) {
-                    Text("🍕", fontSize = 38.sp)
-                }
-            },
-            title = { Text("Hurry! Save up to Tk. 160", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column {
+                    // Burgundy photo header + gold wave + ribbon badge + close
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(158.dp)
+                            .background(MaroonGradient),
                     ) {
-                        Text("🍕", fontSize = 48.sp)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text("Order and enjoy your perks now. Use code WELCOME10 in your cart: 10% off up to ৳100 on orders over ৳300.")
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.align(Alignment.CenterEnd).width(230.dp).fillMaxHeight()) {
+                            Text("🍛", fontSize = 72.sp, modifier = Modifier.align(Alignment.Center))
+                            AsyncImage(
+                                model = "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Dum_Biryani_Plate.jpg/960px-Dum_Biryani_Plate.jpg",
+                                contentDescription = "Special offer food",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.horizontalGradient(listOf(Color(0xFF780020).copy(alpha = 0.95f), Color.Transparent))),
+                            )
+                        }
+                        Text("✨", fontSize = 20.sp, color = BrandGold, modifier = Modifier.align(Alignment.CenterStart).padding(start = 22.dp, bottom = 26.dp))
+                        Text("✨", fontSize = 16.sp, color = BrandGold, modifier = Modifier.align(Alignment.TopEnd).padding(top = 30.dp, end = 96.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer)
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .clickable { showPromo = false }
+                                .semantics { contentDescription = "Close offer" },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text("WELCOME10", fontWeight = FontWeight.Bold, color = PandaPinkDark)
+                            Text("✕", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF780020))
                         }
-                        TextButton(onClick = {
-                            clipboard.setText(AnnotatedString("WELCOME10"))
-                            showPromo = false
-                            screen = CustomerScreen.Cart
-                        }) { Text("Copy code") }
+                        // Curved gold divider along the header bottom
+                        Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(30.dp)) {
+                            val wave = Path().apply {
+                                moveTo(0f, size.height * 0.55f)
+                                quadraticBezierTo(size.width * 0.30f, size.height * 1.30f, size.width * 0.58f, size.height * 0.75f)
+                                quadraticBezierTo(size.width * 0.82f, size.height * 0.35f, size.width, size.height * 0.65f)
+                                lineTo(size.width, size.height)
+                                lineTo(0f, size.height)
+                                close()
+                            }
+                            drawPath(wave, Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                        }
+                        // Ribbon badge overlapping the wave
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 6.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                .shadow(6.dp, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("🎁", fontSize = 19.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Special Offer for You!",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                color = Color(0xFF390014),
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            "Hurry! Save up to",
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                            color = Color(0xFF780020),
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                            Text("✦", fontSize = 20.sp, color = BrandGold, fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                savingsText,
+                                fontSize = 42.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                color = BrandOrange,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("✦", fontSize = 20.sp, color = BrandGold, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Order and enjoy your perks now. Use code ${coupon.code} in your cart:",
+                            fontSize = 14.5.sp,
+                            color = Color(0xFF4A4450),
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+
+                        // Ticket-style coupon (tap to copy)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(68.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(coupon.code))
+                                        copied = true
+                                    }
+                                    .semantics { contentDescription = "Copy coupon code ${coupon.code}" },
+                            ) {
+                                Box(
+                                    modifier = Modifier.weight(1.15f).fillMaxHeight().background(MaroonGradient),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (copied) "✓ Copied!" else coupon.code,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        letterSpacing = 1.sp,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.weight(0.85f).fillMaxHeight().background(Color(0xFFFDEBD2)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            ticketRightTop,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                            color = Color(0xFF780020),
+                                        )
+                                        ticketRightBottom?.let {
+                                            Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF780020))
+                                        }
+                                    }
+                                }
+                            }
+                            // Ticket notches
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .offset(x = (-9).dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(CreamBg),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .offset(x = 9.dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(CreamBg),
+                            )
+                        }
+                        Text(
+                            if (copied) "✓ Code copied — paste it in your cart" else "⧉ Tap the ticket to copy the code",
+                            fontSize = 12.5.sp,
+                            fontWeight = if (copied) FontWeight.Bold else FontWeight.Normal,
+                            color = if (copied) Color(0xFF15803D) else Color(0xFF9A909D),
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Text("🛒", fontSize = 15.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (coupon.minOrderPoisha > 0) "On orders over ${formatTakaPublic(coupon.minOrderPoisha)}" else "On all orders",
+                                fontSize = 13.5.sp,
+                                color = Color(0xFF4A4450),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Box(modifier = Modifier.width(1.dp).height(18.dp).background(Color(0xFFEFE3D8)))
+                            Spacer(Modifier.width(14.dp))
+                            Text("％", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF780020))
+                            Spacer(Modifier.width(6.dp))
+                            Text(saveFact, fontSize = 13.5.sp, color = Color(0xFF4A4450))
+                        }
+                        Spacer(Modifier.height(20.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White)
+                                    .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                                    .clickable { showPromo = false },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("Maybe later", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF780020))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                    .clickable {
+                                        showPromo = false
+                                        screen = CustomerScreen.Cart
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("🛒", fontSize = 17.sp)
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Order now", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                }
+                            }
+                        }
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
-                    onClick = {
-                        showPromo = false
-                        screen = CustomerScreen.Cart
-                    },
-                ) { Text("Order now") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPromo = false }) { Text("Maybe later") }
-            },
-        )
+            }
+        }
     }
         }
     }
