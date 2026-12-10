@@ -489,6 +489,9 @@ function serializePromo(r: Record<string, unknown>) {
     usageLimit: r.usage_limit ?? null,
     usedCount: r.used_count ?? 0,
     isActive: r.is_active === 1,
+    restaurantId: r.restaurant_id ?? null,
+    campaignName: r.campaign_name ?? null,
+    maxPerCustomer: r.max_per_customer ?? null,
     createdAt: r.created_at,
   };
 }

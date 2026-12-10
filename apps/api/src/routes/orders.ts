@@ -14,6 +14,7 @@ import {
   isPromoCurrentlyValid,
   loadCartState,
   parseModifiers,
+  validatePromoEligibility,
   type PromoRow,
 } from "./cart";
 import { getOrderLocation } from "../lib/tracking";
@@ -221,7 +222,9 @@ app.post("/quote", async (c) => {
 
   let promo: PromoRow | null = null;
   if (state.promo) {
-    if (!isPromoCurrentlyValid(state.promo)) return c.json({ error: "promo_no_longer_valid" }, 422);
+    const eligibilityError = await validatePromoEligibility(c.env.DB, state.promo, user.id, state.cart?.restaurant_id ?? null);
+    if (eligibilityError === "invalid_promo") return c.json({ error: "promo_no_longer_valid" }, 422);
+    if (eligibilityError) return c.json({ error: eligibilityError }, 422);
     promo = state.promo;
   }
   const totals = computeTotals({
@@ -346,10 +349,32 @@ app.post("/", async (c) => {
   if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
   if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
 
+  // Items revalidation at checkout: every cart item must still exist, be
+  // available, in stock and not hidden (prices themselves were computed
+  // server-side at add-to-cart time and are never client-supplied).
+  {
+    const ids = [...new Set(state.items.map((i) => i.menuItemId))];
+    if (ids.length) {
+      const placeholders = ids.map(() => "?").join(",");
+      const availRows = await c.env.DB.prepare(
+        `SELECT id, is_available, stock_status, is_hidden FROM menu_items WHERE id IN (${placeholders})`,
+      ).bind(...ids).all<{ id: string; is_available: number; stock_status: string; is_hidden: number }>();
+      const availById = new Map((availRows.results ?? []).map((r) => [r.id, r]));
+      for (const item of state.items) {
+        const row = availById.get(item.menuItemId);
+        if (!row || row.is_available !== 1 || row.is_hidden === 1 || row.stock_status === "out_of_stock") {
+          return c.json({ error: "item_no_longer_available", itemName: item.name }, 422);
+        }
+      }
+    }
+  }
+
   // Promo revalidation at checkout (applicability + usage limits may have changed).
   let promo: PromoRow | null = null;
   if (state.promo) {
-    if (!isPromoCurrentlyValid(state.promo)) return c.json({ error: "promo_no_longer_valid" }, 422);
+    const eligibilityError = await validatePromoEligibility(c.env.DB, state.promo, user.id, state.cart?.restaurant_id ?? null);
+    if (eligibilityError === "invalid_promo") return c.json({ error: "promo_no_longer_valid" }, 422);
+    if (eligibilityError) return c.json({ error: eligibilityError }, 422);
     promo = state.promo;
   }
   const totals = computeTotals({
@@ -366,6 +391,7 @@ app.post("/", async (c) => {
   const orderCode = genOrderCode();
   const paymentStatus = paymentMethod === "cod" ? "cod_due" : "unpaid";
 
+  let promoIncrementedId: string | null = null;
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `INSERT INTO orders (id, order_code, user_id, restaurant_id, address_id, address_text, lat, lng,
@@ -397,8 +423,18 @@ app.post("/", async (c) => {
     );
   }
   if (promo) {
+    // Transaction-safe usage cap: conditional increment first; the order
+    // batch below includes the redemption ledger row recording the exact
+    // discount this order consumed.
+    const incr = await c.env.DB.prepare(
+      "UPDATE promos SET used_count = used_count + 1 WHERE id = ? AND (usage_limit IS NULL OR used_count < usage_limit)",
+    ).bind(promo.id).run();
+    if ((incr.meta?.changes ?? 0) === 0) return c.json({ error: "promo_usage_limit_reached" }, 422);
+    promoIncrementedId = promo.id;
     statements.push(
-      c.env.DB.prepare("UPDATE promos SET used_count = used_count + 1 WHERE id = ?").bind(promo.id),
+      c.env.DB.prepare(
+        "INSERT INTO promo_redemptions (id, promo_id, user_id, order_id, discount_poisha, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(randomId(), promo.id, user.id, orderId, totals.discountPoisha, now),
     );
   }
   statements.push(
@@ -413,7 +449,17 @@ app.post("/", async (c) => {
     );
   }
 
-  await c.env.DB.batch(statements);
+  try {
+    await c.env.DB.batch(statements);
+  } catch (err) {
+    if (promoIncrementedId) {
+      await c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?")
+        .bind(promoIncrementedId)
+        .run()
+        .catch(() => undefined);
+    }
+    throw err;
+  }
 
   const ownerRow = await c.env.DB.prepare("SELECT owner_user_id FROM restaurants WHERE id = ?")
     .bind(restaurant.id)

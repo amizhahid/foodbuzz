@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.foodbuzz.data.HomeCoupon
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.CartItem
@@ -91,6 +92,7 @@ fun RestaurantScreen(
     var cartByMenuItem by remember { mutableStateOf<Map<String, CartItem>>(emptyMap()) }
     var isFavourite by remember { mutableStateOf(false) }
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
+    var restaurantCoupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
     var selectedItem by remember { mutableStateOf<MenuItem?>(null) }
     var pendingAdd by remember { mutableStateOf<PendingAdd?>(null) }
@@ -178,10 +180,17 @@ fun RestaurantScreen(
         }
     }
 
+    fun copyCouponCode(code: String) {
+        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FoodBuzz promo code", code))
+        android.widget.Toast.makeText(context, "Code $code copied — apply it in your cart", android.widget.Toast.LENGTH_LONG).show()
+    }
+
     LaunchedEffect(Unit) {
         try {
             menu = ApiClient.fetchMenu(restaurantId)
             runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId) }
+            runCatching { restaurantCoupons = ApiClient.fetchRestaurantCoupons(restaurantId) }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
         } catch (e: Exception) {
@@ -368,6 +377,59 @@ fun RestaurantScreen(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            if (restaurantCoupons.isNotEmpty()) {
+                                item(key = "restaurant-coupons") {
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("🎟", fontSize = 16.sp)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Restaurant coupons", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                            Spacer(Modifier.weight(1f))
+                                            Text("Tap a code to copy", fontSize = 12.sp, color = Color(0xFF756B78))
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            items(restaurantCoupons, key = { it.code }) { coupon ->
+                                                val headline = when (coupon.type) {
+                                                    "percent" -> "${coupon.value}% OFF" + (coupon.maxDiscountPoisha?.let { " up to ${formatTaka(it)}" } ?: "")
+                                                    "free_delivery" -> "FREE DELIVERY"
+                                                    else -> "${formatTaka(coupon.value)} OFF"
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(208.dp)
+                                                        .clip(RoundedCornerShape(18.dp))
+                                                        .background(
+                                                            if (coupon.type == "free_delivery") Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+                                                            else MaroonGradient,
+                                                        )
+                                                        .clickable { copyCouponCode(coupon.code) }
+                                                        .padding(12.dp),
+                                                ) {
+                                                    Column {
+                                                        Text(headline, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        coupon.campaignName?.let {
+                                                            Text(it, color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                        if (coupon.minOrderPoisha > 0) {
+                                                            Text("Min order ${formatTaka(coupon.minOrderPoisha)}", color = Color.White.copy(alpha = 0.8f), fontSize = 11.5.sp)
+                                                        }
+                                                        Spacer(Modifier.height(8.dp))
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).background(Color.White)
+                                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Text(coupon.code, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                                            Text("⧉", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BrandOrange)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item(key = "category-chips") {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     itemsIndexed(sections, key = { _, section -> section.first }) { secIdx, (title, _) ->
@@ -377,7 +439,7 @@ fun RestaurantScreen(
                                                 .background(Color.White)
                                                 .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
                                                 .clickable {
-                                                    var target = 1
+                                                    var target = if (restaurantCoupons.isEmpty()) 1 else 2
                                                     for (i in 0 until secIdx) {
                                                         target += 1 + sections[i].second.size
                                                     }
@@ -622,10 +684,31 @@ private fun MenuItemRow(
                 if (item.modifiers.isNotEmpty()) {
                     Text("Customisable", fontSize = 11.5.sp, color = Color(0xFF756B78))
                 }
-                Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = Color(0xFF24132F))
+                    item.compareAtPoisha?.takeIf { it > item.pricePoisha }?.let { cmp ->
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            formatTaka(cmp),
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF9A909D),
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                        )
+                    }
+                }
             }
-            if (!item.isAvailable) {
-                Text("Unavailable", fontSize = 12.5.sp, color = Color(0xFF9A909D))
+            if (item.isSoldOut) {
+                Box(
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFFDECEC))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        if (item.stockStatus == "out_of_stock") "Sold out" else "Unavailable",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFB4232E),
+                    )
+                }
             } else if (cartQty > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -695,6 +778,19 @@ private fun ModifierDialog(
         title = { Text(item.name) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold)
+                    item.compareAtPoisha?.takeIf { it > item.pricePoisha }?.let { cmp ->
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            formatTaka(cmp),
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF9A909D),
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 for (group in item.modifiers) {
                     Text(group.name, fontWeight = FontWeight.Bold)
                     if (group.minSelect > 0) Text("Required — choose ${group.minSelect} to ${group.maxSelect}", fontSize = 12.sp)

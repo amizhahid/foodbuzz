@@ -43,7 +43,7 @@ app.get("/banners", async (c) => {
 app.get("/coupons", async (c) => {
   try {
     const rows = await c.env.DB.prepare(
-      "SELECT * FROM promos WHERE is_active = 1 ORDER BY created_at DESC LIMIT 20",
+      "SELECT * FROM promos WHERE is_active = 1 AND restaurant_id IS NULL ORDER BY created_at DESC LIMIT 20",
     ).all<PromoRow & { description: string | null }>();
     const now = Date.now();
     const items = (rows.results ?? [])

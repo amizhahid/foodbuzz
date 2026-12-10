@@ -296,7 +296,7 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       .bind(id)
       .all();
     const menuItems = await c.env.DB.prepare(
-      "SELECT id, category_id, name, description, price_poisha, image_url, is_veg, is_available FROM menu_items WHERE restaurant_id = ? ORDER BY sort_order, name",
+      "SELECT id, category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_featured FROM menu_items WHERE restaurant_id = ? AND IFNULL(is_hidden, 0) = 0 ORDER BY sort_order, name",
     )
       .bind(id)
       .all();
@@ -342,6 +342,35 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
     }));
 
     return c.json({ restaurant, categories: categories.results, items });
+  });
+});
+
+// Public: a restaurant's currently-valid coupons (for its menu page). Platform coupons are excluded.
+app.get("/v1/restaurants/:id/coupons", async (c) => {
+  return edgeCached(c, async () => {
+    const id = c.req.param("id");
+    const restaurant = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ? AND is_active = 1")
+      .bind(id)
+      .first<{ id: string }>();
+    if (!restaurant) return c.json({ error: "restaurant_not_found" }, 404);
+    const { isPromoCurrentlyValid } = await import("./routes/cart");
+    const rows = await c.env.DB.prepare(
+      "SELECT * FROM promos WHERE restaurant_id = ? AND is_active = 1 ORDER BY created_at DESC LIMIT 20",
+    ).bind(id).all<import("./routes/cart").PromoRow & { description: string | null }>();
+    const now = Date.now();
+    const items = (rows.results ?? [])
+      .filter((rp) => isPromoCurrentlyValid(rp, now))
+      .map((rp) => ({
+        code: rp.code,
+        campaignName: rp.campaign_name ?? null,
+        description: rp.description ?? null,
+        type: rp.type,
+        value: rp.value,
+        maxDiscountPoisha: rp.max_discount_poisha,
+        minOrderPoisha: rp.min_order_poisha,
+        endsAt: rp.ends_at,
+      }));
+    return c.json({ items });
   });
 });
 
