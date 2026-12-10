@@ -7,6 +7,7 @@ import { serializeOrder } from "./orders";
 import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { serializeGlobalCategory, slugifyCategory } from "./categories";
+import { purgePublicCaches } from "../lib/cache";
 import { parseCuisineIds } from "./discovery";
 import {
   IMAGE_TYPES,
@@ -412,6 +413,7 @@ app.patch("/restaurants/:id", async (c) => {
   updates.push("updated_at = ?");
   values.push(Date.now(), c.req.param("id"));
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  await purgePublicCaches(c);
   return c.json({ ok: true });
 });
 
@@ -432,6 +434,10 @@ app.post("/categories", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
   if (!name) return c.json({ error: "category_name_required" }, 422);
+  const dup = await c.env.DB.prepare("SELECT id FROM global_categories WHERE lower(trim(name)) = lower(trim(?))")
+    .bind(name)
+    .first();
+  if (dup) return c.json({ error: "category_name_exists" }, 409);
   let id = typeof body.id === "string" && body.id.trim() ? body.id.trim().slice(0, 48) : slugifyCategory(name);
   const existing = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(id).first();
   if (existing) id = `${id}-${randomId().slice(0, 4)}`;
@@ -447,6 +453,7 @@ app.post("/categories", async (c) => {
       now, now,
     )
     .run();
+  await purgePublicCaches(c);
   const row = await c.env.DB.prepare("SELECT * FROM global_categories WHERE id = ?").bind(id).first<Record<string, unknown>>();
   return c.json({ category: row ? serializeGlobalCategory(row) : null }, 201);
 });
@@ -457,7 +464,14 @@ app.patch("/categories/:id", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const updates: string[] = [];
   const values: Array<string | number | null> = [];
-  if (typeof body.name === "string" && body.name.trim()) { updates.push("name = ?"); values.push(body.name.trim().slice(0, 80)); }
+  if (typeof body.name === "string" && body.name.trim()) {
+    const wanted = body.name.trim().slice(0, 80);
+    const dup = await c.env.DB.prepare("SELECT id FROM global_categories WHERE lower(trim(name)) = lower(trim(?)) AND id != ?")
+      .bind(wanted, c.req.param("id"))
+      .first();
+    if (dup) return c.json({ error: "category_name_exists" }, 409);
+    updates.push("name = ?"); values.push(wanted);
+  }
   if (body.description !== undefined) { updates.push("description = ?"); values.push(typeof body.description === "string" ? body.description.slice(0, 300) : null); }
   if (body.imageUrl !== undefined) { updates.push("image_url = ?"); values.push(typeof body.imageUrl === "string" && body.imageUrl.trim() ? body.imageUrl.trim().slice(0, 2000) : null); }
   if (typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder)) { updates.push("sort_order = ?"); values.push(body.sortOrder); }
@@ -467,6 +481,7 @@ app.patch("/categories/:id", async (c) => {
   values.push(Date.now(), c.req.param("id"));
   const res = await c.env.DB.prepare(`UPDATE global_categories SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
   if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "category_not_found" }, 404);
+  await purgePublicCaches(c);
   const row = await c.env.DB.prepare("SELECT * FROM global_categories WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
   return c.json({ category: row ? serializeGlobalCategory(row) : null });
 });
@@ -569,6 +584,7 @@ app.post("/merchandising/placements", async (c) => {
   )
     .bind(id, sectionKey, restaurantId, menuItemId, collectionId, sortOrder, startsAt, endsAt, now, now)
     .run();
+  await purgePublicCaches(c);
   return c.json({ id }, 201);
 });
 
@@ -720,6 +736,7 @@ app.post("/merchandising/collections", async (c) => {
       now, now,
     )
     .run();
+  await purgePublicCaches(c);
   const row = await c.env.DB.prepare("SELECT * FROM discovery_collections WHERE id = ?").bind(id).first<Record<string, unknown>>();
   return c.json({ collection: row ? await serializeCollection(c.env.DB, new URL(c.req.url).origin, row) : null }, 201);
 });

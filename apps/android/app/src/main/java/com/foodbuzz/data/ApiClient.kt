@@ -1972,12 +1972,13 @@ object ApiClient {
         request("/v1/admin/categories", "POST", body, auth = true)
     }
 
-    suspend fun patchAdminCategory(id: String, name: String? = null, isActive: Boolean? = null, sortOrder: Int? = null, imageUrl: String? = null) {
+    suspend fun patchAdminCategory(id: String, name: String? = null, isActive: Boolean? = null, sortOrder: Int? = null, imageUrl: String? = null, clearImage: Boolean = false) {
         val body = JSONObject()
         if (name != null) body.put("name", name)
         if (isActive != null) body.put("isActive", isActive)
         if (sortOrder != null) body.put("sortOrder", sortOrder)
-        if (imageUrl != null) body.put("imageUrl", imageUrl)
+        if (clearImage) body.put("imageUrl", JSONObject.NULL)
+        else if (imageUrl != null) body.put("imageUrl", imageUrl)
         request("/v1/admin/categories/$id", "PATCH", body, auth = true)
     }
 

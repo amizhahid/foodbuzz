@@ -235,7 +235,7 @@ app.patch("/v1/me", async (c) => {
 
 // ── Public browse (edge-cached; guest-friendly, saves Worker requests) ─────
 
-async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<Response>): Promise<Response> {
+async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<Response>, maxAge = 60): Promise<Response> {
   const cache = (caches as unknown as { default?: Cache }).default;
   const cacheKey = new Request(c.req.url, { method: "GET" });
   if (cache) {
@@ -245,7 +245,7 @@ async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<
   const res = await produce();
   if (cache && res.status === 200) {
     const clone = res.clone();
-    clone.headers.set("Cache-Control", "public, max-age=60");
+    clone.headers.set("Cache-Control", `public, max-age=${maxAge}`);
     await cache.put(cacheKey, clone).catch(() => undefined);
   }
   return res;
@@ -350,7 +350,7 @@ app.get("/v1/restaurants", async (c) => {
     const cuisinesList = (cuisineRows.results ?? []).map((r) => ({ id: r.id, name: r.name }));
 
     return c.json({ items, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
-  });
+  }, 20);
 });
 
 app.get("/v1/restaurants/:id/menu", async (c) => {
@@ -438,7 +438,7 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       })),
       items,
     });
-  });
+  }, 20);
 });
 
 // Public: a restaurant's currently-valid coupons (for its menu page). Platform coupons are excluded.

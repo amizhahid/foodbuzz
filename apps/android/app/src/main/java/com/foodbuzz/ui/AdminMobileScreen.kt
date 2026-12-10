@@ -140,6 +140,8 @@ fun AdminMobileScreen(
     var catDesc by remember { mutableStateOf("") }
     var catSort by remember { mutableStateOf("0") }
     var catImageId by remember { mutableStateOf<String?>(null) }
+    var catImageCleared by remember { mutableStateOf(false) }
+    var editCategoryId by remember { mutableStateOf<String?>(null) }
     var collCuisineIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var merchCollections by remember { mutableStateOf<List<MerchCollection>>(emptyList()) }
     var collTitle by remember { mutableStateOf("") }
@@ -1318,7 +1320,7 @@ fun AdminMobileScreen(
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("New global category", fontWeight = FontWeight.Bold)
+                                Text(if (editCategoryId == null) "New global category" else "Edit global category", fontWeight = FontWeight.Bold)
                                 Text("One shared definition for every restaurant. Renaming updates it everywhere; deactivating hides it from new selections but preserves existing menu items.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
                                 OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = catDesc, onValueChange = { catDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1347,26 +1349,54 @@ fun AdminMobileScreen(
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFB91C1C),
-                                        modifier = Modifier.clickable { catImageId = null },
+                                        modifier = Modifier.clickable { catImageId = null; catImageCleared = true },
                                     )
                                 }
                                 FoodBuzzPrimaryButton(
-                                    text = "Create category",
+                                    text = if (editCategoryId == null) "Create category" else "Save changes",
                                     enabled = busyId == null && catName.isNotBlank(),
                                     onClick = {
-                                        act("new-category") {
-                                            ApiClient.createAdminCategory(
-                                                name = catName.trim(),
-                                                description = catDesc.trim().ifBlank { null },
-                                                imageUrl = catImageId?.let { "/v1/partner/images/$it" },
-                                                sortOrder = catSort.toIntOrNull() ?: 0,
-                                            )
-                                            catName = ""
-                                            catDesc = ""
-                                            catImageId = null
+                                        val editingId = editCategoryId
+                                        if (editingId == null) {
+                                            act("new-category") {
+                                                ApiClient.createAdminCategory(
+                                                    name = catName.trim(),
+                                                    description = catDesc.trim().ifBlank { null },
+                                                    imageUrl = catImageId?.let { "/v1/partner/images/$it" },
+                                                    sortOrder = catSort.toIntOrNull() ?: 0,
+                                                )
+                                                catName = ""
+                                                catDesc = ""
+                                                catImageId = null
+                                                catImageCleared = false
+                                            }
+                                        } else {
+                                            act(editingId) {
+                                                ApiClient.patchAdminCategory(
+                                                    id = editingId,
+                                                    name = catName.trim(),
+                                                    sortOrder = catSort.toIntOrNull() ?: 0,
+                                                    imageUrl = catImageId?.let { "/v1/partner/images/$it" },
+                                                    clearImage = catImageCleared,
+                                                )
+                                                editCategoryId = null
+                                                catName = ""
+                                                catDesc = ""
+                                                catImageId = null
+                                                catImageCleared = false
+                                            }
                                         }
                                     },
                                 )
+                                if (editCategoryId != null) {
+                                    TextButton(onClick = {
+                                        editCategoryId = null
+                                        catName = ""
+                                        catDesc = ""
+                                        catImageId = null
+                                        catImageCleared = false
+                                    }) { Text("Cancel edit", color = Color(0xFF756B78)) }
+                                }
                             }
                         }
                     }
@@ -1377,7 +1407,14 @@ fun AdminMobileScreen(
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(12.dp).clickable {
+                                    editCategoryId = gcat.id
+                                    catName = gcat.name
+                                    catDesc = gcat.description.orEmpty()
+                                    catSort = gcat.sortOrder.toString()
+                                    catImageId = gcat.imageUrl?.substringAfterLast("/")
+                                    catImageCleared = false
+                                },
                             ) {
                                 if (!gcat.imageUrl.isNullOrBlank()) {
                                     AsyncImage(
@@ -1389,8 +1426,8 @@ fun AdminMobileScreen(
                                     Spacer(Modifier.width(10.dp))
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(gcat.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text("Order ${gcat.sortOrder} • ${if (gcat.isActive) "Active" else "Inactive"}", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                    Text(gcat.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (editCategoryId == gcat.id) Maroon else Color(0xFF24132F))
+                                    Text("Order ${gcat.sortOrder} • ${if (gcat.isActive) "Active" else "Inactive"} • Tap to edit", fontSize = 12.5.sp, color = Color(0xFF756B78))
                                 }
                                 Switch(
                                     checked = gcat.isActive,

@@ -5,6 +5,7 @@ import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { serializeOrder } from "./orders";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import { purgePublicCaches } from "../lib/cache";
 import {
   IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -251,6 +252,7 @@ app.patch("/restaurant", async (c) => {
   updates.push("updated_at = ?");
   values.push(Date.now(), restaurant.id);
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  await purgePublicCaches(c);
   const updated = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(restaurant.id).first<RestaurantRow>();
   return c.json({ restaurant: updated ? serializeRestaurant(updated, originOf(c)) : null });
 });
