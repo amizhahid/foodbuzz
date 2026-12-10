@@ -146,13 +146,14 @@ interface PlacementRow {
   section_key: string;
   restaurant_id: string | null;
   menu_item_id: string | null;
+  collection_id: string | null;
   sort_order: number;
 }
 
 async function activePlacements(db: D1Database, now: number): Promise<PlacementRow[]> {
   const rows = await db
     .prepare(
-      `SELECT id, section_key, restaurant_id, menu_item_id, sort_order FROM home_placements
+      `SELECT id, section_key, restaurant_id, menu_item_id, collection_id, sort_order FROM home_placements
        WHERE is_active = 1 AND (starts_at IS NULL OR starts_at <= ?) AND (ends_at IS NULL OR ends_at > ?)
        ORDER BY section_key, sort_order, created_at`,
     )
@@ -182,6 +183,146 @@ export function isOpenAt(opensAt: string | null, closesAt: string | null, minute
   return minutesOfDay >= open || minutesOfDay < close;
 }
 
+
+/** Builds featured-style product payloads for pinned menu items (eligibility enforced). */
+async function buildPinnedProducts(db: D1Database, itemIds: string[]): Promise<Array<Record<string, unknown>>> {
+  if (itemIds.length === 0) return [];
+  const placeholders = itemIds.map(() => "?").join(", ");
+  const rows = await db
+    .prepare(
+      `SELECT mi.id, mi.name, mi.image_url, mi.price_poisha, mi.compare_at_poisha, mi.is_veg,
+              mi.is_available, mi.stock_status, mi.prep_time_min, mi.restaurant_id, r.name AS restaurant_name
+       FROM menu_items mi JOIN restaurants r ON r.id = mi.restaurant_id
+       WHERE mi.id IN (${placeholders}) AND IFNULL(mi.is_hidden, 0) = 0 AND r.is_active = 1 AND r.is_open = 1`,
+    )
+    .bind(...itemIds)
+    .all<Record<string, unknown>>();
+  const byId = new Map((rows.results ?? []).map((r) => [String(r.id), r]));
+  const ordered = itemIds
+    .map((id) => byId.get(id))
+    .filter((v): v is Record<string, unknown> => !!v);
+  if (ordered.length === 0) return [];
+
+  const ids2 = ordered.map((r) => String(r.id));
+  const ph2 = ids2.map(() => "?").join(", ");
+  const modRows = await db
+    .prepare(
+      `SELECT g.id AS group_id, g.menu_item_id, g.name AS group_name, g.min_select, g.max_select,
+              o.id AS option_id, o.name AS option_name, o.price_delta_poisha
+       FROM modifier_groups g
+       LEFT JOIN modifier_options o ON o.group_id = g.id AND o.is_available = 1
+       WHERE g.menu_item_id IN (${ph2})
+       ORDER BY g.sort_order, o.id`,
+    )
+    .bind(...ids2)
+    .all<Record<string, unknown>>();
+  const groups = new Map<string, Map<string, Record<string, unknown>>>();
+  for (const row of modRows.results ?? []) {
+    const itemId = String(row.menu_item_id);
+    if (!groups.has(itemId)) groups.set(itemId, new Map());
+    const byGroup = groups.get(itemId)!;
+    const gid = String(row.group_id);
+    if (!byGroup.has(gid)) {
+      byGroup.set(gid, {
+        id: gid, name: row.group_name, minSelect: row.min_select,
+        maxSelect: row.max_select, options: [] as Array<Record<string, unknown>>,
+      });
+    }
+    if (row.option_id) {
+      (byGroup.get(gid)!.options as Array<Record<string, unknown>>).push({
+        id: row.option_id, name: row.option_name ?? "", priceDeltaPoisha: row.price_delta_poisha ?? 0,
+      });
+    }
+  }
+  const modByItem = new Map<string, Array<Record<string, unknown>>>();
+  for (const [itemId, byGroup] of groups) modByItem.set(itemId, [...byGroup.values()]);
+
+  return ordered.map((r) => ({
+    id: r.id,
+    name: r.name,
+    imageUrl: r.image_url,
+    pricePoisha: r.price_poisha,
+    compareAtPoisha: r.compare_at_poisha ?? null,
+    isVeg: r.is_veg === 1,
+    isAvailable: r.is_available === 1,
+    stockStatus: r.stock_status ?? "in_stock",
+    prepTimeMin: r.prep_time_min ?? null,
+    modifiers: modByItem.get(String(r.id)) ?? [],
+    restaurantId: r.restaurant_id,
+    restaurantName: r.restaurant_name,
+  }));
+}
+
+// ── Time-based collections (Asia/Dhaka schedules) ────────────────────────────
+
+export interface CollectionRow {
+  id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  banner_image_id: string | null;
+  start_time: string;
+  end_time: string;
+  days_of_week: string | null;
+  campaign_starts_at: number | null;
+  campaign_ends_at: number | null;
+  display_order: number;
+  is_active: number;
+}
+
+/** Current Bangladesh (UTC+6, no DST) minutes-of-day and JS weekday (0=Sun). */
+export function bdParts(now: number): { minutes: number; day: number } {
+  const shifted = new Date(now + 6 * 3600000);
+  return {
+    minutes: shifted.getUTCHours() * 60 + shifted.getUTCMinutes(),
+    day: shifted.getUTCDay(),
+  };
+}
+
+export function parseDays(raw: unknown): number[] | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    const days = parsed.filter((v): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 6);
+    return days.length > 0 ? days : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Collection active-window check in Asia/Dhaka time:
+ * campaign window + is_active gate first; same-day windows match today's
+ * weekday; overnight windows (end <= start) attribute the after-midnight
+ * leg to the previous weekday. Empty days_of_week = every day.
+ */
+export function isCollectionActive(c: CollectionRow, now: number): boolean {
+  if (c.is_active !== 1) return false;
+  if (c.campaign_starts_at != null && now < c.campaign_starts_at) return false;
+  if (c.campaign_ends_at != null && now > c.campaign_ends_at) return false;
+  const start = parseHm(c.start_time);
+  const end = parseHm(c.end_time);
+  if (start == null || end == null) return false;
+  const { minutes, day } = bdParts(now);
+  const days = parseDays(c.days_of_week);
+  const dayMatches = (d: number) => days == null || days.includes(d);
+  if (end > start) {
+    return minutes >= start && minutes < end && dayMatches(day);
+  }
+  // Overnight window crossing midnight.
+  if (minutes >= start) return dayMatches(day);
+  if (minutes < end) return dayMatches((day + 6) % 7);
+  return false;
+}
+
+async function loadActiveCollections(db: D1Database, now: number): Promise<CollectionRow[]> {
+  const rows = await db
+    .prepare("SELECT * FROM discovery_collections WHERE is_active = 1 ORDER BY display_order, created_at")
+    .all<CollectionRow>();
+  return (rows.results ?? []).filter((c) => isCollectionActive(c, now));
+}
+
 app.get("/home", async (c) => {
   const db = c.env.DB;
   const origin = new URL(c.req.url).origin;
@@ -190,7 +331,10 @@ app.get("/home", async (c) => {
   const bySection = (key: string) => placements.filter((pl) => pl.section_key === key);
   const usedRestaurantIds = new Set<string>();
 
-  type Section = { key: string; title: string; type: string; order: number; items: unknown[] };
+  type Section = {
+    key: string; title: string; type: string; order: number; items?: unknown[];
+    restaurants?: unknown[]; products?: unknown[]; description?: string | null; bannerImageUrl?: string | null;
+  };
   const sections: Section[] = [];
 
   // ── Popular restaurants: pinned placements first, rating auto-fill ──────
@@ -268,82 +412,15 @@ app.get("/home", async (c) => {
   // ── Platform-wide featured products (admin placements only) ─────────────
   {
     const pinned = bySection("featured_products").filter((pl) => pl.menu_item_id);
-    if (pinned.length > 0) {
-      const itemIds = pinned.map((pl) => pl.menu_item_id as string);
-      const placeholders = itemIds.map(() => "?").join(", ");
-      const rows = await db
-        .prepare(
-          `SELECT mi.id, mi.name, mi.image_url, mi.price_poisha, mi.compare_at_poisha, mi.is_veg,
-                  mi.is_available, mi.stock_status, mi.prep_time_min, mi.restaurant_id, r.name AS restaurant_name
-           FROM menu_items mi JOIN restaurants r ON r.id = mi.restaurant_id
-           WHERE mi.id IN (${placeholders}) AND IFNULL(mi.is_hidden, 0) = 0 AND r.is_active = 1 AND r.is_open = 1`,
-        )
-        .bind(...itemIds)
-        .all<Record<string, unknown>>();
-      const byId = new Map((rows.results ?? []).map((r) => [String(r.id), r]));
-      const ordered = itemIds
-        .map((id) => byId.get(id))
-        .filter((v): v is Record<string, unknown> => !!v);
-
-      // Batched modifiers for exactly these items (same shape as the menu endpoint).
-      const modByItem = new Map<string, Array<Record<string, unknown>>>();
-      if (ordered.length > 0) {
-        const ids2 = ordered.map((r) => String(r.id));
-        const ph2 = ids2.map(() => "?").join(", ");
-        const modRows = await db
-          .prepare(
-            `SELECT g.id AS group_id, g.menu_item_id, g.name AS group_name, g.min_select, g.max_select,
-                    o.id AS option_id, o.name AS option_name, o.price_delta_poisha
-             FROM modifier_groups g
-             LEFT JOIN modifier_options o ON o.group_id = g.id AND o.is_available = 1
-             WHERE g.menu_item_id IN (${ph2})
-             ORDER BY g.sort_order, o.id`,
-          )
-          .bind(...ids2)
-          .all<Record<string, unknown>>();
-        const groups = new Map<string, Map<string, Record<string, unknown>>>();
-        for (const row of modRows.results ?? []) {
-          const itemId = String(row.menu_item_id);
-          if (!groups.has(itemId)) groups.set(itemId, new Map());
-          const byGroup = groups.get(itemId)!;
-          const gid = String(row.group_id);
-          if (!byGroup.has(gid)) {
-            byGroup.set(gid, {
-              id: gid, name: row.group_name, minSelect: row.min_select,
-              maxSelect: row.max_select, options: [] as Array<Record<string, unknown>>,
-            });
-          }
-          if (row.option_id) {
-            (byGroup.get(gid)!.options as Array<Record<string, unknown>>).push({
-              id: row.option_id, name: row.option_name ?? "", priceDeltaPoisha: row.price_delta_poisha ?? 0,
-            });
-          }
-        }
-        for (const [itemId, byGroup] of groups) modByItem.set(itemId, [...byGroup.values()]);
-      }
-
-      if (ordered.length > 0) {
-        sections.push({
-          key: "featured_products",
-          title: "Featured Products",
-          type: "product_carousel",
-          order: 30,
-          items: ordered.map((r) => ({
-            id: r.id,
-            name: r.name,
-            imageUrl: r.image_url,
-            pricePoisha: r.price_poisha,
-            compareAtPoisha: r.compare_at_poisha ?? null,
-            isVeg: r.is_veg === 1,
-            isAvailable: r.is_available === 1,
-            stockStatus: r.stock_status ?? "in_stock",
-            prepTimeMin: r.prep_time_min ?? null,
-            modifiers: modByItem.get(String(r.id)) ?? [],
-            restaurantId: r.restaurant_id,
-            restaurantName: r.restaurant_name,
-          })),
-        });
-      }
+    const products = await buildPinnedProducts(db, pinned.map((pl) => pl.menu_item_id as string));
+    if (products.length > 0) {
+      sections.push({
+        key: "featured_products",
+        title: "Featured Products",
+        type: "product_carousel",
+        order: 30,
+        items: products,
+      });
     }
   }
 
@@ -391,41 +468,79 @@ app.get("/home", async (c) => {
     }
   }
 
-  // ── Late Night: only in BD late-night hours, only actually-open places ──
+  // ── Time-based collections (admin-configured schedules, Asia/Dhaka) ────
+  // Generalizes the former hardcoded Late-Night section: seeded defaults
+  // (Morning/Lunch/Afternoon/Evening/Late-Night) plus any admin-created
+  // collections. Only collections active RIGHT NOW (window + weekday +
+  // campaign + is_active, overnight-aware) render, with pinned
+  // restaurants/products first and rating auto-fill of currently-open
+  // restaurants after them. Empty collections are omitted.
   {
-    const hour = dhakaHour(now);
-    if (hour >= 22 || hour < 6) {
-      const pinnedIds = bySection("late_night")
+    const collections = await loadActiveCollections(db, now);
+    const { minutes: bdMinutes } = bdParts(now);
+    for (const coll of collections) {
+      const pins = placements.filter((pl) => pl.collection_id === coll.id);
+      const productPins = pins.filter((pl) => pl.menu_item_id).map((pl) => pl.menu_item_id as string);
+      const products = await buildPinnedProducts(db, productPins);
+
+      const picked: DiscoveryRestaurantRow[] = [];
+      const seen = new Set<string>();
+      const restaurantPinIds = pins
+        .filter((pl) => !pl.menu_item_id)
         .map((pl) => pl.restaurant_id)
         .filter((v): v is string => !!v);
-      const rows = await db
-        .prepare(
-          `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-           WHERE is_active = 1 AND is_open = 1 ORDER BY rating_avg DESC, rating_count DESC LIMIT 24`,
-        )
-        .all<DiscoveryRestaurantRow>();
-      const minutes = Math.floor((now / 60000 + 360) % 1440);
-      const eligible = (rows.results ?? []).filter((r) => isOpenAt(r.opens_at, r.closes_at, minutes));
-      const byId = new Map(eligible.map((r) => [r.id, r]));
-      const ordered: DiscoveryRestaurantRow[] = [];
-      const seen = new Set<string>();
-      for (const id of pinnedIds) {
-        const r = byId.get(id);
-        if (r && !seen.has(r.id)) { seen.add(r.id); ordered.push(r); }
+      if (restaurantPinIds.length > 0) {
+        const placeholders = restaurantPinIds.map(() => "?").join(", ");
+        const pinRows = await db
+          .prepare(
+            `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+             WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1`,
+          )
+          .bind(...restaurantPinIds)
+          .all<DiscoveryRestaurantRow>();
+        const byId = new Map((pinRows.results ?? []).map((r) => [r.id, r]));
+        for (const id of restaurantPinIds) {
+          const r = byId.get(id);
+          if (r && !seen.has(r.id) && isOpenAt(r.opens_at, r.closes_at, bdMinutes)) {
+            seen.add(r.id);
+            picked.push(r);
+          }
+        }
       }
-      for (const r of eligible) {
-        if (ordered.length >= 8) break;
-        if (!seen.has(r.id)) { seen.add(r.id); ordered.push(r); }
+      if (picked.length < 8) {
+        const auto = await db
+          .prepare(
+            `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+             WHERE is_active = 1 AND is_open = 1 ORDER BY rating_avg DESC, rating_count DESC LIMIT 32`,
+          )
+          .all<DiscoveryRestaurantRow>();
+        const eligible = (auto.results ?? []).filter((r) => isOpenAt(r.opens_at, r.closes_at, bdMinutes));
+        for (const r of eligible) {
+          if (picked.length >= 8) break;
+          if (!seen.has(r.id) && !usedRestaurantIds.has(r.id)) {
+            seen.add(r.id);
+            picked.push(r);
+          }
+        }
+        if (picked.length === 0 && eligible.length > 0) {
+          for (const r of eligible) {
+            if (picked.length >= 8) break;
+            if (!seen.has(r.id)) { seen.add(r.id); picked.push(r); }
+          }
+        }
       }
-      if (ordered.length > 0) {
-        sections.push({
-          key: "late_night",
-          title: "Late Night",
-          type: "banner",
-          order: 60,
-          items: await slimRestaurants(db, origin, ordered, now),
-        });
-      }
+      if (picked.length === 0 && products.length === 0) continue;
+      picked.forEach((r) => usedRestaurantIds.add(r.id));
+      sections.push({
+        key: `collection:${coll.slug}`,
+        title: coll.title,
+        description: coll.description,
+        bannerImageUrl: imageUrl(origin, coll.banner_image_id),
+        type: "collection",
+        order: 35 + coll.display_order,
+        restaurants: await slimRestaurants(db, origin, picked, now),
+        products,
+      });
     }
   }
 

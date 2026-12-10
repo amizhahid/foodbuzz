@@ -415,18 +415,19 @@ app.patch("/restaurants/:id", async (c) => {
 
 // ── Merchandising placements (platform-wide homepage curation, admin only) ──
 
-const PLACEMENT_SECTIONS = ["popular_restaurants", "featured_products", "try_something_new", "fast_delivery", "late_night"] as const;
+const PLACEMENT_SECTIONS = ["popular_restaurants", "featured_products", "try_something_new", "fast_delivery", "late_night", "collection"] as const;
 
 app.get("/merchandising/placements", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const section = c.req.query("section");
   const rows = await c.env.DB.prepare(
-    `SELECT p.id, p.section_key, p.restaurant_id, p.menu_item_id, p.sort_order, p.is_active, p.starts_at, p.ends_at,
-            r.name AS restaurant_name, mi.name AS menu_item_name
+    `SELECT p.id, p.section_key, p.restaurant_id, p.menu_item_id, p.collection_id, p.sort_order, p.is_active, p.starts_at, p.ends_at,
+            r.name AS restaurant_name, mi.name AS menu_item_name, dc.title AS collection_title, dc.slug AS collection_slug
      FROM home_placements p
      LEFT JOIN restaurants r ON r.id = p.restaurant_id
      LEFT JOIN menu_items mi ON mi.id = p.menu_item_id
+     LEFT JOIN discovery_collections dc ON dc.id = p.collection_id
      WHERE (? IS NULL OR p.section_key = ?)
      ORDER BY p.section_key, p.sort_order, p.created_at`,
   )
@@ -439,6 +440,9 @@ app.get("/merchandising/placements", async (c) => {
     restaurantName: r.restaurant_name ?? null,
     menuItemId: r.menu_item_id,
     menuItemName: r.menu_item_name ?? null,
+    collectionId: r.collection_id ?? null,
+    collectionTitle: r.collection_title ?? null,
+    collectionSlug: r.collection_slug ?? null,
     sortOrder: r.sort_order,
     isActive: r.is_active === 1,
     startsAt: r.starts_at,
@@ -457,7 +461,34 @@ app.post("/merchandising/placements", async (c) => {
   }
   let restaurantId: string | null = typeof body.restaurantId === "string" ? body.restaurantId : null;
   let menuItemId: string | null = typeof body.menuItemId === "string" ? body.menuItemId : null;
-  if (section === "featured_products") {
+  let sectionKey: string = section;
+  let collectionId: string | null = null;
+  if (section === "late_night") {
+    // Legacy section: translate to a pin on the seeded Late-Night collection.
+    const coll = await c.env.DB.prepare("SELECT id FROM discovery_collections WHERE slug = 'late-night'").first<{ id: string }>();
+    if (!coll) return c.json({ error: "collection_not_found" }, 404);
+    sectionKey = "collection";
+    collectionId = coll.id;
+  }
+  if (sectionKey === "collection") {
+    if (!collectionId) {
+      collectionId = typeof body.collectionId === "string" ? body.collectionId : null;
+    }
+    if (!collectionId) return c.json({ error: "collection_required" }, 422);
+    const coll = await c.env.DB.prepare("SELECT id FROM discovery_collections WHERE id = ?").bind(collectionId).first();
+    if (!coll) return c.json({ error: "collection_not_found" }, 404);
+    if (menuItemId) {
+      const item = await c.env.DB.prepare("SELECT id, restaurant_id FROM menu_items WHERE id = ?")
+        .bind(menuItemId)
+        .first<{ id: string; restaurant_id: string }>();
+      if (!item) return c.json({ error: "menu_item_not_found" }, 404);
+      restaurantId = item.restaurant_id;
+    } else {
+      if (!restaurantId) return c.json({ error: "restaurant_required" }, 422);
+      const rest = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ?").bind(restaurantId).first();
+      if (!rest) return c.json({ error: "restaurant_not_found" }, 404);
+    }
+  } else if (section === "featured_products") {
     if (!menuItemId) return c.json({ error: "menu_item_required" }, 422);
     const item = await c.env.DB.prepare("SELECT id, restaurant_id FROM menu_items WHERE id = ?")
       .bind(menuItemId)
@@ -476,9 +507,9 @@ app.post("/merchandising/placements", async (c) => {
   const id = randomId();
   const now = Date.now();
   await c.env.DB.prepare(
-    "INSERT INTO home_placements (id, section_key, restaurant_id, menu_item_id, sort_order, is_active, starts_at, ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+    "INSERT INTO home_placements (id, section_key, restaurant_id, menu_item_id, collection_id, sort_order, is_active, starts_at, ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
   )
-    .bind(id, section, restaurantId, menuItemId, sortOrder, startsAt, endsAt, now, now)
+    .bind(id, sectionKey, restaurantId, menuItemId, collectionId, sortOrder, startsAt, endsAt, now, now)
     .run();
   return c.json({ id }, 201);
 });
@@ -531,6 +562,206 @@ app.get("/merchandising/menu-items", async (c) => {
     stockStatus: r.stock_status ?? "in_stock",
   }));
   return c.json({ items });
+});
+
+
+// ── Time-based collections (admin-configured daypart merchandising) ─────────
+
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function parseDaysInput(v: unknown): number[] | null {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) return null;
+  const days = v.filter((x): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 6);
+  return days.length === v.length ? days : null;
+}
+
+function slugify(title: string): string {
+  const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return base || "collection";
+}
+
+async function serializeCollection(db: D1Database, origin: string, r: Record<string, unknown>) {
+  const countRow = await db
+    .prepare("SELECT COUNT(*) AS n FROM home_placements WHERE collection_id = ?")
+    .bind(r.id)
+    .first<{ n: number }>();
+  return {
+    id: r.id,
+    slug: r.slug,
+    title: r.title,
+    description: r.description ?? null,
+    bannerImageId: r.banner_image_id ?? null,
+    bannerUrl: r.banner_image_id ? `${origin}/v1/partner/images/${r.banner_image_id}` : null,
+    startTime: r.start_time,
+    endTime: r.end_time,
+    daysOfWeek: JSON.parse((r.days_of_week as string) || "[]"),
+    campaignStartsAt: r.campaign_starts_at ?? null,
+    campaignEndsAt: r.campaign_ends_at ?? null,
+    displayOrder: r.display_order,
+    isActive: r.is_active === 1,
+    itemCount: countRow?.n ?? 0,
+  };
+}
+
+app.get("/merchandising/collections", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare("SELECT * FROM discovery_collections ORDER BY display_order, created_at").all<Record<string, unknown>>();
+  const origin = new URL(c.req.url).origin;
+  const items = await Promise.all((rows.results ?? []).map((r) => serializeCollection(c.env.DB, origin, r)));
+  return c.json({ items });
+});
+
+app.post("/merchandising/collections", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
+  const startTime = typeof body.startTime === "string" ? body.startTime : "";
+  const endTime = typeof body.endTime === "string" ? body.endTime : "";
+  if (!title) return c.json({ error: "title_required" }, 422);
+  if (!HHMM_RE.test(startTime) || !HHMM_RE.test(endTime)) return c.json({ error: "valid_time_required" }, 422);
+  const days = parseDaysInput(body.daysOfWeek);
+  if (days == null) return c.json({ error: "valid_days_required" }, 422);
+  const bannerImageId = typeof body.bannerImageId === "string" ? body.bannerImageId : null;
+  if (bannerImageId) {
+    const img = await c.env.DB.prepare("SELECT id FROM menu_images WHERE id = ?").bind(bannerImageId).first();
+    if (!img) return c.json({ error: "valid_image_required" }, 422);
+  }
+  let slug = slugify(title);
+  const existing = await c.env.DB.prepare("SELECT id FROM discovery_collections WHERE slug = ?").bind(slug).first();
+  if (existing) slug = `${slug}-${randomId().slice(0, 4)}`;
+  const id = randomId();
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `INSERT INTO discovery_collections
+       (id, slug, title, description, banner_image_id, start_time, end_time, days_of_week,
+        campaign_starts_at, campaign_ends_at, display_order, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+  )
+    .bind(
+      id, slug, title,
+      typeof body.description === "string" ? body.description.slice(0, 300) : null,
+      bannerImageId, startTime, endTime, JSON.stringify(days),
+      typeof body.campaignStartsAt === "number" ? body.campaignStartsAt : null,
+      typeof body.campaignEndsAt === "number" ? body.campaignEndsAt : null,
+      typeof body.displayOrder === "number" && Number.isInteger(body.displayOrder) ? body.displayOrder : 0,
+      now, now,
+    )
+    .run();
+  const row = await c.env.DB.prepare("SELECT * FROM discovery_collections WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  return c.json({ collection: row ? await serializeCollection(c.env.DB, new URL(c.req.url).origin, row) : null }, 201);
+});
+
+app.patch("/merchandising/collections/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof body.title === "string" && body.title.trim()) { updates.push("title = ?"); values.push(body.title.trim().slice(0, 80)); }
+  if (body.description !== undefined) { updates.push("description = ?"); values.push(typeof body.description === "string" ? body.description.slice(0, 300) : null); }
+  if (body.startTime !== undefined) {
+    if (typeof body.startTime !== "string" || !HHMM_RE.test(body.startTime)) return c.json({ error: "valid_time_required" }, 422);
+    updates.push("start_time = ?"); values.push(body.startTime);
+  }
+  if (body.endTime !== undefined) {
+    if (typeof body.endTime !== "string" || !HHMM_RE.test(body.endTime)) return c.json({ error: "valid_time_required" }, 422);
+    updates.push("end_time = ?"); values.push(body.endTime);
+  }
+  if (body.daysOfWeek !== undefined) {
+    const days = parseDaysInput(body.daysOfWeek);
+    if (days == null) return c.json({ error: "valid_days_required" }, 422);
+    updates.push("days_of_week = ?"); values.push(JSON.stringify(days));
+  }
+  if (body.bannerImageId !== undefined) {
+    const v = body.bannerImageId;
+    if (v !== null && typeof v === "string") {
+      const img = await c.env.DB.prepare("SELECT id FROM menu_images WHERE id = ?").bind(v).first();
+      if (!img) return c.json({ error: "valid_image_required" }, 422);
+    }
+    updates.push("banner_image_id = ?"); values.push(v as string | null);
+  }
+  if (body.campaignStartsAt !== undefined) { updates.push("campaign_starts_at = ?"); values.push(typeof body.campaignStartsAt === "number" ? body.campaignStartsAt : null); }
+  if (body.campaignEndsAt !== undefined) { updates.push("campaign_ends_at = ?"); values.push(typeof body.campaignEndsAt === "number" ? body.campaignEndsAt : null); }
+  if (typeof body.displayOrder === "number" && Number.isInteger(body.displayOrder)) { updates.push("display_order = ?"); values.push(body.displayOrder); }
+  if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE discovery_collections SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "collection_not_found" }, 404);
+  const row = await c.env.DB.prepare("SELECT * FROM discovery_collections WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  return c.json({ collection: row ? await serializeCollection(c.env.DB, new URL(c.req.url).origin, row) : null });
+});
+
+app.delete("/merchandising/collections/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  await c.env.DB.prepare("DELETE FROM home_placements WHERE collection_id = ?").bind(c.req.param("id")).run();
+  const res = await c.env.DB.prepare("DELETE FROM discovery_collections WHERE id = ?").bind(c.req.param("id")).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "collection_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+app.get("/merchandising/collections/:id/items", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare(
+    `SELECT p.id, p.restaurant_id, p.menu_item_id, p.sort_order, p.is_active,
+            r.name AS restaurant_name, mi.name AS menu_item_name
+     FROM home_placements p
+     LEFT JOIN restaurants r ON r.id = p.restaurant_id
+     LEFT JOIN menu_items mi ON mi.id = p.menu_item_id
+     WHERE p.collection_id = ?
+     ORDER BY p.sort_order, p.created_at`,
+  )
+    .bind(c.req.param("id"))
+    .all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    restaurantId: r.restaurant_id,
+    restaurantName: r.restaurant_name ?? null,
+    menuItemId: r.menu_item_id,
+    menuItemName: r.menu_item_name ?? null,
+    sortOrder: r.sort_order,
+    isActive: r.is_active === 1,
+  }));
+  return c.json({ items });
+});
+
+app.post("/merchandising/collections/:id/items", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const collectionId = c.req.param("id");
+  const coll = await c.env.DB.prepare("SELECT id FROM discovery_collections WHERE id = ?").bind(collectionId).first();
+  if (!coll) return c.json({ error: "collection_not_found" }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  let restaurantId: string | null = typeof body.restaurantId === "string" ? body.restaurantId : null;
+  const menuItemId: string | null = typeof body.menuItemId === "string" ? body.menuItemId : null;
+  if ((restaurantId != null) === (menuItemId != null)) {
+    return c.json({ error: "exactly_one_target_required" }, 422);
+  }
+  if (menuItemId) {
+    const item = await c.env.DB.prepare("SELECT id, restaurant_id FROM menu_items WHERE id = ?")
+      .bind(menuItemId)
+      .first<{ id: string; restaurant_id: string }>();
+    if (!item) return c.json({ error: "menu_item_not_found" }, 404);
+    restaurantId = item.restaurant_id;
+  } else {
+    const rest = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ?").bind(restaurantId).first();
+    if (!rest) return c.json({ error: "restaurant_not_found" }, 404);
+  }
+  const sortOrder = typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder) ? body.sortOrder : 0;
+  const id = randomId();
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "INSERT INTO home_placements (id, section_key, restaurant_id, menu_item_id, collection_id, sort_order, is_active, starts_at, ends_at, created_at, updated_at) VALUES (?, 'collection', ?, ?, ?, ?, 1, NULL, NULL, ?, ?)",
+  )
+    .bind(id, restaurantId, menuItemId, collectionId, sortOrder, now, now)
+    .run();
+  return c.json({ id }, 201);
 });
 
 // ── Branding images (admin-authorized; same shared image store) ─────────────
