@@ -243,7 +243,7 @@ fun SearchScreen(
                                                     FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 48.dp)
                                                     if (!restaurant.imageUrl.isNullOrBlank()) {
                                                         AsyncImage(
-                                                            model = restaurant.imageUrl,
+                                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
                                                             contentDescription = restaurant.name,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize(),
@@ -336,7 +336,7 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
             FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 32.dp)
             if (!restaurant.imageUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = restaurant.imageUrl,
+                    model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
                     contentDescription = restaurant.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),

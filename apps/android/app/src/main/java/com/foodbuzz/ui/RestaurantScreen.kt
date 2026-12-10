@@ -241,7 +241,7 @@ fun RestaurantScreen(
             }
             if (!restaurant?.imageUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = restaurant?.imageUrl,
+                    model = ApiClient.absoluteImageUrl(restaurant?.coverUrl ?: restaurant?.imageUrl),
                     contentDescription = restaurant?.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -812,7 +812,7 @@ private fun MenuItemRow(
                 FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 36.dp)
                 if (!item.imageUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = item.imageUrl,
+                        model = ApiClient.absoluteImageUrl(item.imageUrl),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -978,7 +978,7 @@ private fun MenuItemGridCard(
                 FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 44.dp)
                 if (!item.imageUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = item.imageUrl,
+                        model = ApiClient.absoluteImageUrl(item.imageUrl),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

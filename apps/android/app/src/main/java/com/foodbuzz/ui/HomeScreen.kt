@@ -849,7 +849,7 @@ private fun RestaurantCard(
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 64.dp)
                 if (!restaurant.imageUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = restaurant.imageUrl,
+                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
                         contentDescription = restaurant.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

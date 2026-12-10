@@ -1,5 +1,11 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.ui.profile.ProfileUi
+
+import com.foodbuzz.ui.profile.ProfileRepository
+
+import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
+
 import androidx.compose.material3.MaterialTheme
 import android.Manifest
 import android.content.Context
@@ -177,6 +183,8 @@ fun RiderScreen(
 
     val headerListState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(headerListState)
+    var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
+    LaunchedEffect(Unit) { runCatching { unifiedProfile = ProfileRepository.load(email) } }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         MaroonHeader(subtitle = "Rider Panel", collapseProgress = headerCollapse)
@@ -184,6 +192,8 @@ fun RiderScreen(
             email = email,
             roleLabel = "Rider workspace",
             avatarIconRes = FoodBuzzIcons.Scooter,
+            avatarUrl = unifiedProfile?.avatarUrl,
+            avatarName = unifiedProfile?.displayName,
             avatarBackground = Color(0xFFF59E0B),
             trailing = {
                 if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace) else LogoutPill(onLogout)
@@ -468,6 +478,12 @@ fun RiderScreen(
                             ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SectionHeading(FoodBuzzIcons.Person, "Profile")
+                                    unifiedProfile?.let { prof ->
+                                        FoodBuzzProfileSettings(
+                                            profile = prof,
+                                            onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } },
+                                        )
+                                    }
                                     ProfileRow("Email", email)
                                     ProfileRow("Vehicle", "${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}")
                                     ProfileRow("Verified", if (currentRider.isVerified) "Yes ✓" else "Waiting for admin")

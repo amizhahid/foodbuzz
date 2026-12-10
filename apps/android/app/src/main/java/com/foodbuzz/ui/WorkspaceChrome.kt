@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.R
+import com.foodbuzz.ui.profile.FoodBuzzAvatar
 
 /** Deep maroon palette from the FoodBuzz cloche artwork (workspace screens).
  * Spec: burgundy #780020, deep burgundy #390014, orange #FF7100, gold #FFB629. */
@@ -74,6 +75,9 @@ fun AccountHeaderCard(
     email: String,
     roleLabel: String,
     avatarIconRes: Int,
+    avatarUrl: String? = null,
+    avatarName: String? = null,
+    onAvatarClick: (() -> Unit)? = null,
     avatarBackground: Color = Maroon,
     trailing: @Composable () -> Unit,
 ) {
@@ -85,12 +89,15 @@ fun AccountHeaderCard(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier.size(46.dp).clip(CircleShape).background(avatarBackground),
-            contentAlignment = Alignment.Center,
-        ) {
-            FoodBuzzIcon(avatarIconRes, tint = Color.White, size = 24.dp)
-        }
+        FoodBuzzAvatar(
+            avatarUrl = avatarUrl,
+            name = avatarName ?: email,
+            size = 46.dp,
+            fallbackIcon = avatarIconRes,
+            background = avatarBackground,
+            foreground = Color.White,
+            modifier = if (onAvatarClick != null) Modifier.clickable { onAvatarClick() } else Modifier,
+        )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(email, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -362,6 +369,8 @@ fun FoodBuzzAppHeader(
     onBack: (() -> Unit)? = null,
     onBellClick: (() -> Unit)? = null,
     onAvatarClick: (() -> Unit)? = null,
+    avatarUrl: String? = null,
+    avatarName: String? = null,
     onWorkspacesClick: (() -> Unit)? = null,
     bellBadgeCount: Int = 0,
     collapseProgress: Float = 0f,
@@ -450,16 +459,16 @@ fun FoodBuzzAppHeader(
                 }
                 if (showAvatar) {
                     Spacer(Modifier.width(12.dp))
-                    Box(
+                    FoodBuzzAvatar(
+                        avatarUrl = avatarUrl,
+                        name = avatarName,
+                        size = headerLerp(42f, 38f, p).dp,
+                        background = Color.White.copy(alpha = 0.16f),
+                        foreground = Color.White,
                         modifier = Modifier
-                            .size(headerLerp(42f, 38f, p).dp)
-                            .clip(CircleShape)
                             .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
                             .clickable { onAvatarClick?.invoke() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        FoodBuzzIcon(FoodBuzzIcons.Person, tint = Color.White, size = 22.dp)
-                    }
+                    )
                 }
             }
 
@@ -598,6 +607,8 @@ fun FoodBuzzHeader(
     onBack: (() -> Unit)? = null,
     onBellClick: (() -> Unit)? = null,
     onAvatarClick: (() -> Unit)? = null,
+    avatarUrl: String? = null,
+    avatarName: String? = null,
     onWorkspacesClick: (() -> Unit)? = null,
     bellBadgeCount: Int = 0,
     collapseProgress: Float = 0f,
@@ -612,6 +623,8 @@ fun FoodBuzzHeader(
     onBack = onBack,
     onBellClick = onBellClick,
     onAvatarClick = onAvatarClick,
+    avatarUrl = avatarUrl,
+    avatarName = avatarName,
     onWorkspacesClick = onWorkspacesClick,
     bellBadgeCount = bellBadgeCount,
     collapseProgress = collapseProgress,

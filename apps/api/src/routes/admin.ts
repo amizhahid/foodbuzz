@@ -6,6 +6,13 @@ import { haversineKm } from "../lib/pricing";
 import { serializeOrder } from "./orders";
 import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import {
+  IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  serializeBranding,
+  storeImageBytes,
+  updateRestaurantBranding,
+} from "../services/profile";
 
 type Ctx = Context<{ Bindings: Env }>;
 
@@ -340,10 +347,12 @@ app.get("/restaurants", async (c) => {
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const rows = await c.env.DB.prepare(
     `SELECT r.id, r.name, r.slug, r.delivery_mode, r.commission_percent, r.is_open, r.is_active, r.rating_avg,
+            r.logo_image_id, r.cover_image_id, r.gallery_image_ids,
             u.email AS owner_email
      FROM restaurants r LEFT JOIN users u ON u.id = r.owner_user_id
      ORDER BY r.created_at DESC LIMIT 100`,
   ).all<Record<string, unknown>>();
+  const origin = new URL(c.req.url).origin;
   const items = (rows.results ?? []).map((r) => ({
     id: r.id,
     name: r.name,
@@ -354,6 +363,14 @@ app.get("/restaurants", async (c) => {
     isActive: r.is_active === 1,
     ratingAvg: r.rating_avg,
     ownerEmail: r.owner_email ?? null,
+    ...serializeBranding(
+      {
+        logo_image_id: (r.logo_image_id as string | null) ?? null,
+        cover_image_id: (r.cover_image_id as string | null) ?? null,
+        gallery_image_ids: (r.gallery_image_ids as string | null) ?? null,
+      },
+      origin,
+    ),
   }));
   return c.json({ items });
 });
@@ -377,6 +394,31 @@ app.patch("/restaurants/:id", async (c) => {
   updates.push("updated_at = ?");
   values.push(Date.now(), c.req.param("id"));
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  return c.json({ ok: true });
+});
+
+// ── Branding images (admin-authorized; same shared image store) ─────────────
+
+app.post("/images", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const form = await c.req.formData().catch(() => null);
+  const rawFile = form?.get("image");
+  if (!rawFile || typeof rawFile === "string") return c.json({ error: "image_file_required" }, 400);
+  const file = rawFile as File;
+  if (!IMAGE_TYPES.includes(file.type)) return c.json({ error: "valid_image_required" }, 422);
+  if (file.size === 0 || file.size > MAX_IMAGE_BYTES) return c.json({ error: "image_too_large" }, 422);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const id = await storeImageBytes(c.env.DB, bytes, file.type);
+  return c.json({ id, url: `/v1/partner/images/${id}` }, 201);
+});
+
+app.patch("/restaurants/:id/branding", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const res = await updateRestaurantBranding(c.env.DB, user, c.req.param("id"), body);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 422);
   return c.json({ ok: true });
 });
 

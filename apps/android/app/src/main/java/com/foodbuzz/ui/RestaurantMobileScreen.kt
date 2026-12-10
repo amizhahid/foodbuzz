@@ -1,5 +1,11 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.ui.profile.ProfileUi
+
+import com.foodbuzz.ui.profile.ProfileRepository
+
+import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
+
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -619,6 +625,8 @@ fun RestaurantMobileScreen(
 
     val headerListState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(headerListState)
+    var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
+    LaunchedEffect(Unit) { runCatching { unifiedProfile = ProfileRepository.load(email) } }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         MaroonHeader(subtitle = "Restaurant Partner", collapseProgress = headerCollapse)
@@ -626,6 +634,8 @@ fun RestaurantMobileScreen(
             email = email,
             roleLabel = "Restaurant partner",
             avatarIconRes = FoodBuzzIcons.Person,
+            avatarUrl = unifiedProfile?.avatarUrl,
+            avatarName = unifiedProfile?.displayName,
             trailing = {
                 if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace) else LogoutPill(onLogout)
             },
@@ -1411,6 +1421,15 @@ fun RestaurantMobileScreen(
                             }
                         }
                         else -> {
+                            unifiedProfile?.let { prof ->
+                                item {
+                                    FoodBuzzProfileSettings(
+                                        profile = prof,
+                                        brandingRestaurants = listOfNotNull(prof.ownBrandingTarget()),
+                                        onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } },
+                                    )
+                                }
+                            }
                             item {
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),

@@ -5,6 +5,14 @@ import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { serializeOrder } from "./orders";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import {
+  IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  decodeImageBlob,
+  serializeBranding,
+  storeImageBytes,
+  updateRestaurantBranding,
+} from "../services/profile";
 
 interface RestaurantRow {
   id: string;
@@ -21,14 +29,22 @@ interface RestaurantRow {
   rating_avg: number;
   rating_count: number;
   min_order_poisha: number;
+  logo_image_id?: string | null;
+  cover_image_id?: string | null;
+  gallery_image_ids?: string | null;
 }
 
-const serializeRestaurant = (r: RestaurantRow) => ({
+function originOf(c: Context<{ Bindings: Env }>): string {
+  return new URL(c.req.url).origin;
+}
+
+const serializeRestaurant = (r: RestaurantRow, origin: string) => ({
   id: r.id,
   name: r.name,
   slug: r.slug,
   description: r.description,
   imageUrl: r.image_url,
+  ...serializeBranding(r, origin),
   addressText: r.address_text,
   deliveryMode: r.delivery_mode,
   commissionPercent: r.commission_percent,
@@ -197,7 +213,7 @@ app.get("/restaurant", async (c) => {
   const { user, restaurant, status } = await requirePartner(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   if (!restaurant) return c.json({ error: "not_a_partner" }, status);
-  return c.json({ restaurant: serializeRestaurant(restaurant) });
+  return c.json({ restaurant: serializeRestaurant(restaurant, originOf(c)) });
 });
 
 app.patch("/restaurant", async (c) => {
@@ -219,7 +235,18 @@ app.patch("/restaurant", async (c) => {
   values.push(Date.now(), restaurant.id);
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
   const updated = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(restaurant.id).first<RestaurantRow>();
-  return c.json({ restaurant: updated ? serializeRestaurant(updated) : null });
+  return c.json({ restaurant: updated ? serializeRestaurant(updated, originOf(c)) : null });
+});
+
+app.patch("/restaurant/branding", async (c) => {
+  const { user, restaurant, status } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const res = await updateRestaurantBranding(c.env.DB, user, restaurant.id, body);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 422);
+  const updated = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(restaurant.id).first<RestaurantRow>();
+  return c.json({ restaurant: updated ? serializeRestaurant(updated, originOf(c)) : null });
 });
 
 app.get("/menu", async (c) => {
@@ -616,8 +643,6 @@ app.post("/orders/:id/tracking-link", async (c) => {
 
 // ── Menu images (uploaded bytes in D1, served publicly by id) ────────────────
 
-const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MAX_IMAGE_BYTES = 1024 * 1024;
 
 app.post("/images", async (c) => {
   const { user, restaurant } = await requirePartner(c);
@@ -630,10 +655,7 @@ app.post("/images", async (c) => {
   if (!IMAGE_TYPES.includes(file.type)) return c.json({ error: "valid_image_required" }, 422);
   if (file.size === 0 || file.size > MAX_IMAGE_BYTES) return c.json({ error: "image_too_large" }, 422);
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const id = randomId();
-  await c.env.DB.prepare("INSERT INTO menu_images (id, mime_type, data, created_at) VALUES (?, ?, ?, ?)")
-    .bind(id, file.type, bytes, Date.now())
-    .run();
+  const id = await storeImageBytes(c.env.DB, bytes, file.type);
   return c.json({ id, url: `/v1/partner/images/${id}` }, 201);
 });
 
@@ -643,12 +665,7 @@ app.get("/images/:id", async (c) => {
     .bind(c.req.param("id"))
     .first<{ mime_type: string; data: ArrayBuffer }>();
   if (!row) return c.json({ error: "image_not_found" }, 404);
-  const rawData = row.data as unknown;
-  let bytes: Uint8Array;
-  if (rawData instanceof ArrayBuffer) bytes = new Uint8Array(rawData);
-  else if (ArrayBuffer.isView(rawData)) bytes = new Uint8Array(rawData.buffer.slice(rawData.byteOffset, rawData.byteOffset + rawData.byteLength));
-  else if (Array.isArray(rawData)) bytes = Uint8Array.from(rawData as number[]);
-  else bytes = new Uint8Array(rawData as ArrayBuffer);
+  const bytes = decodeImageBlob(row.data);
   return new Response(bytes, {
     headers: {
       "Content-Type": row.mime_type,

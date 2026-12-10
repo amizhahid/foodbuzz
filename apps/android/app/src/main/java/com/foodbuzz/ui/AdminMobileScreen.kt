@@ -1,6 +1,19 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.ui.profile.ProfileUi
+
+import com.foodbuzz.ui.profile.ProfileRepository
+
+import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
+
+import com.foodbuzz.ui.profile.BrandingTarget
+
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.rememberScrollState
+
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.background
@@ -176,6 +189,45 @@ fun AdminMobileScreen(
 
     val headerListState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(headerListState)
+    var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
+    var showAdminProfile by remember { mutableStateOf(false) }
+    var adminBrandingRestaurants by remember { mutableStateOf<List<BrandingTarget>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        runCatching { unifiedProfile = ProfileRepository.load(email) }
+        runCatching {
+            adminBrandingRestaurants = ApiClient.fetchAdminRestaurants().map { r ->
+                BrandingTarget(
+                    id = r.id,
+                    name = r.name,
+                    logoImageId = r.logoImageId,
+                    logoUrl = r.logoUrl,
+                    coverImageId = r.coverImageId,
+                    coverUrl = r.coverUrl,
+                    galleryImageIds = r.galleryImageIds,
+                    galleryUrls = r.galleryUrls,
+                )
+            }
+        }
+    }
+
+    if (showAdminProfile) {
+        val currentProfile = unifiedProfile ?: ProfileUi.fromMe(
+            com.foodbuzz.data.Me(email = email, displayName = null, phone = null, role = "admin", emailVerified = false),
+            email,
+        )
+        Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+            FoodBuzzAppHeader(title = "Admin Profile", titleIcon = FoodBuzzIcons.Shield, onBack = { showAdminProfile = false }, onBellClick = null, onAvatarClick = null)
+            Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
+                FoodBuzzProfileSettings(
+                    profile = currentProfile,
+                    brandingRestaurants = adminBrandingRestaurants,
+                    onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } },
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+        return
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         MaroonHeader(subtitle = "Admin Panel", collapseProgress = headerCollapse)
@@ -183,6 +235,9 @@ fun AdminMobileScreen(
             email = email,
             roleLabel = "Admin",
             avatarIconRes = FoodBuzzIcons.Person,
+            avatarUrl = unifiedProfile?.avatarUrl,
+            avatarName = unifiedProfile?.displayName,
+            onAvatarClick = { showAdminProfile = true },
             trailing = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace)

@@ -204,7 +204,7 @@ fun GroceryScreen(
                                     FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Color.White, size = 52.dp)
                                     if (!shop.imageUrl.isNullOrBlank()) {
                                         AsyncImage(
-                                            model = shop.imageUrl,
+                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(shop.imageUrl),
                                             contentDescription = shop.name,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
@@ -356,7 +356,7 @@ fun GroceryScreen(
                                 FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Maroon, size = 30.dp)
                                 if (!shop.imageUrl.isNullOrBlank()) {
                                     AsyncImage(
-                                        model = shop.imageUrl,
+                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(shop.imageUrl),
                                         contentDescription = shop.name,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),

@@ -36,6 +36,8 @@ data class RestaurantSummary(
     val name: String,
     val description: String?,
     val imageUrl: String?,
+    val logoUrl: String? = null,
+    val coverUrl: String? = null,
     val addressText: String?,
     val deliveryMode: String,
     val ratingAvg: Double,
@@ -168,6 +170,12 @@ data class PartnerRestaurant(
     val id: String,
     val name: String,
     val imageUrl: String? = null,
+    val logoImageId: String? = null,
+    val logoUrl: String? = null,
+    val coverImageId: String? = null,
+    val coverUrl: String? = null,
+    val galleryImageIds: List<String> = emptyList(),
+    val galleryUrls: List<String> = emptyList(),
     val deliveryMode: String,
     val commissionPercent: Double,
     val isOpen: Boolean,
@@ -280,6 +288,42 @@ data class AdminRestaurant(
     val isOpen: Boolean,
     val isActive: Boolean,
     val ownerEmail: String?,
+    val logoImageId: String? = null,
+    val logoUrl: String? = null,
+    val coverImageId: String? = null,
+    val coverUrl: String? = null,
+    val galleryImageIds: List<String> = emptyList(),
+    val galleryUrls: List<String> = emptyList(),
+)
+
+/** Unified profile payload (GET /v1/profile) shared by all four workspaces. */
+data class UnifiedProfile(
+    val id: String,
+    val email: String,
+    val displayName: String?,
+    val phone: String?,
+    val role: String,
+    val emailVerified: Boolean,
+    val avatarUrl: String?,
+    val notificationsEnabled: Boolean,
+    val offersEnabled: Boolean,
+    val canEditPhoto: Boolean,
+    val canChangePassword: Boolean,
+    val canEditNotifications: Boolean,
+    val brandingAccess: String,
+    val canManageVerification: Boolean,
+    val restaurantId: String? = null,
+    val restaurantName: String? = null,
+    val restaurantImageUrl: String? = null,
+    val logoImageId: String? = null,
+    val logoUrl: String? = null,
+    val coverImageId: String? = null,
+    val coverUrl: String? = null,
+    val galleryImageIds: List<String> = emptyList(),
+    val galleryUrls: List<String> = emptyList(),
+    val riderVerified: Boolean? = null,
+    val riderVehicleType: String? = null,
+    val riderVehicleNumber: String? = null,
 )
 
 data class HomeBanner(
@@ -391,6 +435,12 @@ object ApiClient {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
     private fun url(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
+
+    /** Resolves API-relative image paths (e.g. /v1/partner/images/:id) for Coil. */
+    fun absoluteImageUrl(path: String?): String? {
+        if (path.isNullOrBlank()) return null
+        return if (path.startsWith("http")) path else url(path)
+    }
 
     private data class Raw(val status: Int, val body: String)
 
@@ -594,6 +644,8 @@ object ApiClient {
         name = json.optString("name"),
         description = json.optString("description").ifBlank { null },
         imageUrl = json.optString("image_url", json.optString("imageUrl")).ifBlank { null },
+        logoUrl = json.optString("logoUrl").ifBlank { null },
+        coverUrl = json.optString("coverUrl").ifBlank { null },
         addressText = json.optString("address_text", json.optString("addressText")).ifBlank { null },
         deliveryMode = json.optString("delivery_mode", json.optString("deliveryMode", "both")),
         ratingAvg = json.optDouble("rating_avg", json.optDouble("ratingAvg", 0.0)),
@@ -1019,10 +1071,26 @@ object ApiClient {
 
     // ── Restaurant partner (mobile) ─────────────────────────────────────────
 
+    private fun brandingGalleryIds(json: JSONObject): List<String> {
+        val arr = json.optJSONArray("galleryImageIds") ?: return emptyList()
+        return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+    }
+
+    private fun brandingGalleryUrls(json: JSONObject): List<String> {
+        val arr = json.optJSONArray("galleryUrls") ?: return emptyList()
+        return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+    }
+
     private fun parsePartnerRestaurant(json: JSONObject): PartnerRestaurant = PartnerRestaurant(
         id = json.optString("id"),
         name = json.optString("name"),
         imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
+        logoImageId = json.optString("logoImageId").ifBlank { null },
+        logoUrl = json.optString("logoUrl").ifBlank { null },
+        coverImageId = json.optString("coverImageId").ifBlank { null },
+        coverUrl = json.optString("coverUrl").ifBlank { null },
+        galleryImageIds = brandingGalleryIds(json),
+        galleryUrls = brandingGalleryUrls(json),
         deliveryMode = json.optString("deliveryMode", "both"),
         commissionPercent = json.optDouble("commissionPercent"),
         isOpen = json.optBoolean("isOpen"),
@@ -1142,20 +1210,112 @@ object ApiClient {
         request("/v1/partner/categories/$categoryId", "DELETE", null, auth = true)
     }
 
-    /** Uploads a menu photo (multipart); returns the public path to store as imageUrl. */
-    suspend fun uploadMenuImage(bytes: ByteArray, mime: String): String = withContext(Dispatchers.IO) {
+    /** THE shared multipart image upload used by menu photos, branding and avatars. */
+    suspend fun uploadImageMultipart(path: String, bytes: ByteArray, mime: String): JSONObject = withContext(Dispatchers.IO) {
         fun build(): Request {
             val part = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("image", "food.jpg", bytes.toRequestBody(mime.toMediaType()))
                 .build()
-            val b = Request.Builder().url(url("/v1/partner/images")).post(part)
+            val b = Request.Builder().url(url(path)).post(part)
             accessToken?.let { b.header("Authorization", "Bearer $it") }
             return b.build()
         }
         var raw = execute(build())
         if (raw.status == 401 && tryRefresh()) raw = execute(build())
-        parse(raw).optString("url")
+        parse(raw)
+    }
+
+    /** Uploads a menu photo (multipart); returns the public path to store as imageUrl. */
+    suspend fun uploadMenuImage(bytes: ByteArray, mime: String): String =
+        uploadImageMultipart("/v1/partner/images", bytes, mime).optString("url")
+
+    /** Uploads a branding image through the partner store; returns its image id. */
+    suspend fun uploadPartnerImageId(bytes: ByteArray, mime: String): String =
+        uploadImageMultipart("/v1/partner/images", bytes, mime).optString("id")
+
+    /** Uploads a branding image through the admin-authorized store; returns its image id. */
+    suspend fun uploadAdminImageId(bytes: ByteArray, mime: String): String =
+        uploadImageMultipart("/v1/admin/images", bytes, mime).optString("id")
+
+    // ── Unified profile (one system for all roles) ────────────────────────
+
+    private fun parseUnifiedProfile(json: JSONObject): UnifiedProfile {
+        val user = json.optJSONObject("user") ?: JSONObject()
+        val caps = json.optJSONObject("capabilities") ?: JSONObject()
+        val settings = json.optJSONObject("settings") ?: JSONObject()
+        val restaurant = json.optJSONObject("restaurant")
+        val rider = json.optJSONObject("rider")
+        return UnifiedProfile(
+            id = user.optString("id"),
+            email = user.optString("email"),
+            displayName = user.optString("displayName").ifBlank { null },
+            phone = user.optString("phone").ifBlank { null },
+            role = user.optString("role", "customer"),
+            emailVerified = user.optBoolean("emailVerified"),
+            avatarUrl = user.optString("avatarUrl").ifBlank { null },
+            notificationsEnabled = settings.optBoolean("notificationsEnabled", true),
+            offersEnabled = settings.optBoolean("offersEnabled", false),
+            canEditPhoto = caps.optBoolean("canEditPhoto", true),
+            canChangePassword = caps.optBoolean("canChangePassword", true),
+            canEditNotifications = caps.optBoolean("canEditNotifications", true),
+            brandingAccess = caps.optString("brandingAccess", "none"),
+            canManageVerification = caps.optBoolean("canManageVerification", false),
+            restaurantId = restaurant?.optString("id")?.ifBlank { null },
+            restaurantName = restaurant?.optString("name")?.ifBlank { null },
+            restaurantImageUrl = restaurant?.optString("imageUrl")?.ifBlank { null },
+            logoImageId = restaurant?.optString("logoImageId")?.ifBlank { null },
+            logoUrl = restaurant?.optString("logoUrl")?.ifBlank { null },
+            coverImageId = restaurant?.optString("coverImageId")?.ifBlank { null },
+            coverUrl = restaurant?.optString("coverUrl")?.ifBlank { null },
+            galleryImageIds = restaurant?.let { brandingGalleryIds(it) } ?: emptyList(),
+            galleryUrls = restaurant?.let { brandingGalleryUrls(it) } ?: emptyList(),
+            riderVerified = rider?.optBoolean("isVerified"),
+            riderVehicleType = rider?.optString("vehicleType")?.ifBlank { null },
+            riderVehicleNumber = rider?.optString("vehicleNumber")?.ifBlank { null },
+        )
+    }
+
+    suspend fun fetchUnifiedProfile(): UnifiedProfile =
+        parseUnifiedProfile(request("/v1/profile", auth = true))
+
+    suspend fun patchProfileDetails(displayName: String, phone: String?): UnifiedProfile {
+        val body = JSONObject()
+            .put("displayName", displayName)
+            .put("phone", phone ?: JSONObject.NULL)
+        return parseUnifiedProfile(request("/v1/profile", "PATCH", body, auth = true))
+    }
+
+    suspend fun patchProfileSettings(notificationsEnabled: Boolean, offersEnabled: Boolean) {
+        val body = JSONObject()
+            .put("notificationsEnabled", notificationsEnabled)
+            .put("offersEnabled", offersEnabled)
+        request("/v1/profile/settings", "PATCH", body, auth = true)
+    }
+
+    suspend fun changePassword(currentPassword: String, newPassword: String) {
+        val body = JSONObject()
+            .put("currentPassword", currentPassword)
+            .put("newPassword", newPassword)
+        request("/v1/profile/password", "POST", body, auth = true)
+    }
+
+    /** Uploads the signed-in user's avatar through the shared image infrastructure. */
+    suspend fun uploadAvatar(bytes: ByteArray, mime: String): String =
+        uploadImageMultipart("/v1/profile/photo", bytes, mime).optString("avatarUrl")
+
+    private fun brandingBody(logoImageId: String?, coverImageId: String?, galleryImageIds: List<String>): JSONObject =
+        JSONObject()
+            .put("logoImageId", logoImageId ?: JSONObject.NULL)
+            .put("coverImageId", coverImageId ?: JSONObject.NULL)
+            .put("galleryImageIds", JSONArray(galleryImageIds))
+
+    suspend fun updatePartnerBranding(logoImageId: String?, coverImageId: String?, galleryImageIds: List<String>) {
+        request("/v1/partner/restaurant/branding", "PATCH", brandingBody(logoImageId, coverImageId, galleryImageIds), auth = true)
+    }
+
+    suspend fun updateAdminBranding(restaurantId: String, logoImageId: String?, coverImageId: String?, galleryImageIds: List<String>) {
+        request("/v1/admin/restaurants/$restaurantId/branding", "PATCH", brandingBody(logoImageId, coverImageId, galleryImageIds), auth = true)
     }
 
     suspend fun fetchRestaurantCoupons(restaurantId: String): List<HomeCoupon> {
@@ -1319,6 +1479,12 @@ object ApiClient {
                 isOpen = r.optBoolean("isOpen"),
                 isActive = r.optBoolean("isActive"),
                 ownerEmail = r.optString("ownerEmail").ifBlank { null },
+                logoImageId = r.optString("logoImageId").ifBlank { null },
+                logoUrl = r.optString("logoUrl").ifBlank { null },
+                coverImageId = r.optString("coverImageId").ifBlank { null },
+                coverUrl = r.optString("coverUrl").ifBlank { null },
+                galleryImageIds = brandingGalleryIds(r),
+                galleryUrls = brandingGalleryUrls(r),
             )
         }
     }

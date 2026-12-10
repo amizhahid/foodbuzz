@@ -1,5 +1,17 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.ui.profile.ProfileUi
+
+import com.foodbuzz.ui.profile.ProfileRepository
+
+import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
+
+import com.foodbuzz.ui.profile.FoodBuzzAvatar
+
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.rememberScrollState
+
 import android.Manifest
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -105,12 +117,32 @@ fun AccountScreen(
     val listState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(listState)
 
+    var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
+    var showProfileSettings by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { runCatching { unifiedProfile = ProfileRepository.load(email) } }
+
+    if (showProfileSettings) {
+        val currentProfile = unifiedProfile ?: me?.let { ProfileUi.fromMe(it, email) }
+        if (currentProfile != null) {
+            Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+                FoodBuzzAppHeader(title = "Profile Settings", titleIcon = FoodBuzzIcons.Person, onBack = { showProfileSettings = false }, onBellClick = null, onAvatarClick = null)
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
+                    FoodBuzzProfileSettings(profile = currentProfile, onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } })
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+            return
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Account",
             titleIcon = FoodBuzzIcons.Account,
             onBellClick = onOpenOrders,
             onAvatarClick = null,
+            avatarUrl = unifiedProfile?.avatarUrl,
+            avatarName = displayName,
             collapseProgress = headerCollapse,
         )
     LazyColumn(
@@ -121,13 +153,14 @@ fun AccountScreen(
     ) {
         item { ErrorText(error) }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier.size(58.dp).clip(CircleShape).background(Color(0xFFF5A623)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(initial, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { showProfileSettings = true }) {
+                FoodBuzzAvatar(
+                    avatarUrl = unifiedProfile?.avatarUrl,
+                    name = displayName,
+                    size = 58.dp,
+                    background = Color(0xFFF5A623),
+                    foreground = Color.White,
+                )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(displayName, fontSize = 19.sp, fontWeight = FontWeight.Bold)

@@ -18,6 +18,8 @@ import socialApp from "./routes/social";
 import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
 import homeApp from "./routes/home";
+import profileApp, { usersApp } from "./routes/profile";
+import { updateProfileDetails } from "./services/profile";
 
 export { OrderTracker } from "./lib/tracking";
 
@@ -59,6 +61,8 @@ app.route("/v1", socialApp);
 app.route("/v1/devices", devicesApp);
 app.route("/v1/auth", passwordAuthApp);
 app.route("/v1/home", homeApp);
+app.route("/v1/profile", profileApp);
+app.route("/v1/users", usersApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -215,26 +219,12 @@ app.get("/v1/me", async (c) => {
 app.patch("/v1/me", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
-  const body = await c.req.json().catch(() => ({}));
-  const b = body as Record<string, unknown>;
-  const updates: string[] = [];
-  const values: Array<string | number | null> = [];
-  if (typeof b.displayName === "string") {
-    updates.push("display_name = ?");
-    const name = b.displayName.trim().slice(0, 80);
-    values.push(name === "" ? null : name);
-  }
-  if (b.phone !== undefined) {
-    if (b.phone !== null && !isValidPhone(b.phone)) return c.json({ error: "valid_phone_required" }, 400);
-    updates.push("phone = ?");
-    values.push(b.phone === null ? null : (b.phone as string));
-  }
-  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
-  updates.push("updated_at = ?");
-  values.push(Date.now(), user.id);
-  await c.env.DB.prepare(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`)
-    .bind(...values)
-    .run();
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  if ("displayName" in body) patch.displayName = body.displayName;
+  if ("phone" in body) patch.phone = body.phone;
+  const res = await updateProfileDetails(c.env.DB, user, patch);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 422);
   const updated = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first<UserRow>();
   return c.json({ user: updated ? publicUser(updated) : null });
 });
@@ -263,12 +253,12 @@ app.get("/v1/restaurants", async (c) => {
     const mode = c.req.query("deliveryMode");
     const rows = q
       ? await c.env.DB.prepare(
-          "SELECT id, name, slug, description, image_url, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE is_active = 1 AND (name LIKE ? OR description LIKE ?) ORDER BY rating_avg DESC LIMIT 50",
+          "SELECT id, name, slug, description, image_url, logo_image_id, cover_image_id, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE is_active = 1 AND (name LIKE ? OR description LIKE ?) ORDER BY rating_avg DESC LIMIT 50",
         )
           .bind(`%${q}%`, `%${q}%`)
           .all()
       : await c.env.DB.prepare(
-          "SELECT id, name, slug, description, image_url, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE is_active = 1 ORDER BY rating_avg DESC LIMIT 50",
+          "SELECT id, name, slug, description, image_url, logo_image_id, cover_image_id, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE is_active = 1 ORDER BY rating_avg DESC LIMIT 50",
         ).all();
     let items = rows.results as unknown[];
     if (mode === "platform" || mode === "restaurant" || mode === "both") {
@@ -276,6 +266,12 @@ app.get("/v1/restaurants", async (c) => {
         (r) => r.delivery_mode === mode || r.delivery_mode === "both",
       );
     }
+    const origin = new URL(c.req.url).origin;
+    items = (items as Array<Record<string, unknown>>).map((r) => ({
+      ...r,
+      logoUrl: r.logo_image_id ? `${origin}/v1/partner/images/${r.logo_image_id}` : null,
+      coverUrl: r.cover_image_id ? `${origin}/v1/partner/images/${r.cover_image_id}` : null,
+    }));
     return c.json({ items });
   });
 });
@@ -284,7 +280,7 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
   return edgeCached(c, async () => {
     const id = c.req.param("id");
     const restaurant = await c.env.DB.prepare(
-      "SELECT id, name, slug, description, image_url, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE id = ? AND is_active = 1",
+      "SELECT id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE id = ? AND is_active = 1",
     )
       .bind(id)
       .first();
@@ -341,7 +337,17 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       modifiers: [...(byItem.get(String(item.id))?.values() ?? [])],
     }));
 
-    return c.json({ restaurant, categories: categories.results, items });
+    const menuOrigin = new URL(c.req.url).origin;
+    const restaurantOut = {
+      ...(restaurant as Record<string, unknown>),
+      logoUrl: (restaurant as { logo_image_id?: string | null }).logo_image_id
+        ? `${menuOrigin}/v1/partner/images/${(restaurant as { logo_image_id?: string }).logo_image_id}`
+        : null,
+      coverUrl: (restaurant as { cover_image_id?: string | null }).cover_image_id
+        ? `${menuOrigin}/v1/partner/images/${(restaurant as { cover_image_id?: string }).cover_image_id}`
+        : null,
+    };
+    return c.json({ restaurant: restaurantOut, categories: categories.results, items });
   });
 });
 
