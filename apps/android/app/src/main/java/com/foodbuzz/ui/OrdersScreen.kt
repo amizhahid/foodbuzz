@@ -1,6 +1,11 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
+import com.foodbuzz.R
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
@@ -57,6 +65,7 @@ fun OrdersScreen(
     onOpenOrder: (orderId: String) -> Unit,
 ) {
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var filterMode by remember { mutableStateOf("All") }
@@ -64,6 +73,9 @@ fun OrdersScreen(
     LaunchedEffect(Unit) {
         try {
             orders = ApiClient.fetchOrders()
+            runCatching {
+                restaurantImages = ApiClient.fetchRestaurants("").associate { it.name to it.imageUrl }
+            }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
         } catch (e: Exception) {
@@ -73,10 +85,39 @@ fun OrdersScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        TextButton(onClick = onBack) { Text("← Back") }
-        LogoWordmark(subtitle = "Your orders", markSize = 38.dp)
-        Spacer(Modifier.height(8.dp))
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        // ── Burgundy header: back + cloche logo + subtitle ─────────────
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { onBack() }.padding(6.dp)) {
+                    Text("←", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                }
+                Spacer(Modifier.width(8.dp))
+                Image(
+                    painter = painterResource(R.drawable.logo_cloche),
+                    contentDescription = "FoodBuzz logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.height(42.dp).width(62.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = androidx.compose.ui.text.buildAnnotatedString {
+                            withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Food") }
+                            withStyle(androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Buzz") }
+                        },
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text("Your orders", fontSize = 13.sp, color = Color.White.copy(alpha = 0.78f))
+                }
+            }
+        }
+        Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
         ErrorText(error)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -85,20 +126,20 @@ fun OrdersScreen(
                 Box(
                     modifier = Modifier
                         .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-                        .background(if (selected) PandaPink else androidx.compose.ui.graphics.Color.White)
+                        .background(if (selected) Maroon else androidx.compose.ui.graphics.Color.White)
                         .border(
                             1.dp,
-                            if (selected) PandaPink else androidx.compose.ui.graphics.Color(0xFFE9E0D4),
+                            if (selected) Maroon else androidx.compose.ui.graphics.Color(0xFFF0E2D6),
                             androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
                         )
                         .clickable { filterMode = filter }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
                 ) {
                     Text(
                         filter,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selected) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF756B78),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF24132F),
                     )
                 }
             }
@@ -114,59 +155,159 @@ fun OrdersScreen(
         }
         when {
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
-            visibleOrders.isEmpty() -> Text(
-                if (orders.isEmpty()) "No orders yet. Hungry? Browse restaurants from Home."
-                else "No orders in this filter.",
-            )
+            visibleOrders.isEmpty() -> Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 56.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                    Box(
+                        modifier = Modifier.size(124.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("📋", fontSize = 58.sp)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        if (orders.isEmpty()) "No orders yet" else "No more orders",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF390014),
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Your past and current orders will appear here.",
+                        fontSize = 13.5.sp,
+                        color = Color(0xFF756B78),
+                    )
+            }
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(visibleOrders, key = { it.id }) { order ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order.id) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .size(76.dp)
+                                    .clip(RoundedCornerShape(16.dp))
                                     .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(orderEmoji(order.restaurantName), fontSize = 26.sp)
+                                Text(orderEmoji(order.restaurantName), fontSize = 34.sp)
+                                restaurantImages[order.restaurantName]?.let { url ->
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = order.restaurantName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(verticalAlignment = Alignment.Top) {
                                     Text(
                                         order.restaurantName,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        lineHeight = 20.sp,
                                         maxLines = 1,
                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF24132F))
                                 }
                                 Text(
                                     "Order #${order.orderCode}",
-                                    fontSize = 12.5.sp,
+                                    fontSize = 13.sp,
                                     color = Color(0xFF756B78),
                                 )
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    StatusPill(orderStatusLabel(order.status), order.status)
-                                    StatusPill(paymentPillLabel(order.paymentStatus), order.paymentStatus)
+                                Spacer(Modifier.height(7.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    StatusPill(orderShortLabel(order.status), order.status)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xFFFEF3C7))
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            "💳 ${order.paymentMethod.uppercase()} ${paymentShortLabel(order.paymentStatus)}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF92400E),
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                Text(formatTime(order.placedAt), fontSize = 11.5.sp, color = Color(0xFF9A909D))
+                                Spacer(Modifier.height(7.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("🗓", fontSize = 12.sp)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(formatTime(order.placedAt), fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                }
                             }
+                            Spacer(Modifier.width(4.dp))
+                            Text("›", fontSize = 24.sp, color = Color(0xFF9A909D), modifier = Modifier.padding(top = 18.dp))
                         }
                     }
+                }
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier.size(104.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("📋", fontSize = 48.sp)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text("No more orders", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                        Spacer(Modifier.height(4.dp))
+                        Text("Your past and current orders will appear here.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                    }
+                }
                 }
             }
         }
     }
+}
+
+
+private fun orderShortLabel(status: String): String {
+    val icon = when (status) {
+        "cancelled", "rejected" -> "✕ "
+        "delivered" -> "✓ "
+        else -> ""
+    }
+    val label = when (status) {
+        "placed" -> "Placed"
+        "accepted" -> "Accepted"
+        "preparing" -> "Preparing"
+        "ready" -> "Ready"
+        "picked_up" -> "Picked up"
+        "on_the_way" -> "On the way"
+        "delivered" -> "Delivered"
+        "cancelled" -> "Cancelled"
+        "rejected" -> "Rejected"
+        else -> status
+    }
+    return icon + label
+}
+
+private fun paymentShortLabel(paymentStatus: String): String = when (paymentStatus) {
+    "paid" -> "paid"
+    "cod_due" -> "due"
+    "pending_verification" -> "verifying"
+    "unpaid" -> "unpaid"
+    else -> paymentStatus
 }
 
 @Composable

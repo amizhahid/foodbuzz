@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -459,6 +462,7 @@ fun AddressesScreen(onBack: () -> Unit) {
     var latText by remember { mutableStateOf("") }
     var lngText by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var menuForId by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -489,102 +493,203 @@ fun AddressesScreen(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { reload() }
 
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { onBack() }.padding(6.dp)) {
+                    Text("←", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                }
+                Spacer(Modifier.width(10.dp))
+                Text("Your Addresses", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            }
+        }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("← Back") }
-                Text("Your addresses", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            }
-            ErrorText(error)
-        }
+        item { ErrorText(error) }
         if (loading) {
             item { Box(modifier = Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
         } else if (addresses.isEmpty()) {
             item { Text("No saved addresses yet. Add your home or office below.", color = Color(0xFF756B78)) }
         }
         items(addresses, key = { it.id }) { address ->
-            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(address.addressText, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (address.isDefault) {
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFDCFCE7))
-                                    .padding(horizontal = 9.dp, vertical = 3.dp),
-                            ) { Text("Default", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF166534)) }
-                        }
-                        TextButton(
-                            onClick = {
-                                scope.launch {
-                                    runCatching { ApiClient.deleteAddress(address.id) }
-                                        .onSuccess { reload() }
-                                        .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
-                                }
-                            },
-                        ) { Text("Delete", color = PandaPink) }
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    Box(
+                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFFDECEC)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("📍", fontSize = 25.sp)
                     }
-                    address.area?.let { Text(it, fontSize = 13.sp, color = Color(0xFF756B78)) }
-                    if (address.lat != null && address.lng != null) {
-                        Text("${address.lat}, ${address.lng}", fontSize = 12.sp, color = Color(0xFF9A909D))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                address.addressText,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.5.sp,
+                                color = Color(0xFF24132F),
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (address.isDefault) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFDCFCE7))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                ) {
+                                    Text("✓ Default", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                                }
+                            }
+                        }
+                        address.area?.let {
+                            Spacer(Modifier.height(2.dp))
+                            Text(it, fontSize = 13.5.sp, color = Color(0xFF756B78))
+                        }
+                        if (address.lat != null && address.lng != null) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "%.6f, %.6f".format(address.lat, address.lng),
+                                fontSize = 13.sp,
+                                color = Color(0xFF756B78),
+                            )
+                        }
+                    }
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { menuForId = address.id }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("⋮", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4A4450))
+                        }
+                        DropdownMenu(
+                            expanded = menuForId == address.id,
+                            onDismissRequest = { menuForId = null },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Delete", color = Color(0xFFDC2626), fontWeight = FontWeight.SemiBold) },
+                                onClick = {
+                                    menuForId = null
+                                    scope.launch {
+                                        runCatching { ApiClient.deleteAddress(address.id) }
+                                            .onSuccess { reload() }
+                                            .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
         item {
-            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Add a new address", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Text("📍", fontSize = 21.sp)
+                            Box(
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDC2626)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("+", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add a new address", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                    }
+                    Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
                         value = addressText,
                         onValueChange = { addressText = it },
-                        label = { Text("House / flat, road, landmark") },
+                        placeholder = { Text("House / flat, road, landmark", color = Color(0xFF9A909D)) },
+                        leadingIcon = { Text("🏠", fontSize = 16.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = area,
                         onValueChange = { area = it },
-                        label = { Text("Area (e.g. Chandpur)") },
+                        placeholder = { Text("Area (e.g. Chandpur)", color = Color(0xFF9A909D)) },
+                        leadingIcon = { Text("📍", fontSize = 16.sp) },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = latText,
                             onValueChange = { latText = it },
-                            label = { Text("Latitude") },
+                            placeholder = { Text("Latitude", color = Color(0xFF9A909D)) },
+                            leadingIcon = { Text("◎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon) },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = lngText,
                             onValueChange = { lngText = it },
-                            label = { Text("Longitude") },
+                            placeholder = { Text("Longitude", color = Color(0xFF9A909D)) },
+                            leadingIcon = { Text("◎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon) },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    TextButton(onClick = {
-                        if (hasLocationPermission(context)) {
-                            deviceLastLocation(context)?.let { (lat, lng) ->
-                                latText = "%.6f".format(lat)
-                                lngText = "%.6f".format(lng)
-                            } ?: run { error = "Couldn't get your location. Turn on GPS or enter coordinates." }
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                        }
-                    }) { Text("Use my current location") }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFDEFD3))
+                            .clickable {
+                                if (hasLocationPermission(context)) {
+                                    deviceLastLocation(context)?.let { (lat, lng) ->
+                                        latText = "%.6f".format(lat)
+                                        lngText = "%.6f".format(lng)
+                                    } ?: run { error = "Couldn't get your location. Turn on GPS or enter coordinates." }
+                                } else {
+                                    permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                }
+                            }
+                            .padding(vertical = 13.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("◎", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFD97706))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Use my current location", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Button(
                         enabled = !busy && addressText.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
                         onClick = {
                             busy = true
                             error = null
@@ -610,9 +715,10 @@ fun AddressesScreen(onBack: () -> Unit) {
                                 }
                             }
                         },
-                    ) { Text("Add address", fontWeight = FontWeight.Bold) }
+                    ) { Text("+ Add address", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White) }
                 }
             }
         }
+    }
     }
 }
