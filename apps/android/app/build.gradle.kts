@@ -12,8 +12,8 @@ android {
         applicationId = "com.foodbuzz"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.2.1"
+        versionCode = 12
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // API base URL: override with -Papi.base.url=https://your-worker.workers.dev/
