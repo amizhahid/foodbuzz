@@ -1,6 +1,8 @@
 package com.foodbuzz
 
 import com.foodbuzz.ui.PandaPinkDark
+import com.foodbuzz.ui.Maroon
+import com.foodbuzz.ui.CreamBg
 import android.Manifest
 import android.content.Context
 import android.os.Bundle
@@ -10,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -410,48 +414,96 @@ private fun CustomerShell(
 
     Scaffold(
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = screen is CustomerScreen.Home || screen is CustomerScreen.Restaurant ||
-                        screen is CustomerScreen.Favourites,
-                    onClick = { screen = CustomerScreen.Home },
-                    icon = { Text("⌂", fontSize = 22.sp) },
-                    label = { Text("Food") },
-                )
-                NavigationBarItem(
-                    selected = screen is CustomerScreen.Grocery,
-                    onClick = { screen = CustomerScreen.Grocery },
-                    icon = { Text("🏪", fontSize = 20.sp) },
-                    label = { Text("Grocery") },
-                )
-                NavigationBarItem(
-                    selected = screen is CustomerScreen.Search,
-                    onClick = { screen = CustomerScreen.Search },
-                    icon = { Text("🔍", fontSize = 20.sp) },
-                    label = { Text("Search") },
-                )
-                NavigationBarItem(
-                    selected = screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout,
-                    onClick = { screen = CustomerScreen.Cart },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (cartCount > 0) {
-                                    Badge { Text("$cartCount") }
+            @Composable
+            fun FloatingTab(
+                icon: String,
+                label: String,
+                selected: Boolean,
+                badgeCount: Int = 0,
+                onClick: () -> Unit,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) Maroon else Color.Transparent)
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Text(icon, fontSize = 21.sp)
+                            if (badgeCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(Color(0xFFF97316))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                ) {
+                                    Text("$badgeCount", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 }
-                            },
-                        ) {
-                            Text("🛒", fontSize = 20.sp)
+                            }
                         }
-                    },
-                    label = { Text("Carts") },
-                )
-                NavigationBarItem(
-                    selected = screen is CustomerScreen.Account || screen is CustomerScreen.Addresses,
-                    onClick = { screen = CustomerScreen.Account },
-                    icon = { Text("👤", fontSize = 20.sp) },
-                    label = { Text("Account") },
-                )
+                    }
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) Maroon else Color(0xFF756B78),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CreamBg)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color.White)
+                        .border(1.dp, Color(0xFFF3E4D8), RoundedCornerShape(28.dp))
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FloatingTab(
+                        icon = "⌂",
+                        label = "Food",
+                        selected = screen is CustomerScreen.Home || screen is CustomerScreen.Restaurant ||
+                            screen is CustomerScreen.Favourites,
+                        onClick = { screen = CustomerScreen.Home },
+                    )
+                    FloatingTab(
+                        icon = "🧺",
+                        label = "Grocery",
+                        selected = screen is CustomerScreen.Grocery,
+                        onClick = { screen = CustomerScreen.Grocery },
+                    )
+                    FloatingTab(
+                        icon = "🔍",
+                        label = "Search",
+                        selected = screen is CustomerScreen.Search,
+                        onClick = { screen = CustomerScreen.Search },
+                    )
+                    FloatingTab(
+                        icon = "🛒",
+                        label = "Carts",
+                        selected = screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout,
+                        badgeCount = cartCount,
+                        onClick = { screen = CustomerScreen.Cart },
+                    )
+                    FloatingTab(
+                        icon = "👤",
+                        label = "Account",
+                        selected = screen is CustomerScreen.Account || screen is CustomerScreen.Addresses,
+                        onClick = { screen = CustomerScreen.Account },
+                    )
+                }
             }
         },
     ) { padding ->
@@ -488,6 +540,8 @@ private fun CustomerShell(
             onOpenOrders = { screen = CustomerScreen.Orders },
             onLogout = onLogout,
             onSwitchWorkspace = onSwitchWorkspace,
+            onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenGrocery = { screen = CustomerScreen.Grocery },
         )
         is CustomerScreen.Restaurant -> RestaurantScreen(
             restaurantId = s.id,
@@ -532,6 +586,8 @@ private fun CustomerShell(
             onOpenOrders = { screen = CustomerScreen.Orders },
             onLogout = onLogout,
             onSwitchWorkspace = onSwitchWorkspace,
+            onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenGrocery = { screen = CustomerScreen.Grocery },
             initialFavouritesOnly = true,
         )
         is CustomerScreen.OrderDetail -> OrderDetailScreen(
