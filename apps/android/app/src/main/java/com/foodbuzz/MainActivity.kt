@@ -111,7 +111,6 @@ import com.foodbuzz.ui.LoginScreen
 import com.foodbuzz.ui.LocationExplainer
 import com.foodbuzz.ui.LogoMark
 import com.foodbuzz.ui.BrandLoader
-import com.foodbuzz.ui.LogoWordmark
 import com.foodbuzz.ui.PandaPink
 import com.foodbuzz.ui.OrderDetailScreen
 import com.foodbuzz.ui.OrdersScreen

@@ -105,20 +105,13 @@ fun GroceryScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Burgundy header: mini brand row + screen title ───────────
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
-        ) {
-            Column {
-                CustomerMiniHeaderRow(onBellClick = onOpenOrders, onAvatarClick = onOpenAccount)
-                Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 18.dp)) {
-                    Text("Grocery", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
-                    Spacer(Modifier.height(3.dp))
-                    Text("Everyday essentials from nearby shops", color = Color.White.copy(alpha = 0.78f), fontSize = 13.5.sp)
-                }
-            }
-        }
+        FoodBuzzAppHeader(
+            title = "Grocery",
+            titleIcon = "🧺",
+            subtitle = "Everyday essentials from nearby shops",
+            onBellClick = onOpenOrders,
+            onAvatarClick = onOpenAccount,
+        )
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),

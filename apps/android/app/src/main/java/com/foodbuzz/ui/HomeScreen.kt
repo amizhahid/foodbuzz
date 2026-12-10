@@ -209,78 +209,18 @@ fun HomeScreen(
     val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + 1 + (if (coupons.isNotEmpty()) 1 else 0)
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        // ── Maroon header: logo + location, bell/profile, pill search ──
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    MaroonGradient,
-                    RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
-                )
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(com.foodbuzz.R.drawable.logo_cloche),
-                        contentDescription = "FoodBuzz logo",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.height(46.dp).width(68.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append("Food") }
-                                withStyle(SpanStyle(color = Color(0xFFF97316), fontStyle = FontStyle.Italic)) { append("Buzz") }
-                            },
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("📍", fontSize = 13.sp, color = Color(0xFFFBBF24))
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = locationLabel,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(" ⌄", color = Color.White, fontSize = 13.sp)
+        // ── Unified global header (location variant + search slot) ───────
+        FoodBuzzAppHeader(
+            locationText = locationLabel,
+            onBellClick = { onOpenOrders() },
+            onAvatarClick = { onOpenAccount?.invoke() ?: onLogout() },
+            bottomContent = {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    if (onSwitchWorkspace != null) {
+                        TextButton(onClick = onSwitchWorkspace) {
+                            Text("⇄ Workspaces", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
                         }
                     }
-                    Box(
-                        modifier = Modifier.clickable { onOpenOrders() },
-                        contentAlignment = Alignment.TopEnd,
-                    ) {
-                        Text("🔔", fontSize = 25.sp)
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFF97316)),
-                        )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                            .clickable { onOpenAccount?.invoke() ?: onLogout() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("👤", fontSize = 20.sp)
-                    }
-                }
-                if (onSwitchWorkspace != null) {
-                    TextButton(onClick = onSwitchWorkspace) {
-                        Text("⇄ Workspaces", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -321,8 +261,10 @@ fun HomeScreen(
                     keyboardActions = KeyboardActions(onSearch = { load() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
-        }
+                    Spacer(Modifier.height(14.dp))
+                }
+            },
+        )
 
         LazyColumn(
             state = listState,

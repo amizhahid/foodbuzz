@@ -95,16 +95,13 @@ fun SearchScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
-        ) {
-            Column {
-                CustomerMiniHeaderRow(onBellClick = onOpenOrders, onAvatarClick = onOpenAccount)
-                Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-                    Text("Search", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
-                    Spacer(Modifier.height(12.dp))
+        FoodBuzzAppHeader(
+            title = "Search",
+            titleIcon = "🔍",
+            onBellClick = onOpenOrders,
+            onAvatarClick = onOpenAccount,
+            bottomContent = {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -127,9 +124,10 @@ fun SearchScreen(
                     keyboardActions = KeyboardActions(onSearch = { doSearch(query) }),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                    Spacer(Modifier.height(14.dp))
                 }
-            }
-        }
+            },
+        )
 
         Row(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),

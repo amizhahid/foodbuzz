@@ -92,37 +92,14 @@ fun OrdersScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        // ── Burgundy header: back + cloche logo + subtitle ─────────────
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { onBack() }.padding(6.dp)) {
-                    Text("←", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                }
-                Spacer(Modifier.width(8.dp))
-                Image(
-                    painter = painterResource(R.drawable.logo_cloche),
-                    contentDescription = "FoodBuzz logo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.height(42.dp).width(62.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = androidx.compose.ui.text.buildAnnotatedString {
-                            withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Food") }
-                            withStyle(androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Buzz") }
-                        },
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Text("Your orders", fontSize = 13.sp, color = Color.White.copy(alpha = 0.78f))
-                }
-            }
-        }
+        // ── Unified global header ──────────────────────────────────────
+        FoodBuzzAppHeader(
+            title = "Your Orders",
+            titleIcon = "🧾",
+            onBack = onBack,
+            onBellClick = null,
+            onAvatarClick = null,
+        )
         Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
         ErrorText(error)
         Spacer(Modifier.height(10.dp))
@@ -375,45 +352,13 @@ fun OrderDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        // ── Burgundy header: mini brand row + back/title ─────────────────
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaroonGradient),
-        ) {
-            Column {
-                CustomerMiniHeaderRow(onBellClick = null, onAvatarClick = onOpenAccount)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                            .clickable { onBack() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("←", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Text("Order Details", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                }
-            }
-            // Curved gold wave along the header bottom edge
-            Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp)) {
-                val wave = Path().apply {
-                    moveTo(0f, size.height * 0.60f)
-                    quadraticBezierTo(size.width * 0.30f, size.height * 1.25f, size.width * 0.58f, size.height * 0.78f)
-                    quadraticBezierTo(size.width * 0.82f, size.height * 0.40f, size.width, size.height * 0.68f)
-                    lineTo(size.width, size.height)
-                    lineTo(0f, size.height)
-                    close()
-                }
-                drawPath(wave, Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
-            }
-        }
+        // ── Unified global header ──────────────────────────────────────
+        FoodBuzzAppHeader(
+            title = "Order Details",
+            onBack = onBack,
+            onBellClick = null,
+            onAvatarClick = onOpenAccount,
+        )
 
         Column(
             modifier = Modifier

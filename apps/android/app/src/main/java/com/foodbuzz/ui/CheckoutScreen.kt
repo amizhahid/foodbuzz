@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -225,15 +226,21 @@ fun CheckoutScreen(
         }
     }
 
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        FoodBuzzAppHeader(
+            title = "Checkout",
+            titleIcon = "🧾",
+            onBack = onBack,
+            onBellClick = null,
+            onAvatarClick = null,
+        )
     Column(
         modifier = Modifier
+            .weight(1f)
             .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
     ) {
-        TextButton(onClick = onBack) { Text("← Back to cart") }
-        Text("Checkout", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
         ErrorText(error)
 
         Text("Delivery address", fontWeight = FontWeight.Bold)
@@ -410,6 +417,7 @@ fun CheckoutScreen(
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
     }
 }
 

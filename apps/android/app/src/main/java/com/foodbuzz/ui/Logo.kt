@@ -61,36 +61,3 @@ fun LogoMark(size: Dp = 48.dp) {
     }
 }
 
-/** Logo mark + "FoodBuzz" wordmark (Buzz in warm gold). Set [darkBackground] on plum surfaces. */
-@Composable
-fun LogoWordmark(subtitle: String? = null, markSize: Dp = 46.dp, darkBackground: Boolean = false) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        LogoMark(size = markSize)
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(
-                        SpanStyle(color = if (darkBackground) Color.White else BrandMaroon),
-                    ) { append("Food") }
-                    withStyle(
-                        SpanStyle(color = if (darkBackground) Color(0xFFFB923C) else BrandOrange),
-                    ) { append("Buzz") }
-                },
-                fontSize = 23.sp,
-                fontWeight = FontWeight.ExtraBold,
-            )
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    fontSize = 12.sp,
-                    color = if (darkBackground) {
-                        Color(0xFFD8CFC7)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-        }
-    }
-}

@@ -46,54 +46,6 @@ val MaroonGradient = Brush.horizontalGradient(listOf(Color(0xFF780020), Color(0x
 val CreamBg = Color(0xFFFFF9F2)
 val BrandOrangeHi = Color(0xFFFFB629)
 
-/** Maroon top band with the logo wordmark and a notification bell. */
-@Composable
-fun MaroonHeader(subtitle: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaroonGradient),
-    ) {
-        // Soft wave decorations (screenshot-style arcs, bottom-right).
-        // matchParentSize + clip: decorations paint inside the header bounds
-        // but never inflate its measured height (the row below decides it).
-        Box(modifier = Modifier.matchParentSize().clip(androidx.compose.ui.graphics.RectangleShape)) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 30.dp, y = 36.dp)
-                    .size(150.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.05f)),
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 70.dp, y = 60.dp)
-                    .size(120.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.04f)),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LogoWordmark(subtitle = subtitle, markSize = 52.dp, darkBackground = true)
-            Spacer(Modifier.weight(1f))
-            Box(contentAlignment = Alignment.TopEnd) {
-                Text("🔔", fontSize = 24.sp)
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFFBBF24)),
-                )
-            }
-        }
-    }
-}
-
 /** White account strip overlapping the maroon header (avatar, email, action pill). */
 @Composable
 fun AccountHeaderCard(
@@ -297,77 +249,35 @@ fun SectionHeading(icon: String, title: String) {
 }
 
 /**
- * Customer-app mini header row (reference): standalone cloche logo +
- * FoodBuzz wordmark on the left, notification bell with badge and a
- * profile avatar on the right. Hosts provide the burgundy background.
+ * THE global FoodBuzz header — one reusable component for every screen.
+ *
+ * Branding row (always identical): official cloche logo, FoodBuzz wordmark
+ * (white Food + orange Buzz) with [tagline] beneath, notification bell with
+ * unread badge, and profile avatar. Workspace screens pass their subtitle
+ * as [tagline] and hide the avatar.
+ *
+ * Second row (exactly one of): location selector ([locationText], Home),
+ * page title ([title] with optional [titleIcon] and optional [onBack]),
+ * nothing (workspace headers). [bottomContent] renders extra header content
+ * (e.g. the Home/Search search field) inside the burgundy area.
+ *
+ * The gold wave along the bottom edge is drawn over reserved spacer space,
+ * so it never covers content. Status-bar inset padding is provided once by
+ * the shell (UnifiedShell / LoginScreen) — this component adds none.
  */
 @Composable
-fun CustomerMiniHeaderRow(
+fun FoodBuzzAppHeader(
+    title: String? = null,
+    titleIcon: String? = null,
+    subtitle: String? = null,
+    locationText: String? = null,
+    tagline: String = "GOOD FOOD, GOOD MOOD",
+    showAvatar: Boolean = true,
+    onBack: (() -> Unit)? = null,
     onBellClick: (() -> Unit)? = null,
     onAvatarClick: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Image(
-            painter = painterResource(R.drawable.logo_cloche),
-            contentDescription = "FoodBuzz logo",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.height(36.dp).width(54.dp),
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text = androidx.compose.ui.text.buildAnnotatedString {
-                withStyle(
-                    androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
-                ) { append("Food") }
-                withStyle(
-                    androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
-                ) { append("Buzz") }
-            },
-            fontSize = 20.sp,
-            fontWeight = FontWeight.ExtraBold,
-        )
-        Spacer(Modifier.weight(1f))
-        Box(
-            modifier = Modifier.clickable { onBellClick?.invoke() },
-            contentAlignment = Alignment.TopEnd,
-        ) {
-            Text("🔔", fontSize = 23.sp)
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(BrandOrange),
-            )
-        }
-        Spacer(Modifier.width(14.dp))
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                .clickable { onAvatarClick?.invoke() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("👤", fontSize = 20.sp)
-        }
-    }
-}
-
-/**
- * Shared branded header for Account / Cart (reference design): cloche logo,
- * FoodBuzz wordmark with GOOD FOOD, GOOD MOOD motto, bell + profile on the
- * first row; page title with icon on the second row, over a gold wave.
- * Status-bar inset padding is provided by the shell (UnifiedShell).
- */
-@Composable
-fun BrandedPageHeader(
-    title: String,
-    titleIcon: String,
-    onBellClick: (() -> Unit)? = null,
-    onAvatarClick: (() -> Unit)? = null,
+    bellBadgeCount: Int = 0,
+    bottomContent: (@Composable () -> Unit)? = null,
 ) {
     Box(
         modifier = Modifier
@@ -375,6 +285,7 @@ fun BrandedPageHeader(
             .background(MaroonGradient),
     ) {
         Column {
+            // Branding row
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -386,7 +297,7 @@ fun BrandedPageHeader(
                     modifier = Modifier.height(42.dp).width(62.dp),
                 )
                 Spacer(Modifier.width(10.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = androidx.compose.ui.text.buildAnnotatedString {
                             withStyle(
@@ -400,48 +311,114 @@ fun BrandedPageHeader(
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        "GOOD FOOD, GOOD MOOD",
+                        tagline,
                         fontSize = 9.5.sp,
                         letterSpacing = 2.sp,
                         color = Color.White.copy(alpha = 0.72f),
                     )
                 }
-                Spacer(Modifier.weight(1f))
                 Box(
                     modifier = Modifier.clickable { onBellClick?.invoke() },
                     contentAlignment = Alignment.TopEnd,
                 ) {
                     Text("🔔", fontSize = 23.sp)
+                    if (bellBadgeCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(BrandOrange)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (bellBadgeCount > 9) "9+" else "$bellBadgeCount",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(BrandOrange),
+                        )
+                    }
+                }
+                if (showAvatar) {
+                    Spacer(Modifier.width(12.dp))
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
+                            .size(42.dp)
                             .clip(CircleShape)
-                            .background(BrandOrange),
-                    )
+                            .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                            .clickable { onAvatarClick?.invoke() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("👤", fontSize = 20.sp)
+                    }
                 }
-                Spacer(Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                        .clickable { onAvatarClick?.invoke() },
-                    contentAlignment = Alignment.Center,
+            }
+
+            // Second row: location (Home) or page title (all other pages)
+            if (locationText != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("👤", fontSize = 20.sp)
+                    Text("📍", fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        locationText,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(" ⌄", color = Color.White, fontSize = 13.sp)
+                }
+            } else if (title != null || onBack != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onBack != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                                .clickable { onBack() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("←", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    if (!titleIcon.isNullOrBlank()) {
+                        Text(titleIcon, fontSize = 22.sp)
+                        Spacer(Modifier.width(9.dp))
+                    }
+                    Column {
+                        if (title != null) {
+                            Text(title, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                        }
+                        if (subtitle != null) {
+                            Text(subtitle, fontSize = 13.sp, color = Color.White.copy(alpha = 0.78f))
+                        }
+                    }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(titleIcon, fontSize = 24.sp)
-                Spacer(Modifier.width(10.dp))
-                Text(title, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-            }
+
+            bottomContent?.invoke()
+
+            // Reserved space for the wave drawn over the header bottom edge
+            Spacer(Modifier.height(14.dp))
         }
-        // Curved gold wave along the header bottom edge
-        Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp)) {
+        // Curved wave along the header bottom edge
+        Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(24.dp)) {
             val wave = Path().apply {
                 moveTo(0f, size.height * 0.60f)
                 quadraticBezierTo(size.width * 0.30f, size.height * 1.25f, size.width * 0.58f, size.height * 0.78f)
@@ -450,7 +427,16 @@ fun BrandedPageHeader(
                 lineTo(0f, size.height)
                 close()
             }
-            drawPath(wave, Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+            drawPath(wave, Brush.horizontalGradient(listOf(Color(0xFFB3123F), Color(0xFF8A1238))))
         }
     }
+}
+
+/**
+ * Workspace (Admin / Rider / Restaurant Partner) header: the same global
+ * branding with the workspace name as tagline and no avatar/second row.
+ */
+@Composable
+fun MaroonHeader(subtitle: String) {
+    FoodBuzzAppHeader(tagline = subtitle, showAvatar = false)
 }

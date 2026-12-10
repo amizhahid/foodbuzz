@@ -209,7 +209,13 @@ fun RestaurantScreen(
 
     val restaurant = menu?.restaurant
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        // ── Unified global header (branding + back; title lives on the info card) ──
+        FoodBuzzAppHeader(
+            onBack = onBack,
+            onBellClick = null,
+            onAvatarClick = null,
+        )
         // ── Cover ────────────────────────────────────────────────────
         Box(
             modifier = Modifier
@@ -235,10 +241,9 @@ fun RestaurantScreen(
                 )
             }
             Row(
-                modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().padding(16.dp),
+                modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircleIconButton("←") { onBack() }
                 Spacer(Modifier.weight(1f))
                 CircleIconButton(if (isFavourite) "♥" else "♡") { toggleFavourite() }
                 Spacer(Modifier.width(8.dp))

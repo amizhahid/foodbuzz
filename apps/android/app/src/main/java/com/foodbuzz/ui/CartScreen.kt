@@ -107,7 +107,7 @@ fun CartScreen(
     LaunchedEffect(Unit) { reload() }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        BrandedPageHeader(
+        FoodBuzzAppHeader(
             title = "Your Cart",
             titleIcon = "🛒",
             onBellClick = onOpenOrders,

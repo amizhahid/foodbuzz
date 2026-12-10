@@ -101,7 +101,7 @@ fun AccountScreen(
     val initial = displayName.take(1).uppercase()
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        BrandedPageHeader(
+        FoodBuzzAppHeader(
             title = "Account",
             titleIcon = "👤",
             onBellClick = onOpenOrders,
@@ -483,19 +483,13 @@ fun AddressesScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) { reload() }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { onBack() }.padding(6.dp)) {
-                    Text("←", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                }
-                Spacer(Modifier.width(10.dp))
-                Text("Your Addresses", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-            }
-        }
+        FoodBuzzAppHeader(
+            title = "Your Addresses",
+            titleIcon = "📍",
+            onBack = onBack,
+            onBellClick = null,
+            onAvatarClick = null,
+        )
     LazyColumn(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
