@@ -6,6 +6,8 @@ import { haversineKm } from "../lib/pricing";
 import { serializeOrder } from "./orders";
 import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import { serializeGlobalCategory, slugifyCategory } from "./categories";
+import { parseCuisineIds } from "./discovery";
 import {
   IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -413,6 +415,62 @@ app.patch("/restaurants/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+// ── Global categories (one platform registry shared by all restaurants) ──
+
+app.get("/categories", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare(
+    "SELECT * FROM global_categories ORDER BY sort_order, name",
+  ).all<Record<string, unknown>>();
+  return c.json({ categories: (rows.results ?? []).map(serializeGlobalCategory) });
+});
+
+app.post("/categories", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+  if (!name) return c.json({ error: "category_name_required" }, 422);
+  let id = typeof body.id === "string" && body.id.trim() ? body.id.trim().slice(0, 48) : slugifyCategory(name);
+  const existing = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(id).first();
+  if (existing) id = `${id}-${randomId().slice(0, 4)}`;
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "INSERT INTO global_categories (id, name, description, image_url, sort_order, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+  )
+    .bind(
+      id, name,
+      typeof body.description === "string" ? body.description.slice(0, 300) : null,
+      typeof body.imageUrl === "string" && body.imageUrl.trim() ? body.imageUrl.trim().slice(0, 2000) : null,
+      typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder) ? body.sortOrder : 0,
+      now, now,
+    )
+    .run();
+  const row = await c.env.DB.prepare("SELECT * FROM global_categories WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  return c.json({ category: row ? serializeGlobalCategory(row) : null }, 201);
+});
+
+app.patch("/categories/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof body.name === "string" && body.name.trim()) { updates.push("name = ?"); values.push(body.name.trim().slice(0, 80)); }
+  if (body.description !== undefined) { updates.push("description = ?"); values.push(typeof body.description === "string" ? body.description.slice(0, 300) : null); }
+  if (body.imageUrl !== undefined) { updates.push("image_url = ?"); values.push(typeof body.imageUrl === "string" && body.imageUrl.trim() ? body.imageUrl.trim().slice(0, 2000) : null); }
+  if (typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder)) { updates.push("sort_order = ?"); values.push(body.sortOrder); }
+  if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE global_categories SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "category_not_found" }, 404);
+  const row = await c.env.DB.prepare("SELECT * FROM global_categories WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  return c.json({ category: row ? serializeGlobalCategory(row) : null });
+});
+
 // ── Merchandising placements (platform-wide homepage curation, admin only) ──
 
 const PLACEMENT_SECTIONS = ["popular_restaurants", "featured_products", "try_something_new", "fast_delivery", "late_night", "collection"] as const;
@@ -598,6 +656,7 @@ async function serializeCollection(db: D1Database, origin: string, r: Record<str
     daysOfWeek: JSON.parse((r.days_of_week as string) || "[]"),
     campaignStartsAt: r.campaign_starts_at ?? null,
     campaignEndsAt: r.campaign_ends_at ?? null,
+    cuisineIds: parseCuisineIds(r.cuisine_ids),
     displayOrder: r.display_order,
     isActive: r.is_active === 1,
     itemCount: countRow?.n ?? 0,
@@ -624,6 +683,16 @@ app.post("/merchandising/collections", async (c) => {
   if (!HHMM_RE.test(startTime) || !HHMM_RE.test(endTime)) return c.json({ error: "valid_time_required" }, 422);
   const days = parseDaysInput(body.daysOfWeek);
   if (days == null) return c.json({ error: "valid_days_required" }, 422);
+  const cuisineIds = Array.isArray(body.cuisineIds)
+    ? (body.cuisineIds as unknown[]).filter((v): v is string => typeof v === "string")
+    : [];
+  if (body.cuisineIds !== undefined && cuisineIds.length !== (body.cuisineIds as unknown[]).length) {
+    return c.json({ error: "valid_cuisine_ids_required" }, 422);
+  }
+  for (const cid of cuisineIds) {
+    const gc = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(cid).first();
+    if (!gc) return c.json({ error: "global_category_not_found" }, 422);
+  }
   const bannerImageId = typeof body.bannerImageId === "string" ? body.bannerImageId : null;
   if (bannerImageId) {
     const img = await c.env.DB.prepare("SELECT id FROM menu_images WHERE id = ?").bind(bannerImageId).first();
@@ -637,8 +706,8 @@ app.post("/merchandising/collections", async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO discovery_collections
        (id, slug, title, description, banner_image_id, start_time, end_time, days_of_week,
-        campaign_starts_at, campaign_ends_at, display_order, is_active, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        campaign_starts_at, campaign_ends_at, cuisine_ids, display_order, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
   )
     .bind(
       id, slug, title,
@@ -646,6 +715,7 @@ app.post("/merchandising/collections", async (c) => {
       bannerImageId, startTime, endTime, JSON.stringify(days),
       typeof body.campaignStartsAt === "number" ? body.campaignStartsAt : null,
       typeof body.campaignEndsAt === "number" ? body.campaignEndsAt : null,
+      JSON.stringify(cuisineIds),
       typeof body.displayOrder === "number" && Number.isInteger(body.displayOrder) ? body.displayOrder : 0,
       now, now,
     )
@@ -682,6 +752,16 @@ app.patch("/merchandising/collections/:id", async (c) => {
       if (!img) return c.json({ error: "valid_image_required" }, 422);
     }
     updates.push("banner_image_id = ?"); values.push(v as string | null);
+  }
+  if (body.cuisineIds !== undefined) {
+    if (!Array.isArray(body.cuisineIds) || !(body.cuisineIds as unknown[]).every((v) => typeof v === "string")) {
+      return c.json({ error: "valid_cuisine_ids_required" }, 422);
+    }
+    for (const cid of body.cuisineIds as string[]) {
+      const gc = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(cid).first();
+      if (!gc) return c.json({ error: "global_category_not_found" }, 422);
+    }
+    updates.push("cuisine_ids = ?"); values.push(JSON.stringify(body.cuisineIds));
   }
   if (body.campaignStartsAt !== undefined) { updates.push("campaign_starts_at = ?"); values.push(typeof body.campaignStartsAt === "number" ? body.campaignStartsAt : null); }
   if (body.campaignEndsAt !== undefined) { updates.push("campaign_ends_at = ?"); values.push(typeof body.campaignEndsAt === "number" ? body.campaignEndsAt : null); }

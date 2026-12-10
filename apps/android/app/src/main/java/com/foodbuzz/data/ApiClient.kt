@@ -40,6 +40,7 @@ data class RestaurantSummary(
     val coverUrl: String? = null,
     val etaMinutes: Int? = null,
     val cuisine: String? = null,
+    val cuisineId: String? = null,
     val offer: DiscoveryOffer? = null,
     val addressText: String?,
     val deliveryMode: String,
@@ -77,14 +78,26 @@ data class MenuItem(
     val ingredients: String? = null,
     val dietaryInfo: String? = null,
     val isFeatured: Boolean = false,
+    val globalCategoryId: String? = null,
+    val globalCategoryName: String? = null,
 ) {
     val isSoldOut: Boolean get() = stockStatus == "out_of_stock" || !isAvailable
 }
+
+data class GlobalCategory(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val imageUrl: String? = null,
+    val sortOrder: Int = 0,
+    val isActive: Boolean = true,
+)
 
 data class MenuData(
     val restaurant: RestaurantSummary,
     val categories: List<MenuCategory>,
     val items: List<MenuItem>,
+    val globalCategories: List<GlobalCategory> = emptyList(),
 )
 
 data class ModifierSnapshot(
@@ -203,6 +216,7 @@ data class PartnerMenuItem(
     val dietaryInfo: String? = null,
     val isFeatured: Boolean = false,
     val modifiers: List<ModifierGroup> = emptyList(),
+    val globalCategoryId: String? = null,
 ) {
     val derivedStatus: String get() = when {
         isHidden -> "hidden"
@@ -236,6 +250,7 @@ data class PartnerCoupon(
 data class PartnerMenu(
     val categories: List<MenuCategory>,
     val items: List<PartnerMenuItem>,
+    val globalCategories: List<GlobalCategory> = emptyList(),
 )
 
 data class AdminStats(
@@ -357,6 +372,7 @@ data class MerchCollection(
     val displayOrder: Int,
     val isActive: Boolean,
     val itemCount: Int = 0,
+    val cuisineIds: List<String> = emptyList(),
 )
 
 data class MerchPlacement(
@@ -457,7 +473,7 @@ data class DiscoverySection(
 data class ExploredPage(
     val items: List<RestaurantSummary>,
     val total: Int,
-    val cuisines: List<String>,
+    val cuisines: List<GlobalCategory>,
 )
 
 data class HomeCoupon(
@@ -772,6 +788,7 @@ object ApiClient {
         etaMinutes = if (json.isNull("etaMinutes") && json.isNull("eta_minutes")) null
             else json.optInt("etaMinutes", json.optInt("eta_minutes")),
         cuisine = json.optString("cuisine").ifBlank { null },
+        cuisineId = json.optString("cuisineId").ifBlank { null },
         offer = json.optJSONObject("offer")?.let { parseDiscoveryOffer(it) },
         addressText = json.optString("address_text", json.optString("addressText")).ifBlank { null },
         deliveryMode = json.optString("delivery_mode", json.optString("deliveryMode", "both")),
@@ -799,6 +816,20 @@ object ApiClient {
         sortOrder = json.optInt("sortOrder"),
         isActive = json.optBoolean("isActive", true),
     )
+
+    private fun parseGlobalCategory(json: JSONObject): GlobalCategory = GlobalCategory(
+        id = json.optString("id"),
+        name = json.optString("name"),
+        description = json.optString("description").ifBlank { null },
+        imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
+        sortOrder = json.optInt("sortOrder", json.optInt("sort_order")),
+        isActive = json.optBoolean("isActive", true),
+    )
+
+    private fun parseGlobalCategories(json: JSONObject?, key: String = "globalCategories"): List<GlobalCategory> {
+        val arr = json?.optJSONArray(key) ?: return emptyList()
+        return List(arr.length()) { parseGlobalCategory(arr.optJSONObject(it) ?: JSONObject()) }
+    }
 
     private fun parseDiscoveryOffer(json: JSONObject): DiscoveryOffer = DiscoveryOffer(
         id = json.optString("id"),
@@ -928,7 +959,14 @@ object ApiClient {
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         val items = List(itemsJson.length()) { i -> parseRestaurant(itemsJson.optJSONObject(i) ?: JSONObject()) }
         val cuisinesJson = json.optJSONArray("cuisines") ?: JSONArray()
-        val cuisines = List(cuisinesJson.length()) { i -> cuisinesJson.optString(i) }.filter { it.isNotBlank() }
+        val cuisines = List(cuisinesJson.length()) { i ->
+            val entry = cuisinesJson.optJSONObject(i)
+            if (entry != null) {
+                parseGlobalCategory(entry)
+            } else {
+                GlobalCategory(id = cuisinesJson.optString(i), name = cuisinesJson.optString(i))
+            }
+        }.filter { it.id.isNotBlank() }
         return ExploredPage(items = items, total = json.optInt("total", items.size), cuisines = cuisines)
     }
 
@@ -1002,9 +1040,11 @@ object ApiClient {
                 ingredients = item.optString("ingredients").ifBlank { null },
                 dietaryInfo = item.optString("dietary_info").ifBlank { null },
                 isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
+                globalCategoryId = item.optString("global_category_id").ifBlank { null },
+                globalCategoryName = item.optString("global_category_name").ifBlank { null },
             )
         }
-        return MenuData(restaurant, categories, items)
+        return MenuData(restaurant, categories, items, parseGlobalCategories(json))
     }
 
     // ── Cart ────────────────────────────────────────────────────────────────
@@ -1441,10 +1481,11 @@ object ApiClient {
                 ingredients = item.optString("ingredients").ifBlank { null },
                 dietaryInfo = item.optString("dietary_info").ifBlank { null },
                 isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
+                globalCategoryId = item.optString("global_category_id").ifBlank { null },
                 modifiers = groups,
             )
         }
-        return PartnerMenu(categories, items)
+        return PartnerMenu(categories, items, parseGlobalCategories(json))
     }
 
     suspend fun createPartnerMenuItem(body: JSONObject): JSONObject =
@@ -1840,6 +1881,10 @@ object ApiClient {
             displayOrder = json.optInt("displayOrder"),
             isActive = json.optBoolean("isActive"),
             itemCount = json.optInt("itemCount"),
+            cuisineIds = run {
+                val arr = json.optJSONArray("cuisineIds") ?: JSONArray()
+                List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+            },
         )
     }
 
@@ -1856,6 +1901,7 @@ object ApiClient {
         daysOfWeek: List<Int>,
         bannerImageId: String?,
         displayOrder: Int,
+        cuisineIds: List<String> = emptyList(),
     ) {
         val body = JSONObject()
             .put("title", title)
@@ -1865,6 +1911,7 @@ object ApiClient {
             .put("daysOfWeek", JSONArray(daysOfWeek))
             .put("bannerImageId", bannerImageId ?: JSONObject.NULL)
             .put("displayOrder", displayOrder)
+            .put("cuisineIds", JSONArray(cuisineIds))
         request("/v1/admin/merchandising/collections", "POST", body, auth = true)
     }
 
@@ -1903,6 +1950,35 @@ object ApiClient {
         if (restaurantId != null) body.put("restaurantId", restaurantId)
         if (menuItemId != null) body.put("menuItemId", menuItemId)
         request("/v1/admin/merchandising/collections/$collectionId/items", "POST", body, auth = true)
+    }
+
+    /** The one global category registry (active definitions, display order). */
+    suspend fun fetchGlobalCategories(): List<GlobalCategory> {
+        val arr = request("/v1/categories").optJSONArray("categories") ?: JSONArray()
+        return List(arr.length()) { parseGlobalCategory(arr.optJSONObject(it) ?: JSONObject()) }
+    }
+
+    suspend fun fetchAdminCategories(): List<GlobalCategory> {
+        val arr = request("/v1/admin/categories", auth = true).optJSONArray("categories") ?: JSONArray()
+        return List(arr.length()) { parseGlobalCategory(arr.optJSONObject(it) ?: JSONObject()) }
+    }
+
+    suspend fun createAdminCategory(name: String, description: String?, imageUrl: String?, sortOrder: Int) {
+        val body = JSONObject()
+            .put("name", name)
+            .put("sortOrder", sortOrder)
+        if (description != null) body.put("description", description)
+        if (imageUrl != null) body.put("imageUrl", imageUrl)
+        request("/v1/admin/categories", "POST", body, auth = true)
+    }
+
+    suspend fun patchAdminCategory(id: String, name: String? = null, isActive: Boolean? = null, sortOrder: Int? = null, imageUrl: String? = null) {
+        val body = JSONObject()
+        if (name != null) body.put("name", name)
+        if (isActive != null) body.put("isActive", isActive)
+        if (sortOrder != null) body.put("sortOrder", sortOrder)
+        if (imageUrl != null) body.put("imageUrl", imageUrl)
+        request("/v1/admin/categories/$id", "PATCH", body, auth = true)
     }
 
     suspend fun fetchAdminUsers(query: String = ""): List<AdminUser> {

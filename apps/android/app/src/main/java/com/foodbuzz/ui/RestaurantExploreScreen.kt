@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.GlobalCategory
 import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.launch
 
@@ -108,7 +109,7 @@ fun RestaurantExploreScreen(
     val listState = rememberLazyListState()
     var items by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var total by remember { mutableStateOf(0) }
-    var cuisines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var cuisines by remember { mutableStateOf<List<GlobalCategory>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -216,7 +217,10 @@ fun RestaurantExploreScreen(
                 }
             }
             item {
-                ExploreChip(label = state.cuisine ?: "Cuisine", selected = state.cuisine != null) { showFilters = true }
+                ExploreChip(
+                    label = cuisines.firstOrNull { it.id == state.cuisine }?.name ?: "Cuisine",
+                    selected = state.cuisine != null,
+                ) { showFilters = true }
             }
             item {
                 ExploreChip(label = "Open now", selected = state.openOnly) {
@@ -317,7 +321,7 @@ private fun ExploreChip(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ExploreFiltersDialog(
     state: ExploreFilterState,
-    cuisines: List<String>,
+    cuisines: List<GlobalCategory>,
     onDismiss: () -> Unit,
     onApply: () -> Unit,
     onReset: () -> Unit,
@@ -373,8 +377,8 @@ private fun ExploreFiltersDialog(
                     Text("Cuisine", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                         item { ExploreChip(label = "All", selected = cuisine == null) { cuisine = null } }
-                        items(cuisines, key = { it }) { c ->
-                            ExploreChip(label = c, selected = cuisine == c) { cuisine = c }
+                        items(cuisines, key = { it.id }) { c ->
+                            ExploreChip(label = c.name, selected = cuisine == c.id) { cuisine = c.id }
                         }
                     }
                 }

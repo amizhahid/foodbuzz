@@ -75,7 +75,7 @@ import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.Order
 import kotlinx.coroutines.launch
 
-private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising }
+private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising, Categories }
 
 /**
  * Admin mobile app: payment verification, dispatch, rider verification.
@@ -135,6 +135,12 @@ fun AdminMobileScreen(
     var merchSelectedItemId by remember { mutableStateOf<String?>(null) }
     var merchSelectedItemName by remember { mutableStateOf("") }
     var merchSort by remember { mutableStateOf("0") }
+    var adminCategories by remember { mutableStateOf<List<com.foodbuzz.data.GlobalCategory>>(emptyList()) }
+    var catName by remember { mutableStateOf("") }
+    var catDesc by remember { mutableStateOf("") }
+    var catSort by remember { mutableStateOf("0") }
+    var catImageId by remember { mutableStateOf<String?>(null) }
+    var collCuisineIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var merchCollections by remember { mutableStateOf<List<MerchCollection>>(emptyList()) }
     var collTitle by remember { mutableStateOf("") }
     var collDesc by remember { mutableStateOf("") }
@@ -195,6 +201,7 @@ fun AdminMobileScreen(
             runCatching { promos = ApiClient.fetchAdminPromos() }
             runCatching { merchPlacements = ApiClient.fetchMerchPlacements() }
             runCatching { merchCollections = ApiClient.fetchMerchCollections() }
+            runCatching { adminCategories = ApiClient.fetchAdminCategories() }
             runCatching { restaurantImages = ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
@@ -1005,7 +1012,7 @@ fun AdminMobileScreen(
                                             .padding(horizontal = 8.dp, vertical = 3.dp),
                                     ) {
                                         Text(
-                                            placement.section.replace("_", " "),
+                                            placement.collectionTitle ?: placement.section.replace("_", " "),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Maroon,
@@ -1066,6 +1073,22 @@ fun AdminMobileScreen(
                                         }
                                     }
                                 }
+                                Text("Cuisines (global categories)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(adminCategories.filter { it.isActive }, key = { it.id }) { gcat ->
+                                        val selected = gcat.id in collCuisineIds
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (selected) Maroon else Color.White)
+                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                .clickable { collCuisineIds = if (selected) collCuisineIds - gcat.id else collCuisineIds + gcat.id }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(gcat.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF756B78))
+                                        }
+                                    }
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (collBannerId != null) {
                                         AsyncImage(
@@ -1107,6 +1130,7 @@ fun AdminMobileScreen(
                                                 daysOfWeek = collDays.toList(),
                                                 bannerImageId = collBannerId,
                                                 displayOrder = collOrder.toIntOrNull() ?: 0,
+                                                cuisineIds = collCuisineIds.toList(),
                                             )
                                             collTitle = ""
                                             collDesc = ""
@@ -1286,6 +1310,99 @@ fun AdminMobileScreen(
                                         },
                                     ) { Text("Delete", color = Color(0xFFB91C1C)) }
                                 }
+                            }
+                        }
+                    }
+                }
+                AdminTab.Categories -> {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("New global category", fontWeight = FontWeight.Bold)
+                                Text("One shared definition for every restaurant. Renaming updates it everywhere; deactivating hides it from new selections but preserves existing menu items.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                                OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = catDesc, onValueChange = { catDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = catSort, onValueChange = { catSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (catImageId != null) {
+                                        AsyncImage(
+                                            model = ApiClient.absoluteImageUrl("/v1/partner/images/$catImageId"),
+                                            contentDescription = "Category image",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(64.dp, 48.dp).clip(RoundedCornerShape(12.dp)),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                    }
+                                    FoodBuzzImagePicker(
+                                        onImage = { bytes, mime ->
+                                            scope.launch { runCatching { catImageId = ApiClient.uploadAdminImageId(bytes, mime) } }
+                                        },
+                                        galleryLabel = "Image",
+                                        cameraLabel = "Camera",
+                                    )
+                                }
+                                if (catImageId != null) {
+                                    Text(
+                                        "Remove image",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB91C1C),
+                                        modifier = Modifier.clickable { catImageId = null },
+                                    )
+                                }
+                                FoodBuzzPrimaryButton(
+                                    text = "Create category",
+                                    enabled = busyId == null && catName.isNotBlank(),
+                                    onClick = {
+                                        act("new-category") {
+                                            ApiClient.createAdminCategory(
+                                                name = catName.trim(),
+                                                description = catDesc.trim().ifBlank { null },
+                                                imageUrl = catImageId?.let { "/v1/partner/images/$it" },
+                                                sortOrder = catSort.toIntOrNull() ?: 0,
+                                            )
+                                            catName = ""
+                                            catDesc = ""
+                                            catImageId = null
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (adminCategories.isEmpty()) {
+                        item { Text("No global categories yet.", color = Color(0xFF756B78)) }
+                    }
+                    items(adminCategories, key = { it.id }) { gcat ->
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(12.dp),
+                            ) {
+                                if (!gcat.imageUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = ApiClient.absoluteImageUrl(gcat.imageUrl),
+                                        contentDescription = gcat.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(gcat.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text("Order ${gcat.sortOrder} • ${if (gcat.isActive) "Active" else "Inactive"}", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                }
+                                Switch(
+                                    checked = gcat.isActive,
+                                    onCheckedChange = { on -> act(gcat.id) { ApiClient.patchAdminCategory(gcat.id, isActive = on) } },
+                                    enabled = busyId == null,
+                                    colors = SwitchDefaults.colors(
+                                        checkedTrackColor = Maroon,
+                                        checkedThumbColor = Color.White,
+                                        uncheckedTrackColor = Color(0xFFE5E0DC),
+                                        uncheckedThumbColor = Color.White,
+                                    ),
+                                )
                             }
                         }
                     }

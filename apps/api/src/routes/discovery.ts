@@ -89,18 +89,24 @@ function serializeOffer(r: PromoRow & { description?: string | null; campaign_na
 }
 
 /** First cuisine (category) per restaurant, one batched query. */
-export async function cuisinesByRestaurant(db: D1Database, restaurantIds: string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+export interface CuisineRef { id: string; name: string }
+
+/** First global category (by global display order) among a restaurant's items. */
+export async function cuisinesByRestaurant(db: D1Database, restaurantIds: string[]): Promise<Map<string, CuisineRef>> {
+  const out = new Map<string, CuisineRef>();
   if (restaurantIds.length === 0) return out;
   const placeholders = restaurantIds.map(() => "?").join(", ");
   const rows = await db
     .prepare(
-      `SELECT restaurant_id, name FROM categories WHERE restaurant_id IN (${placeholders}) ORDER BY sort_order, name`,
+      `SELECT mi.restaurant_id AS restaurant_id, gc.id AS id, gc.name AS name
+       FROM menu_items mi JOIN global_categories gc ON gc.id = mi.global_category_id
+       WHERE mi.restaurant_id IN (${placeholders}) AND IFNULL(mi.is_hidden, 0) = 0
+       ORDER BY gc.sort_order, gc.name`,
     )
     .bind(...restaurantIds)
-    .all<{ restaurant_id: string; name: string }>();
+    .all<{ restaurant_id: string; id: string; name: string }>();
   for (const r of rows.results ?? []) {
-    if (!out.has(r.restaurant_id)) out.set(r.restaurant_id, r.name);
+    if (!out.has(r.restaurant_id)) out.set(r.restaurant_id, { id: r.id, name: r.name });
   }
   return out;
 }
@@ -109,7 +115,7 @@ export function slimRestaurant(
   origin: string,
   r: DiscoveryRestaurantRow,
   offer: Record<string, unknown> | null,
-  cuisine: string | null,
+  cuisine: CuisineRef | null,
 ) {
   return {
     id: r.id,
@@ -122,7 +128,8 @@ export function slimRestaurant(
     minOrderPoisha: r.min_order_poisha,
     deliveryMode: r.delivery_mode,
     etaMinutes: r.eta_minutes,
-    cuisine,
+    cuisine: cuisine?.name ?? null,
+    cuisineId: cuisine?.id ?? null,
     offer,
   };
 }
@@ -266,8 +273,20 @@ export interface CollectionRow {
   days_of_week: string | null;
   campaign_starts_at: number | null;
   campaign_ends_at: number | null;
+  cuisine_ids: string | null;
   display_order: number;
   is_active: number;
+}
+
+export function parseCuisineIds(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === "string");
+  } catch {
+    return [];
+  }
 }
 
 /** Current Bangladesh (UTC+6, no DST) minutes-of-day and JS weekday (0=Sun). */
@@ -508,11 +527,17 @@ app.get("/home", async (c) => {
         }
       }
       if (picked.length < 8) {
+        const cuisineIds = parseCuisineIds(coll.cuisine_ids);
+        const cuisinePlaceholders = cuisineIds.map(() => "?").join(", ");
+        const cuisineFilter = cuisineIds.length > 0
+          ? ` AND EXISTS (SELECT 1 FROM menu_items cmi WHERE cmi.restaurant_id = restaurants.id AND cmi.global_category_id IN (${cuisinePlaceholders}) AND IFNULL(cmi.is_hidden, 0) = 0)`
+          : "";
         const auto = await db
           .prepare(
             `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-             WHERE is_active = 1 AND is_open = 1 ORDER BY rating_avg DESC, rating_count DESC LIMIT 32`,
+             WHERE is_active = 1 AND is_open = 1${cuisineFilter} ORDER BY rating_avg DESC, rating_count DESC LIMIT 32`,
           )
+          .bind(...cuisineIds)
           .all<DiscoveryRestaurantRow>();
         const eligible = (auto.results ?? []).filter((r) => isOpenAt(r.opens_at, r.closes_at, bdMinutes));
         for (const r of eligible) {

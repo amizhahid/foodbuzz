@@ -443,12 +443,34 @@ fun RestaurantScreen(
                 else -> {
                     val data = menu!!
                     val sections = buildList {
+                        // Global categories first (shared definitions, global order);
+                        // items with a global assignment group there even if the
+                        // global was later deactivated (name comes from the payload).
+                        val assignedGlobalIds = mutableSetOf<String>()
+                        for (global in data.globalCategories) {
+                            val items = data.items.filter { it.globalCategoryId == global.id }
+                            if (items.isNotEmpty()) {
+                                add(global.name to items)
+                                assignedGlobalIds += items.map { it.id }
+                            }
+                        }
+                        val leftoverGlobal = data.items.filter {
+                            it.globalCategoryId != null && it.id !in assignedGlobalIds
+                        }
+                        for ((gName, items) in leftoverGlobal.groupBy { it.globalCategoryName ?: "Other" }) {
+                            add(gName to items)
+                        }
+                        // Restaurant-specific custom categories (no global equivalent).
                         for (category in data.categories) {
-                            val items = data.items.filter { it.categoryId == category.id }
+                            val items = data.items.filter {
+                                it.globalCategoryId == null && it.categoryId == category.id
+                            }
                             if (items.isNotEmpty()) add(category.name to items)
                         }
                         val knownIds = data.categories.map { it.id }.toSet()
-                        val other = data.items.filter { it.categoryId == null || it.categoryId !in knownIds }
+                        val other = data.items.filter {
+                            it.globalCategoryId == null && (it.categoryId == null || it.categoryId !in knownIds)
+                        }
                         if (other.isNotEmpty()) add("Popular" to other)
                     }
 

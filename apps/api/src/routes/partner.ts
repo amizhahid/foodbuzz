@@ -71,6 +71,7 @@ interface MenuItemRow {
   ingredients: string | null;
   dietary_info: string | null;
   is_featured: number;
+  global_category_id?: string | null;
 }
 
 interface ModifierOptionIn { name: string; priceDeltaPoisha: number }
@@ -182,12 +183,13 @@ function serializeMenuItem(row: MenuItemRow, modifiers: Array<Record<string, unk
     ingredients: row.ingredients ?? null,
     dietary_info: row.dietary_info ?? null,
     is_featured: row.is_featured === 1,
+    global_category_id: row.global_category_id ?? null,
     modifiers,
   };
 }
 
 const MENU_ITEM_SELECT =
-  "id, category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured";
+  "id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured";
 
 async function ownedRestaurant(
   db: D1Database,
@@ -276,8 +278,14 @@ app.get("/menu", async (c) => {
   ).bind(restaurant.id).all<MenuItemRow>();
   const rows = (items.results ?? []) as MenuItemRow[];
   const mods = await loadItemModifiers(c.env.DB, rows.map((r) => r.id));
+  const globalCats = await c.env.DB.prepare(
+    "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
+  ).all<Record<string, unknown>>();
   return c.json({
     categories: categories.results,
+    globalCategories: (globalCats.results ?? []).map((g) => ({
+      id: g.id, name: g.name, description: g.description ?? null, imageUrl: g.image_url ?? null, sortOrder: g.sort_order,
+    })),
     items: rows.map((r) => serializeMenuItem(r, mods.get(r.id) ?? [])),
   });
 });
@@ -346,6 +354,18 @@ app.post("/menu-items", async (c) => {
     typeof b.compareAtPoisha === "number" && Number.isInteger(b.compareAtPoisha) && b.compareAtPoisha > pricePoisha
       ? b.compareAtPoisha
       : null;
+  let globalCategoryId: string | null = null;
+  if (typeof b.globalCategoryId === "string" && b.globalCategoryId) {
+    const gc = await c.env.DB.prepare("SELECT id, is_active FROM global_categories WHERE id = ?")
+      .bind(b.globalCategoryId)
+      .first<{ id: string; is_active: number }>();
+    if (!gc) return c.json({ error: "global_category_not_found" }, 422);
+    if (gc.is_active !== 1) return c.json({ error: "global_category_inactive" }, 422);
+    if (typeof b.categoryId === "string" && b.categoryId) {
+      return c.json({ error: "ambiguous_category_assignment" }, 422);
+    }
+    globalCategoryId = gc.id;
+  }
   let categoryId: string | null = null;
   if (typeof b.categoryId === "string" && b.categoryId) {
     const cat = await c.env.DB.prepare("SELECT id FROM categories WHERE id = ? AND restaurant_id = ?")
@@ -360,11 +380,11 @@ app.post("/menu-items", async (c) => {
   const now = Date.now();
   const id = randomId();
   await c.env.DB.prepare(
-    `INSERT INTO menu_items (id, restaurant_id, category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    `INSERT INTO menu_items (id, restaurant_id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
-      id, restaurant.id, categoryId, name,
+      id, restaurant.id, categoryId, globalCategoryId, name,
       typeof b.description === "string" ? b.description.slice(0, 500) : null,
       pricePoisha, compareAtPoisha,
       typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 2000) : null,
@@ -424,6 +444,21 @@ app.patch("/menu-items/:id", async (c) => {
   if (b.ingredients !== undefined) { updates.push("ingredients = ?"); values.push(typeof b.ingredients === "string" && b.ingredients.trim() ? b.ingredients.trim().slice(0, 1000) : null); }
   if (b.dietaryInfo !== undefined) { updates.push("dietary_info = ?"); values.push(typeof b.dietaryInfo === "string" && b.dietaryInfo.trim() ? b.dietaryInfo.trim().slice(0, 500) : null); }
   if (typeof b.isFeatured === "boolean") { updates.push("is_featured = ?"); values.push(b.isFeatured ? 1 : 0); }
+  if (b.globalCategoryId !== undefined) {
+    if (b.categoryId !== undefined) return c.json({ error: "ambiguous_category_assignment" }, 422);
+    if (b.globalCategoryId === null) {
+      updates.push("global_category_id = ?"); values.push(null);
+    } else if (typeof b.globalCategoryId === "string") {
+      const gc = await c.env.DB.prepare("SELECT id, is_active FROM global_categories WHERE id = ?")
+        .bind(b.globalCategoryId)
+        .first<{ id: string; is_active: number }>();
+      if (!gc) return c.json({ error: "global_category_not_found" }, 422);
+      if (gc.is_active !== 1) return c.json({ error: "global_category_inactive" }, 422);
+      updates.push("global_category_id = ?"); values.push(gc.id);
+    } else {
+      return c.json({ error: "valid_global_category_required" }, 422);
+    }
+  }
   if (b.categoryId !== undefined) {
     if (b.categoryId === null || b.categoryId === "") {
       updates.push("category_id = ?"); values.push(null);
@@ -503,10 +538,10 @@ app.post("/menu-items/:id/duplicate", async (c) => {
   const now = Date.now();
   const newId = randomId();
   await c.env.DB.prepare(
-    `INSERT INTO menu_items (id, restaurant_id, category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    `INSERT INTO menu_items (id, restaurant_id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   ).bind(
-    newId, restaurant.id, src.category_id, `${src.name} (copy)`.slice(0, 160), src.description,
+    newId, restaurant.id, src.category_id, src.global_category_id ?? null, `${src.name} (copy)`.slice(0, 160), src.description,
     src.price_poisha, src.compare_at_poisha ?? null, src.image_url, src.is_veg, src.is_available,
     src.stock_status ?? "in_stock", src.is_hidden ?? 0, src.prep_time_min ?? null,
     src.ingredients ?? null, src.dietary_info ?? null, src.is_featured ?? 0, now, now,

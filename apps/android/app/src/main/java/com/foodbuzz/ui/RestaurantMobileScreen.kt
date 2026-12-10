@@ -162,6 +162,7 @@ fun RestaurantMobileScreen(
     var tab by remember { mutableStateOf(0) }
     // Menu management states
     var categories by remember { mutableStateOf<List<MenuCategory>>(emptyList()) }
+    var globalCategories by remember { mutableStateOf<List<com.foodbuzz.data.GlobalCategory>>(emptyList()) }
     var coupons by remember { mutableStateOf<List<PartnerCoupon>>(emptyList()) }
     var menuSection by remember { mutableStateOf(0) }
     var menuSearch by remember { mutableStateOf("") }
@@ -179,6 +180,7 @@ fun RestaurantMobileScreen(
     var fName by remember { mutableStateOf("") }
     var fDesc by remember { mutableStateOf("") }
     var fCategoryId by remember { mutableStateOf<String?>(null) }
+    var fGlobalCategoryId by remember { mutableStateOf<String?>(null) }
     var fNewCategory by remember { mutableStateOf("") }
     var fImageUrl by remember { mutableStateOf("") }
     var fPickedUri by remember { mutableStateOf<Uri?>(null) }
@@ -228,6 +230,7 @@ fun RestaurantMobileScreen(
                 val pm = ApiClient.fetchPartnerMenu()
                 menuItems = pm.items
                 categories = pm.categories
+                globalCategories = pm.globalCategories
             }
             runCatching { coupons = ApiClient.fetchPartnerCoupons() }
         } catch (e: ApiException) {
@@ -294,6 +297,7 @@ fun RestaurantMobileScreen(
                 val pm = ApiClient.fetchPartnerMenu()
                 menuItems = pm.items
                 categories = pm.categories
+                globalCategories = pm.globalCategories
             }
             runCatching { coupons = ApiClient.fetchPartnerCoupons() }
         }
@@ -312,7 +316,7 @@ fun RestaurantMobileScreen(
     }
 
     fun resetItemForm() {
-        fName = ""; fDesc = ""; fCategoryId = null; fNewCategory = ""
+        fName = ""; fDesc = ""; fCategoryId = null; fGlobalCategoryId = null; fNewCategory = ""
         fImageUrl = ""; fPickedUri = null; fPrice = ""; fDiscount = ""
         fStatus = 0; fPrep = ""; fIngredients = ""; fDietary = ""
         fVeg = false; fFeatured = false
@@ -331,7 +335,8 @@ fun RestaurantMobileScreen(
         resetItemForm()
         fName = item.name
         fDesc = item.description.orEmpty()
-        fCategoryId = item.categoryId
+        fGlobalCategoryId = item.globalCategoryId
+        fCategoryId = if (item.globalCategoryId != null) null else item.categoryId
         fImageUrl = item.imageUrl.orEmpty()
         fPrice = (item.compareAtPoisha ?: item.pricePoisha).let { (it / 100).toString() }
         fDiscount = if (item.compareAtPoisha != null && item.compareAtPoisha > item.pricePoisha) {
@@ -390,6 +395,7 @@ fun RestaurantMobileScreen(
                 if (fNewCategory.isNotBlank()) {
                     catId = ApiClient.createPartnerCategory(fNewCategory.trim()).id
                 }
+                val useGlobalId = if (fNewCategory.isBlank()) fGlobalCategoryId else null
                 var imageUrl: String? = fImageUrl.trim().ifBlank { null }
                 fPickedUri?.let { uri ->
                     val bytes = compressImage(context, uri)
@@ -435,7 +441,8 @@ fun RestaurantMobileScreen(
                     .put("isFeatured", fFeatured)
                     .put("modifiers", modifiers)
                 if (discount != null) body.put("compareAtPoisha", regular) else body.put("compareAtPoisha", JSONObject.NULL)
-                if (catId != null) body.put("categoryId", catId) else body.put("categoryId", JSONObject.NULL)
+                if (useGlobalId != null) body.put("globalCategoryId", useGlobalId)
+                else if (catId != null) body.put("categoryId", catId) else body.put("categoryId", JSONObject.NULL)
                 body.put("imageUrl", imageUrl ?: JSONObject.NULL)
                 val prep = fPrep.trim().toIntOrNull()
                 if (prep != null && prep > 0) body.put("prepTimeMin", prep) else body.put("prepTimeMin", JSONObject.NULL)
@@ -576,7 +583,9 @@ fun RestaurantMobileScreen(
             name = fName, onName = { fName = it },
             desc = fDesc, onDesc = { fDesc = it },
             categories = categories,
-            selectedCategoryId = fCategoryId, onSelectCategory = { fCategoryId = it },
+            globalCategories = globalCategories,
+            selectedCategoryId = fCategoryId, onSelectCategory = { fCategoryId = it; if (it != null) fGlobalCategoryId = null },
+            selectedGlobalCategoryId = fGlobalCategoryId, onSelectGlobalCategory = { fGlobalCategoryId = it; if (it != null) fCategoryId = null },
             newCategory = fNewCategory, onNewCategory = { fNewCategory = it },
             imageUrl = fImageUrl, onImageUrl = { fImageUrl = it },
             pickedUri = fPickedUri,
@@ -1794,7 +1803,9 @@ private fun MenuItemFormScreen(
     name: String, onName: (String) -> Unit,
     desc: String, onDesc: (String) -> Unit,
     categories: List<MenuCategory>,
+    globalCategories: List<com.foodbuzz.data.GlobalCategory>,
     selectedCategoryId: String?, onSelectCategory: (String?) -> Unit,
+    selectedGlobalCategoryId: String?, onSelectGlobalCategory: (String?) -> Unit,
     newCategory: String, onNewCategory: (String) -> Unit,
     imageUrl: String, onImageUrl: (String) -> Unit,
     pickedUri: Uri?,
@@ -1906,6 +1917,25 @@ private fun MenuItemFormScreen(
                         FormTextField("Food name *", name, onName, placeholder = "e.g. Kacchi Biryani")
                         FormTextField("Description", desc, onDesc, placeholder = "What makes it special?", singleLine = false, minLines = 3)
                         Text("Category", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                        Text("Global categories", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(globalCategories, key = { it.id }) { gcat ->
+                                val selected = selectedGlobalCategoryId == gcat.id
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) Maroon else Color.White)
+                                        .border(1.dp, if (selected) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                        .clickable { onSelectGlobalCategory(if (selected) null else gcat.id) }
+                                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                                ) {
+                                    Text(gcat.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF4A4450))
+                                }
+                            }
+                        }
+                        if (categories.isNotEmpty()) {
+                            Text("Your categories", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(categories, key = { it.id }) { cat ->
                                 val selected = selectedCategoryId == cat.id

@@ -20,6 +20,7 @@ import devicesApp from "./routes/devices";
 import homeApp from "./routes/home";
 import profileApp, { usersApp } from "./routes/profile";
 import discoveryApp, { cuisinesByRestaurant, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
+import categoriesApp from "./routes/categories";
 import { updateProfileDetails } from "./services/profile";
 
 export { OrderTracker } from "./lib/tracking";
@@ -65,6 +66,7 @@ app.route("/v1/home", homeApp);
 app.route("/v1/profile", profileApp);
 app.route("/v1/users", usersApp);
 app.route("/v1/discovery", discoveryApp);
+app.route("/v1/categories", categoriesApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -284,8 +286,14 @@ app.get("/v1/restaurants", async (c) => {
       binds.push(maxMinOrder);
     }
     if (cuisine) {
-      where.push("EXISTS (SELECT 1 FROM categories cc WHERE cc.restaurant_id = r.id AND cc.name = ?)");
-      binds.push(cuisine);
+      const globalHit = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(cuisine).first();
+      if (globalHit) {
+        where.push("EXISTS (SELECT 1 FROM menu_items mi WHERE mi.restaurant_id = r.id AND mi.global_category_id = ? AND IFNULL(mi.is_hidden, 0) = 0)");
+        binds.push(cuisine);
+      } else {
+        where.push("EXISTS (SELECT 1 FROM categories cc WHERE cc.restaurant_id = r.id AND cc.name = ?)");
+        binds.push(cuisine);
+      }
     }
     if (offersOnly || freeDelivery) {
       where.push(
@@ -333,11 +341,13 @@ app.get("/v1/restaurants", async (c) => {
     }));
 
     const cuisineRows = await c.env.DB.prepare(
-      `SELECT cc.name AS name, COUNT(*) AS n FROM categories cc
-       JOIN restaurants r ON r.id = cc.restaurant_id
-       WHERE r.is_active = 1 GROUP BY cc.name ORDER BY n DESC LIMIT 20`,
-    ).all<{ name: string }>();
-    const cuisinesList = (cuisineRows.results ?? []).map((r) => r.name);
+      `SELECT gc.id AS id, gc.name AS name FROM global_categories gc
+       WHERE gc.is_active = 1 AND EXISTS (
+         SELECT 1 FROM menu_items mi JOIN restaurants r2 ON r2.id = mi.restaurant_id
+         WHERE mi.global_category_id = gc.id AND r2.is_active = 1 AND IFNULL(mi.is_hidden, 0) = 0)
+       ORDER BY gc.sort_order, gc.name LIMIT 30`,
+    ).all<{ id: string; name: string }>();
+    const cuisinesList = (cuisineRows.results ?? []).map((r) => ({ id: r.id, name: r.name }));
 
     return c.json({ items, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
   });
@@ -359,7 +369,10 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       .bind(id)
       .all();
     const menuItems = await c.env.DB.prepare(
-      "SELECT id, category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_featured FROM menu_items WHERE restaurant_id = ? AND IFNULL(is_hidden, 0) = 0 ORDER BY sort_order, name",
+      `SELECT mi.id, mi.category_id, mi.global_category_id, gc.name AS global_category_name, mi.name, mi.description, mi.price_poisha,
+              mi.compare_at_poisha, mi.image_url, mi.is_veg, mi.is_available, mi.stock_status, mi.is_featured
+       FROM menu_items mi LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+       WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0 ORDER BY mi.sort_order, mi.name`,
     )
       .bind(id)
       .all();
@@ -414,7 +427,17 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
         ? `${menuOrigin}/v1/partner/images/${(restaurant as { cover_image_id?: string }).cover_image_id}`
         : null,
     };
-    return c.json({ restaurant: restaurantOut, categories: categories.results, items });
+    const globalCats = await c.env.DB.prepare(
+      "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
+    ).all<Record<string, unknown>>();
+    return c.json({
+      restaurant: restaurantOut,
+      categories: categories.results,
+      globalCategories: (globalCats.results ?? []).map((g) => ({
+        id: g.id, name: g.name, description: g.description ?? null, imageUrl: g.image_url ?? null, sortOrder: g.sort_order,
+      })),
+      items,
+    });
   });
 });
 
