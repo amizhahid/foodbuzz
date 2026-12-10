@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Brush
@@ -358,7 +359,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 PasswordField(label = "Password", value = password, onChange = { password = it })
                 Spacer(Modifier.height(6.dp))
-                Text("At least 8 characters", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("At least 8 characters", fontSize = 12.sp, color = Color(0xFFD8CFC7))
                 Spacer(Modifier.height(12.dp))
                 PasswordField(label = "Confirm password", value = confirmPassword, onChange = { confirmPassword = it })
 
@@ -387,6 +388,17 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 label = { Text("Latitude") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White,
+                                    focusedTextColor = Color(0xFF241F27),
+                                    unfocusedTextColor = Color(0xFF241F27),
+                                    focusedLabelColor = Color(0xFF756B78),
+                                    unfocusedLabelColor = Color(0xFF756B78),
+                                    cursorColor = MaterialTheme.colorScheme.primary,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = Color(0xFFE9E0D4),
+                                ),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f),
                             )
@@ -396,6 +408,17 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 label = { Text("Longitude") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White,
+                                    focusedTextColor = Color(0xFF241F27),
+                                    unfocusedTextColor = Color(0xFF241F27),
+                                    focusedLabelColor = Color(0xFF756B78),
+                                    unfocusedLabelColor = Color(0xFF756B78),
+                                    cursorColor = MaterialTheme.colorScheme.primary,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = Color(0xFFE9E0D4),
+                                ),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f),
                             )
@@ -419,7 +442,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         Spacer(Modifier.height(12.dp))
                         AuthTextField(value = vehicleNumber, onValueChange = { vehicleNumber = it }, label = "Vehicle number")
                         Spacer(Modifier.height(6.dp))
-                        Text("An admin verifies riders before they can be dispatched.", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("An admin verifies riders before they can be dispatched.", fontSize = 12.5.sp, color = Color(0xFFD8CFC7))
                     }
                 }
 
@@ -602,6 +625,17 @@ private fun AuthTextField(
         label = { Text(label) },
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = Color.White,
+            unfocusedContainerColor = Color.White,
+            focusedTextColor = Color(0xFF241F27),
+            unfocusedTextColor = Color(0xFF241F27),
+            focusedLabelColor = Color(0xFF756B78),
+            unfocusedLabelColor = Color(0xFF756B78),
+            cursorColor = MaterialTheme.colorScheme.primary,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = Color(0xFFE9E0D4),
+        ),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         modifier = Modifier.fillMaxWidth(),
     )
@@ -616,6 +650,17 @@ private fun PasswordField(label: String, value: String, onChange: (String) -> Un
         label = { Text(label) },
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = Color.White,
+            unfocusedContainerColor = Color.White,
+            focusedTextColor = Color(0xFF241F27),
+            unfocusedTextColor = Color(0xFF241F27),
+            focusedLabelColor = Color(0xFF756B78),
+            unfocusedLabelColor = Color(0xFF756B78),
+            cursorColor = MaterialTheme.colorScheme.primary,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = Color(0xFFE9E0D4),
+        ),
         visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
             TextButton(onClick = { show = !show }) {
@@ -645,7 +690,7 @@ private fun DeliveryChip(label: String, selected: Boolean, onClick: () -> Unit) 
             label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) Color(0xFF24132F) else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
