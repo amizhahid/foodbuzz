@@ -45,6 +45,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,6 +63,8 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.AdminPaymentClaim
 import com.foodbuzz.data.AdminPromo
 import com.foodbuzz.data.AdminRider
+import com.foodbuzz.data.MerchMenuItemOption
+import com.foodbuzz.data.MerchPlacement
 import com.foodbuzz.data.AdminRestaurant
 import com.foodbuzz.data.AdminStats
 import com.foodbuzz.data.ApiClient
@@ -69,7 +73,7 @@ import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.Order
 import kotlinx.coroutines.launch
 
-private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons }
+private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising }
 
 /**
  * Admin mobile app: payment verification, dispatch, rider verification.
@@ -111,6 +115,22 @@ fun AdminMobileScreen(
     var cMinOrder by remember { mutableStateOf("") }
     var cActive by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
+    var merchPlacements by remember { mutableStateOf<List<MerchPlacement>>(emptyList()) }
+    var merchSection by remember { mutableStateOf("featured_products") }
+    var merchRestaurantQuery by remember { mutableStateOf("") }
+    var merchSelectedRestaurantId by remember { mutableStateOf<String?>(null) }
+    var merchSelectedRestaurantName by remember { mutableStateOf("") }
+    var merchItemQuery by remember { mutableStateOf("") }
+    var merchItems by remember { mutableStateOf<List<MerchMenuItemOption>>(emptyList()) }
+    var merchSelectedItemId by remember { mutableStateOf<String?>(null) }
+    var merchSelectedItemName by remember { mutableStateOf("") }
+    var merchSort by remember { mutableStateOf("0") }
+    LaunchedEffect(merchSelectedRestaurantId, merchItemQuery, merchSection) {
+        val rid = merchSelectedRestaurantId
+        if (rid != null && merchSection == "featured_products") {
+            runCatching { merchItems = ApiClient.fetchMerchMenuItems(rid, merchItemQuery) }
+        }
+    }
     var tab by remember { mutableStateOf(AdminTab.Payments) }
     var bottomTab by remember { mutableStateOf(0) }
     var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
@@ -131,6 +151,7 @@ fun AdminMobileScreen(
             runCatching { users = ApiClient.fetchAdminUsers(searchQuery) }
             runCatching { banners = ApiClient.fetchAdminBanners() }
             runCatching { promos = ApiClient.fetchAdminPromos() }
+            runCatching { merchPlacements = ApiClient.fetchMerchPlacements() }
             runCatching { restaurantImages = ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
@@ -789,6 +810,189 @@ fun AdminMobileScreen(
                                         },
                                     ) { Text(if (confirmDeletePromoId == promo.id) "Tap again to delete" else "Delete", color = Color(0xFFB91C1C)) }
                                 }
+                            }
+                        }
+                    }
+                }
+                AdminTab.Merchandising -> {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("New homepage placement", fontWeight = FontWeight.Bold)
+                                Text("Platform-wide curation for the customer homepage. Restaurant owners keep control of their own menu items' Recommended flags.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(
+                                        listOf(
+                                            "featured_products" to "Featured products",
+                                            "popular_restaurants" to "Popular",
+                                            "try_something_new" to "Try new",
+                                            "fast_delivery" to "Fast delivery",
+                                            "late_night" to "Late night",
+                                        ),
+                                        key = { it.first },
+                                    ) { (key, label) ->
+                                        val selected = merchSection == key
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (selected) Maroon else Color.White)
+                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                .clickable {
+                                                    merchSection = key
+                                                    merchSelectedItemId = null
+                                                    merchSelectedItemName = ""
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF756B78))
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = merchRestaurantQuery,
+                                    onValueChange = { merchRestaurantQuery = it },
+                                    label = { Text("Search restaurant") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                restaurants
+                                    .filter { merchRestaurantQuery.isBlank() || it.name.contains(merchRestaurantQuery, ignoreCase = true) }
+                                    .take(6)
+                                    .forEach { r ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (merchSelectedRestaurantId == r.id) Color(0xFFFDECEC) else Color.White)
+                                                .clickable {
+                                                    merchSelectedRestaurantId = r.id
+                                                    merchSelectedRestaurantName = r.name
+                                                    merchSelectedItemId = null
+                                                    merchSelectedItemName = ""
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(
+                                                r.name,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (merchSelectedRestaurantId == r.id) Maroon else Color(0xFF24132F),
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                            )
+                                            if (merchSelectedRestaurantId == r.id) {
+                                                FoodBuzzIcon(FoodBuzzIcons.Check, tint = Maroon, size = 16.dp)
+                                            }
+                                        }
+                                    }
+                                if (merchSection == "featured_products") {
+                                    OutlinedTextField(
+                                        value = merchItemQuery,
+                                        onValueChange = { merchItemQuery = it },
+                                        label = { Text("Search menu item in selected restaurant") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (merchSelectedRestaurantId != null) {
+                                        merchItems.take(6).forEach { opt ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (merchSelectedItemId == opt.id) Color(0xFFFDECEC) else Color.White)
+                                                    .clickable {
+                                                        merchSelectedItemId = opt.id
+                                                        merchSelectedItemName = opt.name
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            ) {
+                                                Text(
+                                                    "${opt.name} • ${formatTaka(opt.pricePoisha)}",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (merchSelectedItemId == opt.id) Maroon else Color(0xFF24132F),
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                )
+                                                if (merchSelectedItemId == opt.id) {
+                                                    FoodBuzzIcon(FoodBuzzIcons.Check, tint = Maroon, size = 16.dp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = merchSort,
+                                    onValueChange = { merchSort = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("Display order") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                FoodBuzzPrimaryButton(
+                                    text = "Add placement",
+                                    enabled = busyId == null && merchSelectedRestaurantId != null &&
+                                        (merchSection != "featured_products" || merchSelectedItemId != null),
+                                    onClick = {
+                                        act("new-placement") {
+                                            ApiClient.createMerchPlacement(
+                                                section = merchSection,
+                                                restaurantId = merchSelectedRestaurantId,
+                                                menuItemId = if (merchSection == "featured_products") merchSelectedItemId else null,
+                                                sortOrder = merchSort.toIntOrNull() ?: 0,
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (merchPlacements.isEmpty()) {
+                        item { Text("No placements yet. Add one above — homepage sections also auto-fill from ratings and valid promos.", color = Color(0xFF756B78)) }
+                    }
+                    items(merchPlacements, key = { it.id }) { placement ->
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xFFFDECEC))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(
+                                            placement.section.replace("_", " "),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Maroon,
+                                        )
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Switch(
+                                        checked = placement.isActive,
+                                        onCheckedChange = { on ->
+                                            act(placement.id) { ApiClient.patchMerchPlacement(placement.id, isActive = on) }
+                                        },
+                                        enabled = busyId == null,
+                                        colors = SwitchDefaults.colors(
+                                            checkedTrackColor = Maroon,
+                                            checkedThumbColor = Color.White,
+                                            uncheckedTrackColor = Color(0xFFE5E0DC),
+                                            uncheckedThumbColor = Color.White,
+                                        ),
+                                    )
+                                }
+                                Text(
+                                    placement.menuItemName?.let { "$it — ${placement.restaurantName ?: ""}" } ?: placement.restaurantName ?: "—",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                )
+                                Text("Display order ${placement.sortOrder}", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                TextButton(
+                                    enabled = busyId == null,
+                                    onClick = { act(placement.id) { ApiClient.deleteMerchPlacement(placement.id) } },
+                                ) { Text("Delete", color = Color(0xFFB91C1C)) }
                             }
                         }
                     }

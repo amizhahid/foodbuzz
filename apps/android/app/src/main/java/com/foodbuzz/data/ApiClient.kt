@@ -342,6 +342,27 @@ data class HomeBanner(
     val isActive: Boolean = true,
 )
 
+data class MerchPlacement(
+    val id: String,
+    val section: String,
+    val restaurantId: String?,
+    val restaurantName: String?,
+    val menuItemId: String?,
+    val menuItemName: String?,
+    val sortOrder: Int,
+    val isActive: Boolean,
+    val startsAt: Long? = null,
+    val endsAt: Long? = null,
+)
+
+data class MerchMenuItemOption(
+    val id: String,
+    val name: String,
+    val pricePoisha: Int,
+    val isAvailable: Boolean,
+    val stockStatus: String,
+)
+
 data class DiscoveryOffer(
     val id: String = "",
     val code: String,
@@ -1699,6 +1720,70 @@ object ApiClient {
                 coverUrl = r.optString("coverUrl").ifBlank { null },
                 galleryImageIds = brandingGalleryIds(r),
                 galleryUrls = brandingGalleryUrls(r),
+            )
+        }
+    }
+
+    // ── Admin merchandising placements (platform-wide homepage curation) ──
+
+    suspend fun fetchMerchPlacements(section: String? = null): List<MerchPlacement> {
+        val path = if (section == null) "/v1/admin/merchandising/placements"
+            else "/v1/admin/merchandising/placements?section=$section"
+        val items = request(path, auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            MerchPlacement(
+                id = r.optString("id"),
+                section = r.optString("section"),
+                restaurantId = r.optString("restaurantId").ifBlank { null },
+                restaurantName = r.optString("restaurantName").ifBlank { null },
+                menuItemId = r.optString("menuItemId").ifBlank { null },
+                menuItemName = r.optString("menuItemName").ifBlank { null },
+                sortOrder = r.optInt("sortOrder"),
+                isActive = r.optBoolean("isActive"),
+                startsAt = if (r.isNull("startsAt")) null else r.optLong("startsAt"),
+                endsAt = if (r.isNull("endsAt")) null else r.optLong("endsAt"),
+            )
+        }
+    }
+
+    suspend fun createMerchPlacement(
+        section: String,
+        restaurantId: String?,
+        menuItemId: String?,
+        sortOrder: Int,
+    ) {
+        val body = JSONObject()
+            .put("section", section)
+            .put("sortOrder", sortOrder)
+        if (restaurantId != null) body.put("restaurantId", restaurantId)
+        if (menuItemId != null) body.put("menuItemId", menuItemId)
+        request("/v1/admin/merchandising/placements", "POST", body, auth = true)
+    }
+
+    suspend fun patchMerchPlacement(id: String, isActive: Boolean? = null, sortOrder: Int? = null) {
+        val body = JSONObject()
+        if (isActive != null) body.put("isActive", isActive)
+        if (sortOrder != null) body.put("sortOrder", sortOrder)
+        request("/v1/admin/merchandising/placements/$id", "PATCH", body, auth = true)
+    }
+
+    suspend fun deleteMerchPlacement(id: String) {
+        request("/v1/admin/merchandising/placements/$id", "DELETE", null, auth = true)
+    }
+
+    suspend fun fetchMerchMenuItems(restaurantId: String, query: String = ""): List<MerchMenuItemOption> {
+        val q = java.net.URLEncoder.encode(query, "UTF-8")
+        val items = request("/v1/admin/merchandising/menu-items?restaurantId=$restaurantId&q=$q", auth = true)
+            .optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            MerchMenuItemOption(
+                id = r.optString("id"),
+                name = r.optString("name"),
+                pricePoisha = r.optInt("pricePoisha"),
+                isAvailable = r.optBoolean("isAvailable"),
+                stockStatus = r.optString("stockStatus", "in_stock"),
             )
         }
     }
