@@ -373,7 +373,12 @@ fun CheckoutScreen(
         if (busy) {
             CircularProgressIndicator()
         } else {
-            Button(onClick = { placeOrder() }, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { placeOrder() },
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = PandaPink),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
                 val q = quote
                 Text(if (q != null) "Place Order • ${formatTaka(q.totalPoisha)}" else "Place Order")
             }

@@ -1,7 +1,10 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,15 +12,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,15 +37,36 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.ApiClient
+import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.launch
 
+internal data class CategoryChip(val emoji: String, val label: String, val keyword: String)
+
+internal val HOME_CATEGORIES = listOf(
+    CategoryChip("🍛", "Biryani", "biryani"),
+    CategoryChip("🍔", "Burgers", "burger"),
+    CategoryChip("🍕", "Pizza", "pizza"),
+    CategoryChip("🥗", "Healthy", "salad"),
+    CategoryChip("🥤", "Drinks", "drink"),
+    CategoryChip("🍰", "Desserts", "dessert"),
+)
+
+/**
+ * Customer home (foodpanda-style): pink location/search header, promo hero,
+ * quick-action circles, category circles, offer tiles, restaurant cards.
+ */
 @Composable
 fun HomeScreen(
     email: String,
@@ -42,13 +75,15 @@ fun HomeScreen(
     onOpenOrders: () -> Unit,
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
+    initialFavouritesOnly: Boolean = false,
 ) {
     var restaurants by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var favIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var favouritesOnly by remember { mutableStateOf(false) }
+    var filterMode by remember { mutableStateOf(if (initialFavouritesOnly) "fav" else "all") }
+    var locationLabel by remember { mutableStateOf("Dhaka") }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -58,6 +93,13 @@ fun HomeScreen(
             try {
                 restaurants = ApiClient.fetchRestaurants(query.trim())
                 runCatching { favIds = ApiClient.fetchFavourites().map { it.id }.toSet() }
+                runCatching {
+                    val first = ApiClient.fetchAddresses().firstOrNull()
+                    if (first != null) {
+                        locationLabel = first.area?.takeIf { it.isNotBlank() }
+                            ?: first.addressText.take(28)
+                    }
+                }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: Exception) {
@@ -68,97 +110,395 @@ fun HomeScreen(
         }
     }
 
+    fun applyFilter(mode: String) {
+        filterMode = mode
+    }
+
+    fun toggleFavourite(restaurant: RestaurantSummary) {
+        val isFav = restaurant.id in favIds
+        scope.launch {
+            try {
+                if (isFav) {
+                    ApiClient.removeFavourite(restaurant.id)
+                    favIds = favIds - restaurant.id
+                } else {
+                    ApiClient.addFavourite(restaurant.id)
+                    favIds = favIds + restaurant.id
+                }
+            } catch (e: ApiException) {
+                error = friendlyError(e.code)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't update favourite"
+            }
+        }
+    }
+
     LaunchedEffect(Unit) { load() }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("FoodBuzz", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = email,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+    val visibleRestaurants = restaurants.filter { r ->
+        when (filterMode) {
+            "fav" -> r.id in favIds
+            "top" -> r.ratingAvg >= 4.5
+            "lowmin" -> r.minOrderPoisha <= 20_000
+            else -> true
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // ── Pink header: location + search ──────────────────────────
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(listOf(PandaPink, PandaPinkDark)),
+                    RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+                )
+                .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 18.dp),
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("📍", fontSize = 17.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = locationLabel,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onSwitchWorkspace != null) {
+                        TextButton(onClick = onSwitchWorkspace) {
+                            Text("Workspaces", color = Color.White, fontSize = 13.sp)
+                        }
+                    }
+                    TextButton(onClick = onLogout) {
+                        Text("Logout", color = Color.White, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search FoodBuzz", color = Color(0xFF9A8B84)) },
+                    leadingIcon = { Text("🔍", fontSize = 17.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(50.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { load() }),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (onSwitchWorkspace != null) {
-                TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
-            }
-            TextButton(onClick = onLogout) { Text("Logout") }
         }
-        Spacer(Modifier.height(8.dp))
-        Spacer(Modifier.height(4.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text("Search restaurants") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = { load() }) { Text("Search") }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = favouritesOnly, onClick = { favouritesOnly = false }) { Text("All") }
-            Button(enabled = !favouritesOnly, onClick = { favouritesOnly = true }) {
-                Text("♥ Favourites")
-            }
-        }
-        Spacer(Modifier.height(8.dp))
 
-        when {
-            loading -> CircularProgressIndicator()
-            error != null -> {
-                ErrorText(error)
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = { load() }) { Text("Retry") }
-            }
-            (if (favouritesOnly) restaurants.none { it.id in favIds } else restaurants.isEmpty()) ->
-                Text(if (favouritesOnly) "No favourites yet — tap ♡ on a restaurant to save it." else "No restaurants found. Try another search.")
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(
-                    if (favouritesOnly) restaurants.filter { it.id in favIds } else restaurants,
-                    key = { it.id },
-                ) { restaurant ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenRestaurant(restaurant) },
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(restaurant.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            restaurant.description?.let { Text(it) }
-                            Spacer(Modifier.height(4.dp))
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // ── Promo hero ───────────────────────────────────────────
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(PandaGradient)
+                        .padding(20.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "★ ${restaurant.ratingAvg} (${restaurant.ratingCount}) • " +
-                                    "Min ${formatTaka(restaurant.minOrderPoisha)} • " +
-                                    deliveryModeLabel(restaurant.deliveryMode),
+                                "Here's 50% off your first order!",
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                lineHeight = 24.sp,
                             )
-                            TextButton(onClick = {
-                                val isFav = restaurant.id in favIds
-                                scope.launch {
-                                    try {
-                                        if (isFav) {
-                                            ApiClient.removeFavourite(restaurant.id)
-                                            favIds = favIds - restaurant.id
-                                        } else {
-                                            ApiClient.addFavourite(restaurant.id)
-                                            favIds = favIds + restaurant.id
-                                        }
-                                    } catch (e: ApiException) {
-                                        error = friendlyError(e.code)
-                                    } catch (e: Exception) {
-                                        error = e.message ?: "Couldn't update favourite"
-                                    }
+                            Spacer(Modifier.height(8.dp))
+                            Text("Start ordering  ›", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text("🍕", fontSize = 56.sp)
+                    }
+                }
+            }
+
+            // ── Quick actions ────────────────────────────────────────
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    QuickAction("％", "Offers", filterMode == "top") { applyFilter("top") }
+                    QuickAction("♥", "Favourites", filterMode == "fav") { applyFilter("fav") }
+                    QuickAction("★", "Top rated", filterMode == "top") { applyFilter("top") }
+                    QuickAction("৳", "Low minimum", filterMode == "lowmin") { applyFilter("lowmin") }
+                    QuickAction("⌂", "All", filterMode == "all") { applyFilter("all") }
+                }
+            }
+
+            // ── Categories ───────────────────────────────────────────
+            item {
+                Column {
+                    Text("Shop by category", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(HOME_CATEGORIES, key = { it.label }) { category ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable {
+                                    query = category.keyword
+                                    load()
+                                },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .border(1.dp, Color(0xFFF0E2D6), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(category.emoji, fontSize = 28.sp)
                                 }
-                            }) {
-                                Text(if (restaurant.id in favIds) "♥ Favourite" else "♡ Favourite")
+                                Spacer(Modifier.height(5.dp))
+                                Text(category.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
+            }
+
+            // ── Offer tiles ──────────────────────────────────────────
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(PandaGradient)
+                            .clickable { onOpenCart() }
+                            .padding(14.dp),
+                    ) {
+                        Column {
+                            Text("Free delivery", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Flat 50% off\nfirst order", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 20.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text("WELCOME10", color = PandaPink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White)
+                            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
+                            .clickable { onOpenCart() }
+                            .padding(14.dp),
+                    ) {
+                        Column {
+                            Text("Free delivery", color = PandaPink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Flat 15% off\nwinter feasts", color = Color(0xFF1F1A17), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 20.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(PandaPink)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text("FREEDEL", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Restaurant list ──────────────────────────────────────
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Popular Restaurants", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.weight(1f))
+                    if (!loading) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF6B6159))
+                }
+            }
+
+            when {
+                loading -> item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = PandaPink)
+                    }
+                }
+                error != null -> item {
+                    Column {
+                        ErrorText(error)
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { load() }, colors = ButtonDefaults.buttonColors(containerColor = PandaPink)) {
+                            Text("Retry")
+                        }
+                    }
+                }
+                visibleRestaurants.isEmpty() -> item {
+                    Text(
+                        if (filterMode == "fav") "No favourites yet — tap ♡ on a restaurant to save it."
+                        else "No restaurants found. Try another search.",
+                        color = Color(0xFF6B6159),
+                    )
+                }
+                else -> items(visibleRestaurants, key = { it.id }) { restaurant ->
+                    RestaurantCard(
+                        restaurant = restaurant,
+                        isFavourite = restaurant.id in favIds,
+                        onClick = { onOpenRestaurant(restaurant) },
+                        onToggleFavourite = { toggleFavourite(restaurant) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickAction(icon: String, label: String, selected: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick)) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(if (selected) 2.dp else 1.dp, if (selected) PandaPink else Color(0xFFF0E2D6), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(icon, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = PandaPink)
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+internal fun categoryEmoji(restaurant: RestaurantSummary): String {
+    val text = ((restaurant.name) + " " + (restaurant.description ?: "")).lowercase()
+    return when {
+        "biryani" in text -> "🍛"
+        "burger" in text -> "🍔"
+        "pizza" in text -> "🍕"
+        "salad" in text || "healthy" in text || "bowl" in text -> "🥗"
+        "coffee" in text -> "☕"
+        else -> "🍽️"
+    }
+}
+
+private fun offerColors(restaurant: RestaurantSummary): Pair<Color, Color> {
+    val text = ((restaurant.name) + " " + (restaurant.description ?: "")).lowercase()
+    return when {
+        "biryani" in text -> Color(0xFFB45309) to Color(0xFFF59E0B)
+        "burger" in text -> Color(0xFF9A3412) to Color(0xFFF97316)
+        "salad" in text || "healthy" in text || "bowl" in text -> Color(0xFF166534) to Color(0xFF22C55E)
+        else -> PandaPinkDark to PandaPink
+    }
+}
+
+@Composable
+private fun RestaurantCard(
+    restaurant: RestaurantSummary,
+    isFavourite: Boolean,
+    onClick: () -> Unit,
+    onToggleFavourite: () -> Unit,
+) {
+    val (dark, light) = offerColors(restaurant)
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .background(Brush.horizontalGradient(listOf(dark, light))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(categoryEmoji(restaurant), fontSize = 62.sp)
+                if (restaurant.ratingAvg >= 4.7) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.92f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text("Sponsored", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B6159))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .clickable(onClick = onToggleFavourite),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (isFavourite) "♥" else "♡",
+                        fontSize = 20.sp,
+                        color = if (isFavourite) PandaPink else Color(0xFF9A8B84),
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        restaurant.name,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (restaurant.ratingCount > 0) {
+                        Text(
+                            "★ ${restaurant.ratingAvg}",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF137333),
+                        )
+                    }
+                }
+                restaurant.description?.let {
+                    Text(it, fontSize = 13.sp, color = Color(0xFF6B6159), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Min ${formatTaka(restaurant.minOrderPoisha)} • ${deliveryModeLabel(restaurant.deliveryMode)}" +
+                        if (restaurant.ratingCount > 0) " • ${restaurant.ratingCount} ratings" else "",
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF6B6159),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (restaurant.ratingAvg >= 4.8) "60% off first order • Code WELCOME10"
+                    else "Free first-order delivery • Code WELCOME10",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PandaPink,
+                )
             }
         }
     }

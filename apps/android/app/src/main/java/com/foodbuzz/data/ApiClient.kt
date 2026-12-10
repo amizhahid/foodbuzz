@@ -569,6 +569,10 @@ object ApiClient {
         return parseAddress(json.optJSONObject("address") ?: JSONObject())
     }
 
+    suspend fun deleteAddress(addressId: String) {
+        request("/v1/addresses/$addressId", "DELETE", null, auth = true)
+    }
+
     // ── Payments config / quote / orders ────────────────────────────────────
 
     suspend fun fetchPaymentConfig(): PaymentConfig {

@@ -1,5 +1,8 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -99,12 +102,46 @@ fun RestaurantScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("← Back") }
-            Button(onClick = onOpenCart) { Text(if (cartCount > 0) "Cart ($cartCount)" else "Cart") }
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+                .background(Brush.verticalGradient(listOf(PandaPink, PandaPinkDark)))
+                .padding(16.dp),
+        ) {
+            Column {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = onBack) { Text("← Back", color = androidx.compose.ui.graphics.Color.White) }
+                    Button(
+                        onClick = onOpenCart,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = androidx.compose.ui.graphics.Color.White,
+                            contentColor = PandaPink,
+                        ),
+                    ) { Text(if (cartCount > 0) "Cart ($cartCount)" else "Cart") }
+                }
+                Text(
+                    menu?.restaurant?.name ?: "Restaurant",
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = androidx.compose.ui.graphics.Color.White,
+                )
+                menu?.restaurant?.description?.let {
+                    Text(it, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f), fontSize = 13.5.sp)
+                }
+                menu?.restaurant?.let { rest ->
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (rest.ratingCount > 0) {
+                            HeaderPill("★ ${rest.ratingAvg} (${rest.ratingCount})")
+                        }
+                        HeaderPill("Min ${formatTaka(rest.minOrderPoisha)}")
+                        HeaderPill(deliveryModeLabel(rest.deliveryMode))
+                    }
+                }
+            }
         }
-        Text(menu?.restaurant?.name ?: "Restaurant", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        menu?.restaurant?.description?.let { Text(it) }
+        Spacer(Modifier.height(14.dp))
         reviewsData?.let { data ->
             if (data.ratingCount > 0) {
                 Text("★ ${data.ratingAvg} (${data.ratingCount} reviews)", fontWeight = FontWeight.Bold)
@@ -164,7 +201,7 @@ fun RestaurantScreen(
                                             } else {
                                                 selectedItem = item
                                             }
-                                        }) { Text("Add") }
+                                        }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = PandaPink)) { Text("Add") }
                                     } else {
                                         Text("Unavailable")
                                     }
@@ -280,4 +317,16 @@ private fun ModifierDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+@Composable
+private fun HeaderPill(text: String) {
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+            .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.22f))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    ) {
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
+    }
 }

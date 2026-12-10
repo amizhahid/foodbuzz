@@ -1,9 +1,13 @@
 package com.foodbuzz
 
+import android.Manifest
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -22,9 +26,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Badge
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Shapes
@@ -41,6 +48,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -55,7 +65,9 @@ import com.foodbuzz.ui.CartScreen
 import com.foodbuzz.ui.CheckoutScreen
 import com.foodbuzz.ui.HomeScreen
 import com.foodbuzz.ui.LoginScreen
+import com.foodbuzz.ui.LocationExplainer
 import com.foodbuzz.ui.LogoWordmark
+import com.foodbuzz.ui.PandaPink
 import com.foodbuzz.ui.OrderDetailScreen
 import com.foodbuzz.ui.OrdersScreen
 import com.foodbuzz.ui.RestaurantMobileScreen
@@ -70,6 +82,11 @@ private sealed interface CustomerScreen {
     object Checkout : CustomerScreen
     object Orders : CustomerScreen
     data class OrderDetail(val id: String) : CustomerScreen
+    object Search : CustomerScreen
+    object Grocery : CustomerScreen
+    object Account : CustomerScreen
+    object Addresses : CustomerScreen
+    object Favourites : CustomerScreen
 }
 
 private enum class Workspace { Picker, Customer, Rider, Partner, Admin }
@@ -326,6 +343,21 @@ private fun CustomerShell(
 ) {
     var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
     var cartCount by remember { mutableStateOf(0) }
+    val context = LocalContext.current
+    var showExplainer by remember {
+        mutableStateOf(
+            !context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
+                .getBoolean("loc_explained", false),
+        )
+    }
+    var showPromo by remember { mutableStateOf(true) }
+    val locPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
+            .edit().putBoolean("loc_explained", true).apply()
+        showExplainer = false
+    }
 
     LaunchedEffect(screen) {
         runCatching { cartCount = ApiClient.fetchCart().itemCount }
@@ -335,10 +367,23 @@ private fun CustomerShell(
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(
-                    selected = screen is CustomerScreen.Home,
+                    selected = screen is CustomerScreen.Home || screen is CustomerScreen.Restaurant ||
+                        screen is CustomerScreen.Favourites,
                     onClick = { screen = CustomerScreen.Home },
                     icon = { Text("⌂", fontSize = 22.sp) },
-                    label = { Text("Home") },
+                    label = { Text("Food") },
+                )
+                NavigationBarItem(
+                    selected = screen is CustomerScreen.Grocery,
+                    onClick = { screen = CustomerScreen.Grocery },
+                    icon = { Text("🏪", fontSize = 20.sp) },
+                    label = { Text("Grocery") },
+                )
+                NavigationBarItem(
+                    selected = screen is CustomerScreen.Search,
+                    onClick = { screen = CustomerScreen.Search },
+                    icon = { Text("🔍", fontSize = 20.sp) },
+                    label = { Text("Search") },
                 )
                 NavigationBarItem(
                     selected = screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout,
@@ -354,13 +399,13 @@ private fun CustomerShell(
                             Text("🛒", fontSize = 20.sp)
                         }
                     },
-                    label = { Text("Cart") },
+                    label = { Text("Carts") },
                 )
                 NavigationBarItem(
-                    selected = screen is CustomerScreen.Orders || screen is CustomerScreen.OrderDetail,
-                    onClick = { screen = CustomerScreen.Orders },
-                    icon = { Text("🧾", fontSize = 20.sp) },
-                    label = { Text("Orders") },
+                    selected = screen is CustomerScreen.Account || screen is CustomerScreen.Addresses,
+                    onClick = { screen = CustomerScreen.Account },
+                    icon = { Text("👤", fontSize = 20.sp) },
+                    label = { Text("Account") },
                 )
             }
         },
@@ -378,7 +423,19 @@ private fun CustomerShell(
         }
     }
 
-    when (val s = screen) {
+    if (showExplainer) {
+        LocationExplainer(
+            onContinue = {
+                if (com.foodbuzz.ui.hasLocationPermission(context)) {
+                    context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
+                        .edit().putBoolean("loc_explained", true).apply()
+                    showExplainer = false
+                } else {
+                    locPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                }
+            },
+        )
+    } else when (val s = screen) {
         is CustomerScreen.Home -> HomeScreen(
             email = email,
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
@@ -405,9 +462,83 @@ private fun CustomerShell(
             onBack = { screen = CustomerScreen.Home },
             onOpenOrder = { screen = CustomerScreen.OrderDetail(it) },
         )
+        is CustomerScreen.Search -> com.foodbuzz.ui.SearchScreen(
+            onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
+        )
+        is CustomerScreen.Grocery -> com.foodbuzz.ui.GroceryScreen(
+            onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
+            onOpenCart = { screen = CustomerScreen.Cart },
+        )
+        is CustomerScreen.Account -> com.foodbuzz.ui.AccountScreen(
+            email = email,
+            onOpenOrders = { screen = CustomerScreen.Orders },
+            onOpenFavourites = { screen = CustomerScreen.Favourites },
+            onOpenAddresses = { screen = CustomerScreen.Addresses },
+            onLogout = onLogout,
+        )
+        is CustomerScreen.Addresses -> com.foodbuzz.ui.AddressesScreen(
+            onBack = { screen = CustomerScreen.Account },
+        )
+        is CustomerScreen.Favourites -> HomeScreen(
+            email = email,
+            onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
+            onOpenCart = { screen = CustomerScreen.Cart },
+            onOpenOrders = { screen = CustomerScreen.Orders },
+            onLogout = onLogout,
+            onSwitchWorkspace = onSwitchWorkspace,
+            initialFavouritesOnly = true,
+        )
         is CustomerScreen.OrderDetail -> OrderDetailScreen(
             orderId = s.id,
             onBack = { screen = CustomerScreen.Orders },
+        )
+    }
+
+    if (!showExplainer && showPromo && screen is CustomerScreen.Home) {
+        val clipboard = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { showPromo = false },
+            title = { Text("Hurry! Save up to Tk. 160") },
+            text = {
+                Column {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("🍕", fontSize = 48.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Order and enjoy your perks now. Use code WELCOME10 in your cart: 10% off up to ৳100 on orders over ৳300.")
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text("WELCOME10", fontWeight = FontWeight.Bold, color = PandaPink)
+                        }
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString("WELCOME10"))
+                            showPromo = false
+                            screen = CustomerScreen.Cart
+                        }) { Text("Copy code") }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
+                    onClick = {
+                        showPromo = false
+                        screen = CustomerScreen.Cart
+                    },
+                ) { Text("Order now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPromo = false }) { Text("Maybe later") }
+            },
         )
     }
         }

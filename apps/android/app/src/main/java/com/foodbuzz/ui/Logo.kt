@@ -29,6 +29,11 @@ import androidx.compose.ui.unit.sp
 val BrandGradient = Brush.linearGradient(listOf(Color(0xFFFB923C), Color(0xFFE85D04)))
 val BrandOrange = Color(0xFFE85D04)
 
+/** foodpanda-style customer experience pink (headers, CTAs, highlights). */
+val PandaPink = Color(0xFFD70F64)
+val PandaPinkDark = Color(0xFFAD0C52)
+val PandaGradient = Brush.horizontalGradient(listOf(Color(0xFFD70F64), Color(0xFFFF5C93)))
+
 /**
  * FoodBuzz logo mark: gradient rounded square with a bold "FB" monogram.
  * Mirrors the launcher-icon concept (pin + flame) in a lightweight in-app form.

@@ -1,5 +1,14 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,12 +53,17 @@ fun CartScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var promoInput by remember { mutableStateOf("") }
+    var deliverTo by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun reload() {
         scope.launch {
             try {
                 cart = ApiClient.fetchCart()
+                runCatching {
+                    val first = ApiClient.fetchAddresses().firstOrNull()
+                    deliverTo = first?.area?.takeIf { it.isNotBlank() } ?: first?.addressText?.take(42)
+                }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: Exception) {
@@ -88,12 +102,45 @@ fun CartScreen(
         when {
             loading -> CircularProgressIndicator()
             current == null || current.items.isEmpty() -> {
-                Text("Your cart is empty.")
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = onBrowseRestaurants) { Text("Browse restaurants") }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .size(110.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFFF1E6)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("🧺", fontSize = 52.sp)
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Text("Hungry?", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "You haven’t added anything to your cart!",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = onBrowseRestaurants,
+                        colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.height(50.dp),
+                    ) { Text("Browse restaurants", fontWeight = FontWeight.Bold) }
+                }
             }
             else -> {
                 current.restaurantName?.let { Text("From $it", fontWeight = FontWeight.Bold) }
+                deliverTo?.let {
+                    Text(
+                        "Deliver to: $it",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                     items(current.items, key = { it.id }) { item ->
@@ -173,9 +220,11 @@ fun CartScreen(
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = onCheckout,
-                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
                     enabled = !busy,
-                ) { Text("Proceed to Checkout") }
+                ) { Text("Proceed to Checkout", fontWeight = FontWeight.Bold) }
             }
         }
     }
