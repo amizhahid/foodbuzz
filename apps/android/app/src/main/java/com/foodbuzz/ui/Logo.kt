@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.sp
 val BrandGradient = Brush.linearGradient(listOf(Color(0xFFF4D58D), Color(0xFFC79A45)))
 val BrandOrange = Color(0xFFC79A45)
 
-/** foodpanda-style customer experience pink (headers, CTAs, highlights). */
+/** Customer accent (Warm Gold in the premium palette; name kept for compatibility). */
 val PandaPink = Color(0xFFC79A45)
 val PandaPinkDark = Color(0xFF24132F)
 val PandaGradient = Brush.horizontalGradient(listOf(Color(0xFF24132F), Color(0xFF4A3156)))
