@@ -209,7 +209,7 @@ export function friendlyError(code: string): string {
 export function formatTaka(poisha: number): string {
   const taka = Math.floor(poisha / 100);
   const remainder = Math.abs(poisha % 100);
-  return remainder === 0 ? `৳${taka}` : `৳${taka}.${String(remainder).padStart(2, "0")}`;
+  return remainder === 0 ? `Tk ${taka}` : `Tk ${taka}.${String(remainder).padStart(2, "0")}`;
 }
 
 export function formatTime(epochMs: number): string {

@@ -74,6 +74,28 @@ export default function AdminConsole() {
     }
   }
 
+  const dayBuckets = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - (6 - i));
+    return d.getTime();
+  });
+  const dayCounts = dayBuckets.map((start) =>
+    orders.filter((o) => {
+      const d = new Date(o.placedAt);
+      d.setHours(0, 0, 0, 0);
+      return d.getTime() === start;
+    }).length,
+  );
+  const maxDay = Math.max(1, ...dayCounts);
+  const statusCounts: Array<[string, number]> = Object.entries(
+    orders.reduce<Record<string, number>>((acc, o) => {
+      const key = String(o.status);
+      acc[key] = (acc[key] ?? 0) + 1;
+      return acc;
+    }, {}),
+  );
+
   return (
     <div>
       {error && <p className="error">{error}</p>}
@@ -107,6 +129,43 @@ export default function AdminConsole() {
           </div>
         </div>
       )}
+
+      <div className="card">
+        <h3>Orders Overview</h3>
+        <p className="muted">Last 7 days from recent orders · status distribution</p>
+        <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-end", marginTop: 14 }}>
+          <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flex: "1 1 320px", height: 120, borderBottom: "1px solid var(--border)", paddingBottom: 0 }}>
+            {dayCounts.map((count, i) => (
+              <div key={dayBuckets[i]} style={{ flex: 1, textAlign: "center" }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)" }}>{count}</div>
+                <div
+                  style={{
+                    height: `${Math.max(4, Math.round((count / maxDay) * 78))}px`,
+                    background: "linear-gradient(180deg,#F4D58D,#C79A45)",
+                    borderRadius: "8px 8px 0 0",
+                    marginTop: 4,
+                  }}
+                />
+                <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 5 }}>
+                  {new Date(dayBuckets[i]).getDate()}/{new Date(dayBuckets[i]).getMonth() + 1}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ minWidth: 190, flex: "0 1 240px" }}>
+            {statusCounts.length === 0 && <p className="muted">No recent orders yet.</p>}
+            {statusCounts
+              .slice()
+              .sort((a, b) => b[1] - a[1])
+              .map(([status, count]) => (
+                <div key={status} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", borderBottom: "1px solid var(--border)" }}>
+                  <span style={{ textTransform: "capitalize" }}>{status.replace(/_/g, " ")}</span>
+                  <strong>{count}</strong>
+                </div>
+              ))}
+          </div>
+        </div>
+      </div>
 
       <div className="card">
         <h3>Payment verification queue (bKash / Nagad)</h3>
