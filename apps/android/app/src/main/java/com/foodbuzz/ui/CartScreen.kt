@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -107,12 +108,16 @@ fun CartScreen(
 
     LaunchedEffect(Unit) { reload() }
 
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Your Cart",
             titleIcon = FoodBuzzIcons.Carts,
             onBellClick = onOpenOrders,
             onAvatarClick = onOpenAccount,
+            collapseProgress = headerCollapse,
         )
         Column(modifier = Modifier.weight(1f).fillMaxSize().imePadding().padding(16.dp)) {
         Spacer(Modifier.height(2.dp))
@@ -202,7 +207,7 @@ fun CartScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                     items(current.items, key = { it.id }) { item ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),

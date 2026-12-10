@@ -213,6 +213,8 @@ fun HomeScreen(
         }
     }
 
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
     // Index of the filter-pills row in the LazyColumn (for the search filter button).
     val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + 1 + (if (coupons.isNotEmpty()) 1 else 0)
 
@@ -222,13 +224,10 @@ fun HomeScreen(
             locationText = locationLabel,
             onBellClick = { onOpenOrders() },
             onAvatarClick = { onOpenAccount?.invoke() ?: onLogout() },
+            onWorkspacesClick = onSwitchWorkspace,
+            collapseProgress = headerCollapse,
             bottomContent = {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    if (onSwitchWorkspace != null) {
-                        TextButton(onClick = onSwitchWorkspace) {
-                            Text("⇄ Workspaces", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
-                        }
-                    }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },

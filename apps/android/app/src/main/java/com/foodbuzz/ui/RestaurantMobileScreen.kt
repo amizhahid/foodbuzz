@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -616,8 +617,11 @@ fun RestaurantMobileScreen(
         return
     }
 
+    val headerListState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(headerListState)
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        MaroonHeader(subtitle = "Restaurant Partner")
+        MaroonHeader(subtitle = "Restaurant Partner", collapseProgress = headerCollapse)
         AccountHeaderCard(
             email = email,
             roleLabel = "Restaurant partner",
@@ -751,6 +755,7 @@ fun RestaurantMobileScreen(
                 }
 
                 LazyColumn(
+                    state = headerListState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),

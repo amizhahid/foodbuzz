@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -173,8 +174,11 @@ fun AdminMobileScreen(
         )
     }
 
+    val headerListState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(headerListState)
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        MaroonHeader(subtitle = "Admin Panel")
+        MaroonHeader(subtitle = "Admin Panel", collapseProgress = headerCollapse)
         AccountHeaderCard(
             email = email,
             roleLabel = "Admin",
@@ -356,7 +360,7 @@ fun AdminMobileScreen(
             }
         }
 
-        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(state = headerListState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (tab) {
                 AdminTab.Payments -> {
                     if (claims.isEmpty()) {

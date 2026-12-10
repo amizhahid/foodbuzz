@@ -227,6 +227,9 @@ fun CheckoutScreen(
         }
     }
 
+    val checkoutScrollState = rememberScrollState()
+    val headerCollapse = rememberHeaderCollapseProgress(checkoutScrollState)
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Checkout",
@@ -234,13 +237,14 @@ fun CheckoutScreen(
             onBack = onBack,
             onBellClick = null,
             onAvatarClick = null,
+            collapseProgress = headerCollapse,
         )
     Column(
         modifier = Modifier
             .weight(1f)
             .fillMaxSize()
             .imePadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(checkoutScrollState)
             .padding(16.dp),
     ) {
         ErrorText(error)

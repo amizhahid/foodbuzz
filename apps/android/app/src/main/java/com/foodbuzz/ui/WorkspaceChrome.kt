@@ -1,5 +1,15 @@
 package com.foodbuzz.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.Path
@@ -262,21 +272,84 @@ fun SectionHeading(iconRes: Int, title: String) {
 }
 
 /**
- * THE global FoodBuzz header — one reusable component for every screen.
+ * Adaptive-header scroll intelligence (direction-aware, threshold-gated).
  *
- * Branding row (always identical): official cloche logo, FoodBuzz wordmark
- * (white Food + orange Buzz) with [tagline] beneath, notification bell with
- * unread badge, and profile avatar. Workspace screens pass their subtitle
- * as [tagline] and hide the avatar.
+ * Returns a 0f (expanded) -> 1f (compact) progress for [FoodBuzzAppHeader].
+ * State updates happen ONLY when scroll distance crosses the down/up
+ * thresholds (150dp down / 48dp up, with hysteresis between them), so
+ * scrolling does not recompose the app per pixel; the header itself
+ * animates smoothly between the two states over 280ms.
+ */
+private fun headerLerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+@Composable
+fun rememberHeaderCollapseProgress(listState: LazyListState): Float {
+    var compact by remember(listState) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    LaunchedEffect(listState) {
+        val downPx = with(density) { 150.dp.toPx() }
+        val upPx = with(density) { 48.dp.toPx() }
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                val target = when {
+                    index > 0 || offset > downPx -> true
+                    index == 0 && offset < upPx -> false
+                    else -> compact
+                }
+                if (target != compact) compact = target
+            }
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (compact) 1f else 0f,
+        animationSpec = tween(durationMillis = 280),
+        label = "FoodBuzzHeaderCollapse",
+    )
+    return progress
+}
+
+/** Same adaptive behavior for `verticalScroll` (ScrollState) screens. */
+@Composable
+fun rememberHeaderCollapseProgress(scrollState: ScrollState): Float {
+    var compact by remember(scrollState) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    LaunchedEffect(scrollState) {
+        val downPx = with(density) { 150.dp.toPx() }
+        val upPx = with(density) { 48.dp.toPx() }
+        snapshotFlow { scrollState.value }
+            .collect { value ->
+                val target = when {
+                    value > downPx -> true
+                    value < upPx -> false
+                    else -> compact
+                }
+                if (target != compact) compact = target
+            }
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (compact) 1f else 0f,
+        animationSpec = tween(durationMillis = 280),
+        label = "FoodBuzzHeaderCollapse",
+    )
+    return progress
+}
+
+/**
+ * THE global FoodBuzz header — one shared component for the whole app
+ * (customer, restaurant, rider and admin share logo, wordmark, tagline,
+ * colors, typography and proportions; page-specific rows are variants).
  *
- * Second row (exactly one of): location selector ([locationText], Home),
- * page title ([title] with optional [titleIcon] and optional [onBack]),
- * nothing (workspace headers). [bottomContent] renders extra header content
- * (e.g. the Home/Search search field) inside the burgundy area.
+ * Expanded (collapseProgress = 0): branding row (official logo asset,
+ * italic wordmark, GOOD FOOD GOOD MOOD tagline, bell + avatar), then the
+ * location row (location + chevron, optional Workspaces shortcut on the
+ * right) OR the page-title row (optional back circle, title, subtitle),
+ * then the optional [bottomContent] slot (search bar on Home/Search).
+ * Compact (collapseProgress = 1, while scrolling down): logo and
+ * wordmark shrink, tagline and location row collapse away, title row
+ * tightens, search stays accessible. Scrolling back up / to the top
+ * restores the expanded state. [bottomContent] is always shown.
  *
- * The gold wave along the bottom edge is drawn over reserved spacer space,
- * so it never covers content. Status-bar inset padding is provided once by
- * the shell (UnifiedShell / LoginScreen) — this component adds none.
+ * Status-bar inset padding is provided once by the shell
+ * (UnifiedShell / LoginScreen) — this component adds none.
  */
 @Composable
 fun FoodBuzzAppHeader(
@@ -289,25 +362,32 @@ fun FoodBuzzAppHeader(
     onBack: (() -> Unit)? = null,
     onBellClick: (() -> Unit)? = null,
     onAvatarClick: (() -> Unit)? = null,
+    onWorkspacesClick: (() -> Unit)? = null,
     bellBadgeCount: Int = 0,
+    collapseProgress: Float = 0f,
     bottomContent: (@Composable () -> Unit)? = null,
 ) {
+    val p = collapseProgress.coerceIn(0f, 1f)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaroonGradient),
     ) {
         Column {
-            // Branding row
+            // Branding row (shrinks in compact state)
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = headerLerp(11f, 7f, p).dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
                     painter = painterResource(R.drawable.logo_cloche),
                     contentDescription = "FoodBuzz logo",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.height(42.dp).width(62.dp),
+                    modifier = Modifier
+                        .height(headerLerp(40f, 32f, p).dp)
+                        .width(headerLerp(58f, 46f, p).dp),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -320,15 +400,24 @@ fun FoodBuzzAppHeader(
                                 androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
                             ) { append("Buzz") }
                         },
-                        fontSize = 22.sp,
+                        fontSize = headerLerp(24f, 19f, p).sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
-                    Text(
-                        tagline,
-                        fontSize = 9.5.sp,
-                        letterSpacing = 2.sp,
-                        color = Color.White.copy(alpha = 0.72f),
-                    )
+                    if (p < 0.98f) {
+                        Box(
+                            modifier = Modifier
+                                .height(headerLerp(16f, 0f, p).dp)
+                                .graphicsLayer { alpha = (1f - p * 1.25f).coerceIn(0f, 1f); clip = true },
+                        ) {
+                            Text(
+                                tagline,
+                                fontSize = 9.5.sp,
+                                letterSpacing = 2.sp,
+                                color = Color.White.copy(alpha = 0.72f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
                 Box(
                     modifier = Modifier.clickable { onBellClick?.invoke() },
@@ -363,7 +452,7 @@ fun FoodBuzzAppHeader(
                     Spacer(Modifier.width(12.dp))
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(headerLerp(42f, 38f, p).dp)
                             .clip(CircleShape)
                             .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
                             .clickable { onAvatarClick?.invoke() },
@@ -374,33 +463,69 @@ fun FoodBuzzAppHeader(
                 }
             }
 
-            // Second row: location (Home) or page title (all other pages)
+            // Second row: location + Workspaces (Home) collapses away when
+            // compact; page-title row (all other pages) tightens instead.
             if (locationText != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FoodBuzzIcon(FoodBuzzIcons.Pin, tint = BrandGold, size = 15.dp)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        locationText,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(" ⌄", color = Color.White, fontSize = 13.sp)
+                val locationRowHeight = headerLerp(38f, 0f, p)
+                if (locationRowHeight > 1f) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(locationRowHeight.dp)
+                            .graphicsLayer { alpha = (1f - p * 1.35f).coerceIn(0f, 1f); clip = true }
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FoodBuzzIcon(FoodBuzzIcons.Pin, tint = BrandGold, size = 15.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            locationText,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(" ⌄", color = Color.White, fontSize = 13.sp)
+                        if (onWorkspacesClick != null) {
+                            Spacer(Modifier.width(10.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .clickable { onWorkspacesClick() }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = BrandGold, size = 13.dp)
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    "Workspaces",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
                 }
             } else if (title != null || onBack != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = headerLerp(2f, 0f, p).dp,
+                            bottom = headerLerp(16f, 8f, p).dp,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(headerLerp(38f, 34f, p).dp)
                                 .clip(CircleShape)
                                 .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                                 .clickable { onBack() },
@@ -411,24 +536,42 @@ fun FoodBuzzAppHeader(
                         Spacer(Modifier.width(12.dp))
                     }
                     if (titleIcon != null) {
-                        FoodBuzzIcon(titleIcon, tint = Color.White, size = 24.dp)
+                        FoodBuzzIcon(titleIcon, tint = Color.White, size = headerLerp(24f, 20f, p).dp)
                         Spacer(Modifier.width(9.dp))
                     }
                     Column {
                         if (title != null) {
-                            Text(title, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            Text(
+                                title,
+                                fontSize = headerLerp(24f, 18f, p).sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
                         }
-                        if (subtitle != null) {
-                            Text(subtitle, fontSize = 13.sp, color = Color.White.copy(alpha = 0.78f))
+                        if (subtitle != null && p < 0.98f) {
+                            Box(
+                                modifier = Modifier
+                                    .height(headerLerp(18f, 0f, p).dp)
+                                    .graphicsLayer { alpha = (1f - p * 1.25f).coerceIn(0f, 1f); clip = true },
+                            ) {
+                                Text(
+                                    subtitle,
+                                    fontSize = 13.sp,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
             }
 
+            // Search slot (Home/Search): stays visible in both states.
             bottomContent?.invoke()
 
             // Reserved space for the wave drawn over the header bottom edge
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(headerLerp(14f, 8f, p).dp))
         }
         // Curved wave along the header bottom edge
         Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(24.dp)) {
@@ -445,13 +588,45 @@ fun FoodBuzzAppHeader(
     }
 }
 
+/** Preferred name for the one global header (same shared component). */
+@Composable
+fun FoodBuzzHeader(
+    title: String? = null,
+    titleIcon: Int? = null,
+    subtitle: String? = null,
+    locationText: String? = null,
+    tagline: String = "GOOD FOOD, GOOD MOOD",
+    showAvatar: Boolean = true,
+    onBack: (() -> Unit)? = null,
+    onBellClick: (() -> Unit)? = null,
+    onAvatarClick: (() -> Unit)? = null,
+    onWorkspacesClick: (() -> Unit)? = null,
+    bellBadgeCount: Int = 0,
+    collapseProgress: Float = 0f,
+    bottomContent: (@Composable () -> Unit)? = null,
+) = FoodBuzzAppHeader(
+    title = title,
+    titleIcon = titleIcon,
+    subtitle = subtitle,
+    locationText = locationText,
+    tagline = tagline,
+    showAvatar = showAvatar,
+    onBack = onBack,
+    onBellClick = onBellClick,
+    onAvatarClick = onAvatarClick,
+    onWorkspacesClick = onWorkspacesClick,
+    bellBadgeCount = bellBadgeCount,
+    collapseProgress = collapseProgress,
+    bottomContent = bottomContent,
+)
+
 /**
  * Workspace (Admin / Rider / Restaurant Partner) header: the same global
  * branding with the workspace name as tagline and no avatar/second row.
  */
 @Composable
-fun MaroonHeader(subtitle: String) {
-    FoodBuzzAppHeader(tagline = subtitle, showAvatar = false)
+fun MaroonHeader(subtitle: String, collapseProgress: Float = 0f) {
+    FoodBuzzAppHeader(tagline = subtitle, showAvatar = false, collapseProgress = collapseProgress)
 }
 
 data class CustomerNavItem(val iconRes: Int, val label: String)

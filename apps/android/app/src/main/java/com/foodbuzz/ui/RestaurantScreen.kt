@@ -207,6 +207,8 @@ fun RestaurantScreen(
         }
     }
 
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
     val restaurant = menu?.restaurant
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
@@ -215,6 +217,7 @@ fun RestaurantScreen(
             onBack = onBack,
             onBellClick = null,
             onAvatarClick = null,
+            collapseProgress = if (selectedTab == RestaurantTab.Menu) headerCollapse else 0f,
         )
         // ── Cover ────────────────────────────────────────────────────
         Box(

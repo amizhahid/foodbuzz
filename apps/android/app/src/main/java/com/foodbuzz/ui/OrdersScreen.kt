@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -91,6 +92,9 @@ fun OrdersScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Unified global header ──────────────────────────────────────
         FoodBuzzAppHeader(
@@ -99,6 +103,7 @@ fun OrdersScreen(
             onBack = onBack,
             onBellClick = null,
             onAvatarClick = null,
+            collapseProgress = headerCollapse,
         )
         Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
         ErrorText(error)
@@ -162,7 +167,7 @@ fun OrdersScreen(
                         color = Color(0xFF756B78),
                     )
             }
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(visibleOrders, key = { it.id }) { order ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order.id) },
@@ -355,6 +360,9 @@ fun OrderDetailScreen(
         }
     }
 
+    val detailScrollState = rememberScrollState()
+    val headerCollapse = rememberHeaderCollapseProgress(detailScrollState)
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Unified global header ──────────────────────────────────────
         FoodBuzzAppHeader(
@@ -362,13 +370,14 @@ fun OrderDetailScreen(
             onBack = onBack,
             onBellClick = null,
             onAvatarClick = onOpenAccount,
+            collapseProgress = headerCollapse,
         )
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(detailScrollState)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

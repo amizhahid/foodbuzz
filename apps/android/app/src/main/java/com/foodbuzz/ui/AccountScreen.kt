@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -101,14 +102,19 @@ fun AccountScreen(
         ?: email.substringBefore("@")
     val initial = displayName.take(1).uppercase()
 
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Account",
             titleIcon = FoodBuzzIcons.Account,
             onBellClick = onOpenOrders,
             onAvatarClick = null,
+            collapseProgress = headerCollapse,
         )
     LazyColumn(
+        state = listState,
         modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -489,6 +495,9 @@ fun AddressesScreen(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { reload() }
 
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Your Addresses",
@@ -496,8 +505,10 @@ fun AddressesScreen(onBack: () -> Unit) {
             onBack = onBack,
             onBellClick = null,
             onAvatarClick = null,
+            collapseProgress = headerCollapse,
         )
     LazyColumn(
+        state = listState,
         modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

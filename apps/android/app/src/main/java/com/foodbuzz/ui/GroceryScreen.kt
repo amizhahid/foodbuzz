@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,6 +93,9 @@ fun GroceryScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
     val visibleShops = when (category) {
         "All", "Grocery", "Convenience", "Fresh Mart" -> shops
         "Health & Beauty" -> shops.filter {
@@ -111,9 +115,11 @@ fun GroceryScreen(
             subtitle = "Everyday essentials from nearby shops",
             onBellClick = onOpenOrders,
             onAvatarClick = onOpenAccount,
+            collapseProgress = headerCollapse,
         )
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
