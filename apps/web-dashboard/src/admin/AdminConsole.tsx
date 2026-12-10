@@ -12,6 +12,8 @@ export default function AdminConsole() {
   const [orders, setOrders] = useState<AnyRow[]>([]);
   const [riders, setRiders] = useState<AnyRow[]>([]);
   const [restaurants, setRestaurants] = useState<AnyRow[]>([]);
+  const [users, setUsers] = useState<AnyRow[]>([]);
+  const [customerQuery, setCustomerQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -38,6 +40,12 @@ export default function AdminConsole() {
       setOrders(o.items ?? []);
       setRiders(r.items ?? []);
       setRestaurants(rest.items ?? []);
+      try {
+        const u = await api.get("/v1/admin/users");
+        setUsers(u.items ?? []);
+      } catch {
+        setUsers([]);
+      }
     } catch (e) {
       setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
     }
@@ -160,7 +168,7 @@ export default function AdminConsole() {
             </select>
           </label>
         </div>
-        <table>
+        <div className="table-scroll"><table>
           <thead>
             <tr>
               <th>Order</th>
@@ -226,13 +234,13 @@ export default function AdminConsole() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         {orders.length === 0 && <p className="muted">No orders match.</p>}
       </div>
 
       <div className="card">
         <h3>Riders</h3>
-        <table>
+        <div className="table-scroll"><table>
           <thead>
             <tr>
               <th>Rider</th>
@@ -293,13 +301,72 @@ export default function AdminConsole() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         {riders.length === 0 && <p className="muted">No riders registered yet.</p>}
       </div>
 
       <div className="card">
+        <h3>Customers</h3>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <input
+            value={customerQuery}
+            onChange={(e) => setCustomerQuery(e.target.value)}
+            placeholder="Search by name, email or phone"
+            style={{ flex: 1, minWidth: 200 }}
+          />
+          <button
+            className="secondary small"
+            onClick={() =>
+              void (async () => {
+                try {
+                  const u = await api.get(
+                    `/v1/admin/users${customerQuery ? `?q=${encodeURIComponent(customerQuery)}` : ""}`,
+                  );
+                  setUsers(u.items ?? []);
+                } catch (e) {
+                  setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
+                }
+              })()
+            }
+          >
+            Search
+          </button>
+        </div>
+        <div className="table-scroll">
+          <div className="table-scroll"><table>
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>Phone</th>
+                <th>Role</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Joined</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.id}>
+                  <td>
+                    <strong>{u.name ?? u.email}</strong>
+                    <div className="muted">{u.email}</div>
+                  </td>
+                  <td>{u.phone ?? "—"}</td>
+                  <td>{u.role}</td>
+                  <td>{u.emailVerified ? <span className="pill s-delivered">Verified</span> : <span className="pill neutral">Not verified</span>}</td>
+                  <td>{u.isActive ? <span className="pill s-delivered">Active</span> : <span className="pill s-cancelled">Inactive</span>}</td>
+                  <td>{formatTime(u.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        </div>
+        {users.length === 0 && <p className="muted">No customers found.</p>}
+      </div>
+
+      <div className="card">
         <h3>Restaurants</h3>
-        <table>
+        <div className="table-scroll"><table>
           <thead>
             <tr>
               <th>Restaurant</th>
@@ -353,7 +420,7 @@ export default function AdminConsole() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
     </div>
   );

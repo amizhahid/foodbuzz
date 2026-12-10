@@ -290,3 +290,7 @@ input:focus, select:focus, textarea:focus { outline-color: rgba(199,154,69,.32);
   .stat-value { font-size: 22px; }
   table { min-width: 680px; }
 }
+
+/* Tables stay usable on phones via horizontal scroll inside cards. */
+.table-scroll { overflow-x: auto; }
+.table-scroll table { min-width: 640px; }

@@ -258,6 +258,35 @@ app.post("/orders/:id/cancel", async (c) => {
   return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
 });
 
+// ── Customers / users ───────────────────────────────────────────────────────
+
+app.get("/users", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const q = (c.req.query("q") ?? "").trim();
+  const rows = q
+    ? await c.env.DB.prepare(
+        `SELECT id, email, display_name, phone, role, email_verified_at, is_active, created_at
+         FROM users WHERE email LIKE ? OR display_name LIKE ? OR phone LIKE ?
+         ORDER BY created_at DESC LIMIT 100`,
+      ).bind(`%${q}%`, `%${q}%`, `%${q}%`).all<Record<string, unknown>>()
+    : await c.env.DB.prepare(
+        `SELECT id, email, display_name, phone, role, email_verified_at, is_active, created_at
+         FROM users ORDER BY created_at DESC LIMIT 100`,
+      ).all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((u) => ({
+    id: u.id,
+    email: u.email,
+    name: u.display_name ?? null,
+    phone: u.phone ?? null,
+    role: u.role,
+    emailVerified: u.email_verified_at != null,
+    isActive: u.is_active === 1,
+    createdAt: u.created_at,
+  }));
+  return c.json({ items });
+});
+
 // ── Riders ──────────────────────────────────────────────────────────────────
 
 app.get("/riders", async (c) => {
