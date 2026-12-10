@@ -9,8 +9,10 @@ import android.location.LocationManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,15 +20,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +44,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,8 +75,12 @@ internal fun hasLocationPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-        PackageManager.PERMISSION_GRANTED
+            PackageManager.PERMISSION_GRANTED
 
+/**
+ * Rider panel (maroon workspace UI): verified/online status card, earnings
+ * snapshot tiles, active/completed orders with live-tracking detail.
+ */
 @Composable
 fun RiderScreen(
     email: String,
@@ -89,6 +101,7 @@ fun RiderScreen(
     var todayCodPoisha by remember { mutableStateOf(0) }
     var selectedOrderId by remember { mutableStateOf<String?>(null) }
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
+    var tab by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -130,6 +143,19 @@ fun RiderScreen(
         }
     }
 
+    fun setOnline(checked: Boolean) {
+        scope.launch {
+            try {
+                val loc = if (hasPermission) deviceLastLocation(context) else null
+                rider = ApiClient.setRiderStatus(checked, loc?.first, loc?.second)
+            } catch (e: ApiException) {
+                error = friendlyError(e.code)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't update status"
+            }
+        }
+    }
+
     LaunchedEffect(Unit) { loadAll() }
     LaunchedEffect(showHistory) {
         if (rider != null) loadOrders()
@@ -147,23 +173,29 @@ fun RiderScreen(
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                LogoWordmark(subtitle = "Rider workspace • $email", markSize = 38.dp)
-            }
-            if (onSwitchWorkspace != null) {
-                TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
-            }
-            TextButton(onClick = onLogout) { Text("Logout") }
-        }
-        Spacer(Modifier.height(8.dp))
-        ErrorText(error)
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        MaroonHeader(subtitle = "Rider Panel")
+        AccountHeaderCard(
+            email = email,
+            roleLabel = "Rider workspace",
+            avatarEmoji = "🪖",
+            avatarBackground = Color(0xFFF59E0B),
+            trailing = {
+                if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace) else LogoutPill(onLogout)
+            },
+        )
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorText(error) }
 
         when {
-            loading -> BrandLoader()
-            notRegistered -> {
-                Card(modifier = Modifier.fillMaxWidth()) {
+            loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                BrandLoader()
+            }
+            notRegistered -> Column(modifier = Modifier.weight(1f).padding(16.dp)) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("Register as a rider", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Text("An admin verifies riders before they can be dispatched.")
@@ -186,6 +218,7 @@ fun RiderScreen(
                         Spacer(Modifier.height(12.dp))
                         Button(
                             enabled = vehicleNumber.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Maroon),
                             onClick = {
                                 scope.launch {
                                     try {
@@ -205,95 +238,318 @@ fun RiderScreen(
             }
             rider != null -> {
                 val currentRider = rider!!
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column {
-                                Text(
-                                    if (currentRider.isVerified) "Verified rider ✓" else "Waiting for admin verification",
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    "${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}",
-                                    fontSize = 13.sp,
-                                )
-                            }
-                            Switch(
-                                checked = currentRider.isOnline,
-                                enabled = currentRider.isVerified,
-                                onCheckedChange = { checked ->
-                                    scope.launch {
-                                        try {
-                                            val loc = if (hasPermission) deviceLastLocation(context) else null
-                                            rider = ApiClient.setRiderStatus(checked, loc?.first, loc?.second)
-                                        } catch (e: ApiException) {
-                                            error = friendlyError(e.code)
-                                        } catch (e: Exception) {
-                                            error = e.message ?: "Couldn't update status"
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                        Text(if (currentRider.isOnline) "You are online — waiting for orders." else "You are offline.")
-                        if (!hasPermission) {
-                            Spacer(Modifier.height(8.dp))
-                            Text("Location permission is needed for live tracking during deliveries.", fontSize = 13.sp)
-                            TextButton(onClick = {
-                                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                            }) { Text("Allow location") }
-                        }
-                    }
-                }
 
-                earnings?.let { earn ->
-                    Spacer(Modifier.height(12.dp))
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                @Composable
+                fun EarningsCard() {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Earnings snapshot", fontWeight = FontWeight.Bold)
-                            Text("Delivered orders: ${earn.deliveredCount}")
-                            Text("Delivery fees (all time): ${formatTaka(earn.deliveryFeePoisha)}")
-                            Text("COD collected (all time): ${formatTaka(earn.codCollectedPoisha)}")
-                            Text("Today: $todayDelivered delivered • ${formatTaka(todayCodPoisha)} COD collected", fontWeight = FontWeight.SemiBold)
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                SectionHeading("📊", "Earnings snapshot")
+                                Spacer(Modifier.weight(1f))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0xFFF6EFE9))
+                                        .clickable { scope.launch { loadAll() } }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("📅 Today ⌄", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450))
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            val earn = earnings
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    StatTile(
+                                        modifier = Modifier.weight(1f),
+                                        icon = "📦",
+                                        value = "${earn?.deliveredCount ?: 0}",
+                                        label = "Delivered orders",
+                                        background = Color(0xFFFDECEC),
+                                        iconBackground = Color(0xFFF8CDD2),
+                                    )
+                                    StatTile(
+                                        modifier = Modifier.weight(1f),
+                                        icon = "🪙",
+                                        value = formatTaka(earn?.deliveryFeePoisha ?: 0),
+                                        label = "Delivery fees\n(all time)",
+                                        background = Color(0xFFFFF3D9),
+                                        iconBackground = Color(0xFFFCE3AC),
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    StatTile(
+                                        modifier = Modifier.weight(1f),
+                                        icon = "👛",
+                                        value = formatTaka(earn?.codCollectedPoisha ?: 0),
+                                        label = "COD collected\n(all time)",
+                                        background = Color(0xFFE8F1FD),
+                                        iconBackground = Color(0xFFC7DFFB),
+                                    )
+                                    StatTile(
+                                        modifier = Modifier.weight(1f),
+                                        icon = "📅",
+                                        value = "$todayDelivered delivered",
+                                        label = "${formatTaka(todayCodPoisha)} COD collected today",
+                                        background = Color(0xFFE3F7EC),
+                                        iconBackground = Color(0xFFBDEBCB),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = showHistory, onClick = { showHistory = false }) { Text("Active") }
-                    Button(enabled = !showHistory, onClick = { showHistory = true }) { Text("Completed") }
-                }
-                Spacer(Modifier.height(8.dp))
-                if (orders.isEmpty()) {
-                    Text(if (showHistory) "No delivered orders yet." else "No assigned orders. Stay online — dispatch assigns the nearest free rider.")
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(orders, key = { it.id }) { order ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth().clickable { selectedOrderId = order.id },
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(order.orderCode, fontWeight = FontWeight.Bold)
-                                        Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.Bold)
-                                    }
-                                    Text(order.restaurantName)
-                                    Text(orderStatusLabel(order.status), fontSize = 13.sp)
-                                    if (order.paymentMethod == "cod" && !showHistory) {
-                                        Text("Collect ${formatTaka(order.totalPoisha)} cash on delivery", fontSize = 13.sp)
+                @Composable
+                fun OrdersSection() {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SegmentedPills(
+                            labels = listOf("📋 Active Orders", "☑ Completed Orders"),
+                            selected = if (showHistory) 1 else 0,
+                            onSelect = { showHistory = it == 1 },
+                        )
+                        if (orders.isEmpty()) {
+                            EmptyState(
+                                emoji = "📦",
+                                title = if (showHistory) "No delivered orders yet." else "No assigned orders yet.",
+                                subtitle = if (showHistory) "Delivered orders will appear here once you complete them."
+                                else "Your active orders will appear here once dispatch assigns them. Stay online!",
+                            )
+                        } else {
+                            orders.forEach { order ->
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { selectedOrderId = order.id },
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(order.orderCode, fontWeight = FontWeight.ExtraBold)
+                                            Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold, color = Maroon)
+                                        }
+                                        Text(order.restaurantName, fontSize = 13.sp)
+                                        Text(orderStatusLabel(order.status), fontSize = 13.sp, color = Color(0xFF756B78))
+                                        if (order.paymentMethod == "cod" && !showHistory) {
+                                            Text("Collect ${formatTaka(order.totalPoisha)} cash on delivery", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    when (tab) {
+                        0 -> {
+                            item {
+                                // ── Maroon rider status card ─────────────────
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(MaroonGradient)
+                                        .padding(16.dp),
+                                ) {
+                                    Text(
+                                        "🛵",
+                                        fontSize = 72.sp,
+                                        modifier = Modifier.align(Alignment.BottomEnd),
+                                    )
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                if (currentRider.isVerified) "Verified rider" else "Waiting for verification",
+                                                fontSize = 20.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            // Online pill toggle (custom, screenshot-style)
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(if (currentRider.isOnline) Color(0xFF22C55E) else Color(0xFF6B7280))
+                                                    .clickable(enabled = currentRider.isVerified) {
+                                                        setOnline(!currentRider.isOnline)
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    if (currentRider.isOnline) "Online" else "Offline",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Box(
+                                                    modifier = Modifier.size(22.dp).clip(CircleShape).background(Color.White),
+                                                )
+                                            }
+                                        }
+                                        if (currentRider.isVerified) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(Color(0xFFFBBF24))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            ) {
+                                                Text("✓ Verified", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                                            }
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            "🏍️ ${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}",
+                                            fontSize = 14.sp,
+                                            color = Color.White.copy(alpha = 0.95f),
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (currentRider.isOnline) Color(0xFF22C55E) else Color(0xFF9CA3AF)),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                if (currentRider.isOnline) "You are online — waiting for orders." else "You are offline. Go online to receive deliveries.",
+                                                fontSize = 13.5.sp,
+                                                color = Color.White.copy(alpha = 0.95f),
+                                            )
+                                        }
+                                        if (!hasPermission) {
+                                            Spacer(Modifier.height(8.dp))
+                                            Text("Location permission is needed for live tracking during deliveries.", fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.8f))
+                                            TextButton(onClick = {
+                                                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                            }) { Text("Allow location", color = BrandOrangeHi, fontWeight = FontWeight.Bold) }
+                                        }
+                                    }
+                                }
+                            }
+                            item { EarningsCard() }
+                            item { OrdersSection() }
+                        }
+                        1 -> item { OrdersSection() }
+                        2 -> item { EarningsCard() }
+                        3 -> item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SectionHeading("👤", "Profile")
+                                    ProfileRow("Email", email)
+                                    ProfileRow("Vehicle", "${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}")
+                                    ProfileRow("Verified", if (currentRider.isVerified) "Yes ✓" else "Waiting for admin")
+                                    ProfileRow("Status", if (currentRider.isOnline) "Online" else "Offline")
+                                    ProfileRow("Location permission", if (hasPermission) "Granted" else "Not granted")
+                                    if (!hasPermission) {
+                                        Button(
+                                            colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                                            onClick = { permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) { Text("Allow location") }
+                                    }
+                                }
+                            }
+                        }
+                        else -> item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (onSwitchWorkspace != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Maroon)
+                                            .clickable(onClick = onSwitchWorkspace)
+                                            .padding(vertical = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("⇄ Switch Workspace", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White)
+                                        .clickable { scope.launch { loading = true; loadAll() } }
+                                        .padding(vertical = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("↻ Refresh", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White)
+                                        .clickable(onClick = onLogout)
+                                        .padding(vertical = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Logout", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(Color(0xFFFFF1DE))
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("💡", fontSize = 22.sp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        "While a delivery is active, your location is shared with the customer every 20 seconds so they can follow you live.",
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF756B78),
+                                        lineHeight = 18.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                WorkspaceBottomNav(
+                    items = listOf(
+                        BottomNavItem("⌂", "Home"),
+                        BottomNavItem("📋", "Orders"),
+                        BottomNavItem("🪙", "Earnings"),
+                        BottomNavItem("👤", "Profile"),
+                        BottomNavItem("⋮⋮", "More"),
+                    ),
+                    selected = tab,
+                    onSelect = { tab = it },
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun ProfileRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, fontSize = 14.sp, color = Color(0xFF756B78))
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
     }
 }
 

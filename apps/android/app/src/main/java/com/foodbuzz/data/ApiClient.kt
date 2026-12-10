@@ -156,6 +156,7 @@ data class ReviewsData(
 data class PartnerRestaurant(
     val id: String,
     val name: String,
+    val imageUrl: String? = null,
     val deliveryMode: String,
     val commissionPercent: Double,
     val isOpen: Boolean,
@@ -961,6 +962,7 @@ object ApiClient {
     private fun parsePartnerRestaurant(json: JSONObject): PartnerRestaurant = PartnerRestaurant(
         id = json.optString("id"),
         name = json.optString("name"),
+        imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
         deliveryMode = json.optString("deliveryMode", "both"),
         commissionPercent = json.optDouble("commissionPercent"),
         isOpen = json.optBoolean("isOpen"),

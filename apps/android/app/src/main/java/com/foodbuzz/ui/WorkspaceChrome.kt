@@ -1,0 +1,281 @@
+package com.foodbuzz.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Deep maroon palette from the FoodBuzz cloche artwork (workspace screens). */
+val MaroonDark = Color(0xFF4A0619)
+val Maroon = Color(0xFF7A0E2E)
+val MaroonGradient = Brush.horizontalGradient(listOf(Color(0xFF8A1238), Color(0xFF4A0619)))
+val CreamBg = Color(0xFFFFF8F1)
+val BrandOrangeHi = Color(0xFFFB923C)
+
+/** Maroon top band with the logo wordmark and a notification bell. */
+@Composable
+fun MaroonHeader(subtitle: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaroonGradient),
+    ) {
+        // Soft wave decorations (screenshot-style arcs, bottom-right).
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 30.dp, y = 36.dp)
+                .size(150.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.05f)),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 70.dp, y = 60.dp)
+                .size(120.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.04f)),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LogoWordmark(subtitle = subtitle, markSize = 44.dp, darkBackground = true)
+            Spacer(Modifier.weight(1f))
+            Box(contentAlignment = Alignment.TopEnd) {
+                Text("🔔", fontSize = 24.sp)
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFBBF24)),
+                )
+            }
+        }
+    }
+}
+
+/** White account strip overlapping the maroon header (avatar, email, action pill). */
+@Composable
+fun AccountHeaderCard(
+    email: String,
+    roleLabel: String,
+    avatarEmoji: String,
+    avatarBackground: Color = Maroon,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp))
+            .background(Color.White)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(46.dp).clip(CircleShape).background(avatarBackground),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(avatarEmoji, fontSize = 22.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(email, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(roleLabel, fontSize = 12.5.sp, color = Color(0xFF756B78))
+        }
+        trailing()
+    }
+}
+
+/** Light-pink "Switch Workspace" pill used on partner/rider headers. */
+@Composable
+fun SwitchWorkspacePill(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xFFFBE7E8))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("⇄", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+        Spacer(Modifier.width(5.dp))
+        Text("Switch Workspace", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+        Spacer(Modifier.width(3.dp))
+        Text("⌄", fontSize = 13.sp, color = Color(0xFFB4232E))
+    }
+}
+
+/** Red-outline Logout pill used on the admin header. */
+@Composable
+fun LogoutPill(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFF3C1C6), RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("↪", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+        Spacer(Modifier.width(5.dp))
+        Text("Logout", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+    }
+}
+
+data class BottomNavItem(val icon: String, val label: String)
+
+/** Maroon bottom navigation bar (workspace screens). */
+@Composable
+fun WorkspaceBottomNav(items: List<BottomNavItem>, selected: Int, onSelect: (Int) -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .background(MaroonGradient)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            items.forEachIndexed { index, item ->
+                val isSelected = index == selected
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(index) }
+                        .padding(vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(item.icon, fontSize = 21.sp, color = if (isSelected) BrandOrangeHi else Color.White.copy(alpha = 0.75f))
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        item.label,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) BrandOrangeHi else Color.White.copy(alpha = 0.75f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Tinted stat tile: icon in a tinted circle + big number + label. */
+@Composable
+fun StatTile(
+    modifier: Modifier = Modifier,
+    icon: String,
+    value: String,
+    label: String,
+    background: Color,
+    iconBackground: Color,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(background)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).clip(CircleShape).background(iconBackground),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(icon, fontSize = 19.sp)
+        }
+        Spacer(Modifier.width(9.dp))
+        Column {
+            Text(value, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F), maxLines = 1)
+            Text(label, fontSize = 11.5.sp, color = Color(0xFF756B78), lineHeight = 14.sp)
+        }
+    }
+}
+
+/** Maroon-selected segmented pill row (Active / History style tabs). */
+@Composable
+fun SegmentedPills(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        labels.forEachIndexed { index, label ->
+            val isSelected = index == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (isSelected) Maroon else Color.White)
+                    .border(1.dp, if (isSelected) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSelected) Color.White else Color(0xFF4A4450),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** Big-emoji empty state in a soft tinted circle. */
+@Composable
+fun EmptyState(emoji: String, title: String, subtitle: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier.size(132.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(emoji, fontSize = 64.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(title, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF2D1420))
+        Spacer(Modifier.height(5.dp))
+        Text(
+            subtitle,
+            fontSize = 13.5.sp,
+            color = Color(0xFF756B78),
+            lineHeight = 19.sp,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        )
+    }
+}
+
+/** Small section heading with an orange glyph (📊 Workspaces / Earnings snapshot). */
+@Composable
+fun SectionHeading(icon: String, title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(icon, fontSize = 18.sp, color = BrandOrangeHi)
+        Spacer(Modifier.width(7.dp))
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+    }
+}

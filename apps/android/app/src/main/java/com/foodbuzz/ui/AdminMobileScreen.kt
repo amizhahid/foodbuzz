@@ -6,7 +6,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -92,6 +97,8 @@ fun AdminMobileScreen(
     var cActive by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(AdminTab.Payments) }
+    var bottomTab by remember { mutableStateOf(0) }
+    var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
@@ -109,6 +116,7 @@ fun AdminMobileScreen(
             runCatching { users = ApiClient.fetchAdminUsers(searchQuery) }
             runCatching { banners = ApiClient.fetchAdminBanners() }
             runCatching { promos = ApiClient.fetchAdminPromos() }
+            runCatching { restaurantImages = ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
                 "This account is not an admin. Sign in with an admin email (role=admin)."
@@ -141,55 +149,120 @@ fun AdminMobileScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Column {
-            LogoWordmark(subtitle = email, markSize = 44.dp)
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                if (onSwitchWorkspace != null) {
-                    TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
+    @Composable
+    fun AdminBottomBar() {
+        WorkspaceBottomNav(
+            items = listOf(
+                BottomNavItem("⌂", "Dashboard"),
+                BottomNavItem("💳", "Payments"),
+                BottomNavItem("📋", "Orders"),
+                BottomNavItem("🛵", "Riders"),
+                BottomNavItem("🏪", "Restaurants"),
+            ),
+            selected = bottomTab,
+            onSelect = { idx ->
+                bottomTab = idx
+                tab = when (idx) {
+                    1 -> AdminTab.Payments
+                    2 -> AdminTab.Orders
+                    3 -> AdminTab.Riders
+                    4 -> AdminTab.Restaurants
+                    else -> tab
                 }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onLogout) { Text("Logout") }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        ErrorText(error)
+            },
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        MaroonHeader(subtitle = "Admin Panel")
+        AccountHeaderCard(
+            email = email,
+            roleLabel = "Admin",
+            avatarEmoji = "👤",
+            trailing = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace)
+                    LogoutPill(onLogout)
+                }
+            },
+        )
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorText(error) }
 
         if (loading) {
-            BrandLoader()
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
+            AdminBottomBar()
             return@Column
         }
 
-        stats?.let { s ->
-            Column {
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) {
+
+        if (bottomTab == 0) {
+            stats?.let { s ->
+                Spacer(Modifier.height(12.dp))
+                SectionHeading("🗂️", "Workspaces")
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatMini(modifier = Modifier.weight(1f), label = "Orders today", value = "${s.ordersToday}")
-                    StatMini(modifier = Modifier.weight(1f), label = "Payments to verify", value = "${s.pendingClaims}")
+                    StatTile(modifier = Modifier.weight(1f), icon = "🛒", value = "${s.ordersToday}", label = "Orders today", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
+                    StatTile(modifier = Modifier.weight(1f), icon = "👛", value = "${s.pendingClaims}", label = "Payments to verify", background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatMini(modifier = Modifier.weight(1f), label = "Active orders", value = "${s.activeOrders}")
-                    StatMini(modifier = Modifier.weight(1f), label = "Riders online", value = "${s.ridersOnline}")
+                    StatTile(modifier = Modifier.weight(1f), icon = "📦", value = "${s.activeOrders}", label = "Active orders", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
+                    StatTile(modifier = Modifier.weight(1f), icon = "🛵", value = "${s.ridersOnline}", label = "Riders online", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaroonGradient)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("💰", fontSize = 30.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Box(modifier = Modifier.width(1.dp).height(38.dp).background(Color.White.copy(alpha = 0.25f)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Paid revenue", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
+                        Text(formatTaka(s.paidRevenuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("COD outstanding", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
+                        Text(formatTaka(s.codDuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    }
+                    Text("🍽️", fontSize = 30.sp, color = Color.White.copy(alpha = 0.3f))
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Paid revenue ${formatTaka(s.paidRevenuePoisha)} • COD outstanding ${formatTaka(s.codDuePoisha)}",
-                fontSize = 13.sp,
-            )
-        }
 
-        if (orders.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("Recent orders by status", fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    for ((status, group) in orders.groupBy { it.status }.entries.sortedByDescending { it.value.size }) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                            Text(orderStatusLabel(status), modifier = Modifier.weight(1f), fontSize = 13.5.sp)
-                            Text("${group.size}", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+            if (orders.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        SectionHeading("📊", "Recent orders by status")
+                        Spacer(Modifier.height(10.dp))
+                        for ((status, group) in orders.groupBy { it.status }.entries.sortedByDescending { it.value.size }) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFFDECEC))
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(orderStatusLabel(status), modifier = Modifier.weight(1f), fontSize = 13.5.sp)
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF8CDD2)).padding(horizontal = 10.dp, vertical = 2.dp),
+                                ) {
+                                    Text("${group.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFFB4232E))
+                                }
+                            }
                         }
                     }
                 }
@@ -203,13 +276,22 @@ fun AdminMobileScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (selected) PandaPinkDark else Color.White)
+                        .background(if (selected) Maroon else Color.White)
                         .border(
                             1.dp,
-                            if (selected) PandaPinkDark else Color(0xFFE9E0D4),
+                            if (selected) Maroon else Color(0xFFE9E0D4),
                             RoundedCornerShape(999.dp),
                         )
-                        .clickable { tab = t }
+                        .clickable {
+                            tab = t
+                            bottomTab = when (t) {
+                                AdminTab.Payments -> 1
+                                AdminTab.Orders -> 2
+                                AdminTab.Riders -> 3
+                                AdminTab.Restaurants -> 4
+                                else -> bottomTab
+                            }
+                        }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Text(
@@ -222,7 +304,16 @@ fun AdminMobileScreen(
             }
         }
         Spacer(Modifier.height(6.dp))
-        TextButton(onClick = { scope.launch { loading = true; loadAll() } }) { Text("Refresh") }
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xFFFFF1DE))
+                .clickable { scope.launch { loading = true; loadAll() } }
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("↻ Refresh", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+        }
 
         if (tab == AdminTab.Riders || tab == AdminTab.Restaurants || tab == AdminTab.Customers) {
             Spacer(Modifier.height(6.dp))
@@ -230,15 +321,20 @@ fun AdminMobileScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    label = { Text("Search name or email") },
+                    placeholder = { Text("🔍 Search name or email") },
                     singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = {
-                    scope.launch {
-                        loadAll()
-                    }
-                }) { Text("Search") }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFFFBBF24), Color(0xFFF97316))))
+                        .clickable { scope.launch { loadAll() } }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                ) {
+                    Text("Search", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
             }
         }
 
@@ -259,14 +355,14 @@ fun AdminMobileScreen(
             }
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (tab) {
                 AdminTab.Payments -> {
                     if (claims.isEmpty()) {
                         item { Text("No payments waiting for verification. 🎉") }
                     }
                     items(claims, key = { it.id }) { claim ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text("${claim.orderCode} • ${claim.method.uppercase()} • ${formatTaka(claim.amountPoisha)}", fontWeight = FontWeight.Bold)
                                 Text("TrxID: ${claim.trxId} • From: ${claim.senderNumber ?: "—"}", fontSize = 13.sp)
@@ -291,7 +387,7 @@ fun AdminMobileScreen(
                         item { Text("No orders loaded.") }
                     }
                     items(orders, key = { it.id }) { order ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(order.orderCode, fontWeight = FontWeight.Bold)
@@ -339,7 +435,7 @@ fun AdminMobileScreen(
                         item { Text("No riders registered yet.") }
                     }
                     items(visibleRiders, key = { it.id }) { rider ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(rider.name ?: rider.email, fontWeight = FontWeight.Bold)
                                 Text("${rider.email} • ${rider.phone ?: ""}", fontSize = 13.sp)
@@ -369,7 +465,7 @@ fun AdminMobileScreen(
                         item { Text("No customers found.") }
                     }
                     items(users, key = { it.id }) { user ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth()) {
                                     Text(
@@ -398,7 +494,7 @@ fun AdminMobileScreen(
                 }
                 AdminTab.Banners -> {
                     item {
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     if (editingBannerId == null) "➕ New slider banner" else "✏️ Editing banner",
@@ -461,7 +557,7 @@ fun AdminMobileScreen(
                         item { Text("No banners yet — add your first one above.") }
                     }
                     items(banners, key = { it.id }) { banner ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(banner.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -512,7 +608,7 @@ fun AdminMobileScreen(
                 }
                 AdminTab.Coupons -> {
                     item {
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     if (editingPromoId == null) "🎟 New coupon code" else "✏️ Editing coupon",
@@ -584,7 +680,7 @@ fun AdminMobileScreen(
                             "free_delivery" -> "Free delivery"
                             else -> "${formatTaka(promo.value)} off"
                         }
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("🎟 ${promo.code}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -631,19 +727,67 @@ fun AdminMobileScreen(
                         item { Text("No restaurants loaded.") }
                     }
                     items(visibleRestaurants, key = { it.id }) { restaurant ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(restaurant.name, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "${restaurant.deliveryMode} • commission ${restaurant.commissionPercent}% • " +
-                                        if (restaurant.isOpen && restaurant.isActive) "Open" else "Closed",
-                                    fontSize = 13.sp,
-                                )
-                                restaurant.ownerEmail?.let { Text("Owner: $it", fontSize = 13.sp) }
-                                TextButton(
-                                    enabled = busyId != restaurant.id,
-                                    onClick = { act(restaurant.id) { ApiClient.patchAdminRestaurant(restaurant.id, !restaurant.isOpen) } },
-                                ) { Text(if (restaurant.isOpen) "Close restaurant" else "Open restaurant") }
+                        val isOpen = restaurant.isOpen && restaurant.isActive
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFF3E8DB)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("🍽️", fontSize = 30.sp)
+                                    restaurantImages[restaurant.id]?.let { url ->
+                                        AsyncImage(
+                                            model = url,
+                                            contentDescription = restaurant.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(restaurant.name, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                        Box(
+                                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (isOpen) Color(0xFFD9F5E3) else Color(0xFFFDE3E5)).padding(horizontal = 9.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(
+                                                if (isOpen) "Open" else "Closed",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isOpen) Color(0xFF15803D) else Color(0xFFB4232E),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "${restaurant.deliveryMode} • commission ${restaurant.commissionPercent}%",
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFF756B78),
+                                    )
+                                    Text(
+                                        "Owner: ${restaurant.ownerEmail ?: "—"}",
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFF756B78),
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (restaurant.isOpen) Color(0xFFFDECEC) else Color(0xFFE3F7EC))
+                                            .clickable(enabled = busyId != restaurant.id) {
+                                                act(restaurant.id) { ApiClient.patchAdminRestaurant(restaurant.id, !restaurant.isOpen) }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            if (restaurant.isOpen) "⏻ Close restaurant" else "○ Open restaurant",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (restaurant.isOpen) Color(0xFFDC2626) else Color(0xFF15803D),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -651,21 +795,8 @@ fun AdminMobileScreen(
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
+        }
+        AdminBottomBar()
     }
 }
 
-@Composable
-private fun StatMini(modifier: Modifier = Modifier, label: String, value: String) {
-    Card(
-        modifier = modifier.height(92.dp),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color(0xFF24132F))
-            Spacer(Modifier.height(4.dp))
-            Text(label, fontSize = 12.sp, color = Color(0xFF756B78), maxLines = 2)
-        }
-    }
-}
