@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
@@ -600,7 +601,7 @@ private fun CustomerShell(
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(contentAlignment = Alignment.TopEnd) {
-                            Text(icon, fontSize = 21.sp)
+                            Text(icon, fontSize = 21.sp, color = if (selected) Color.White else Color(0xFF3E2A33))
                             if (badgeCount > 0) {
                                 Box(
                                     modifier = Modifier
@@ -630,6 +631,7 @@ private fun CustomerShell(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .shadow(8.dp, RoundedCornerShape(28.dp))
                         .clip(RoundedCornerShape(28.dp))
                         .background(Color.White)
                         .border(1.dp, Color(0xFFF3E4D8), RoundedCornerShape(28.dp))

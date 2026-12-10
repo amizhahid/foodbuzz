@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.sp
 
 /** Brand orange gradient used by the logo mark, buttons and accents. */
 val BrandGradient = Brush.linearGradient(listOf(Color(0xFFF4D58D), Color(0xFFC79A45)))
-val BrandOrange = Color(0xFFF97316)
+val BrandOrange = Color(0xFFFF7100)
 
 /** Deep maroon from the FoodBuzz cloche logo artwork. */
 val BrandMaroon = Color(0xFF7D0A2B)

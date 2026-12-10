@@ -28,12 +28,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Deep maroon palette from the FoodBuzz cloche artwork (workspace screens). */
+/** Deep maroon palette from the FoodBuzz cloche artwork (workspace screens).
+ * Spec: burgundy #780020, deep burgundy #390014, orange #FF7100, gold #FFB629. */
+val BrandGold = Color(0xFFFFB629)
+val BrandOrangeSolid = Color(0xFFFF7100)
 val MaroonDark = Color(0xFF4A0619)
-val Maroon = Color(0xFF7A0E2E)
-val MaroonGradient = Brush.horizontalGradient(listOf(Color(0xFF8A1238), Color(0xFF4A0619)))
-val CreamBg = Color(0xFFFFF8F1)
-val BrandOrangeHi = Color(0xFFFB923C)
+val Maroon = Color(0xFF780020)
+val MaroonGradient = Brush.horizontalGradient(listOf(Color(0xFF780020), Color(0xFF390014)))
+val CreamBg = Color(0xFFFFF9F2)
+val BrandOrangeHi = Color(0xFFFFB629)
 
 /** Maroon top band with the logo wordmark and a notification bell. */
 @Composable

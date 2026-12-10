@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -180,7 +182,7 @@ fun HomeScreen(
     // Index of the filter-pills row in the LazyColumn (for the search filter button).
     val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + 1 + (if (coupons.isNotEmpty()) 1 else 0)
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Maroon header: logo + location, bell/profile, pill search ──
         Box(
             modifier = Modifier
@@ -193,7 +195,12 @@ fun HomeScreen(
         ) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    LogoMark(size = 46.dp)
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(com.foodbuzz.R.drawable.logo_cloche),
+                        contentDescription = "FoodBuzz logo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.height(46.dp).width(68.dp),
+                    )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -251,13 +258,13 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search for food, restaurants, grocery...", color = Color(0xFF9A909D)) },
+                    placeholder = { Text("Search for food, restaurants, grocery...", color = Color(0xFF9A909D), fontSize = 14.sp, maxLines = 1) },
                     leadingIcon = { Text("🔍", fontSize = 18.sp) },
                     trailingIcon = {
                         Box(
                             modifier = Modifier
                                 .padding(end = 6.dp)
-                                .size(38.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
                                 .background(Maroon)
                                 .clickable {
@@ -269,7 +276,7 @@ fun HomeScreen(
                                 repeat(3) { row ->
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(modifier = Modifier.width(6.dp).height(2.dp).background(Color.White))
-                                        Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFFFBBF24)))
+                                        Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(BrandGold))
                                         Box(modifier = Modifier.width(if (row == 1) 4.dp else 6.dp).height(2.dp).background(Color.White))
                                     }
                                 }
@@ -350,17 +357,30 @@ fun HomeScreen(
                     fun CategoryTile(emoji: String, label: String, onClick: () -> Unit) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.width(66.dp).clickable(onClick = onClick),
+                            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(62.dp)
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(Color.White)
                                     .border(1.dp, Color(0xFFF3E4D8), RoundedCornerShape(18.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(emoji, fontSize = 30.sp)
+                                if (emoji == "⋯") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        repeat(2) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                repeat(2) {
+                                                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Maroon))
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Text(emoji, fontSize = 30.sp)
+                                }
                             }
                             Spacer(Modifier.height(5.dp))
                             Text(
@@ -369,24 +389,28 @@ fun HomeScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 2,
                                 lineHeight = 15.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
                     if (!expandedCategories) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            val firstFour = HOME_CATEGORIES.take(4)
-                            items(firstFour, key = { it.label }) { category ->
-                                CategoryTile(category.emoji, category.label) {
-                                    query = category.keyword
-                                    load()
+                        // Six equal tiles across the full width (reference layout).
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            HOME_CATEGORIES.take(4).forEach { category ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    CategoryTile(category.emoji, category.label) {
+                                        query = category.keyword
+                                        load()
+                                    }
                                 }
                             }
                             if (onOpenGrocery != null) {
-                                item {
+                                Box(modifier = Modifier.weight(1f)) {
                                     CategoryTile("🧺", "Grocery") { onOpenGrocery.invoke() }
                                 }
                             }
-                            item {
+                            Box(modifier = Modifier.weight(1f)) {
                                 CategoryTile("⋯", "More") { expandedCategories = true }
                             }
                         }
@@ -394,18 +418,28 @@ fun HomeScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             val tiles = HOME_CATEGORIES.chunked(4)
                             tiles.forEach { rowTiles ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     rowTiles.forEach { category ->
-                                        CategoryTile(category.emoji, category.label) {
-                                            query = category.keyword
-                                            load()
-                                            expandedCategories = false
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            CategoryTile(category.emoji, category.label) {
+                                                query = category.keyword
+                                                load()
+                                                expandedCategories = false
+                                            }
                                         }
+                                    }
+                                    if (rowTiles.size < 4) {
+                                        repeat(4 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                             }
                             if (onOpenGrocery != null) {
-                                CategoryTile("🧺", "Grocery") { onOpenGrocery.invoke() }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        CategoryTile("🧺", "Grocery") { onOpenGrocery.invoke() }
+                                    }
+                                    repeat(3) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
                         }
                     }
@@ -477,7 +511,7 @@ fun HomeScreen(
                                 "♥${if (favIds.isNotEmpty()) " · ${favIds.size}" else ""}",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (favSelected) Color.White else Color(0xFFF97316),
+                                color = if (favSelected) Color.White else BrandOrange,
                             )
                         }
                     }
@@ -562,11 +596,31 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Biryani Festival", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 26.sp)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Kacchi, tehari & kebab — hot and fresh", color = Color.White.copy(alpha = 0.85f), fontSize = 12.5.sp)
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append("Biryani") }
+                                withStyle(SpanStyle(fontSize = 19.sp)) { append(" 👑") }
+                                withStyle(SpanStyle(color = BrandOrange, fontStyle = FontStyle.Italic)) { append("\nFestival") }
+                            },
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 31.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("Kacchi, Tehri & Kebab — hot and fresh in Chandpur", color = Color.White.copy(alpha = 0.9f), fontSize = 12.5.sp, lineHeight = 17.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                    ) {
+                        Text("Order Biryani →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    }
                 }
-                Text("🍛", fontSize = 56.sp)
+                Text("🍛", fontSize = 64.sp)
             }
         }
         return
@@ -584,60 +638,47 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
     Column {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxWidth().height(188.dp),
+            modifier = Modifier.fillMaxWidth().height(178.dp),
         ) { page ->
             val banner = banners[page]
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(24.dp))
-                    .background(PandaGradient)
+                    .background(MaroonGradient)
                     .clickable { onBannerClick(banner) },
             ) {
-                // Fallback layer (always composed): shows if the photo is missing/slow.
-                Text("🍛", fontSize = 64.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 24.dp))
-                if (!banner.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = banner.imageUrl,
-                        contentDescription = banner.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                // Text block (left, on solid burgundy — never cropped)
+                Column(
+                    modifier = Modifier.weight(1.08f).fillMaxHeight().padding(start = 18.dp, top = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = buildAnnotatedString {
+                            val words = banner.title.trim().split(Regex("\\s+"))
+                            withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) {
+                                append(words.firstOrNull().orEmpty())
+                            }
+                            withStyle(SpanStyle(fontSize = 19.sp)) { append(" 👑") }
+                            if (words.size > 1) {
+                                withStyle(SpanStyle(color = BrandOrange, fontStyle = FontStyle.Italic)) {
+                                    append("\n" + words.drop(1).joinToString(" "))
+                                }
+                            }
+                        },
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        lineHeight = 30.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF4A0619).copy(alpha = 0.9f), Color(0xFF4A0619).copy(alpha = 0.4f), Color.Transparent))),
-                )
-                Column(modifier = Modifier.align(Alignment.CenterStart).padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Text(
-                            text = buildAnnotatedString {
-                                val words = banner.title.trim().split(Regex("\\s+"))
-                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) {
-                                    append(words.firstOrNull().orEmpty())
-                                }
-                                if (words.size > 1) {
-                                    withStyle(SpanStyle(color = Color(0xFFF97316), fontStyle = FontStyle.Italic)) {
-                                        append(" " + words.drop(1).joinToString(" "))
-                                    }
-                                }
-                            },
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            lineHeight = 34.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Text("👑", fontSize = 22.sp, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
-                    }
                     if (!banner.subtitle.isNullOrBlank()) {
-                        Spacer(Modifier.height(5.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             banner.subtitle,
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.9f),
                             fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -647,12 +688,40 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Brush.horizontalGradient(listOf(Color(0xFFFBBF24), Color(0xFFF97316))))
-                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
-                            Text("${banner.ctaLabel} →", color = Color(0xFF4A0619), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("${banner.ctaLabel} →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     }
+                }
+                // Food photography (right) — fades into the burgundy panel
+                Box(
+                    modifier = Modifier.weight(0.92f).fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("🍛", fontSize = 64.sp)
+                    if (!banner.imageUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = banner.imageUrl,
+                            contentDescription = banner.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color(0xFF390014).copy(alpha = 0.95f),
+                                        Color(0xFF390014).copy(alpha = 0.25f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            ),
+                    )
                 }
             }
         }
@@ -667,8 +736,9 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 3.dp)
-                            .size(if (selected) 8.dp else 6.dp)
-                            .clip(CircleShape)
+                            .width(if (selected) 20.dp else 7.dp)
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(999.dp))
                             .background(if (selected) Maroon else Color(0xFFD8CDBB)),
                     )
                 }
@@ -712,7 +782,7 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(
-                if (isFreeDelivery) Brush.horizontalGradient(listOf(Color(0xFFF97316), Color(0xFFEA580C)))
+                if (isFreeDelivery) Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
                 else MaroonGradient,
             )
             .clickable(onClick = onClick)
@@ -768,7 +838,7 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
                     coupon.code,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF4A0619),
+                    color = Color(0xFF390014),
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
