@@ -659,12 +659,16 @@ fun RestaurantMobileScreen(
                                 .padding(vertical = 12.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                "📋 Active Orders",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (!showHistory) Color.White else Color(0xFF4A4450),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = if (!showHistory) Color.White else Color(0xFF4A4450), size = 15.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Active Orders",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (!showHistory) Color.White else Color(0xFF4A4450),
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -675,12 +679,16 @@ fun RestaurantMobileScreen(
                                 .padding(vertical = 12.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                "↺ History",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (showHistory) Color.White else Color(0xFF4A4450),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = if (showHistory) Color.White else Color(0xFF4A4450), size = 15.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "History",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (showHistory) Color.White else Color(0xFF4A4450),
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -698,7 +706,7 @@ fun RestaurantMobileScreen(
                 fun OrdersList() {
                     if (orders.isEmpty()) {
                         EmptyState(
-                            emoji = if (showHistory) "🧾" else "🏪",
+                            iconRes = if (showHistory) FoodBuzzIcons.Receipt else FoodBuzzIcons.Store,
                             title = if (showHistory) "No past orders yet." else "No active orders right now.",
                             subtitle = if (showHistory) "Completed and cancelled orders will show up here."
                             else "New orders will appear here when customers place them.",
@@ -758,10 +766,10 @@ fun RestaurantMobileScreen(
                                         .background(MaroonGradient)
                                         .padding(14.dp),
                                 ) {
-                                    Text(
-                                        "🍴",
-                                        fontSize = 52.sp,
-                                        color = Color.White.copy(alpha = 0.22f),
+                                    FoodBuzzIcon(
+                                        FoodBuzzIcons.Fork,
+                                        tint = Color.White.copy(alpha = 0.22f),
+                                        size = 66.dp,
                                         modifier = Modifier.align(Alignment.BottomEnd),
                                     )
                                     Row(verticalAlignment = Alignment.Top) {
@@ -772,7 +780,7 @@ fun RestaurantMobileScreen(
                                                 .background(Brush.horizontalGradient(listOf(Color(0xFF5B21B6), Color(0xFF7C2D12)))),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Text("🍽️", fontSize = 38.sp)
+                                            FoodBuzzIcon(FoodBuzzIcons.Food, tint = Color.White, size = 44.dp)
                                             if (!rest.imageUrl.isNullOrBlank()) {
                                                 AsyncImage(
                                                     model = rest.imageUrl,
@@ -802,21 +810,35 @@ fun RestaurantMobileScreen(
                                                 }
                                             }
                                             Spacer(Modifier.height(8.dp))
-                                            Text(
-                                                "🛵 Delivery: ${if (rest.deliveryMode == "restaurant") "Your riders" else "On"}",
-                                                fontSize = 13.sp,
-                                                color = Color.White.copy(alpha = 0.92f),
-                                            )
-                                            Text(
-                                                "🪙 Commission: ${rest.commissionPercent}%",
-                                                fontSize = 13.sp,
-                                                color = Color.White.copy(alpha = 0.92f),
-                                            )
-                                            Text(
-                                                "🏪 ${partnerModeLabel(rest.deliveryMode)}",
-                                                fontSize = 13.sp,
-                                                color = Color.White.copy(alpha = 0.92f),
-                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = BrandGold, size = 15.dp)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    "Delivery: ${if (rest.deliveryMode == "restaurant") "Your riders" else "On"}",
+                                                    fontSize = 13.sp,
+                                                    color = Color.White.copy(alpha = 0.92f),
+                                                )
+                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                FoodBuzzIcon(FoodBuzzIcons.Coins, tint = BrandGold, size = 15.dp)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    "Commission: ${rest.commissionPercent}%",
+                                                    fontSize = 13.sp,
+                                                    color = Color.White.copy(alpha = 0.92f),
+                                                )
+                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                FoodBuzzIcon(FoodBuzzIcons.Store, tint = BrandGold, size = 15.dp)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    partnerModeLabel(rest.deliveryMode),
+                                                    fontSize = 13.sp,
+                                                    color = Color.White.copy(alpha = 0.92f),
+                                                )
+                                            }
                                         }
                                         Switch(
                                             checked = rest.isOpen,
@@ -871,7 +893,7 @@ fun RestaurantMobileScreen(
                                         .padding(16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("📋", fontSize = 54.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 54.dp)
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("Menu", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
@@ -908,7 +930,7 @@ fun RestaurantMobileScreen(
                         2 -> {
                             item {
                                 SegmentedPills(
-                                    labels = listOf("🍴 Food", "🎟 Coupons", "🗂 Categories"),
+                                    labels = listOf("Food", "Coupons", "Categories"),
                                     selected = menuSection,
                                     onSelect = { menuSection = it },
                                 )
@@ -932,7 +954,7 @@ fun RestaurantMobileScreen(
                                             value = menuSearch,
                                             onValueChange = { menuSearch = it },
                                             placeholder = { Text("Search food by name") },
-                                            leadingIcon = { Text("🔍", fontSize = 16.sp) },
+                                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
                                             singleLine = true,
                                             shape = RoundedCornerShape(999.dp),
                                             modifier = Modifier.fillMaxWidth(),
@@ -981,7 +1003,7 @@ fun RestaurantMobileScreen(
                                     if (filteredMenuItems.isEmpty()) {
                                         item {
                                             EmptyState(
-                                                emoji = "🍽️",
+                                                iconRes = FoodBuzzIcons.Food,
                                                 title = if (menuItems.isEmpty()) "No menu items yet." else "No items match.",
                                                 subtitle = if (menuItems.isEmpty()) "Tap Add New Food to create your first dish with photo, price, variants and add-ons."
                                                 else "Try another search or filter.",
@@ -1001,7 +1023,7 @@ fun RestaurantMobileScreen(
                                                         modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFF8EFD9)),
                                                         contentAlignment = Alignment.Center,
                                                     ) {
-                                                        Text(dishEmoji(item.name), fontSize = 28.sp)
+                                                        FoodBuzzIcon(categoryIconResForText(item.name), tint = Maroon, size = 34.dp)
                                                         item.imageUrl?.let { url ->
                                                             AsyncImage(
                                                                 model = url,
@@ -1032,7 +1054,7 @@ fun RestaurantMobileScreen(
                                                             }
                                                             if (item.isVeg) {
                                                                 Spacer(Modifier.width(7.dp))
-                                                                Text("🌱 Veg", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
+                                                                Text("Veg", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
                                                             }
                                                         }
                                                     }
@@ -1151,7 +1173,7 @@ fun RestaurantMobileScreen(
                                     if (filteredCoupons.isEmpty()) {
                                         item {
                                             EmptyState(
-                                                emoji = "🎟",
+                                                iconRes = FoodBuzzIcons.Ticket,
                                                 title = if (coupons.isEmpty()) "No coupons yet." else "No coupons in this tab.",
                                                 subtitle = if (coupons.isEmpty()) "Create your first restaurant coupon — it appears on your menu page for customers to copy."
                                                 else "Try another tab.",
@@ -1171,7 +1193,7 @@ fun RestaurantMobileScreen(
                                                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFFDECEC)),
                                                         contentAlignment = Alignment.Center,
                                                     ) {
-                                                        Text("🎟", fontSize = 23.sp)
+                                                        FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 26.dp)
                                                     }
                                                     Spacer(Modifier.width(12.dp))
                                                     Column(modifier = Modifier.weight(1f)) {
@@ -1221,7 +1243,11 @@ fun RestaurantMobileScreen(
                                                 }
                                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
                                                     TextButton(onClick = { analyticsCoupon = coupon }) {
-                                                        Text("📊 Analytics", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        FoodBuzzIcon(FoodBuzzIcons.Chart, tint = Color(0xFFD97706), size = 15.dp)
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text("Analytics", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                                    }
                                                     }
                                                     TextButton(onClick = { openEditCoupon(coupon) }) {
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1300,7 +1326,7 @@ fun RestaurantMobileScreen(
                                     if (categories.isEmpty()) {
                                         item {
                                             EmptyState(
-                                                emoji = "🗂",
+                                                iconRes = FoodBuzzIcons.Grid,
                                                 title = "No categories yet.",
                                                 subtitle = "Add categories like Biryani or Drinks to organize your menu.",
                                             )
@@ -1315,7 +1341,7 @@ fun RestaurantMobileScreen(
                                             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                         ) {
                                             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Text("🗂", fontSize = 20.sp)
+                                                FoodBuzzIcon(FoodBuzzIcons.Grid, tint = Maroon, size = 22.dp)
                                                 Spacer(Modifier.width(10.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(cat.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -1368,7 +1394,7 @@ fun RestaurantMobileScreen(
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("💡", fontSize = 22.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFFD97706), size = 22.dp)
                                     Spacer(Modifier.width(10.dp))
                                     Text(
                                         "Delivered orders are counted automatically as you complete them. Detailed revenue reports live in the web dashboard.",
@@ -1545,7 +1571,7 @@ fun RestaurantMobileScreen(
     analyticsCoupon?.let { coupon ->
         AlertDialog(
             onDismissRequest = { analyticsCoupon = null },
-            title = { Text("🎟 ${coupon.code} analytics") },
+            title = { Text("${coupon.code} analytics") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     ReportRow("Status", coupon.status.replaceFirstChar { it.uppercase() })
@@ -1789,7 +1815,7 @@ private fun MenuItemFormScreen(
                             modifier = Modifier.fillMaxWidth().height(172.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFF8EFD9)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("🍛", fontSize = 56.sp)
+                            FoodBuzzIcon(FoodBuzzIcons.Biryani, tint = Maroon, size = 60.dp)
                             val previewModel: Any? = pickedUri ?: imageUrl.ifBlank { null }
                             if (previewModel != null) {
                                 AsyncImage(
@@ -1926,12 +1952,12 @@ private fun MenuItemFormScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.width(110.dp),
                                 )
-                                Text("✕", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626),
+                                FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color(0xFFDC2626), size = 17.dp,
                                     modifier = Modifier.clickable { variants.removeAt(index) }.padding(6.dp))
                             }
                         }
                         Text(
-                            "＋ Add variant",
+                            "+ Add variant",
                             fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706),
                             modifier = Modifier.clickable { variants.add(VariantDraft()) }.padding(6.dp),
                         )
@@ -1962,7 +1988,7 @@ private fun MenuItemFormScreen(
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.weight(1f),
                                     )
-                                    Text("✕", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626),
+                                    FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color(0xFFDC2626), size = 17.dp,
                                         modifier = Modifier.clickable { addonGroups.removeAt(gi) }.padding(6.dp))
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2001,12 +2027,12 @@ private fun MenuItemFormScreen(
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.width(96.dp),
                                         )
-                                        Text("✕", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626),
+                                        FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color(0xFFDC2626), size = 16.dp,
                                             modifier = Modifier.clickable { group.options.removeAt(oi) }.padding(6.dp))
                                     }
                                 }
                                 Text(
-                                    "＋ Add option",
+                                    "+ Add option",
                                     fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706),
                                     modifier = Modifier.clickable { group.options.add(AddonOptionDraft()) }.padding(4.dp),
                                 )

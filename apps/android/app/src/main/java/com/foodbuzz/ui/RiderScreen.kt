@@ -260,7 +260,9 @@ fun RiderScreen(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("📅 Today ⌄", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450))
+                                    FoodBuzzIcon(FoodBuzzIcons.Calendar, tint = Maroon, size = 15.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Today ⌄", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450))
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
@@ -311,13 +313,13 @@ fun RiderScreen(
                 fun OrdersSection() {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SegmentedPills(
-                            labels = listOf("📋 Active Orders", "☑ Completed Orders"),
+                            labels = listOf("Active Orders", "Completed Orders"),
                             selected = if (showHistory) 1 else 0,
                             onSelect = { showHistory = it == 1 },
                         )
                         if (orders.isEmpty()) {
                             EmptyState(
-                                emoji = "📦",
+                                iconRes = FoodBuzzIcons.Package,
                                 title = if (showHistory) "No delivered orders yet." else "No assigned orders yet.",
                                 subtitle = if (showHistory) "Delivered orders will appear here once you complete them."
                                 else "Your active orders will appear here once dispatch assigns them. Stay online!",
@@ -363,9 +365,10 @@ fun RiderScreen(
                                         .background(MaroonGradient)
                                         .padding(16.dp),
                                 ) {
-                                    Text(
-                                        "🛵",
-                                        fontSize = 72.sp,
+                                    FoodBuzzIcon(
+                                        FoodBuzzIcons.Scooter,
+                                        tint = Color.White.copy(alpha = 0.35f),
+                                        size = 88.dp,
                                         modifier = Modifier.align(Alignment.BottomEnd),
                                     )
                                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -412,11 +415,15 @@ fun RiderScreen(
                                             }
                                         }
                                         Spacer(Modifier.height(10.dp))
-                                        Text(
-                                            "🏍️ ${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}",
-                                            fontSize = 14.sp,
-                                            color = Color.White.copy(alpha = 0.95f),
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = BrandGold, size = 16.dp)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}",
+                                                fontSize = 14.sp,
+                                                color = Color.White.copy(alpha = 0.95f),
+                                            )
+                                        }
                                         Spacer(Modifier.height(6.dp))
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Box(
@@ -516,7 +523,7 @@ fun RiderScreen(
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("💡", fontSize = 22.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFFD97706), size = 22.dp)
                                     Spacer(Modifier.width(10.dp))
                                     Text(
                                         "While a delivery is active, your location is shared with the customer every 20 seconds so they can follow you live.",

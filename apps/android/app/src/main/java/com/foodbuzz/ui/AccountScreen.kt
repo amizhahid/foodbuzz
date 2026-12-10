@@ -156,14 +156,14 @@ fun AccountScreen(
                 )
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("👑", fontSize = 26.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandGold, size = 28.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Save on your future orders with FoodBuzz Pro", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 21.sp)
                             Spacer(Modifier.height(4.dp))
                             Text("Learn more →", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
-                        Text("👑", fontSize = 42.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandGold, size = 44.dp)
                     }
                     if (showPro) {
                         Spacer(Modifier.height(10.dp))

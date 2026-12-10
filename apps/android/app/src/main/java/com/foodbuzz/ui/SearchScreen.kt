@@ -247,7 +247,7 @@ fun SearchScreen(
                                                 Column(modifier = Modifier.padding(10.dp)) {
                                                     Text(restaurant.name, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Text("★", color = BrandGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 12.dp)
                                                         Text(
                                                             " ${restaurant.ratingAvg} · Min ${formatTaka(restaurant.minOrderPoisha)}",
                                                             fontSize = 12.sp,

@@ -241,9 +241,9 @@ fun RestaurantScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.weight(1f))
-                CircleIconButton(if (isFavourite) "♥" else "♡") { toggleFavourite() }
+                CircleIconButton(FoodBuzzIcons.Heart, tint = if (isFavourite) Color(0xFFE11D48) else Color(0xFF24132F)) { toggleFavourite() }
                 Spacer(Modifier.width(8.dp))
-                CircleIconButton("↗") { shareRestaurant() }
+                CircleIconButton(FoodBuzzIcons.Share) { shareRestaurant() }
             }
         }
 
@@ -497,7 +497,7 @@ fun RestaurantScreen(
                                     shape = RoundedCornerShape(20.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("🎟️ WELCOME10", fontWeight = FontWeight.ExtraBold, color = PandaPinkDark, fontSize = 16.sp)
+                                        Text("WELCOME10", fontWeight = FontWeight.ExtraBold, color = PandaPinkDark, fontSize = 16.sp)
                                         Text("10% off up to ${formatTaka(10000)} on orders over ${formatTaka(30000)} — apply in cart.", fontSize = 13.5.sp, color = Color(0xFF756B78))
                                     }
                                 }
@@ -508,7 +508,7 @@ fun RestaurantScreen(
                                     shape = RoundedCornerShape(20.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("🚴 FREEDEL", fontWeight = FontWeight.ExtraBold, color = PandaPinkDark, fontSize = 16.sp)
+                                        Text("FREEDEL", fontWeight = FontWeight.ExtraBold, color = PandaPinkDark, fontSize = 16.sp)
                                         Text("Free delivery on orders over ${formatTaka(50000)} — apply in cart.", fontSize = 13.5.sp, color = Color(0xFF756B78))
                                     }
                                 }
@@ -627,7 +627,7 @@ fun RestaurantScreen(
 }
 
 @Composable
-private fun CircleIconButton(symbol: String, onClick: () -> Unit) {
+private fun CircleIconButton(iconRes: Int, tint: Color = Color(0xFF24132F), onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(42.dp)
@@ -636,7 +636,7 @@ private fun CircleIconButton(symbol: String, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(symbol, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+        FoodBuzzIcon(iconRes, tint = tint, size = 20.dp)
     }
 }
 
@@ -685,7 +685,16 @@ private fun MenuItemRow(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(item.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (item.isVeg) "🟢 Veg" else "🔴 Non-veg", fontSize = 11.5.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E)),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (item.isVeg) "Veg" else "Non-veg", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E))
+                }
                 item.description?.let {
                     Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -749,20 +758,6 @@ private fun MenuItemRow(
                 ) { Text("Add", fontWeight = FontWeight.Bold) }
             }
         }
-    }
-}
-
-internal fun dishEmoji(name: String): String {
-    val text = name.lowercase()
-    return when {
-        "biryani" in text || "kacchi" in text -> "🍛"
-        "burger" in text -> "🍔"
-        "pizza" in text -> "🍕"
-        "salad" in text || "bowl" in text -> "🥗"
-        "coffee" in text || "tea" in text -> "☕"
-        "cake" in text || "dessert" in text -> "🍰"
-        "fries" in text -> "🍟"
-        else -> "🍽️"
     }
 }
 

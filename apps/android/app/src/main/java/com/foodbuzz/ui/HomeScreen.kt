@@ -82,6 +82,10 @@ internal val HOME_CATEGORIES = listOf(
     CategoryChip(R.drawable.ic_cat_healthy, "Healthy", "salad"),
     CategoryChip(R.drawable.ic_cat_drinks, "Drinks", "drink"),
     CategoryChip(R.drawable.ic_cat_dessert, "Desserts", "dessert"),
+    CategoryChip(R.drawable.ic_cat_chicken, "Chicken", "chicken"),
+    CategoryChip(R.drawable.ic_cat_beef, "Beef", "beef"),
+    CategoryChip(R.drawable.ic_cat_fish, "Fish", "fish"),
+    CategoryChip(R.drawable.ic_cat_snacks, "Snacks", "snacks"),
 )
 
 /** Maps free text (restaurant/dish name + description) to a custom category illustration. */
@@ -94,6 +98,10 @@ internal fun categoryIconResForText(text: String): Int {
         "biryani" in t || "kacchi" in t -> R.drawable.ic_cat_biryani
         "haleem" in t -> R.drawable.ic_cat_haleem
         "bengali" in t || "thali" in t -> R.drawable.ic_cat_bengali
+        "fish" in t || "hilsa" in t || "ilish" in t || "seafood" in t -> R.drawable.ic_cat_fish
+        "chicken" in t || "murgi" in t -> R.drawable.ic_cat_chicken
+        "beef" in t || "gorur" in t || "steak" in t || "mutton" in t -> R.drawable.ic_cat_beef
+        "snack" in t || "nugget" in t || "wings" in t || "fries" in t -> R.drawable.ic_cat_snacks
         "tea" in t || "coffee" in t -> R.drawable.ic_cat_tea
         "salad" in t || "healthy" in t || "bowl" in t -> R.drawable.ic_cat_healthy
         "drink" in t || "juice" in t || "borhani" in t -> R.drawable.ic_cat_drinks
@@ -294,7 +302,7 @@ fun HomeScreen(
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            "🎟 Code $code copied — paste it in your cart at checkout.",
+                            "Code $code copied — paste it in your cart at checkout.",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = PandaPinkDark,
@@ -556,8 +564,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                         Text(
                             text = buildAnnotatedString {
                                 withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append("Biryani") }
-                                withStyle(SpanStyle(fontSize = 19.sp)) { append(" 👑") }
-                                withStyle(SpanStyle(color = BrandOrange, fontStyle = FontStyle.Italic)) { append("\nFestival") }
+                                                                withStyle(SpanStyle(color = BrandOrange, fontStyle = FontStyle.Italic)) { append("\nFestival") }
                             },
                             fontSize = 27.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -576,7 +583,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                         Text("Order Biryani →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
-                Text("🍛", fontSize = 64.sp)
+                FoodBuzzIcon(FoodBuzzIcons.Biryani, tint = BrandGold, size = 72.dp)
             }
         }
         return
@@ -615,8 +622,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                             withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) {
                                 append(words.firstOrNull().orEmpty())
                             }
-                            withStyle(SpanStyle(fontSize = 19.sp)) { append(" 👑") }
-                            if (words.size > 1) {
+                                                        if (words.size > 1) {
                                 withStyle(SpanStyle(color = BrandOrange, fontStyle = FontStyle.Italic)) {
                                     append("\n" + words.drop(1).joinToString(" "))
                                 }
@@ -656,7 +662,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                     modifier = Modifier.weight(0.92f).fillMaxHeight(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("🍛", fontSize = 64.sp)
+                    FoodBuzzIcon(FoodBuzzIcons.Biryani, tint = BrandGold, size = 72.dp)
                     if (!banner.imageUrl.isNullOrBlank()) {
                         AsyncImage(
                             model = banner.imageUrl,
@@ -723,10 +729,10 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
             headlineBottom = "OFF"
         }
     }
-    val decoration = when (coupon.type) {
-        "percent" -> "🎟"
-        "free_delivery" -> "🛵"
-        else -> "💰"
+    val decorationRes = when (coupon.type) {
+        "percent" -> FoodBuzzIcons.Ticket
+        "free_delivery" -> FoodBuzzIcons.Scooter
+        else -> FoodBuzzIcons.Cash
     }
     val description = coupon.description ?: when (coupon.type) {
         "percent" -> "${coupon.value}% off" + (coupon.maxDiscountPoisha?.let { " up to ${formatTaka(it)}" } ?: "")
@@ -766,11 +772,11 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
                         )
                     }
                 }
-                Text(decoration, fontSize = 34.sp)
+                FoodBuzzIcon(decorationRes, tint = Color.White, size = 36.dp)
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                if (isFreeDelivery) description else "🎟 $description",
+                description,
                 color = Color.White.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
@@ -859,7 +865,11 @@ private fun RestaurantCard(
                             .background(Color(0xFFF4D58D))
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
-                        Text("★ Top Rated", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = Color(0xFF24132F), size = 11.dp)
+                        Spacer(Modifier.width(3.dp))
+                        Text("Top Rated", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                    }
                     }
                 }
                 Box(
@@ -912,7 +922,7 @@ private fun RestaurantCard(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🛵", fontSize = 12.sp)
+                    FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 15.dp)
                     Spacer(Modifier.width(4.dp))
                     Text(
                         "${deliveryModeLabel(restaurant.deliveryMode)} • Min ${formatTaka(restaurant.minOrderPoisha)}",

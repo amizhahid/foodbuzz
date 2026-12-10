@@ -146,7 +146,7 @@ fun OrdersScreen(
                         modifier = Modifier.size(124.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("📋", fontSize = 58.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 62.dp)
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(
@@ -181,7 +181,7 @@ fun OrdersScreen(
                                     .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(orderEmoji(order.restaurantName), fontSize = 34.sp)
+                                FoodBuzzIcon(categoryIconResForText(order.restaurantName), tint = Color.White, size = 38.dp)
                                 restaurantImages[order.restaurantName]?.let { url ->
                                     AsyncImage(
                                         model = url,
@@ -220,17 +220,21 @@ fun OrdersScreen(
                                             .background(Color(0xFFFEF3C7))
                                             .padding(horizontal = 9.dp, vertical = 4.dp),
                                     ) {
-                                        Text(
-                                            "💳 ${order.paymentMethod.uppercase()} ${paymentShortLabel(order.paymentStatus)}",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF92400E),
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Card, tint = Color(0xFF92400E), size = 13.dp)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                "${order.paymentMethod.uppercase()} ${paymentShortLabel(order.paymentStatus)}",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF92400E),
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.height(7.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("🗓", fontSize = 12.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Calendar, tint = Color(0xFF756B78), size = 14.dp)
                                     Spacer(Modifier.width(5.dp))
                                     Text(formatTime(order.placedAt), fontSize = 12.5.sp, color = Color(0xFF756B78))
                                 }
@@ -249,7 +253,7 @@ fun OrdersScreen(
                             modifier = Modifier.size(104.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("📋", fontSize = 48.sp)
+                            FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 52.dp)
                         }
                         Spacer(Modifier.height(12.dp))
                         Text("No more orders", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
@@ -409,12 +413,16 @@ fun OrderDetailScreen(
                                             }
                                             .padding(4.dp),
                                     ) {
-                                        Text("⧉", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BrandOrange)
+                                        FoodBuzzIcon(FoodBuzzIcons.Copy, tint = BrandOrange, size = 17.dp)
                                     }
                                 }
                                 Text(formatTime(current.placedAt), fontSize = 13.5.sp, color = Color(0xFF756B78))
                                 current.scheduledAt?.let {
-                                    Text("🗓 Scheduled for ${formatTime(it)}", fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(top = 3.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Calendar, tint = Color(0xFF756B78), size = 14.dp)
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp, color = Color(0xFF756B78))
+                                    }
                                 }
                             }
                             OrderStatusBadge(current.status)
@@ -744,7 +752,7 @@ fun OrderDetailScreen(
                                     modifier = Modifier.size(26.dp).clip(CircleShape).background(Color(0xFFDC2626)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("✕", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                    FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color.White, size = 14.dp)
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
@@ -820,7 +828,7 @@ fun OrderDetailScreen(
                                     value = trxId,
                                     onValueChange = { trxId = it.uppercase().filter { ch -> ch.isLetterOrDigit() } },
                                     placeholder = { Text("TrxID", color = Color(0xFF9A909D)) },
-                                    leadingIcon = { Text("🎟", fontSize = 15.sp) },
+                                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 19.dp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth(),
@@ -830,7 +838,7 @@ fun OrderDetailScreen(
                                     value = senderNumber,
                                     onValueChange = { senderNumber = it },
                                     placeholder = { Text("Your bKash/Nagad number", color = Color(0xFF9A909D)) },
-                                    leadingIcon = { Text("📞", fontSize = 15.sp) },
+                                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 18.dp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth(),
@@ -1070,7 +1078,7 @@ private fun OrderTrackingTimeline(order: Order) {
                         "done" -> Box(
                             modifier = Modifier.size(26.dp).clip(CircleShape).background(Maroon),
                             contentAlignment = Alignment.Center,
-                        ) { Text("✓", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White) }
+                        ) { FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 14.dp) }
                         "current" -> Box(
                             modifier = Modifier.size(26.dp).clip(CircleShape).background(BrandOrange),
                             contentAlignment = Alignment.Center,
@@ -1078,7 +1086,7 @@ private fun OrderTrackingTimeline(order: Order) {
                         "cancelled" -> Box(
                             modifier = Modifier.size(26.dp).clip(CircleShape).background(Color(0xFFDC2626)),
                             contentAlignment = Alignment.Center,
-                        ) { Text("✕", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White) }
+                        ) { FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color.White, size = 14.dp) }
                         else -> Box(
                             modifier = Modifier.size(26.dp).clip(CircleShape).background(Color.White).border(2.dp, Color(0xFFE5E0DC), CircleShape),
                             contentAlignment = Alignment.Center,
@@ -1156,18 +1164,6 @@ private fun TrackingCard(
     }
 }
 
-
-private fun orderEmoji(restaurantName: String): String {
-    val text = restaurantName.lowercase()
-    return when {
-        "biryani" in text || "kacchi" in text -> "🍛"
-        "burger" in text -> "🍔"
-        "pizza" in text -> "🍕"
-        "salad" in text || "healthy" in text || "bowl" in text -> "🥗"
-        "coffee" in text -> "☕"
-        else -> "🍽️"
-    }
-}
 
 private fun paymentPillLabel(status: String): String = when (status) {
     "paid" -> "Paid"

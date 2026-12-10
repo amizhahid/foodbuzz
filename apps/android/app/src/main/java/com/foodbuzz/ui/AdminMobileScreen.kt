@@ -219,7 +219,7 @@ fun AdminMobileScreen(
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("💰", fontSize = 30.sp)
+                    FoodBuzzIcon(FoodBuzzIcons.Cash, tint = BrandGold, size = 32.dp)
                     Spacer(Modifier.width(12.dp))
                     Box(modifier = Modifier.width(1.dp).height(38.dp).background(Color.White.copy(alpha = 0.25f)))
                     Spacer(Modifier.width(12.dp))
@@ -231,7 +231,7 @@ fun AdminMobileScreen(
                         Text("COD outstanding", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
                         Text(formatTaka(s.codDuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     }
-                    Text("🍽️", fontSize = 30.sp, color = Color.White.copy(alpha = 0.3f))
+                    FoodBuzzIcon(FoodBuzzIcons.Food, tint = Color.White.copy(alpha = 0.3f), size = 30.dp)
                 }
             }
 
@@ -321,7 +321,8 @@ fun AdminMobileScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("🔍 Search name or email") },
+                    placeholder = { Text("Search name or email") },
+                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
                     singleLine = true,
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.weight(1f),
@@ -359,7 +360,7 @@ fun AdminMobileScreen(
             when (tab) {
                 AdminTab.Payments -> {
                     if (claims.isEmpty()) {
-                        item { Text("No payments waiting for verification. 🎉") }
+                        item { Text("No payments waiting for verification.") }
                     }
                     items(claims, key = { it.id }) { claim ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -497,7 +498,7 @@ fun AdminMobileScreen(
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    if (editingBannerId == null) "➕ New slider banner" else "✏️ Editing banner",
+                                    if (editingBannerId == null) "New slider banner" else "Editing banner",
                                     fontWeight = FontWeight.Bold,
                                 )
                                 OutlinedTextField(value = bTitle, onValueChange = { bTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -611,7 +612,7 @@ fun AdminMobileScreen(
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    if (editingPromoId == null) "🎟 New coupon code" else "✏️ Editing coupon",
+                                    if (editingPromoId == null) "New coupon code" else "Editing coupon",
                                     fontWeight = FontWeight.Bold,
                                 )
                                 OutlinedTextField(value = cCode, onValueChange = { cCode = it.uppercase() }, label = { Text("Code * (e.g. EID50)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -683,7 +684,11 @@ fun AdminMobileScreen(
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("🎟 ${promo.code}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 17.dp)
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(promo.code, fontWeight = FontWeight.Bold)
+                                    }
                                     Text(
                                         if (promo.isActive) "● Live" else "○ Off",
                                         fontSize = 12.sp,
@@ -734,7 +739,7 @@ fun AdminMobileScreen(
                                     modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFF3E8DB)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("🍽️", fontSize = 30.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Food, tint = Maroon, size = 34.dp)
                                     restaurantImages[restaurant.id]?.let { url ->
                                         AsyncImage(
                                             model = url,

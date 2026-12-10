@@ -173,7 +173,7 @@ fun GroceryScreen(
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("★", color = BrandGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 13.dp)
                                         Text(
                                             " ${shop.ratingAvg} · Min ${formatTaka(shop.minOrderPoisha)}",
                                             fontSize = 12.5.sp,
@@ -298,8 +298,12 @@ fun GroceryScreen(
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
+                                                if (busyItemId != item.id) {
+                                                    FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color(0xFF390014), size = 15.dp)
+                                                    Spacer(Modifier.width(5.dp))
+                                                }
                                                 Text(
-                                                    if (busyItemId == item.id) "Adding…" else "🛒 Add",
+                                                    if (busyItemId == item.id) "Adding…" else "Add",
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     color = Color(0xFF390014),

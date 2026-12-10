@@ -101,7 +101,7 @@ fun SwitchWorkspacePill(onClick: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("⇄", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+        FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = Color(0xFFB4232E), size = 15.dp)
         Spacer(Modifier.width(5.dp))
         Text("Switch Workspace", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
         Spacer(Modifier.width(3.dp))
@@ -121,7 +121,7 @@ fun LogoutPill(onClick: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("↪", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+        FoodBuzzIcon(FoodBuzzIcons.Logout, tint = Color(0xFFDC2626), size = 15.dp)
         Spacer(Modifier.width(5.dp))
         Text("Logout", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
     }
@@ -225,9 +225,9 @@ fun SegmentedPills(labels: List<String>, selected: Int, onSelect: (Int) -> Unit)
     }
 }
 
-/** Big-emoji empty state in a soft tinted circle. */
+/** Empty state: unified outline icon in a soft tinted circle. */
 @Composable
-fun EmptyState(emoji: String, title: String, subtitle: String) {
+fun EmptyState(iconRes: Int, title: String, subtitle: String) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -236,7 +236,7 @@ fun EmptyState(emoji: String, title: String, subtitle: String) {
             modifier = Modifier.size(132.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(emoji, fontSize = 64.sp)
+            FoodBuzzIcon(iconRes, tint = Maroon, size = 64.dp)
         }
         Spacer(Modifier.height(14.dp))
         Text(title, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF2D1420))
@@ -251,7 +251,7 @@ fun EmptyState(emoji: String, title: String, subtitle: String) {
     }
 }
 
-/** Small section heading with an orange glyph (📊 Workspaces / Earnings snapshot). */
+/** Small section heading with a unified outline icon. */
 @Composable
 fun SectionHeading(iconRes: Int, title: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -507,7 +507,8 @@ fun FoodBuzzBottomNavigation(
                             FoodBuzzIcon(
                                 item.iconRes,
                                 contentDescription = item.label,
-                                tint = if (selected) Color.White else Maroon,
+                                tint = Maroon,
+                                active = selected,
                                 size = 28.dp,
                             )
                             if (index == cartIndex && cartBadgeCount > 0) {
@@ -615,6 +616,31 @@ object FoodBuzzIcons {
     val Shield = R.drawable.ic_fb_shield
     val ImageIcon = R.drawable.ic_fb_image
     val Camera = R.drawable.ic_fb_camera
+    val Logout = R.drawable.ic_fb_logout
+    val Calendar = R.drawable.ic_fb_calendar
+    val Plus = R.drawable.ic_fb_plus
+    val Minus = R.drawable.ic_fb_minus
+    val Close = R.drawable.ic_fb_close
+    val Info = R.drawable.ic_fb_info
+    val Help = R.drawable.ic_fb_help
+    val Refund = R.drawable.ic_fb_refund
+    val Percent = R.drawable.ic_fb_percent
+    val Paid = R.drawable.ic_fb_paid
+    val Failed = R.drawable.ic_fb_failed
+    val Filter = R.drawable.ic_fb_filter
+    val Sort = R.drawable.ic_fb_sort
+    val Grid = R.drawable.ic_fb_grid
+    val Share = R.drawable.ic_fb_share
+    val Copy = R.drawable.ic_fb_copy
+    val Refresh = R.drawable.ic_fb_refresh
+    val Globe = R.drawable.ic_fb_globe
+    val Package = R.drawable.ic_fb_package
+
+    // Extended food categories
+    val Chicken = R.drawable.ic_cat_chicken
+    val Beef = R.drawable.ic_cat_beef
+    val Fish = R.drawable.ic_cat_fish
+    val Snacks = R.drawable.ic_cat_snacks
 }
 
 /** Muted burgundy used for disabled icons. */
@@ -628,11 +654,12 @@ fun FoodBuzzIcon(
     modifier: Modifier = Modifier,
     tint: Color = Maroon,
     size: androidx.compose.ui.unit.Dp = 24.dp,
+    active: Boolean = false,
 ) {
     Image(
         painter = painterResource(res),
         contentDescription = contentDescription,
-        colorFilter = ColorFilter.tint(tint),
+        colorFilter = ColorFilter.tint(if (active) Color.White else tint),
         modifier = modifier.size(size),
     )
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,10 +76,10 @@ import kotlinx.coroutines.launch
 
 private enum class AuthMode { Login, Register, Forgot }
 
-private enum class RegisterRole(val apiValue: String, val icon: String, val label: String) {
-    Customer("customer", "👤", "Customer"),
-    Restaurant("restaurant", "🏪", "Restaurant"),
-    Rider("rider", "🚴", "Rider"),
+private enum class RegisterRole(val apiValue: String, val label: String) {
+    Customer("customer", "Customer"),
+    Restaurant("restaurant", "Restaurant"),
+    Rider("rider", "Rider"),
 }
 
 /**
@@ -88,6 +89,7 @@ private enum class RegisterRole(val apiValue: String, val icon: String, val labe
  * optional — accounts work immediately), and forgot-password via email reset code.
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var mode by remember { mutableStateOf(AuthMode.Login) }
     var role by remember { mutableStateOf(RegisterRole.Customer) }
@@ -106,6 +108,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var restLng by remember { mutableStateOf("") }
 
     var showOtp by remember { mutableStateOf(false) }
+    var showIconCatalog by remember { mutableStateOf(false) }
     var keepSignedIn by remember { mutableStateOf(true) }
     var showTerms by remember { mutableStateOf(false) }
     var otpCode by remember { mutableStateOf("") }
@@ -143,6 +146,11 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
         error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Something went wrong"
     }
 
+    if (showIconCatalog) {
+        IconCatalogScreen(onClose = { showIconCatalog = false })
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Burgundy branded header: logo + motto + food photography ───
         Box(
@@ -159,7 +167,10 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     Image(
                         painter = painterResource(R.drawable.logo_mark),
                         contentDescription = "FoodBuzz logo",
-                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)),
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .combinedClickable(onClick = {}, onLongClick = { showIconCatalog = true }),
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -186,7 +197,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when (mode) {
-                                AuthMode.Login -> "Welcome Back 👋"
+                                AuthMode.Login -> "Welcome Back"
                                 AuthMode.Register -> "Create Your Account"
                                 AuthMode.Forgot -> "Forgot password?"
                             },
@@ -212,7 +223,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         modifier = Modifier.size(width = 132.dp, height = 104.dp).clip(RoundedCornerShape(18.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(if (mode == AuthMode.Register) "🍔" else "🍛", fontSize = 52.sp)
+                        FoodBuzzIcon(if (mode == AuthMode.Register) FoodBuzzIcons.Burger else FoodBuzzIcons.Biryani, tint = BrandGold, size = 58.dp)
                         AsyncImage(
                             model = if (mode == AuthMode.Register) {
                                 "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/62/NCI_Visuals_Food_Hamburger.jpg/960px-NCI_Visuals_Food_Hamburger.jpg"
@@ -328,7 +339,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 .border(1.5.dp, if (keepSignedIn) Maroon else Color(0xFFC9BFB4), RoundedCornerShape(7.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (keepSignedIn) Text("✓", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            if (keepSignedIn) FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 14.dp)
                         }
                         Spacer(Modifier.width(8.dp))
                         Text("Keep me signed in", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
@@ -385,7 +396,11 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     border = BorderStroke(1.5.dp, Maroon),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Maroon),
                     modifier = Modifier.fillMaxWidth().height(54.dp),
-                ) { Text("✉  Sign in with Email Code", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+                ) { Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Email, tint = Color.White, size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sign in with Email Code", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                } }
 
                 if (showOtp) {
                     Spacer(Modifier.height(14.dp))
@@ -539,7 +554,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                         .border(2.dp, Color.White, CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("✓", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                    FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 13.dp)
                                 }
                             }
                         }

@@ -134,7 +134,7 @@ fun CartScreen(
                             .background(Color(0xFFF8EFD9)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("🧺", fontSize = 52.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Maroon, size = 54.dp)
                     }
                     Spacer(Modifier.height(18.dp))
                     Text("Hungry?", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
@@ -293,7 +293,11 @@ fun CartScreen(
                             .background(Color(0xFFFFF3D9))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
-                        Text("🎟 Promo: ${current.promoCode}", fontWeight = FontWeight.Bold, color = Color(0xFF390014), modifier = Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Color(0xFF390014), size = 17.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Promo: ${current.promoCode}", fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                        }
                         TextButton(enabled = !busy, onClick = { runBusy { ApiClient.removePromo() } }) {
                             Text("Remove", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold)
                         }
@@ -340,7 +344,11 @@ fun CartScreen(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("ⓘ Delivery fee is calculated at checkout by distance.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFF756B78), size = 15.dp)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Delivery fee is calculated at checkout by distance.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                }
                 Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = onCheckout,
@@ -348,7 +356,7 @@ fun CartScreen(
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     enabled = !busy,
-                ) { Text("➔ Proceed to Checkout", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White) }
+                ) { Text("Proceed to Checkout", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White) }
             }
         }
         }

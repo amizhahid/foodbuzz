@@ -385,7 +385,7 @@ private fun WorkspacePicker(
                             .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("👤", fontSize = 23.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Person, tint = Color.White, size = 24.dp)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -461,7 +461,7 @@ private fun WorkspacePicker(
                         tileBackground = Color(0xFFFFE3C2),
                         cardBackground = Color(0xFFFFF3E6),
                         accent = Color(0xFFFFE0B8),
-                        illustration = "🛍️",
+                        illustrationRes = FoodBuzzIcons.Bag,
                         badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
                         title = "Order Food",
                         subtitle = "Browse restaurants, add to cart and track your order live.",
@@ -473,7 +473,7 @@ private fun WorkspacePicker(
                         tileBackground = Color(0xFFE3DCFA),
                         cardBackground = Color(0xFFF2EEFD),
                         accent = Color(0xFFDDD2F7),
-                        illustration = "🛵",
+                        illustrationRes = FoodBuzzIcons.Scooter,
                         badgeRes = FoodBuzzIcons.Pin, badgeTint = Maroon,
                         title = if (hasRider) "Deliver – Rider" else "Become a rider",
                         subtitle = if (hasRider) "Assigned deliveries, navigation and track your earnings."
@@ -486,7 +486,7 @@ private fun WorkspacePicker(
                         tileBackground = Color(0xFFFFEDBE),
                         cardBackground = Color(0xFFFFF8E8),
                         accent = Color(0xFFFFECBB),
-                        illustration = "🏪",
+                        illustrationRes = FoodBuzzIcons.Store,
                         badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
                         title = "Restaurant Partner",
                         subtitle = if (hasPartner) "Manage orders, menu, earnings and restaurant settings."
@@ -500,7 +500,7 @@ private fun WorkspacePicker(
                             tileBackground = Color(0xFFD3E6FD),
                             cardBackground = Color(0xFFEAF3FE),
                             accent = Color(0xFFCBE2FC),
-                            illustration = "💻",
+                            illustrationRes = FoodBuzzIcons.Chart,
                             badgeRes = FoodBuzzIcons.Gear, badgeTint = Maroon,
                             title = "Admin",
                             subtitle = "Payment verification, dispatch, riders and restaurants.",
@@ -536,7 +536,7 @@ private fun WorkspaceChoiceCard(
     tileBackground: Color,
     cardBackground: Color,
     accent: Color,
-    illustration: String,
+    illustrationRes: Int,
     badgeRes: Int,
     badgeTint: Color,
     title: String,
@@ -590,7 +590,7 @@ private fun WorkspaceChoiceCard(
             }
             Spacer(Modifier.width(8.dp))
             Box(contentAlignment = Alignment.TopEnd) {
-                Text(illustration, fontSize = 56.sp)
+                FoodBuzzIcon(illustrationRes, tint = Maroon, size = 58.dp)
                 FoodBuzzIcon(badgeRes, tint = badgeTint, size = 17.dp, modifier = Modifier.offset(x = 4.dp, y = (-4).dp))
             }
         }
@@ -823,7 +823,7 @@ private fun CustomerShell(
                             .background(MaroonGradient),
                     ) {
                         Box(modifier = Modifier.align(Alignment.CenterEnd).width(230.dp).fillMaxHeight()) {
-                            Text("🍛", fontSize = 72.sp, modifier = Modifier.align(Alignment.Center))
+                            FoodBuzzIcon(FoodBuzzIcons.Biryani, tint = BrandGold, size = 84.dp, modifier = Modifier.align(Alignment.Center))
                             AsyncImage(
                                 model = "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Dum_Biryani_Plate.jpg/960px-Dum_Biryani_Plate.jpg",
                                 contentDescription = "Special offer food",
@@ -849,7 +849,7 @@ private fun CustomerShell(
                                 .semantics { contentDescription = "Close offer" },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("✕", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF780020))
+                            FoodBuzzIcon(FoodBuzzIcons.Close, tint = Maroon, size = 17.dp)
                         }
                         // Curved gold divider along the header bottom
                         Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(30.dp)) {
@@ -899,7 +899,7 @@ private fun CustomerShell(
                             textAlign = TextAlign.Center,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                            Text("✦", fontSize = 20.sp, color = BrandGold, fontWeight = FontWeight.ExtraBold)
+                            FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 18.dp)
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 savingsText,
@@ -909,7 +909,7 @@ private fun CustomerShell(
                                 color = BrandOrange,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text("✦", fontSize = 20.sp, color = BrandGold, fontWeight = FontWeight.ExtraBold)
+                            FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 18.dp)
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
