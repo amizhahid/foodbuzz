@@ -221,6 +221,7 @@ fun AccountScreen(
                         fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
+                PerkRow("🔔", "Order updates") { onOpenOrders() }
                 PerkRow("🏪", "Become a partner") { onOpenAddresses() }
                 PerkRow("📄", "Terms & policies") { showTerms = !showTerms }
                 if (showTerms) {

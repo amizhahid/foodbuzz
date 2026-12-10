@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +55,9 @@ fun RestaurantMobileScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var deliveredTotal by remember { mutableStateOf(0) }
+    var editingItem by remember { mutableStateOf<PartnerMenuItem?>(null) }
+    var priceText by remember { mutableStateOf("") }
     var showHistory by remember { mutableStateOf(false) }
     var menuItems by remember { mutableStateOf<List<PartnerMenuItem>>(emptyList()) }
     var busyId by remember { mutableStateOf<String?>(null) }
@@ -72,6 +77,7 @@ fun RestaurantMobileScreen(
             restaurant = ApiClient.fetchPartnerRestaurant()
             notPartner = false
             loadOrders()
+            runCatching { deliveredTotal = ApiClient.fetchPartnerOrders("history").size }
             runCatching { menuItems = ApiClient.fetchPartnerMenu().items }
         } catch (e: ApiException) {
             if (e.code == "not_a_partner") notPartner = true else error = friendlyError(e.code)
@@ -172,6 +178,30 @@ fun RestaurantMobileScreen(
                                         },
                                     )
                                 }
+                                Spacer(Modifier.height(14.dp))
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(if (showHistory) "—" else "${orders.size}", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Active orders", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                    }
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("$deliveredTotal", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Delivered", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                    }
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("${menuItems.size}", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Menu items", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                    }
+                                }
                             }
                         }
                     }
@@ -226,7 +256,12 @@ fun RestaurantMobileScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.name, fontWeight = FontWeight.Bold)
-                                    Text(formatTaka(item.pricePoisha), fontSize = 13.sp)
+                                    TextButton(onClick = {
+                                        editingItem = item
+                                        priceText = (item.pricePoisha / 100).toString()
+                                    }) {
+                                        Text("✎ ${formatTaka(item.pricePoisha)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PandaPink)
+                                    }
                                 }
                                 Text(if (item.isAvailable) "Available" else "Hidden", fontSize = 13.sp)
                                 Switch(
@@ -249,6 +284,49 @@ fun RestaurantMobileScreen(
                 }
             }
         }
+    }
+
+    editingItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { editingItem = null },
+            title = { Text("Edit price") },
+            text = {
+                Column {
+                    Text(item.name, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it },
+                        label = { Text("Price (taka)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val poisha = Math.round((priceText.trim().toDoubleOrNull() ?: 0.0) * 100).toInt()
+                    if (poisha <= 0) {
+                        error = "Please enter a valid price in taka, e.g. 350 or 349.50."
+                    } else {
+                        scope.launch {
+                            try {
+                                ApiClient.patchPartnerMenuItemPrice(item.id, poisha)
+                                editingItem = null
+                                menuItems = ApiClient.fetchPartnerMenu().items
+                            } catch (e: ApiException) {
+                                error = friendlyError(e.code)
+                            } catch (e: Exception) {
+                                error = e.message ?: "Couldn't update price"
+                            }
+                        }
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingItem = null }) { Text("Cancel") }
+            },
+        )
     }
 }
 

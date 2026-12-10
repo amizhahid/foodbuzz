@@ -8,6 +8,7 @@ composeBom = "2024.12.01"
 okhttp = "4.12.0"
 coroutines = "1.9.0"
 maplibre = "11.8.0"
+coil = "2.7.0"
 firebaseBom = "33.1.2"
 
 [libraries]
@@ -24,6 +25,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 maplibre-android = { group = "org.maplibre.gl", name = "android-sdk", version.ref = "maplibre" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
+coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

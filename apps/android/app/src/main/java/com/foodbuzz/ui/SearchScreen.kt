@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,7 +56,10 @@ private val POPULAR_SHOP_SEARCHES = listOf("chips", "biscuit", "coffee", "drinks
 
 /** Search tab (foodpanda-style): cuisines, featured, popular searches, results. */
 @Composable
-fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
+fun SearchScreen(
+    onOpenRestaurant: (RestaurantSummary) -> Unit,
+    onOpenGrocery: () -> Unit = {},
+) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var featured by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
@@ -117,6 +122,25 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                     keyboardActions = KeyboardActions(onSearch = { doSearch(query) }),
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+        }
+
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.White)
+                    .padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Restaurants", fontWeight = FontWeight.Bold, color = PandaPink, fontSize = 14.sp)
+            }
+            Box(
+                modifier = Modifier.weight(1f).clickable { onOpenGrocery() }.padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Grocery", fontWeight = FontWeight.SemiBold, color = Color(0xFF6B6159), fontSize = 14.sp)
             }
         }
 
@@ -185,7 +209,16 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                                                 .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Text(categoryEmoji(restaurant), fontSize = 44.sp)
+                                            if (!restaurant.imageUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = restaurant.imageUrl,
+                                                    contentDescription = restaurant.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Text(categoryEmoji(restaurant), fontSize = 44.sp)
+                                            }
                                         }
                                         Column(modifier = Modifier.padding(12.dp)) {
                                             Text(restaurant.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

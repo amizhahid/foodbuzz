@@ -28,6 +28,7 @@ data class RestaurantSummary(
     val id: String,
     val name: String,
     val description: String?,
+    val imageUrl: String?,
     val deliveryMode: String,
     val ratingAvg: Double,
     val ratingCount: Int,
@@ -52,6 +53,7 @@ data class MenuItem(
     val name: String,
     val description: String?,
     val pricePoisha: Int,
+    val imageUrl: String?,
     val isVeg: Boolean,
     val isAvailable: Boolean,
     val modifiers: List<ModifierGroup>,
@@ -201,6 +203,17 @@ data class AdminRider(
     val isOnline: Boolean,
     val isVerified: Boolean,
     val isActive: Boolean,
+)
+
+data class AdminUser(
+    val id: String,
+    val email: String,
+    val name: String?,
+    val phone: String?,
+    val role: String,
+    val emailVerified: Boolean,
+    val isActive: Boolean,
+    val createdAt: Long,
 )
 
 data class AdminRestaurant(
@@ -485,6 +498,7 @@ object ApiClient {
         id = json.optString("id"),
         name = json.optString("name"),
         description = json.optString("description").ifBlank { null },
+        imageUrl = json.optString("image_url", json.optString("imageUrl")).ifBlank { null },
         deliveryMode = json.optString("delivery_mode", json.optString("deliveryMode", "both")),
         ratingAvg = json.optDouble("rating_avg", json.optDouble("ratingAvg", 0.0)),
         ratingCount = json.optInt("rating_count", json.optInt("ratingCount", 0)),
@@ -534,6 +548,7 @@ object ApiClient {
                 name = item.optString("name"),
                 description = item.optString("description").ifBlank { null },
                 pricePoisha = item.optInt("price_poisha"),
+                imageUrl = item.optString("image_url").ifBlank { null },
                 isVeg = item.optInt("is_veg") == 1,
                 isAvailable = item.optInt("is_available") == 1,
                 modifiers = groups,
@@ -1039,6 +1054,31 @@ object ApiClient {
                 ownerEmail = r.optString("ownerEmail").ifBlank { null },
             )
         }
+    }
+
+    suspend fun fetchAdminUsers(query: String = ""): List<AdminUser> {
+        val path = if (query.isBlank()) "/v1/admin/users" else "/v1/admin/users?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
+        val items = request(path, auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val u = items.optJSONObject(i) ?: JSONObject()
+            AdminUser(
+                id = u.optString("id"),
+                email = u.optString("email"),
+                name = u.optString("name").ifBlank { null },
+                phone = u.optString("phone").ifBlank { null },
+                role = u.optString("role"),
+                emailVerified = u.optBoolean("emailVerified"),
+                isActive = u.optBoolean("isActive"),
+                createdAt = u.optLong("createdAt"),
+            )
+        }
+    }
+
+    suspend fun patchPartnerMenuItemPrice(itemId: String, pricePoisha: Int) {
+        request(
+            "/v1/partner/menu-items/$itemId", "PATCH",
+            JSONObject().put("pricePoisha", pricePoisha), auth = true,
+        )
     }
 
     suspend fun patchAdminRestaurant(restaurantId: String, isOpen: Boolean) {

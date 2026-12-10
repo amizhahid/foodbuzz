@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -195,7 +197,16 @@ fun GroceryScreen(
                                                     .background(Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                Text("🛒", fontSize = 30.sp)
+                                                if (!item.imageUrl.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = item.imageUrl,
+                                                        contentDescription = item.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                } else {
+                                                    Text("🛒", fontSize = 30.sp)
+                                                }
                                             }
                                             Spacer(Modifier.height(8.dp))
                                             Text(item.name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

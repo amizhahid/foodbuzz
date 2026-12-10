@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import androidx.compose.material3.MaterialTheme
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -84,6 +85,8 @@ fun RiderScreen(
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var showHistory by remember { mutableStateOf(false) }
     var earnings by remember { mutableStateOf<RiderEarnings?>(null) }
+    var todayDelivered by remember { mutableStateOf(0) }
+    var todayCodPoisha by remember { mutableStateOf(0) }
     var selectedOrderId by remember { mutableStateOf<String?>(null) }
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
     val scope = rememberCoroutineScope()
@@ -101,6 +104,18 @@ fun RiderScreen(
             rider = ApiClient.fetchRiderMe()
             notRegistered = false
             runCatching { earnings = ApiClient.fetchRiderEarnings() }
+            runCatching {
+                val history = ApiClient.fetchRiderOrders(true)
+                val nowCal = java.util.Calendar.getInstance()
+                val todayItems = history.filter { order ->
+                    val c = java.util.Calendar.getInstance()
+                    c.timeInMillis = order.placedAt
+                    c.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) &&
+                        c.get(java.util.Calendar.DAY_OF_YEAR) == nowCal.get(java.util.Calendar.DAY_OF_YEAR)
+                }
+                todayDelivered = todayItems.size
+                todayCodPoisha = todayItems.filter { it.paymentMethod == "cod" }.sumOf { it.totalPoisha }
+            }
             loadOrders()
         } catch (e: ApiException) {
             if (e.code == "not_registered_as_rider") {
@@ -243,6 +258,7 @@ fun RiderScreen(
                             Text("Delivered orders: ${earn.deliveredCount}")
                             Text("Delivery fees (all time): ${formatTaka(earn.deliveryFeePoisha)}")
                             Text("COD collected (all time): ${formatTaka(earn.codCollectedPoisha)}")
+                            Text("Today: $todayDelivered delivered • ${formatTaka(todayCodPoisha)} COD collected", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -250,7 +266,7 @@ fun RiderScreen(
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = showHistory, onClick = { showHistory = false }) { Text("Active") }
-                    Button(enabled = !showHistory, onClick = { showHistory = true }) { Text("Delivered") }
+                    Button(enabled = !showHistory, onClick = { showHistory = true }) { Text("Completed") }
                 }
                 Spacer(Modifier.height(8.dp))
                 if (orders.isEmpty()) {
@@ -285,6 +301,7 @@ fun RiderScreen(
 private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
     val context = LocalContext.current
     var order by remember { mutableStateOf<Order?>(null) }
+    var lastLoc by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -320,6 +337,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
                 if (hasPermission) {
                     val loc = deviceLastLocation(context)
                     if (loc != null) {
+                        lastLoc = loc
                         runCatching { ApiClient.postRiderLocation(loc.first, loc.second, orderId) }
                     }
                 }
@@ -401,6 +419,26 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
                         } else {
                             Text("Sharing your location with the customer every 20s while this delivery is active.", fontSize = 13.sp)
                         }
+                    }
+                }
+
+                lastLoc?.let { loc ->
+                    val custLat = current.lat
+                    val custLng = current.lng
+                    if (custLat != null && custLng != null) {
+                        Spacer(Modifier.height(12.dp))
+                        TrackingMapView(
+                            riderLat = loc.first,
+                            riderLng = loc.second,
+                            customerLat = custLat,
+                            customerLng = custLng,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Customer location — tap Navigate for turn-by-turn directions.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 

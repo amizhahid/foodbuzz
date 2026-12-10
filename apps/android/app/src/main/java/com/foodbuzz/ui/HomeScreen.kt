@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -432,7 +434,16 @@ private fun RestaurantCard(
                     .background(Brush.horizontalGradient(listOf(dark, light))),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(categoryEmoji(restaurant), fontSize = 62.sp)
+                if (!restaurant.imageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = restaurant.imageUrl,
+                        contentDescription = restaurant.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(categoryEmoji(restaurant), fontSize = 62.sp)
+                }
                 if (restaurant.ratingAvg >= 4.7) {
                     Box(
                         modifier = Modifier

@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.data.AdminUser
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +37,7 @@ import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Order
 import kotlinx.coroutines.launch
 
-private enum class AdminTab { Payments, Orders, Riders, Restaurants }
+private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers }
 
 /**
  * Admin mobile app: payment verification, dispatch, rider verification.
@@ -52,6 +54,8 @@ fun AdminMobileScreen(
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var riders by remember { mutableStateOf<List<AdminRider>>(emptyList()) }
     var restaurants by remember { mutableStateOf<List<AdminRestaurant>>(emptyList()) }
+    var users by remember { mutableStateOf<List<AdminUser>>(emptyList()) }
+    var searchQuery by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(AdminTab.Payments) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -67,6 +71,7 @@ fun AdminMobileScreen(
             orders = ApiClient.fetchAdminOrders()
             riders = ApiClient.fetchAdminRiders()
             restaurants = ApiClient.fetchAdminRestaurants()
+            runCatching { users = ApiClient.fetchAdminUsers(searchQuery) }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
                 "This account is not an admin. Sign in with an admin email (role=admin)."
@@ -131,6 +136,22 @@ fun AdminMobileScreen(
             )
         }
 
+        if (orders.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text("Recent orders by status", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    for ((status, group) in orders.groupBy { it.status }.entries.sortedByDescending { it.value.size }) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            Text(orderStatusLabel(status), modifier = Modifier.weight(1f), fontSize = 13.5.sp)
+                            Text("${group.size}", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             for (t in AdminTab.entries) {
@@ -143,6 +164,41 @@ fun AdminMobileScreen(
         }
         Spacer(Modifier.height(6.dp))
         TextButton(onClick = { scope.launch { loading = true; loadAll() } }) { Text("Refresh") }
+
+        if (tab == AdminTab.Riders || tab == AdminTab.Restaurants || tab == AdminTab.Customers) {
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search name or email") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = {
+                    scope.launch {
+                        loadAll()
+                    }
+                }) { Text("Search") }
+            }
+        }
+
+        val visibleRiders = if (searchQuery.isBlank()) {
+            riders
+        } else {
+            riders.filter {
+                it.name?.contains(searchQuery, ignoreCase = true) == true ||
+                    it.email.contains(searchQuery, ignoreCase = true)
+            }
+        }
+        val visibleRestaurants = if (searchQuery.isBlank()) {
+            restaurants
+        } else {
+            restaurants.filter {
+                it.name.contains(searchQuery, ignoreCase = true) ||
+                    it.ownerEmail?.contains(searchQuery, ignoreCase = true) == true
+            }
+        }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (tab) {
@@ -223,7 +279,7 @@ fun AdminMobileScreen(
                     if (riders.isEmpty()) {
                         item { Text("No riders registered yet.") }
                     }
-                    items(riders, key = { it.id }) { rider ->
+                    items(visibleRiders, key = { it.id }) { rider ->
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(rider.name ?: rider.email, fontWeight = FontWeight.Bold)
@@ -249,11 +305,43 @@ fun AdminMobileScreen(
                         }
                     }
                 }
+                AdminTab.Customers -> {
+                    if (users.isEmpty()) {
+                        item { Text("No customers found.") }
+                    }
+                    items(users, key = { it.id }) { user ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        user.name ?: user.email,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        user.role.replaceFirstChar { it.uppercase() },
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PandaPink,
+                                    )
+                                }
+                                Text(user.email, fontSize = 13.sp, color = androidx.compose.ui.graphics.Color(0xFF756B78))
+                                user.phone?.let { Text(it, fontSize = 13.sp) }
+                                Text(
+                                    "${if (user.emailVerified) "Email verified" else "Email not verified"} • " +
+                                        "${if (user.isActive) "Active" else "Inactive"} • since ${formatTime(user.createdAt)}",
+                                    fontSize = 12.5.sp,
+                                    color = androidx.compose.ui.graphics.Color(0xFF756B78),
+                                )
+                            }
+                        }
+                    }
+                }
                 AdminTab.Restaurants -> {
                     if (restaurants.isEmpty()) {
                         item { Text("No restaurants loaded.") }
                     }
-                    items(restaurants, key = { it.id }) { restaurant ->
+                    items(visibleRestaurants, key = { it.id }) { restaurant ->
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(restaurant.name, fontWeight = FontWeight.Bold)

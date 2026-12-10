@@ -481,6 +481,7 @@ private fun CustomerShell(
         )
         is CustomerScreen.Search -> com.foodbuzz.ui.SearchScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
+            onOpenGrocery = { screen = CustomerScreen.Grocery },
         )
         is CustomerScreen.Grocery -> com.foodbuzz.ui.GroceryScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },

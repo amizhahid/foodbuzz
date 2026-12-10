@@ -1,5 +1,14 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
@@ -48,6 +57,7 @@ fun OrdersScreen(
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var filterMode by remember { mutableStateOf("All") }
 
     LaunchedEffect(Unit) {
         try {
@@ -66,11 +76,48 @@ fun OrdersScreen(
         LogoWordmark(subtitle = "Your orders", markSize = 38.dp)
         Spacer(Modifier.height(8.dp))
         ErrorText(error)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (filter in listOf("All", "Ongoing", "Completed", "Cancelled")) {
+                val selected = filterMode == filter
+                Box(
+                    modifier = Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                        .background(if (selected) PandaPink else androidx.compose.ui.graphics.Color.White)
+                        .border(
+                            1.dp,
+                            if (selected) PandaPink else androidx.compose.ui.graphics.Color(0xFFE9E0D4),
+                            androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                        )
+                        .clickable { filterMode = filter }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        filter,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF756B78),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val visibleOrders = orders.filter { order ->
+            when (filterMode) {
+                "Ongoing" -> order.status in listOf("placed", "accepted", "preparing", "ready", "picked_up", "on_the_way")
+                "Completed" -> order.status == "delivered"
+                "Cancelled" -> order.status in listOf("cancelled", "rejected")
+                else -> true
+            }
+        }
         when {
             loading -> CircularProgressIndicator()
-            orders.isEmpty() -> Text("No orders yet. Hungry? Browse restaurants from Home.")
+            visibleOrders.isEmpty() -> Text(
+                if (orders.isEmpty()) "No orders yet. Hungry? Browse restaurants from Home."
+                else "No orders in this filter.",
+            )
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(orders, key = { it.id }) { order ->
+                items(visibleOrders, key = { it.id }) { order ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order.id) },
                     ) {
@@ -299,6 +346,13 @@ fun OrderDetailScreen(
                 current.customerPhone?.let {
                     Text("Phone: $it", fontSize = 13.sp)
                 }
+                current.restaurantRiderPhone?.let { riderPhone ->
+                    TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$riderPhone")))
+                        }
+                    }) { Text("Call restaurant rider") }
+                }
 
                 if (current.status == "delivered") {
                     Spacer(Modifier.height(16.dp))
@@ -344,6 +398,16 @@ fun OrderDetailScreen(
                     }
                 }
 
+                Spacer(Modifier.height(16.dp))
+                if (current.status == "cancelled" || current.status == "rejected") {
+                    Text(
+                        "This order was ${current.status}.",
+                        color = androidx.compose.ui.graphics.Color(0xFFB54747),
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else {
+                    OrderStepper(status = current.status, events = current.events)
+                }
                 Spacer(Modifier.height(16.dp))
                 Text("Tracking", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 // Live rider map lands with the rider app (Phase 2); status timeline works now.
@@ -414,6 +478,77 @@ private fun TrackingCard(
                 }) { Text("View rider on map") }
             } else {
                 Text("Waiting for the rider's location… it appears here once they're moving.", fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+/** Vertical status stepper derived from the order's real status + event timestamps. */
+@Composable
+private fun OrderStepper(status: String, events: List<com.foodbuzz.data.OrderEvent>) {
+    val steps: List<Pair<String, List<String>>> = listOf(
+        "Confirmed" to listOf("placed", "accepted"),
+        "Preparing" to listOf("preparing", "ready"),
+        "Picked up" to listOf("picked_up"),
+        "On the way" to listOf("on_the_way"),
+        "Delivered" to listOf("delivered"),
+    )
+    val currentIndex = when (status) {
+        "placed", "accepted" -> 0
+        "preparing", "ready" -> 1
+        "picked_up" -> 2
+        "on_the_way" -> 3
+        "delivered" -> 4
+        else -> -1
+    }
+    if (currentIndex < 0) return
+    Column {
+        steps.forEachIndexed { index, (label, statuses) ->
+            val done = index < currentIndex || status == "delivered"
+            val active = index == currentIndex && status != "delivered"
+            val eventTime = events.lastOrNull { it.status in statuses }?.createdAt
+            Row {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    done -> androidx.compose.ui.graphics.Color(0xFF23845D)
+                                    active -> PandaPink
+                                    else -> androidx.compose.ui.graphics.Color(0xFFF0E8DD)
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (done) "✓" else "${index + 1}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (done || active) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF756B78),
+                        )
+                    }
+                    if (index < steps.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(26.dp)
+                                .background(if (done) androidx.compose.ui.graphics.Color(0xFF23845D) else androidx.compose.ui.graphics.Color(0xFFF0E8DD)),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.padding(bottom = 14.dp)) {
+                    Text(
+                        label,
+                        fontWeight = if (done || active) FontWeight.Bold else FontWeight.Normal,
+                        color = if (done || active) androidx.compose.ui.graphics.Color(0xFF241F27) else androidx.compose.ui.graphics.Color(0xFF756B78),
+                    )
+                    eventTime?.let {
+                        Text(formatTime(it), fontSize = 12.sp, color = androidx.compose.ui.graphics.Color(0xFF756B78))
+                    }
+                }
             }
         }
     }
