@@ -9,6 +9,8 @@ import android.Manifest
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -29,6 +31,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -145,11 +150,15 @@ private val FoodBuzzShapes = Shapes(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Status bar: cream background with dark icons so system icons stay readable
-        // over the porcelain app background (white icons on cream were invisible).
-        window.statusBarColor = android.graphics.Color.parseColor("#F8F3EA")
-        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
-            .isAppearanceLightStatusBars = true
+        // Edge-to-edge, globally: burgundy status-bar scrim with white icons
+        // (all screens start with burgundy/plum headers) and a transparent
+        // navigation bar with light gesture icons. Content avoids the bars
+        // via statusBarsPadding/navigationBarsPadding applied exactly once
+        // at the shell level (UnifiedShell / LoginScreen / bottom bars).
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         val sessionStore = SessionStore(this)
 
         setContent {
@@ -238,6 +247,8 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
 
     val backToPicker: () -> Unit = { workspace = Workspace.Picker }
 
+    // Single source of status-bar safe-area padding for every workspace.
+    Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
     when {
         probing && workspace == Workspace.Picker -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -278,6 +289,7 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
             onLogout = onLogout,
             onSwitchWorkspace = backToPicker,
         )
+    }
     }
 }
 
@@ -580,6 +592,7 @@ private fun CustomerShell(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             @Composable
             fun FloatingTab(
@@ -626,6 +639,7 @@ private fun CustomerShell(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CreamBg)
+                    .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 Row(
