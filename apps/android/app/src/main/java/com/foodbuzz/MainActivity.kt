@@ -68,6 +68,7 @@ import com.foodbuzz.ui.HomeScreen
 import com.foodbuzz.ui.LoginScreen
 import com.foodbuzz.ui.LocationExplainer
 import com.foodbuzz.ui.LogoMark
+import com.foodbuzz.ui.BrandLoader
 import com.foodbuzz.ui.LogoWordmark
 import com.foodbuzz.ui.PandaPink
 import com.foodbuzz.ui.OrderDetailScreen
@@ -298,7 +299,7 @@ private fun WorkspacePicker(
         if (probing) {
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                BrandLoader(darkBackground = true)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "  Checking your services…",

@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -348,12 +350,15 @@ fun CheckoutScreen(
             "In 2 hours" to (nowMs + 7_200_000L),
             "Tonight 8 PM" to tonightMs,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((label, ms) in scheduleOptions) {
+        androidx.compose.foundation.lazy.LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(end = 4.dp),
+        ) {
+            items(scheduleOptions, key = { it.first }) { (label, ms) ->
                 Button(
                     enabled = scheduledAtMs != ms,
                     onClick = { scheduledAtMs = ms },
-                ) { Text(label, fontSize = 13.sp) }
+                ) { Text(label, fontSize = 13.sp, maxLines = 1) }
             }
         }
         scheduledAtMs?.let { Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp) }

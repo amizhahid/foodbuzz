@@ -34,13 +34,24 @@ export function pointInPolygon(point: LatLng, polygon: Array<[number, number]>):
 /** Straight-line distance is optimistic; road distance in BD cities is longer. */
 export const ROAD_FACTOR = 1.35;
 
+/** Approximate Bangladesh bounding box (delivery is enabled nationwide). */
+export function isInBangladesh(point: LatLng): boolean {
+  return point.lat >= 20.5 && point.lat <= 26.8 && point.lng >= 88.0 && point.lng <= 92.7;
+}
+
+/**
+ * Delivery fee: base + per-km for the first 5 road-km, then a discounted
+ * long-distance per-km rate (40%) so inter-city demo orders stay sane.
+ */
 export function deliveryFeePoisha(
   distanceKm: number,
   feeBasePoisha: number,
   feePerKmPoisha: number,
 ): number {
   const roadKm = distanceKm * ROAD_FACTOR;
-  return feeBasePoisha + Math.round(feePerKmPoisha * roadKm);
+  const nearKm = Math.min(roadKm, 5);
+  const farKm = Math.max(0, roadKm - 5);
+  return feeBasePoisha + Math.round(feePerKmPoisha * nearKm + feePerKmPoisha * 0.4 * farKm);
 }
 
 export interface PromoLike {

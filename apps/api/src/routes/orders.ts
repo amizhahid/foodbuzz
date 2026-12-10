@@ -6,7 +6,7 @@ import {
   computeTotals,
   deliveryFeePoisha,
   haversineKm,
-  pointInPolygon,
+  isInBangladesh,
   type LatLng,
 } from "../lib/pricing";
 import { isValidLatLng, isValidPhone } from "../lib/validate";
@@ -146,37 +146,38 @@ interface ZoneRow {
   fee_per_km_poisha: number;
 }
 
+type ZoneFeeResult =
+  | { feePoisha: number; distanceKm: number }
+  | { outsideBangladesh: true }
+  | null;
+
+/**
+ * Nationwide delivery: any dropoff inside Bangladesh is deliverable.
+ * The fee uses the restaurant's own zone rates (or the cheapest zone's rates
+ * when a restaurant has no zone) with the tiered distance formula.
+ */
 async function findZoneAndFee(
   db: D1Database,
   restaurant: { lat: number | null; lng: number | null; zone_id?: string | null },
   dropoff: LatLng,
-): Promise<{ feePoisha: number; distanceKm: number } | null> {
+): Promise<ZoneFeeResult> {
+  if (!isInBangladesh(dropoff)) return { outsideBangladesh: true };
   if (restaurant.lat == null || restaurant.lng == null) return null;
   const distanceKm = haversineKm({ lat: restaurant.lat, lng: restaurant.lng }, dropoff);
-  // Launch-city scoping: a restaurant only delivers inside its own zone
-  // (e.g. Chandpur restaurants serve the Chandpur zone, Mirpur the Mirpur zone).
   const zones = restaurant.zone_id
     ? await db
         .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1 AND id = ?")
         .bind(restaurant.zone_id)
         .all<ZoneRow>()
     : await db
-        .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1")
+        .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1 ORDER BY fee_base_poisha ASC")
         .all<ZoneRow>();
-  let best: number | null = null;
-  for (const z of zones.results ?? []) {
-    let polygon: Array<[number, number]>;
-    try {
-      polygon = JSON.parse(z.polygon_json) as Array<[number, number]>;
-    } catch {
-      continue;
-    }
-    if (pointInPolygon(dropoff, polygon)) {
-      const fee = deliveryFeePoisha(distanceKm, z.fee_base_poisha, z.fee_per_km_poisha);
-      if (best == null || fee < best) best = fee;
-    }
-  }
-  return best == null ? null : { feePoisha: best, distanceKm };
+  const rates = (zones.results ?? [])[0];
+  if (!rates) return null;
+  return {
+    feePoisha: deliveryFeePoisha(distanceKm, rates.fee_base_poisha, rates.fee_per_km_poisha),
+    distanceKm,
+  };
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -216,6 +217,7 @@ app.post("/quote", async (c) => {
 
   const zoneFee = await findZoneAndFee(c.env.DB, restaurant, { lat, lng });
   if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+  if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
 
   let promo: PromoRow | null = null;
   if (state.promo) {
@@ -342,6 +344,7 @@ app.post("/", async (c) => {
 
   const zoneFee = await findZoneAndFee(c.env.DB, restaurant, { lat, lng });
   if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+  if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
 
   // Promo revalidation at checkout (applicability + usage limits may have changed).
   let promo: PromoRow | null = null;

@@ -4,6 +4,7 @@ import {
   computeTotals,
   deliveryFeePoisha,
   haversineKm,
+  isInBangladesh,
   pointInPolygon,
 } from "../src/lib/pricing";
 
@@ -33,6 +34,18 @@ describe("geo", () => {
   it("delivery fee = base + per-km * road distance", () => {
     expect(deliveryFeePoisha(0, 4000, 1500)).toBe(4000);
     expect(deliveryFeePoisha(2, 4000, 1500)).toBe(4000 + Math.round(1500 * 2 * 1.35));
+  });
+
+  it("long-distance tier discounts kilometres beyond 5 road-km", () => {
+    // 130km straight-line -> 175.5 road-km: 5km at full rate + 170.5km at 40%
+    expect(deliveryFeePoisha(130, 4000, 1500)).toBe(4000 + Math.round(1500 * 5 + 1500 * 0.4 * 170.5));
+  });
+
+  it("Bangladesh bounding box", () => {
+    expect(isInBangladesh({ lat: 23.239157, lng: 90.680671 })).toBe(true); // Chandpur
+    expect(isInBangladesh({ lat: 23.8103, lng: 90.4125 })).toBe(true); // Dhaka
+    expect(isInBangladesh({ lat: 28.6139, lng: 77.209 })).toBe(false); // Delhi
+    expect(isInBangladesh({ lat: 1.3521, lng: 103.8198 })).toBe(false); // Singapore
   });
 });
 

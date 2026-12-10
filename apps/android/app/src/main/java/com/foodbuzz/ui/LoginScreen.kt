@@ -209,7 +209,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     }
                 }
                 if (busy) {
-                    BrandLoader()
+                    BrandLoader(darkBackground = true)
                 } else {
                     Button(
                         onClick = {
@@ -448,7 +448,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
 
                 Spacer(Modifier.height(20.dp))
                 if (busy) {
-                    BrandLoader()
+                    BrandLoader(darkBackground = true)
                 } else {
                     Button(
                         onClick = {

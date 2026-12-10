@@ -1,5 +1,15 @@
 package com.foodbuzz.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -79,6 +89,7 @@ fun friendlyError(code: String): String = when (code) {
     "cart_has_other_restaurant" -> "Your cart has items from another restaurant. Start a new cart to add this item."
     "restaurant_closed" -> "This restaurant is closed right now."
     "outside_delivery_zone" -> "Sorry, we don't deliver to that location yet. Try a pin inside the city zone."
+    "outside_bangladesh" -> "We currently deliver within Bangladesh — that pin looks outside the country."
     "address_pin_required" -> "Please set a location pin for this address."
     "trx_already_used" -> "This TrxID was already used. Check the number and try again."
     "amount_mismatch" -> "Amount doesn't match the order total."
@@ -113,39 +124,142 @@ fun StatusPill(label: String, status: String) {
     }
 }
 
-/** Unique FoodBuzz loading indicator: pulsing logo mark (replaces the stock spinner). */
+/**
+ * Unique FoodBuzz loading indicator (owner reference): a gold serving cloche
+ * with steam and sparkles inside a rotating gold arc ring.
+ * [darkBackground] selects the plum-surface variant (brighter track + light label);
+ * the default light variant suits cream/white screens.
+ */
 @Composable
-fun BrandLoader(label: String? = null, modifier: Modifier = Modifier) {
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "brand-loader")
-    val scale by transition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.08f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
-        ),
+fun BrandLoader(label: String? = null, modifier: Modifier = Modifier, darkBackground: Boolean = false) {
+    val transition = rememberInfiniteTransition(label = "brand-loader")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+        label = "spin",
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse",
     )
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    val gold = Color(0xFFC79A45)
+    val goldLight = Color(0xFFF4D58D)
+    val track = if (darkBackground) Color(0xFF4A3156) else Color(0xFFF0E8DD)
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            modifier = Modifier.scale(scale).size(64.dp),
+            modifier = Modifier.size(76.dp).scale(pulse),
             contentAlignment = Alignment.Center,
         ) {
-            // Ring backdrop in brand gold behind the pulsing logo tile.
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .border(2.dp, Color(0xFFC79A45).copy(alpha = 0.45f), CircleShape),
-            )
-            LogoMark(size = 52.dp)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val stroke = 5.dp.toPx()
+                val inset = stroke / 2
+                val arcSize = Size(size.width - stroke, size.height - stroke)
+                drawArc(
+                    color = track,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = gold,
+                    startAngle = rotation,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+                val cx = size.width / 2
+                val cy = size.height / 2
+                val dome = Path().apply {
+                    moveTo(cx - 21.dp.toPx(), cy + 7.dp.toPx())
+                    arcTo(
+                        Rect(Offset(cx - 21.dp.toPx(), cy - 15.dp.toPx()), Size(42.dp.toPx(), 26.dp.toPx())),
+                        180f,
+                        180f,
+                        false,
+                    )
+                    close()
+                }
+                drawPath(
+                    dome,
+                    brush = Brush.linearGradient(
+                        listOf(goldLight, gold),
+                        Offset(cx - 21.dp.toPx(), cy),
+                        Offset(cx + 21.dp.toPx(), cy),
+                    ),
+                )
+                drawLine(
+                    gold,
+                    Offset(cx - 25.dp.toPx(), cy + 11.dp.toPx()),
+                    Offset(cx + 25.dp.toPx(), cy + 11.dp.toPx()),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawCircle(gold, radius = 3.5.dp.toPx(), center = Offset(cx, cy - 17.dp.toPx()))
+                val steamStyle = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(cx - 6.dp.toPx(), cy - 21.dp.toPx())
+                        cubicTo(cx - 10.dp.toPx(), cy - 26.dp.toPx(), cx - 2.dp.toPx(), cy - 28.dp.toPx(), cx - 6.dp.toPx(), cy - 34.dp.toPx())
+                    },
+                    gold.copy(alpha = 0.85f),
+                    style = steamStyle,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(cx + 6.dp.toPx(), cy - 21.dp.toPx())
+                        cubicTo(cx + 2.dp.toPx(), cy - 26.dp.toPx(), cx + 10.dp.toPx(), cy - 28.dp.toPx(), cx + 7.dp.toPx(), cy - 34.dp.toPx())
+                    },
+                    gold.copy(alpha = 0.85f),
+                    style = steamStyle,
+                )
+                val fPath = Path().apply {
+                    moveTo(cx + 1.dp.toPx(), cy - 7.dp.toPx())
+                    lineTo(cx + 14.dp.toPx(), cy - 9.dp.toPx())
+                    lineTo(cx + 11.dp.toPx(), cy - 3.dp.toPx())
+                    lineTo(cx + 4.dp.toPx(), cy - 2.dp.toPx())
+                    lineTo(cx + 3.dp.toPx(), cy + 2.dp.toPx())
+                    lineTo(cx + 9.dp.toPx(), cy + 2.dp.toPx())
+                    lineTo(cx + 7.dp.toPx(), cy + 5.5.dp.toPx())
+                    lineTo(cx + 2.dp.toPx(), cy + 5.5.dp.toPx())
+                    lineTo(cx + 0.5.dp.toPx(), cy + 8.dp.toPx())
+                    close()
+                }
+                drawPath(fPath, Color(0xFF6D4E19))
+                fun sparkle(centerX: Float, centerY: Float, r: Float, color: Color) {
+                    val inner = r * 0.32f
+                    val star = Path().apply {
+                        moveTo(centerX, centerY - r)
+                        lineTo(centerX + inner, centerY - inner)
+                        lineTo(centerX + r, centerY)
+                        lineTo(centerX + inner, centerY + inner)
+                        lineTo(centerX, centerY + r)
+                        lineTo(centerX - inner, centerY + inner)
+                        lineTo(centerX - r, centerY)
+                        lineTo(centerX - inner, centerY - inner)
+                        close()
+                    }
+                    drawPath(star, color)
+                }
+                sparkle(cx - 27.dp.toPx(), cy - 5.dp.toPx(), 5.dp.toPx(), goldLight)
+                sparkle(cx + 27.dp.toPx(), cy + 1.dp.toPx(), 4.dp.toPx(), goldLight)
+            }
         }
         if (label != null) {
             Spacer(Modifier.height(10.dp))
-            Text(label, fontSize = 13.sp, color = Color(0xFF756B78))
+            Text(
+                label,
+                fontSize = 13.sp,
+                color = if (darkBackground) Color(0xFFD8CFC7) else Color(0xFF756B78),
+            )
         }
     }
 }
+
