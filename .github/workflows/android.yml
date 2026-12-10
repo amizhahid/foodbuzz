@@ -42,7 +42,7 @@ jobs:
         # Account artifact storage quota is currently full (other repos) — build success is the gate,
         # artifact upload is best-effort. APKs are also attached to GitHub Releases.
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 1
           name: foodbuzz-unified-debug-apk
