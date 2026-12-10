@@ -123,8 +123,7 @@ fun RestaurantMobileScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
-                Text("FoodBuzz Partner", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(email, fontSize = 13.sp)
+                LogoWordmark(subtitle = "Restaurant partner • $email", markSize = 38.dp)
             }
             if (onSwitchWorkspace != null) {
                 TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
