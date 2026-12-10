@@ -64,7 +64,7 @@ internal val HOME_CATEGORIES = listOf(
 )
 
 /**
- * Customer home (foodpanda-style): pink location/search header, promo hero,
+ * Customer home (foodpanda-style): premium plum location/search header, promo hero,
  * quick-action circles, category circles, offer tiles, restaurant cards.
  */
 @Composable
@@ -145,12 +145,12 @@ fun HomeScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // ── Pink header: location + search ──────────────────────────
+        // ── Premium header: location + search ──────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    Brush.verticalGradient(listOf(PandaPink, PandaPinkDark)),
+                    Brush.verticalGradient(listOf(PandaPinkDark, Color(0xFF3B2548))),
                     RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
                 )
                 .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 18.dp),
@@ -181,7 +181,7 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search FoodBuzz", color = Color(0xFF9A8B84)) },
+                    placeholder = { Text("Search FoodBuzz", color = Color(0xFF9A909D)) },
                     leadingIcon = { Text("🔍", fontSize = 17.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(50.dp),
@@ -262,7 +262,7 @@ fun HomeScreen(
                                         .size(64.dp)
                                         .clip(CircleShape)
                                         .background(Color.White)
-                                        .border(1.dp, Color(0xFFF0E2D6), CircleShape),
+                                        .border(1.dp, Color(0xFFE9E0D4), CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(category.emoji, fontSize = 28.sp)
@@ -311,7 +311,7 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text("Free delivery", color = PandaPink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("Flat 15% off\nwinter feasts", color = Color(0xFF1F1A17), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 20.sp)
+                            Text("Flat 15% off\nwinter feasts", color = Color(0xFF241F27), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 20.sp)
                             Spacer(Modifier.height(8.dp))
                             Box(
                                 modifier = Modifier
@@ -331,7 +331,7 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("Popular Restaurants", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.weight(1f))
-                    if (!loading) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF6B6159))
+                    if (!loading) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF756B78))
                 }
             }
 
@@ -477,7 +477,7 @@ private fun RestaurantCard(
                             "★ ${restaurant.ratingAvg}",
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF137333),
+                            color = Color(0xFF23845D),
                         )
                     }
                 }
