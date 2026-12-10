@@ -1,6 +1,7 @@
 package com.foodbuzz.ui
 
 import android.content.Intent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.foodbuzz.data.HomeCoupon
+import com.foodbuzz.R
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.CartItem
@@ -216,8 +219,12 @@ fun RestaurantScreen(
             contentAlignment = Alignment.Center,
         ) {
             if (restaurant != null) {
-                // Emoji fallback stays behind the photo (slow/failed loads never go blank).
-                Text(categoryEmoji(restaurant), fontSize = 84.sp)
+                // Illustration fallback stays behind the photo (slow/failed loads never go blank).
+                Image(
+                    painter = painterResource(categoryIconRes(restaurant)),
+                    contentDescription = null,
+                    modifier = Modifier.size(96.dp),
+                )
             }
             if (!restaurant?.imageUrl.isNullOrBlank()) {
                 AsyncImage(
@@ -664,7 +671,7 @@ private fun MenuItemRow(
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(dishEmoji(item.name), fontSize = 28.sp)
+                Image(painter = painterResource(dishIconRes(item.name)), contentDescription = null, modifier = Modifier.size(36.dp))
                 if (!item.imageUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = item.imageUrl,

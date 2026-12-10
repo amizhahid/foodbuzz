@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FoodBuzz custom icon: ic_cat_burger. Generated brand asset (burgundy/gold/orange). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#E8A24B"
+        android:pathData="M9,22 C9,12 16,7 24,7 C32,7 39,12 39,22 Z" />
+    <path
+        android:fillColor="#FFF9F2"
+        android:pathData="M16.4,13 a1.6,1.6 0 1,1 3.2,0 a1.6,1.6 0 1,1 -3.2,0 Z" />
+    <path
+        android:fillColor="#FFF9F2"
+        android:pathData="M25.4,11 a1.6,1.6 0 1,1 3.2,0 a1.6,1.6 0 1,1 -3.2,0 Z" />
+    <path
+        android:fillColor="#FFF9F2"
+        android:pathData="M30.4,15 a1.6,1.6 0 1,1 3.2,0 a1.6,1.6 0 1,1 -3.2,0 Z" />
+    <path
+        android:fillColor="#6DB33F"
+        android:pathData="M8,25 C12,22 15,27 19,24 C23,21 26,26 30,23 C34,21 37,24 40,23 L40,27 L8,27 Z" />
+    <path
+        android:fillColor="#8D4A2B"
+        android:pathData="M11.5,28 h25.0 a2.5,2.5 0 1,1 2.5,2.5 v0.0 a2.5,2.5 0 1,1 -2.5,2.5 h-25.0 a2.5,2.5 0 1,1 -2.5,-2.5 v-0.0 a2.5,2.5 0 1,1 2.5,-2.5 Z" />
+    <path
+        android:fillColor="#FF7100"
+        android:pathData="M10,26 L38,26 L34,31 L14,31 Z" />
+    <path
+        android:fillColor="#E8A24B"
+        android:pathData="M10,34 L38,34 C38,39 32,42 24,42 C16,42 10,39 10,34 Z" />
+</vector>

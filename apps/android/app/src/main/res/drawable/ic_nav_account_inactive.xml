@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FoodBuzz custom icon: ic_nav_account. Generated brand asset (burgundy/gold/orange). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#A79B92"
+        android:pathData="M16.8,15.5 a7.2,7.2 0 1,1 14.4,0 a7.2,7.2 0 1,1 -14.4,0 Z" />
+    <path
+        android:fillColor="#A79B92"
+        android:pathData="M9,43 C9,31 16.5,25.5 24,25.5 C31.5,25.5 39,31 39,43 Z" />
+    <path
+        android:fillColor="#A79B92"
+        android:pathData="M21.4,28.5 a2.6,2.6 0 1,1 5.2,0 a2.6,2.6 0 1,1 -5.2,0 Z" />
+</vector>

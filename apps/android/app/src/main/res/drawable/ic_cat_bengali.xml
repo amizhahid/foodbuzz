@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FoodBuzz custom icon: ic_cat_bengali. Generated brand asset (burgundy/gold/orange). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FFB629"
+        android:pathData="M5,35 a19,9 0 1,1 38,0 a19,9 0 1,1 -38,0 Z" />
+    <path
+        android:fillColor="#FFF9F2"
+        android:pathData="M8,33 a16,7 0 1,1 32,0 a16,7 0 1,1 -32,0 Z" />
+    <path
+        android:fillColor="#F9A825"
+        android:pathData="M7.0,28 a6.5,5 0 1,1 13.0,0 a6.5,5 0 1,1 -13.0,0 Z" />
+    <path
+        android:fillColor="#6DB33F"
+        android:pathData="M28.0,28 a6.5,5 0 1,1 13.0,0 a6.5,5 0 1,1 -13.0,0 Z" />
+    <path
+        android:fillColor="#FFF3D9"
+        android:strokeColor="#FFB629"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M17,25 a7,5 0 1,1 14,0 a7,5 0 1,1 -14,0 Z" />
+    <path
+        android:fillColor="#D8434F"
+        android:pathData="M21.8,21.5 a2.2,2.2 0 1,1 4.4,0 a2.2,2.2 0 1,1 -4.4,0 Z" />
+    <path
+        android:fillColor="#780020"
+        android:pathData="M16,40.5 a8,1.8 0 1,1 16,0 a8,1.8 0 1,1 -16,0 Z" />
+</vector>

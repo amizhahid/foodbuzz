@@ -632,7 +632,8 @@ private fun CustomerShell(
         bottomBar = {
             @Composable
             fun FloatingTab(
-                icon: String,
+                iconActive: Int,
+                iconInactive: Int,
                 label: String,
                 selected: Boolean,
                 badgeCount: Int = 0,
@@ -650,7 +651,11 @@ private fun CustomerShell(
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(contentAlignment = Alignment.TopEnd) {
-                            Text(icon, fontSize = 21.sp, color = if (selected) Color.White else Color(0xFF3E2A33))
+                            Image(
+                                painter = painterResource(if (selected) iconActive else iconInactive),
+                                contentDescription = label,
+                                modifier = Modifier.size(25.dp),
+                            )
                             if (badgeCount > 0) {
                                 Box(
                                     modifier = Modifier
@@ -690,33 +695,38 @@ private fun CustomerShell(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FloatingTab(
-                        icon = "⌂",
+                        iconActive = R.drawable.ic_nav_food,
+                        iconInactive = R.drawable.ic_nav_food_inactive,
                         label = "Food",
                         selected = screen is CustomerScreen.Home || screen is CustomerScreen.Restaurant ||
                             screen is CustomerScreen.Favourites,
                         onClick = { screen = CustomerScreen.Home },
                     )
                     FloatingTab(
-                        icon = "🧺",
+                        iconActive = R.drawable.ic_nav_grocery,
+                        iconInactive = R.drawable.ic_nav_grocery_inactive,
                         label = "Grocery",
                         selected = screen is CustomerScreen.Grocery,
                         onClick = { screen = CustomerScreen.Grocery },
                     )
                     FloatingTab(
-                        icon = "🔍",
+                        iconActive = R.drawable.ic_nav_search,
+                        iconInactive = R.drawable.ic_nav_search_inactive,
                         label = "Search",
                         selected = screen is CustomerScreen.Search,
                         onClick = { screen = CustomerScreen.Search },
                     )
                     FloatingTab(
-                        icon = "🛒",
+                        iconActive = R.drawable.ic_nav_carts,
+                        iconInactive = R.drawable.ic_nav_carts_inactive,
                         label = "Carts",
                         selected = screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout,
                         badgeCount = cartCount,
                         onClick = { screen = CustomerScreen.Cart },
                     )
                     FloatingTab(
-                        icon = "👤",
+                        iconActive = R.drawable.ic_nav_account,
+                        iconInactive = R.drawable.ic_nav_account_inactive,
                         label = "Account",
                         selected = screen is CustomerScreen.Account || screen is CustomerScreen.Addresses,
                         onClick = { screen = CustomerScreen.Account },

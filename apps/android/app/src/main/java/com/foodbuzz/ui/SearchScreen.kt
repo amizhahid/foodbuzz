@@ -2,6 +2,7 @@ package com.foodbuzz.ui
 
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -198,7 +200,11 @@ fun SearchScreen(
                                             .border(1.dp, Color(0xFFE9E0D4), CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(category.emoji, fontSize = 28.sp)
+                                        Image(
+                                            painter = painterResource(category.iconRes),
+                                            contentDescription = category.label,
+                                            modifier = Modifier.size(38.dp),
+                                        )
                                     }
                                     Spacer(Modifier.height(5.dp))
                                     Text(category.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -233,7 +239,11 @@ fun SearchScreen(
                                                         .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Text(categoryEmoji(restaurant), fontSize = 40.sp)
+                                                    Image(
+                                                        painter = painterResource(categoryIconRes(restaurant)),
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(48.dp),
+                                                    )
                                                     if (!restaurant.imageUrl.isNullOrBlank()) {
                                                         AsyncImage(
                                                             model = restaurant.imageUrl,
@@ -318,7 +328,11 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
                 .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
             contentAlignment = Alignment.Center,
         ) {
-            Text(categoryEmoji(restaurant), fontSize = 26.sp)
+            Image(
+                painter = painterResource(categoryIconRes(restaurant)),
+                contentDescription = null,
+                modifier = Modifier.size(32.dp),
+            )
             if (!restaurant.imageUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = restaurant.imageUrl,

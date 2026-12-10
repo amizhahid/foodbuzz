@@ -2,6 +2,7 @@ package com.foodbuzz.ui
 
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -196,7 +198,7 @@ fun GroceryScreen(
                                     modifier = Modifier.weight(0.95f).fillMaxHeight(),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(categoryEmoji(shop), fontSize = 52.sp)
+                                    Image(painter = painterResource(categoryIconRes(shop)), contentDescription = null, modifier = Modifier.size(56.dp))
                                     if (!shop.imageUrl.isNullOrBlank()) {
                                         AsyncImage(
                                             model = shop.imageUrl,
@@ -253,7 +255,7 @@ fun GroceryScreen(
                                                     .background(Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                Text(dishEmoji(item.name), fontSize = 40.sp)
+                                                Image(painter = painterResource(dishIconRes(item.name)), contentDescription = null, modifier = Modifier.size(48.dp))
                                                 if (!item.imageUrl.isNullOrBlank()) {
                                                     AsyncImage(
                                                         model = item.imageUrl,
@@ -344,7 +346,7 @@ fun GroceryScreen(
                                     .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(categoryEmoji(shop), fontSize = 25.sp)
+                                Image(painter = painterResource(categoryIconRes(shop)), contentDescription = null, modifier = Modifier.size(30.dp))
                                 if (!shop.imageUrl.isNullOrBlank()) {
                                     AsyncImage(
                                         model = shop.imageUrl,

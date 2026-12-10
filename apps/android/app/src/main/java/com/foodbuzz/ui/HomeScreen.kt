@@ -2,6 +2,7 @@ package com.foodbuzz.ui
 
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.foodbuzz.R
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.HomeBanner
@@ -66,20 +69,43 @@ import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal data class CategoryChip(val emoji: String, val label: String, val keyword: String)
+internal data class CategoryChip(val iconRes: Int, val label: String, val keyword: String)
 
 internal val HOME_CATEGORIES = listOf(
-    CategoryChip("🍛", "Biryani", "biryani"),
-    CategoryChip("🍢", "Grill & Kebab", "kebab"),
-    CategoryChip("🍔", "Burgers", "burger"),
-    CategoryChip("🍕", "Pizza", "pizza"),
-    CategoryChip("🍱", "Bengali", "bengali"),
-    CategoryChip("🥘", "Haleem", "haleem"),
-    CategoryChip("☕", "Tea & Coffee", "tea"),
-    CategoryChip("🥗", "Healthy", "salad"),
-    CategoryChip("🥤", "Drinks", "drink"),
-    CategoryChip("🍰", "Desserts", "dessert"),
+    CategoryChip(R.drawable.ic_cat_biryani, "Biryani", "biryani"),
+    CategoryChip(R.drawable.ic_cat_kebab, "Grill & Kebab", "kebab"),
+    CategoryChip(R.drawable.ic_cat_burger, "Burgers", "burger"),
+    CategoryChip(R.drawable.ic_cat_pizza, "Pizza", "pizza"),
+    CategoryChip(R.drawable.ic_cat_bengali, "Bengali", "bengali"),
+    CategoryChip(R.drawable.ic_cat_haleem, "Haleem", "haleem"),
+    CategoryChip(R.drawable.ic_cat_tea, "Tea & Coffee", "tea"),
+    CategoryChip(R.drawable.ic_cat_healthy, "Healthy", "salad"),
+    CategoryChip(R.drawable.ic_cat_drinks, "Drinks", "drink"),
+    CategoryChip(R.drawable.ic_cat_dessert, "Desserts", "dessert"),
 )
+
+/** Maps free text (restaurant/dish name + description) to a custom category illustration. */
+internal fun categoryIconResForText(text: String): Int {
+    val t = text.lowercase()
+    return when {
+        "kebab" in t || "grill" in t -> R.drawable.ic_cat_kebab
+        "burger" in t -> R.drawable.ic_cat_burger
+        "pizza" in t -> R.drawable.ic_cat_pizza
+        "biryani" in t || "kacchi" in t -> R.drawable.ic_cat_biryani
+        "haleem" in t -> R.drawable.ic_cat_haleem
+        "bengali" in t || "thali" in t -> R.drawable.ic_cat_bengali
+        "tea" in t || "coffee" in t -> R.drawable.ic_cat_tea
+        "salad" in t || "healthy" in t || "bowl" in t -> R.drawable.ic_cat_healthy
+        "drink" in t || "juice" in t || "borhani" in t -> R.drawable.ic_cat_drinks
+        "dessert" in t || "cake" in t || "sweet" in t -> R.drawable.ic_cat_dessert
+        else -> R.drawable.ic_cat_bengali
+    }
+}
+
+internal fun categoryIconRes(restaurant: RestaurantSummary): Int =
+    categoryIconResForText(restaurant.name + " " + (restaurant.description ?: ""))
+
+internal fun dishIconRes(dishName: String): Int = categoryIconResForText(dishName)
 
 /**
  * Customer home (foodpanda-style): premium plum location/search header, promo hero,
@@ -354,7 +380,7 @@ fun HomeScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     @Composable
-                    fun CategoryTile(emoji: String, label: String, onClick: () -> Unit) {
+                    fun CategoryTile(iconRes: Int, label: String, onClick: () -> Unit) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -368,19 +394,11 @@ fun HomeScreen(
                                     .border(1.dp, Color(0xFFF3E4D8), RoundedCornerShape(18.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (emoji == "⋯") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                        repeat(2) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                                repeat(2) {
-                                                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Maroon))
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Text(emoji, fontSize = 30.sp)
-                                }
+                                Image(
+                                    painter = painterResource(iconRes),
+                                    contentDescription = label,
+                                    modifier = Modifier.size(38.dp),
+                                )
                             }
                             Spacer(Modifier.height(5.dp))
                             Text(
@@ -399,7 +417,7 @@ fun HomeScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             HOME_CATEGORIES.take(4).forEach { category ->
                                 Box(modifier = Modifier.weight(1f)) {
-                                    CategoryTile(category.emoji, category.label) {
+                                    CategoryTile(category.iconRes, category.label) {
                                         query = category.keyword
                                         load()
                                     }
@@ -407,11 +425,11 @@ fun HomeScreen(
                             }
                             if (onOpenGrocery != null) {
                                 Box(modifier = Modifier.weight(1f)) {
-                                    CategoryTile("🧺", "Grocery") { onOpenGrocery.invoke() }
+                                    CategoryTile(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() }
                                 }
                             }
                             Box(modifier = Modifier.weight(1f)) {
-                                CategoryTile("⋯", "More") { expandedCategories = true }
+                                CategoryTile(R.drawable.ic_cat_more, "More") { expandedCategories = true }
                             }
                         }
                     } else {
@@ -421,7 +439,7 @@ fun HomeScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     rowTiles.forEach { category ->
                                         Box(modifier = Modifier.weight(1f)) {
-                                            CategoryTile(category.emoji, category.label) {
+                                            CategoryTile(category.iconRes, category.label) {
                                                 query = category.keyword
                                                 load()
                                                 expandedCategories = false
@@ -436,7 +454,7 @@ fun HomeScreen(
                             if (onOpenGrocery != null) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        CategoryTile("🧺", "Grocery") { onOpenGrocery.invoke() }
+                                        CategoryTile(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() }
                                     }
                                     repeat(3) { Spacer(Modifier.weight(1f)) }
                                 }
@@ -848,17 +866,6 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
     }
 }
 
-internal fun categoryEmoji(restaurant: RestaurantSummary): String {
-    val text = ((restaurant.name) + " " + (restaurant.description ?: "")).lowercase()
-    return when {
-        "biryani" in text -> "🍛"
-        "burger" in text -> "🍔"
-        "pizza" in text -> "🍕"
-        "salad" in text || "healthy" in text || "bowl" in text -> "🥗"
-        "coffee" in text -> "☕"
-        else -> "🍽️"
-    }
-}
 
 private fun offerColors(restaurant: RestaurantSummary): Pair<Color, Color> {
     val text = ((restaurant.name) + " " + (restaurant.description ?: "")).lowercase()
@@ -896,7 +903,11 @@ private fun RestaurantCard(
             ) {
                 // Fallback layer stays behind the photo so a slow/failed
                 // image never leaves a blank tile.
-                Text(categoryEmoji(restaurant), fontSize = 72.sp)
+                Image(
+                    painter = painterResource(categoryIconRes(restaurant)),
+                    contentDescription = null,
+                    modifier = Modifier.size(76.dp),
+                )
                 if (!restaurant.imageUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = restaurant.imageUrl,
