@@ -8,6 +8,7 @@ import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
 
 import com.foodbuzz.ui.profile.BrandingTarget
 import com.foodbuzz.ui.profile.FoodBuzzAvatar
+import com.foodbuzz.ui.profile.FoodBuzzImagePicker
 
 import androidx.compose.foundation.verticalScroll
 
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.AdminPaymentClaim
 import com.foodbuzz.data.AdminPromo
 import com.foodbuzz.data.AdminRider
+import com.foodbuzz.data.MerchCollection
 import com.foodbuzz.data.MerchMenuItemOption
 import com.foodbuzz.data.MerchPlacement
 import com.foodbuzz.data.AdminRestaurant
@@ -79,6 +81,14 @@ private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, 
  * Admin mobile app: payment verification, dispatch, rider verification.
  * Uses the same /v1/admin APIs as the web console. Requires role=admin.
  */
+@Composable
+private fun collDaysText(days: List<Int>): String {
+    if (days.isEmpty()) return "Every day"
+    val names = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    val ordered = listOf(1, 2, 3, 4, 5, 6, 0)
+    return ordered.filter { it in days }.joinToString(", ") { names[it] }
+}
+
 @Composable
 fun AdminMobileScreen(
     email: String,
@@ -125,6 +135,38 @@ fun AdminMobileScreen(
     var merchSelectedItemId by remember { mutableStateOf<String?>(null) }
     var merchSelectedItemName by remember { mutableStateOf("") }
     var merchSort by remember { mutableStateOf("0") }
+    var merchCollections by remember { mutableStateOf<List<MerchCollection>>(emptyList()) }
+    var collTitle by remember { mutableStateOf("") }
+    var collDesc by remember { mutableStateOf("") }
+    var collStart by remember { mutableStateOf("06:00") }
+    var collEnd by remember { mutableStateOf("11:00") }
+    var collDays by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var collBannerId by remember { mutableStateOf<String?>(null) }
+    var collOrder by remember { mutableStateOf("0") }
+    var pinCollectionId by remember { mutableStateOf<String?>(null) }
+    var pinType by remember { mutableStateOf("restaurant") }
+    var pinRestaurantQuery by remember { mutableStateOf("") }
+    var pinRestaurantId by remember { mutableStateOf<String?>(null) }
+    var pinRestaurantName by remember { mutableStateOf("") }
+    var pinItemQuery by remember { mutableStateOf("") }
+    var pinItems by remember { mutableStateOf<List<MerchMenuItemOption>>(emptyList()) }
+    var pinItemId by remember { mutableStateOf<String?>(null) }
+    var pinItemName by remember { mutableStateOf("") }
+    var pinSort by remember { mutableStateOf("0") }
+    var pinCollectionItems by remember { mutableStateOf<List<MerchPlacement>>(emptyList()) }
+    var confirmDeleteCollectionId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pinRestaurantId, pinItemQuery, pinType) {
+        val rid = pinRestaurantId
+        if (rid != null && pinType == "product") {
+            runCatching { pinItems = ApiClient.fetchMerchMenuItems(rid, pinItemQuery) }
+        }
+    }
+    LaunchedEffect(pinCollectionId) {
+        val cid = pinCollectionId
+        if (cid != null) {
+            runCatching { pinCollectionItems = ApiClient.fetchCollectionItems(cid) }
+        }
+    }
     LaunchedEffect(merchSelectedRestaurantId, merchItemQuery, merchSection) {
         val rid = merchSelectedRestaurantId
         if (rid != null && merchSection == "featured_products") {
@@ -152,6 +194,7 @@ fun AdminMobileScreen(
             runCatching { banners = ApiClient.fetchAdminBanners() }
             runCatching { promos = ApiClient.fetchAdminPromos() }
             runCatching { merchPlacements = ApiClient.fetchMerchPlacements() }
+            runCatching { merchCollections = ApiClient.fetchMerchCollections() }
             runCatching { restaurantImages = ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
@@ -993,6 +1036,256 @@ fun AdminMobileScreen(
                                     enabled = busyId == null,
                                     onClick = { act(placement.id) { ApiClient.deleteMerchPlacement(placement.id) } },
                                 ) { Text("Delete", color = Color(0xFFB91C1C)) }
+                            }
+                        }
+                    }
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("New time-based collection", fontWeight = FontWeight.Bold)
+                                Text("Asia/Dhaka schedule. Empty days = every day. Overnight windows (e.g. 22:00–06:00) wrap midnight.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                                OutlinedTextField(value = collTitle, onValueChange = { collTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = collDesc, onValueChange = { collDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(value = collStart, onValueChange = { collStart = it }, label = { Text("Start HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(value = collEnd, onValueChange = { collEnd = it }, label = { Text("End HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f))
+                                }
+                                Text("Days of week", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for ((day, label) in listOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri", 6 to "Sat", 0 to "Sun")) {
+                                        val selected = day in collDays
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (selected) Maroon else Color.White)
+                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                .clickable { collDays = if (selected) collDays - day else collDays + day }
+                                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                                        ) {
+                                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF756B78))
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (collBannerId != null) {
+                                        AsyncImage(
+                                            model = ApiClient.absoluteImageUrl("/v1/partner/images/$collBannerId"),
+                                            contentDescription = "Collection banner",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(88.dp, 52.dp).clip(RoundedCornerShape(12.dp)),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                    }
+                                    FoodBuzzImagePicker(
+                                        onImage = { bytes, mime ->
+                                            scope.launch { runCatching { collBannerId = ApiClient.uploadAdminImageId(bytes, mime) } }
+                                        },
+                                        galleryLabel = "Banner",
+                                        cameraLabel = "Camera",
+                                    )
+                                }
+                                if (collBannerId != null) {
+                                    Text(
+                                        "Remove banner",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB91C1C),
+                                        modifier = Modifier.clickable { collBannerId = null },
+                                    )
+                                }
+                                OutlinedTextField(value = collOrder, onValueChange = { collOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                FoodBuzzPrimaryButton(
+                                    text = "Create collection",
+                                    enabled = busyId == null && collTitle.isNotBlank() && collStart.length == 5 && collEnd.length == 5,
+                                    onClick = {
+                                        act("new-collection") {
+                                            ApiClient.createMerchCollection(
+                                                title = collTitle.trim(),
+                                                description = collDesc.trim().ifBlank { null },
+                                                startTime = collStart.trim(),
+                                                endTime = collEnd.trim(),
+                                                daysOfWeek = collDays.toList(),
+                                                bannerImageId = collBannerId,
+                                                displayOrder = collOrder.toIntOrNull() ?: 0,
+                                            )
+                                            collTitle = ""
+                                            collDesc = ""
+                                            collBannerId = null
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    items(merchCollections, key = { it.id }) { coll ->
+                        val isPinTarget = pinCollectionId == coll.id
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable { pinCollectionId = coll.id },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(coll.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = if (isPinTarget) Maroon else Color(0xFF24132F))
+                                        Text(
+                                            "${coll.startTime}–${coll.endTime} • ${collDaysText(coll.daysOfWeek)} • ${coll.itemCount} pins",
+                                            fontSize = 12.5.sp,
+                                            color = Color(0xFF756B78),
+                                        )
+                                    }
+                                    Switch(
+                                        checked = coll.isActive,
+                                        onCheckedChange = { on -> act(coll.id) { ApiClient.patchMerchCollection(coll.id, on) } },
+                                        enabled = busyId == null,
+                                        colors = SwitchDefaults.colors(
+                                            checkedTrackColor = Maroon,
+                                            checkedThumbColor = Color.White,
+                                            uncheckedTrackColor = Color(0xFFE5E0DC),
+                                            uncheckedThumbColor = Color.White,
+                                        ),
+                                    )
+                                }
+                                coll.description?.let { Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78)) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(if (isPinTarget) "Selected for pinning" else "Tap to pin items", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(
+                                        enabled = busyId == null,
+                                        onClick = {
+                                            if (confirmDeleteCollectionId == coll.id) {
+                                                confirmDeleteCollectionId = null
+                                                if (pinCollectionId == coll.id) pinCollectionId = null
+                                                act(coll.id) { ApiClient.deleteMerchCollection(coll.id) }
+                                            } else {
+                                                confirmDeleteCollectionId = coll.id
+                                            }
+                                        },
+                                    ) { Text(if (confirmDeleteCollectionId == coll.id) "Tap again to delete" else "Delete", color = Color(0xFFB91C1C)) }
+                                }
+                            }
+                        }
+                    }
+                    if (pinCollectionId != null) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Pins for ${merchCollections.firstOrNull { it.id == pinCollectionId }?.title ?: "collection"}", fontWeight = FontWeight.Bold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        for ((value, label) in listOf("restaurant" to "Restaurant", "product" to "Product")) {
+                                            val selected = pinType == value
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(if (selected) Maroon else Color.White)
+                                                    .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                    .clickable { pinType = value }
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            ) {
+                                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF756B78))
+                                            }
+                                        }
+                                    }
+                                    OutlinedTextField(value = pinRestaurantQuery, onValueChange = { pinRestaurantQuery = it }, label = { Text("Search restaurant") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    restaurants
+                                        .filter { pinRestaurantQuery.isBlank() || it.name.contains(pinRestaurantQuery, ignoreCase = true) }
+                                        .take(6)
+                                        .forEach { r ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (pinRestaurantId == r.id) Color(0xFFFDECEC) else Color.White)
+                                                    .clickable {
+                                                        pinRestaurantId = r.id
+                                                        pinRestaurantName = r.name
+                                                        pinItemId = null
+                                                        pinItemName = ""
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            ) {
+                                                Text(r.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (pinRestaurantId == r.id) Maroon else Color(0xFF24132F), modifier = Modifier.weight(1f), maxLines = 1)
+                                                if (pinRestaurantId == r.id) {
+                                                    FoodBuzzIcon(FoodBuzzIcons.Check, tint = Maroon, size = 16.dp)
+                                                }
+                                            }
+                                        }
+                                    if (pinType == "product") {
+                                        OutlinedTextField(value = pinItemQuery, onValueChange = { pinItemQuery = it }, label = { Text("Search menu item") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        pinItems.take(6).forEach { opt ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (pinItemId == opt.id) Color(0xFFFDECEC) else Color.White)
+                                                    .clickable {
+                                                        pinItemId = opt.id
+                                                        pinItemName = opt.name
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            ) {
+                                                Text("${opt.name} • ${formatTaka(opt.pricePoisha)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (pinItemId == opt.id) Maroon else Color(0xFF24132F), modifier = Modifier.weight(1f), maxLines = 1)
+                                                if (pinItemId == opt.id) {
+                                                    FoodBuzzIcon(FoodBuzzIcons.Check, tint = Maroon, size = 16.dp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    OutlinedTextField(value = pinSort, onValueChange = { pinSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    FoodBuzzPrimaryButton(
+                                        text = "Add pin",
+                                        enabled = busyId == null && pinCollectionId != null && pinRestaurantId != null &&
+                                            (pinType != "product" || pinItemId != null),
+                                        onClick = {
+                                            val cid = pinCollectionId
+                                            if (cid != null) {
+                                                act("new-pin") {
+                                                    ApiClient.addCollectionItem(
+                                                        collectionId = cid,
+                                                        restaurantId = if (pinType == "product") null else pinRestaurantId,
+                                                        menuItemId = if (pinType == "product") pinItemId else null,
+                                                        sortOrder = pinSort.toIntOrNull() ?: 0,
+                                                    )
+                                                    pinCollectionItems = ApiClient.fetchCollectionItems(cid)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        items(pinCollectionItems, key = { it.id }) { pin ->
+                            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            pin.menuItemName ?: pin.restaurantName ?: "—",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp,
+                                        )
+                                        Text(
+                                            if (pin.menuItemId != null) "Product • ${pin.restaurantName ?: ""}" else "Restaurant",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF756B78),
+                                        )
+                                    }
+                                    TextButton(
+                                        enabled = busyId == null,
+                                        onClick = {
+                                            val cid = pinCollectionId
+                                            act(pin.id) {
+                                                ApiClient.deleteMerchPlacement(pin.id)
+                                                if (cid != null) pinCollectionItems = ApiClient.fetchCollectionItems(cid)
+                                            }
+                                        },
+                                    ) { Text("Delete", color = Color(0xFFB91C1C)) }
+                                }
                             }
                         }
                     }

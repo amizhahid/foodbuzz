@@ -342,6 +342,23 @@ data class HomeBanner(
     val isActive: Boolean = true,
 )
 
+data class MerchCollection(
+    val id: String,
+    val slug: String,
+    val title: String,
+    val description: String?,
+    val bannerImageId: String?,
+    val bannerUrl: String?,
+    val startTime: String,
+    val endTime: String,
+    val daysOfWeek: List<Int>,
+    val campaignStartsAt: Long? = null,
+    val campaignEndsAt: Long? = null,
+    val displayOrder: Int,
+    val isActive: Boolean,
+    val itemCount: Int = 0,
+)
+
 data class MerchPlacement(
     val id: String,
     val section: String,
@@ -353,6 +370,8 @@ data class MerchPlacement(
     val isActive: Boolean,
     val startsAt: Long? = null,
     val endsAt: Long? = null,
+    val collectionId: String? = null,
+    val collectionTitle: String? = null,
 )
 
 data class MerchMenuItemOption(
@@ -428,6 +447,8 @@ data class DiscoverySection(
     val title: String,
     val type: String,
     val order: Int,
+    val description: String? = null,
+    val bannerImageUrl: String? = null,
     val restaurants: List<RestaurantSummary> = emptyList(),
     val products: List<DiscoveryProduct> = emptyList(),
     val promos: List<DiscoveryPromo> = emptyList(),
@@ -855,15 +876,25 @@ object ApiClient {
                 title = sec.optString("title"),
                 type = type,
                 order = sec.optInt("order"),
-                restaurants = if (type == "restaurant_carousel" || type == "banner") {
-                    List(itemsJson.length()) { j -> parseRestaurant(itemsJson.optJSONObject(j) ?: JSONObject()) }
-                } else {
-                    emptyList()
+                description = sec.optString("description").ifBlank { null },
+                bannerImageUrl = sec.optString("bannerImageUrl").ifBlank { null },
+                restaurants = when (type) {
+                    "restaurant_carousel", "banner" ->
+                        List(itemsJson.length()) { j -> parseRestaurant(itemsJson.optJSONObject(j) ?: JSONObject()) }
+                    "collection" -> {
+                        val arr = sec.optJSONArray("restaurants") ?: JSONArray()
+                        List(arr.length()) { j -> parseRestaurant(arr.optJSONObject(j) ?: JSONObject()) }
+                    }
+                    else -> emptyList()
                 },
-                products = if (type == "product_carousel") {
-                    List(itemsJson.length()) { j -> parseDiscoveryProduct(itemsJson.optJSONObject(j) ?: JSONObject()) }
-                } else {
-                    emptyList()
+                products = when (type) {
+                    "product_carousel" ->
+                        List(itemsJson.length()) { j -> parseDiscoveryProduct(itemsJson.optJSONObject(j) ?: JSONObject()) }
+                    "collection" -> {
+                        val arr = sec.optJSONArray("products") ?: JSONArray()
+                        List(arr.length()) { j -> parseDiscoveryProduct(arr.optJSONObject(j) ?: JSONObject()) }
+                    }
+                    else -> emptyList()
                 },
                 promos = if (type == "promo_carousel") {
                     List(itemsJson.length()) { j -> parseDiscoveryPromo(itemsJson.optJSONObject(j) ?: JSONObject()) }
@@ -1743,6 +1774,8 @@ object ApiClient {
                 isActive = r.optBoolean("isActive"),
                 startsAt = if (r.isNull("startsAt")) null else r.optLong("startsAt"),
                 endsAt = if (r.isNull("endsAt")) null else r.optLong("endsAt"),
+                collectionId = r.optString("collectionId").ifBlank { null },
+                collectionTitle = r.optString("collectionTitle").ifBlank { null },
             )
         }
     }
@@ -1786,6 +1819,90 @@ object ApiClient {
                 stockStatus = r.optString("stockStatus", "in_stock"),
             )
         }
+    }
+
+    // ── Admin time-based collections ────────────────────────────────────
+
+    private fun parseMerchCollection(json: JSONObject): MerchCollection {
+        val daysJson = json.optJSONArray("daysOfWeek") ?: JSONArray()
+        return MerchCollection(
+            id = json.optString("id"),
+            slug = json.optString("slug"),
+            title = json.optString("title"),
+            description = json.optString("description").ifBlank { null },
+            bannerImageId = json.optString("bannerImageId").ifBlank { null },
+            bannerUrl = json.optString("bannerUrl").ifBlank { null },
+            startTime = json.optString("startTime"),
+            endTime = json.optString("endTime"),
+            daysOfWeek = List(daysJson.length()) { daysJson.optInt(it) },
+            campaignStartsAt = if (json.isNull("campaignStartsAt")) null else json.optLong("campaignStartsAt"),
+            campaignEndsAt = if (json.isNull("campaignEndsAt")) null else json.optLong("campaignEndsAt"),
+            displayOrder = json.optInt("displayOrder"),
+            isActive = json.optBoolean("isActive"),
+            itemCount = json.optInt("itemCount"),
+        )
+    }
+
+    suspend fun fetchMerchCollections(): List<MerchCollection> {
+        val items = request("/v1/admin/merchandising/collections", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseMerchCollection(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun createMerchCollection(
+        title: String,
+        description: String?,
+        startTime: String,
+        endTime: String,
+        daysOfWeek: List<Int>,
+        bannerImageId: String?,
+        displayOrder: Int,
+    ) {
+        val body = JSONObject()
+            .put("title", title)
+            .put("description", description ?: JSONObject.NULL)
+            .put("startTime", startTime)
+            .put("endTime", endTime)
+            .put("daysOfWeek", JSONArray(daysOfWeek))
+            .put("bannerImageId", bannerImageId ?: JSONObject.NULL)
+            .put("displayOrder", displayOrder)
+        request("/v1/admin/merchandising/collections", "POST", body, auth = true)
+    }
+
+    suspend fun patchMerchCollection(id: String, isActive: Boolean) {
+        request(
+            "/v1/admin/merchandising/collections/$id", "PATCH",
+            JSONObject().put("isActive", isActive), auth = true,
+        )
+    }
+
+    suspend fun deleteMerchCollection(id: String) {
+        request("/v1/admin/merchandising/collections/$id", "DELETE", null, auth = true)
+    }
+
+    suspend fun fetchCollectionItems(collectionId: String): List<MerchPlacement> {
+        val items = request("/v1/admin/merchandising/collections/$collectionId/items", auth = true)
+            .optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            MerchPlacement(
+                id = r.optString("id"),
+                section = "collection",
+                restaurantId = r.optString("restaurantId").ifBlank { null },
+                restaurantName = r.optString("restaurantName").ifBlank { null },
+                menuItemId = r.optString("menuItemId").ifBlank { null },
+                menuItemName = r.optString("menuItemName").ifBlank { null },
+                sortOrder = r.optInt("sortOrder"),
+                isActive = r.optBoolean("isActive"),
+                collectionId = collectionId,
+            )
+        }
+    }
+
+    suspend fun addCollectionItem(collectionId: String, restaurantId: String?, menuItemId: String?, sortOrder: Int) {
+        val body = JSONObject().put("sortOrder", sortOrder)
+        if (restaurantId != null) body.put("restaurantId", restaurantId)
+        if (menuItemId != null) body.put("menuItemId", menuItemId)
+        request("/v1/admin/merchandising/collections/$collectionId/items", "POST", body, auth = true)
     }
 
     suspend fun fetchAdminUsers(query: String = ""): List<AdminUser> {

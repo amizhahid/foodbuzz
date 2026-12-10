@@ -162,7 +162,7 @@ fun DiscoverySectionBlock(
                 "fast_delivery" -> "fastest"
                 else -> "recommended"
             }
-            if (section.type == "restaurant_carousel" || section.type == "banner") {
+            if (section.type == "restaurant_carousel" || section.type == "banner" || section.type == "collection") {
                 Text(
                     "See All",
                     fontSize = 13.sp,
@@ -211,6 +211,38 @@ fun DiscoverySectionBlock(
                             onDecrement = { stepProduct(product, -1) },
                             onClick = { onOpenRestaurant(summaryFor(product)) },
                         )
+                    }
+                }
+            }
+            "collection" -> {
+                CollectionBanner(
+                    section = section,
+                    onClick = { onOpenExplore("recommended") },
+                )
+                if (section.products.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(section.products, key = { it.id }) { product ->
+                            DiscoveryProductCard(
+                                product = product,
+                                cartQty = cartQtyByItem[product.id] ?: 0,
+                                onAdd = { onAddClicked(product) },
+                                onIncrement = { stepProduct(product, 1) },
+                                onDecrement = { stepProduct(product, -1) },
+                                onClick = { onOpenRestaurant(summaryFor(product)) },
+                            )
+                        }
+                    }
+                }
+                if (section.restaurants.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(section.restaurants, key = { it.id }) { restaurant ->
+                            DiscoveryRestaurantCard(
+                                restaurant = restaurant,
+                                onClick = { onOpenRestaurant(restaurant) },
+                            )
+                        }
                     }
                 }
             }
@@ -537,6 +569,70 @@ internal fun LateNightBanner(
                 )
             }
             Text("→", color = BrandGold, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+@Composable
+internal fun CollectionBanner(
+    section: DiscoverySection,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val subtitle = section.description ?: "Available now"
+    if (!section.bannerImageUrl.isNullOrBlank()) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(104.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .clickable { onClick() },
+        ) {
+            AsyncImage(
+                model = ApiClient.absoluteImageUrl(section.bannerImageUrl),
+                contentDescription = section.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xFF390014).copy(alpha = 0.72f)),
+                        ),
+                    ),
+            )
+            Text(
+                subtitle,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
+                maxLines = 2,
+            )
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Brush.horizontalGradient(listOf(Maroon, Color(0xFF4A0015))))
+                .clickable { onClick() }
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FoodBuzzIcon(FoodBuzzIcons.Clock, tint = BrandGold, size = 28.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(subtitle, color = Color.White, fontSize = 13.5.sp, lineHeight = 18.sp, maxLines = 2)
+                    val count = section.restaurants.size + section.products.size
+                    if (count > 0) {
+                        Text("$count available now", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+                    }
+                }
+                Text("→", color = BrandGold, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            }
         }
     }
 }

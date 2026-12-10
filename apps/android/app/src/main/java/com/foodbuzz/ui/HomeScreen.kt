@@ -1,5 +1,10 @@
 package com.foodbuzz.ui
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import androidx.compose.foundation.Image
@@ -221,6 +226,26 @@ fun HomeScreen(
 
     // Index of the filter-pills row in the LazyColumn (for the search filter button).
     val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + 1 + (if (coupons.isNotEmpty()) 1 else 0) + discoverySections.size
+
+    // Time-based collections flip at schedule boundaries: refresh discovery
+    // on foreground and every minute while Home is composed (the endpoint
+    // itself is edge-cached for 60s, so this stays cheap).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch { runCatching { discoverySections = ApiClient.fetchDiscoveryHome() } }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(60_000)
+            runCatching { discoverySections = ApiClient.fetchDiscoveryHome() }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Unified global header (location variant + search slot) ───────
