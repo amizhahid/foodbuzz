@@ -233,3 +233,16 @@ tbody tr:hover td { background: #fffcf8; }
 .login-card .brand-mark { margin-bottom: 18px; }
 .login-card h2 { margin: 0 0 8px; font-size: 23px; letter-spacing: -0.01em; }
 .login-card button[type="submit"] { width: 100%; padding: 12px 17px; font-size: 15px; }
+
+/* Premium FoodBuzz refinement */
+.brand-mark { width: 42px; height: 42px; border-radius: 13px; }
+.brand-name { letter-spacing: -0.035em; }
+.brand-sub { letter-spacing: .12em; text-transform: uppercase; font-size: 10px; }
+.topbar { box-shadow: 0 8px 24px rgba(36, 19, 47, .035); }
+.card, .stat-card { border-color: #e9e0d4; box-shadow: 0 8px 28px rgba(36, 19, 47, .055); }
+.card { border-radius: 18px; }
+.stat-card { border-radius: 18px; }
+button { transition: transform .16s ease, box-shadow .16s ease, background .16s ease; }
+button:not(:disabled):hover { box-shadow: 0 7px 18px rgba(36, 19, 47, .12); transform: translateY(-1px); }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #c79a45; outline-offset: 3px; }
+::selection { background: #f4d58d; color: #24132f; }
