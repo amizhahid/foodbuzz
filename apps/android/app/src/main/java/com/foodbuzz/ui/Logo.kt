@@ -26,16 +26,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Brand orange gradient used by the logo mark, buttons and accents. */
-val BrandGradient = Brush.linearGradient(listOf(Color(0xFFFB923C), Color(0xFFE85D04)))
-val BrandOrange = Color(0xFFE85D04)
+val BrandGradient = Brush.linearGradient(listOf(Color(0xFFF4D58D), Color(0xFFC79A45)))
+val BrandOrange = Color(0xFFC79A45)
 
 /** foodpanda-style customer experience pink (headers, CTAs, highlights). */
-val PandaPink = Color(0xFFD70F64)
-val PandaPinkDark = Color(0xFFAD0C52)
-val PandaGradient = Brush.horizontalGradient(listOf(Color(0xFFD70F64), Color(0xFFFF5C93)))
+val PandaPink = Color(0xFFC79A45)
+val PandaPinkDark = Color(0xFF24132F)
+val PandaGradient = Brush.horizontalGradient(listOf(Color(0xFF24132F), Color(0xFF4A3156)))
 
 /**
- * FoodBuzz logo mark: gradient rounded square with a bold "FB" monogram.
+ * FoodBuzz logo mark: midnight-plum tile with a warm-gold monogram.
  * Mirrors the launcher-icon concept (pin + flame) in a lightweight in-app form.
  */
 @Composable
@@ -44,11 +44,11 @@ fun LogoMark(size: Dp = 48.dp) {
         modifier = Modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.28f))
-            .background(Brush.linearGradient(listOf(Color(0xFFFB923C), Color(0xFFE85D04)))),
+            .background(Brush.linearGradient(listOf(Color(0xFF3B2548), Color(0xFF24132F)))),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "FB",
+            text = "F",
             color = Color.White,
             fontWeight = FontWeight.ExtraBold,
             fontSize = (size.value * 0.4f).sp,
@@ -56,7 +56,7 @@ fun LogoMark(size: Dp = 48.dp) {
     }
 }
 
-/** Logo mark + "FoodBuzz" wordmark (Buzz in brand orange). */
+/** Logo mark + "FoodBuzz" wordmark (Buzz in warm gold). */
 @Composable
 fun LogoWordmark(subtitle: String? = null, markSize: Dp = 46.dp) {
     Row(verticalAlignment = Alignment.CenterVertically) {
