@@ -206,6 +206,10 @@ fun RestaurantScreen(
                 .background(Brush.horizontalGradient(listOf(PandaPinkDark, Color(0xFF3B2548)))),
             contentAlignment = Alignment.Center,
         ) {
+            if (restaurant != null) {
+                // Emoji fallback stays behind the photo (slow/failed loads never go blank).
+                Text(categoryEmoji(restaurant), fontSize = 84.sp)
+            }
             if (!restaurant?.imageUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = restaurant?.imageUrl,
@@ -213,8 +217,6 @@ fun RestaurantScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-            } else if (restaurant != null) {
-                Text(categoryEmoji(restaurant), fontSize = 84.sp)
             }
             Row(
                 modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().padding(16.dp),
@@ -600,6 +602,7 @@ private fun MenuItemRow(
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
+                Text(dishEmoji(item.name), fontSize = 28.sp)
                 if (!item.imageUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = item.imageUrl,
@@ -607,8 +610,6 @@ private fun MenuItemRow(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                } else {
-                    Text(dishEmoji(item.name), fontSize = 28.sp)
                 }
             }
             Spacer(Modifier.width(12.dp))

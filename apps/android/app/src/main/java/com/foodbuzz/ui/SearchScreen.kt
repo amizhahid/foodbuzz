@@ -209,6 +209,7 @@ fun SearchScreen(
                                                 .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
                                             contentAlignment = Alignment.Center,
                                         ) {
+                                            Text(categoryEmoji(restaurant), fontSize = 44.sp)
                                             if (!restaurant.imageUrl.isNullOrBlank()) {
                                                 AsyncImage(
                                                     model = restaurant.imageUrl,
@@ -216,8 +217,6 @@ fun SearchScreen(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
-                                            } else {
-                                                Text(categoryEmoji(restaurant), fontSize = 44.sp)
                                             }
                                         }
                                         Column(modifier = Modifier.padding(12.dp)) {

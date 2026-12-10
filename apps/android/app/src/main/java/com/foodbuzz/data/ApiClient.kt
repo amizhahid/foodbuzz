@@ -233,6 +233,42 @@ data class AdminRestaurant(
     val ownerEmail: String?,
 )
 
+data class HomeBanner(
+    val id: String,
+    val title: String,
+    val subtitle: String?,
+    val imageUrl: String?,
+    val ctaLabel: String?,
+    val targetType: String,
+    val targetValue: String?,
+    val sortOrder: Int = 0,
+    val isActive: Boolean = true,
+)
+
+data class HomeCoupon(
+    val code: String,
+    val description: String?,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int?,
+    val minOrderPoisha: Int,
+)
+
+data class AdminPromo(
+    val id: String,
+    val code: String,
+    val description: String?,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int?,
+    val minOrderPoisha: Int,
+    val startsAt: Long?,
+    val endsAt: Long?,
+    val usageLimit: Int?,
+    val usedCount: Int,
+    val isActive: Boolean,
+)
+
 data class TrackingInfo(
     val available: Boolean,
     val status: String,
@@ -518,6 +554,40 @@ object ApiClient {
         val path = if (query.isBlank()) "/v1/restaurants" else "/v1/restaurants?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
         val items = request(path).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i -> parseRestaurant(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    // ── Homepage slider + coupons (public) ──────────────────────────────────
+
+    private fun parseBanner(json: JSONObject): HomeBanner = HomeBanner(
+        id = json.optString("id"),
+        title = json.optString("title"),
+        subtitle = json.optString("subtitle").ifBlank { null },
+        imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
+        ctaLabel = json.optString("ctaLabel").ifBlank { null },
+        targetType = json.optString("targetType", "none"),
+        targetValue = json.optString("targetValue").ifBlank { null },
+        sortOrder = json.optInt("sortOrder"),
+        isActive = json.optBoolean("isActive", true),
+    )
+
+    suspend fun fetchHomeBanners(): List<HomeBanner> {
+        val items = request("/v1/home/banners").optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseBanner(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun fetchHomeCoupons(): List<HomeCoupon> {
+        val items = request("/v1/home/coupons").optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val c = items.optJSONObject(i) ?: JSONObject()
+            HomeCoupon(
+                code = c.optString("code"),
+                description = c.optString("description").ifBlank { null },
+                type = c.optString("type"),
+                value = c.optInt("value"),
+                maxDiscountPoisha = if (c.isNull("maxDiscountPoisha")) null else c.optInt("maxDiscountPoisha"),
+                minOrderPoisha = c.optInt("minOrderPoisha"),
+            )
+        }
     }
 
     suspend fun fetchMenu(restaurantId: String): MenuData {
@@ -1081,6 +1151,122 @@ object ApiClient {
                 createdAt = u.optLong("createdAt"),
             )
         }
+    }
+
+    // ── Admin: homepage banners + coupons ───────────────────────────────────
+
+    suspend fun fetchAdminBanners(): List<HomeBanner> {
+        val items = request("/v1/admin/banners", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseBanner(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun createAdminBanner(
+        title: String,
+        subtitle: String?,
+        imageUrl: String?,
+        ctaLabel: String?,
+        targetType: String,
+        targetValue: String?,
+        sortOrder: Int,
+        isActive: Boolean,
+    ): HomeBanner {
+        val body = JSONObject().put("title", title).put("targetType", targetType)
+            .put("sortOrder", sortOrder).put("isActive", isActive)
+        if (!subtitle.isNullOrBlank()) body.put("subtitle", subtitle)
+        if (!imageUrl.isNullOrBlank()) body.put("imageUrl", imageUrl)
+        if (!ctaLabel.isNullOrBlank()) body.put("ctaLabel", ctaLabel)
+        if (!targetValue.isNullOrBlank()) body.put("targetValue", targetValue)
+        return parseBanner(request("/v1/admin/banners", "POST", body, auth = true).optJSONObject("banner") ?: JSONObject())
+    }
+
+    suspend fun patchAdminBanner(
+        bannerId: String,
+        title: String? = null,
+        subtitle: String? = null,
+        imageUrl: String? = null,
+        ctaLabel: String? = null,
+        targetType: String? = null,
+        targetValue: String? = null,
+        sortOrder: Int? = null,
+        isActive: Boolean? = null,
+    ) {
+        val body = JSONObject()
+        if (title != null) body.put("title", title)
+        if (subtitle != null) body.put("subtitle", subtitle)
+        if (imageUrl != null) body.put("imageUrl", imageUrl)
+        if (ctaLabel != null) body.put("ctaLabel", ctaLabel)
+        if (targetType != null) body.put("targetType", targetType)
+        if (targetValue != null) body.put("targetValue", targetValue)
+        if (sortOrder != null) body.put("sortOrder", sortOrder)
+        if (isActive != null) body.put("isActive", isActive)
+        request("/v1/admin/banners/$bannerId", "PATCH", body, auth = true)
+    }
+
+    suspend fun deleteAdminBanner(bannerId: String) {
+        request("/v1/admin/banners/$bannerId", "DELETE", null, auth = true)
+    }
+
+    private fun parseAdminPromo(json: JSONObject): AdminPromo = AdminPromo(
+        id = json.optString("id"),
+        code = json.optString("code"),
+        description = json.optString("description").ifBlank { null },
+        type = json.optString("type"),
+        value = json.optInt("value"),
+        maxDiscountPoisha = if (json.isNull("maxDiscountPoisha")) null else json.optInt("maxDiscountPoisha"),
+        minOrderPoisha = json.optInt("minOrderPoisha"),
+        startsAt = if (json.isNull("startsAt")) null else json.optLong("startsAt"),
+        endsAt = if (json.isNull("endsAt")) null else json.optLong("endsAt"),
+        usageLimit = if (json.isNull("usageLimit")) null else json.optInt("usageLimit"),
+        usedCount = json.optInt("usedCount"),
+        isActive = json.optBoolean("isActive"),
+    )
+
+    suspend fun fetchAdminPromos(): List<AdminPromo> {
+        val items = request("/v1/admin/promos", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseAdminPromo(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun createAdminPromo(
+        code: String,
+        description: String?,
+        type: String,
+        value: Int,
+        maxDiscountPoisha: Int?,
+        minOrderPoisha: Int,
+        isActive: Boolean,
+    ): AdminPromo {
+        val body = JSONObject().put("code", code).put("type", type).put("value", value)
+            .put("minOrderPoisha", minOrderPoisha).put("isActive", isActive)
+        if (!description.isNullOrBlank()) body.put("description", description)
+        if (maxDiscountPoisha != null) body.put("maxDiscountPoisha", maxDiscountPoisha)
+        return parseAdminPromo(request("/v1/admin/promos", "POST", body, auth = true).optJSONObject("promo") ?: JSONObject())
+    }
+
+    suspend fun patchAdminPromo(
+        promoId: String,
+        code: String? = null,
+        description: String? = null,
+        type: String? = null,
+        value: Int? = null,
+        maxDiscountPoisha: Int? = null,
+        clearMaxDiscount: Boolean = false,
+        minOrderPoisha: Int? = null,
+        isActive: Boolean? = null,
+    ) {
+        val body = JSONObject()
+        if (code != null) body.put("code", code)
+        if (description != null) body.put("description", description)
+        if (type != null) body.put("type", type)
+        if (value != null) body.put("value", value)
+        if (clearMaxDiscount) body.put("maxDiscountPoisha", JSONObject.NULL)
+        else if (maxDiscountPoisha != null) body.put("maxDiscountPoisha", maxDiscountPoisha)
+        if (minOrderPoisha != null) body.put("minOrderPoisha", minOrderPoisha)
+        if (isActive != null) body.put("isActive", isActive)
+        request("/v1/admin/promos/$promoId", "PATCH", body, auth = true)
+    }
+
+    suspend fun deleteAdminPromo(promoId: String) {
+        request("/v1/admin/promos/$promoId", "DELETE", null, auth = true)
     }
 
     suspend fun patchPartnerMenuItemPrice(itemId: String, pricePoisha: Int) {

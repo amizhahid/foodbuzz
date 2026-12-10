@@ -39,15 +39,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.AdminPaymentClaim
+import com.foodbuzz.data.AdminPromo
 import com.foodbuzz.data.AdminRider
 import com.foodbuzz.data.AdminRestaurant
 import com.foodbuzz.data.AdminStats
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.Order
 import kotlinx.coroutines.launch
 
-private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers }
+private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons }
 
 /**
  * Admin mobile app: payment verification, dispatch, rider verification.
@@ -65,6 +67,29 @@ fun AdminMobileScreen(
     var riders by remember { mutableStateOf<List<AdminRider>>(emptyList()) }
     var restaurants by remember { mutableStateOf<List<AdminRestaurant>>(emptyList()) }
     var users by remember { mutableStateOf<List<AdminUser>>(emptyList()) }
+    var banners by remember { mutableStateOf<List<HomeBanner>>(emptyList()) }
+    var promos by remember { mutableStateOf<List<AdminPromo>>(emptyList()) }
+    var confirmDeleteBannerId by remember { mutableStateOf<String?>(null) }
+    var confirmDeletePromoId by remember { mutableStateOf<String?>(null) }
+    // Banner form
+    var editingBannerId by remember { mutableStateOf<String?>(null) }
+    var bTitle by remember { mutableStateOf("") }
+    var bSubtitle by remember { mutableStateOf("") }
+    var bImageUrl by remember { mutableStateOf("") }
+    var bCta by remember { mutableStateOf("") }
+    var bTargetType by remember { mutableStateOf("none") }
+    var bTargetValue by remember { mutableStateOf("") }
+    var bSort by remember { mutableStateOf("1") }
+    var bActive by remember { mutableStateOf(true) }
+    // Coupon form
+    var editingPromoId by remember { mutableStateOf<String?>(null) }
+    var cCode by remember { mutableStateOf("") }
+    var cDesc by remember { mutableStateOf("") }
+    var cType by remember { mutableStateOf("percent") }
+    var cValue by remember { mutableStateOf("") }
+    var cMaxDisc by remember { mutableStateOf("") }
+    var cMinOrder by remember { mutableStateOf("") }
+    var cActive by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(AdminTab.Payments) }
     var loading by remember { mutableStateOf(true) }
@@ -82,6 +107,8 @@ fun AdminMobileScreen(
             riders = ApiClient.fetchAdminRiders()
             restaurants = ApiClient.fetchAdminRestaurants()
             runCatching { users = ApiClient.fetchAdminUsers(searchQuery) }
+            runCatching { banners = ApiClient.fetchAdminBanners() }
+            runCatching { promos = ApiClient.fetchAdminPromos() }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
                 "This account is not an admin. Sign in with an admin email (role=admin)."
@@ -365,6 +392,236 @@ fun AdminMobileScreen(
                                     fontSize = 12.5.sp,
                                     color = androidx.compose.ui.graphics.Color(0xFF756B78),
                                 )
+                            }
+                        }
+                    }
+                }
+                AdminTab.Banners -> {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    if (editingBannerId == null) "➕ New slider banner" else "✏️ Editing banner",
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                OutlinedTextField(value = bTitle, onValueChange = { bTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = bSubtitle, onValueChange = { bSubtitle = it }, label = { Text("Subtitle") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = bImageUrl, onValueChange = { bImageUrl = it }, label = { Text("Photo URL (https://…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = bCta, onValueChange = { bCta = it }, label = { Text("Button text (e.g. Order now)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Tap opens:", fontSize = 13.sp)
+                                    TextButton(onClick = {
+                                        val types = listOf("none", "category", "restaurant", "promo")
+                                        bTargetType = types[(types.indexOf(bTargetType) + 1).mod(types.size)]
+                                    }) { Text(bTargetType.uppercase(), fontWeight = FontWeight.Bold) }
+                                    Text("Active:", fontSize = 13.sp)
+                                    TextButton(onClick = { bActive = !bActive }) {
+                                        Text(if (bActive) "Yes" else "No", fontWeight = FontWeight.Bold, color = if (bActive) PandaPink else Color.Gray)
+                                    }
+                                }
+                                if (bTargetType != "none") {
+                                    OutlinedTextField(
+                                        value = bTargetValue,
+                                        onValueChange = { bTargetValue = it },
+                                        label = { Text(when (bTargetType) { "category" -> "Category keyword (e.g. biryani, kebab)"; "restaurant" -> "Restaurant ID"; else -> "Promo code" }) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                OutlinedTextField(value = bSort, onValueChange = { bSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Order (lower = first)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        enabled = bTitle.isNotBlank() && busyId != "save-banner",
+                                        onClick = {
+                                            val sort = bSort.toIntOrNull() ?: 0
+                                            act("save-banner") {
+                                                val id = editingBannerId
+                                                if (id == null) {
+                                                    ApiClient.createAdminBanner(bTitle.trim(), bSubtitle.ifBlank { null }, bImageUrl.ifBlank { null }, bCta.ifBlank { null }, bTargetType, bTargetValue.ifBlank { null }, sort, bActive)
+                                                } else {
+                                                    ApiClient.patchAdminBanner(id, title = bTitle.trim(), subtitle = bSubtitle, imageUrl = bImageUrl, ctaLabel = bCta, targetType = bTargetType, targetValue = bTargetValue, sortOrder = sort, isActive = bActive)
+                                                }
+                                                editingBannerId = null
+                                                bTitle = ""; bSubtitle = ""; bImageUrl = ""; bCta = ""; bTargetType = "none"; bTargetValue = ""; bSort = "1"; bActive = true
+                                            }
+                                        },
+                                    ) { Text(if (editingBannerId == null) "Add banner" else "Save changes") }
+                                    if (editingBannerId != null) {
+                                        TextButton(onClick = {
+                                            editingBannerId = null
+                                            bTitle = ""; bSubtitle = ""; bImageUrl = ""; bCta = ""; bTargetType = "none"; bTargetValue = ""; bSort = "1"; bActive = true
+                                        }) { Text("Cancel edit") }
+                                    }
+                                }
+                                Text("Tip: active banners appear in the app homepage slider, lowest order first.", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                            }
+                        }
+                    }
+                    if (banners.isEmpty()) {
+                        item { Text("No banners yet — add your first one above.") }
+                    }
+                    items(banners, key = { it.id }) { banner ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(banner.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text(
+                                        if (banner.isActive) "● Live" else "○ Off",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (banner.isActive) Color(0xFF23845D) else Color.Gray,
+                                    )
+                                }
+                                banner.subtitle?.let { Text(it, fontSize = 13.sp) }
+                                Text(
+                                    "Order ${banner.sortOrder} • tap: ${banner.targetType}" +
+                                        (banner.targetValue?.let { " ($it)" } ?: "") +
+                                        (banner.ctaLabel?.let { " • button \"$it\"" } ?: ""),
+                                    fontSize = 12.5.sp,
+                                    color = Color(0xFF756B78),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = {
+                                        editingBannerId = banner.id
+                                        bTitle = banner.title
+                                        bSubtitle = banner.subtitle.orEmpty()
+                                        bImageUrl = banner.imageUrl.orEmpty()
+                                        bCta = banner.ctaLabel.orEmpty()
+                                        bTargetType = banner.targetType
+                                        bTargetValue = banner.targetValue.orEmpty()
+                                        bSort = banner.sortOrder.toString()
+                                        bActive = banner.isActive
+                                    }) { Text("Edit") }
+                                    TextButton(
+                                        enabled = busyId != banner.id,
+                                        onClick = { act(banner.id) { ApiClient.patchAdminBanner(banner.id, isActive = !banner.isActive) } },
+                                    ) { Text(if (banner.isActive) "Hide" else "Show") }
+                                    TextButton(
+                                        enabled = busyId != banner.id,
+                                        onClick = {
+                                            if (confirmDeleteBannerId == banner.id) {
+                                                confirmDeleteBannerId = null
+                                                act(banner.id) { ApiClient.deleteAdminBanner(banner.id) }
+                                            } else confirmDeleteBannerId = banner.id
+                                        },
+                                    ) { Text(if (confirmDeleteBannerId == banner.id) "Tap again to delete" else "Delete", color = Color(0xFFB91C1C)) }
+                                }
+                            }
+                        }
+                    }
+                }
+                AdminTab.Coupons -> {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    if (editingPromoId == null) "🎟 New coupon code" else "✏️ Editing coupon",
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                OutlinedTextField(value = cCode, onValueChange = { cCode = it.uppercase() }, label = { Text("Code * (e.g. EID50)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = cDesc, onValueChange = { cDesc = it }, label = { Text("Description shown on homepage") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Type:", fontSize = 13.sp)
+                                    TextButton(onClick = {
+                                        val types = listOf("percent", "flat", "free_delivery")
+                                        cType = types[(types.indexOf(cType) + 1).mod(types.size)]
+                                    }) { Text(cType.replace("_", " ").uppercase(), fontWeight = FontWeight.Bold) }
+                                    Text("Active:", fontSize = 13.sp)
+                                    TextButton(onClick = { cActive = !cActive }) {
+                                        Text(if (cActive) "Yes" else "No", fontWeight = FontWeight.Bold, color = if (cActive) PandaPink else Color.Gray)
+                                    }
+                                }
+                                if (cType != "free_delivery") {
+                                    OutlinedTextField(
+                                        value = cValue,
+                                        onValueChange = { cValue = it.filter { ch -> ch.isDigit() } },
+                                        label = { Text(if (cType == "percent") "Discount % * (e.g. 10)" else "Discount ৳ * (e.g. 100)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                if (cType == "percent") {
+                                    OutlinedTextField(value = cMaxDisc, onValueChange = { cMaxDisc = it.filter { ch -> ch.isDigit() } }, label = { Text("Max discount ৳ (blank = no cap)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                }
+                                OutlinedTextField(value = cMinOrder, onValueChange = { cMinOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Minimum order ৳ (blank = 0)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        enabled = cCode.isNotBlank() && (cType == "free_delivery" || cValue.isNotBlank()) && busyId != "save-coupon",
+                                        onClick = {
+                                            val raw = cValue.toIntOrNull() ?: 0
+                                            val value = when (cType) { "percent" -> raw; "flat" -> raw * 100; else -> 0 }
+                                            val maxDisc = cMaxDisc.toIntOrNull()?.let { it * 100 }
+                                            val minOrder = (cMinOrder.toIntOrNull() ?: 0) * 100
+                                            act("save-coupon") {
+                                                val id = editingPromoId
+                                                if (id == null) {
+                                                    ApiClient.createAdminPromo(cCode.trim(), cDesc.ifBlank { null }, cType, value, maxDisc, minOrder, cActive)
+                                                } else {
+                                                    ApiClient.patchAdminPromo(id, code = cCode.trim(), description = cDesc, type = cType, value = value, maxDiscountPoisha = maxDisc, clearMaxDiscount = maxDisc == null, minOrderPoisha = minOrder, isActive = cActive)
+                                                }
+                                                editingPromoId = null
+                                                cCode = ""; cDesc = ""; cType = "percent"; cValue = ""; cMaxDisc = ""; cMinOrder = ""; cActive = true
+                                            }
+                                        },
+                                    ) { Text(if (editingPromoId == null) "Create coupon" else "Save changes") }
+                                    if (editingPromoId != null) {
+                                        TextButton(onClick = {
+                                            editingPromoId = null
+                                            cCode = ""; cDesc = ""; cType = "percent"; cValue = ""; cMaxDisc = ""; cMinOrder = ""; cActive = true
+                                        }) { Text("Cancel edit") }
+                                    }
+                                }
+                                Text("Active coupons appear under “Deals for you” on the app homepage. Customers apply the code in their cart.", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                            }
+                        }
+                    }
+                    if (promos.isEmpty()) {
+                        item { Text("No coupons yet — create your first one above.") }
+                    }
+                    items(promos, key = { it.id }) { promo ->
+                        val valueText = when (promo.type) {
+                            "percent" -> "${promo.value}% off" + (promo.maxDiscountPoisha?.let { " up to ${formatTaka(it)}" } ?: "")
+                            "free_delivery" -> "Free delivery"
+                            else -> "${formatTaka(promo.value)} off"
+                        }
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("🎟 ${promo.code}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text(
+                                        if (promo.isActive) "● Live" else "○ Off",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (promo.isActive) Color(0xFF23845D) else Color.Gray,
+                                    )
+                                }
+                                Text("$valueText • min order ${formatTaka(promo.minOrderPoisha)} • used ${promo.usedCount}x", fontSize = 13.sp)
+                                promo.description?.let { Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78)) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = {
+                                        editingPromoId = promo.id
+                                        cCode = promo.code
+                                        cDesc = promo.description.orEmpty()
+                                        cType = promo.type
+                                        cValue = when (promo.type) { "percent" -> promo.value.toString(); "flat" -> (promo.value / 100).toString(); else -> "" }
+                                        cMaxDisc = promo.maxDiscountPoisha?.let { (it / 100).toString() } ?: ""
+                                        cMinOrder = if (promo.minOrderPoisha > 0) (promo.minOrderPoisha / 100).toString() else ""
+                                        cActive = promo.isActive
+                                    }) { Text("Edit") }
+                                    TextButton(
+                                        enabled = busyId != promo.id,
+                                        onClick = { act(promo.id) { ApiClient.patchAdminPromo(promo.id, isActive = !promo.isActive) } },
+                                    ) { Text(if (promo.isActive) "Disable" else "Enable") }
+                                    TextButton(
+                                        enabled = busyId != promo.id,
+                                        onClick = {
+                                            if (confirmDeletePromoId == promo.id) {
+                                                confirmDeletePromoId = null
+                                                act(promo.id) { ApiClient.deleteAdminPromo(promo.id) }
+                                            } else confirmDeletePromoId = promo.id
+                                        },
+                                    ) { Text(if (confirmDeletePromoId == promo.id) "Tap again to delete" else "Delete", color = Color(0xFFB91C1C)) }
+                                }
                             }
                         }
                     }

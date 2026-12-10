@@ -71,5 +71,12 @@ VALUES
   ('promo-1', 'WELCOME10', '10% off up to ৳100 on orders ৳300+', 'percent', 10, 10000, 30000, 1, 1700000000000),
   ('promo-2', 'FREEDEL', 'Free delivery on orders ৳500+', 'free_delivery', 0, NULL, 50000, 1, 1700000000000);
 
+-- Default homepage slider banners (admin-editable in the admin panel).
+INSERT OR IGNORE INTO home_banners (id, title, subtitle, image_url, cta_label, target_type, target_value, sort_order, is_active, created_at, updated_at)
+VALUES
+  ('banner-1', 'Biryani Festival', 'Kacchi, tehari & kebab — hot and fresh in Chandpur', 'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Dum_Biryani_Plate.jpg/960px-Dum_Biryani_Plate.jpg', 'Order biryani', 'category', 'biryani', 1, 1, 1700000000000, 1700000000000),
+  ('banner-2', '10% OFF with WELCOME10', 'On orders ৳300+ — apply the code in your cart', 'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/35/Biryani_Home.jpg/960px-Biryani_Home.jpg', 'Use WELCOME10', 'promo', 'WELCOME10', 2, 1, 1700000000000, 1700000000000),
+  ('banner-3', 'Grill & kebab nights', 'Smoky tandoori platters and chicken grill', 'https://thumb.wikimedia.org/wikipedia/commons/thumb/f/ff/Kebab_Gerashi.jpg/960px-Kebab_Gerashi.jpg', 'See grill spots', 'category', 'kebab', 3, 1, 1700000000000, 1700000000000);
+
 -- Retire the invented demo restaurants on existing databases (fresh DBs never insert them).
 UPDATE restaurants SET is_active = 0 WHERE id IN ('rest-1', 'rest-2', 'rest-3', 'rest-4');

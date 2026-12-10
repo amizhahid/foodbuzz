@@ -17,6 +17,7 @@ import riderApp, { publicTrackApp } from "./routes/rider";
 import socialApp from "./routes/social";
 import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
+import homeApp from "./routes/home";
 
 export { OrderTracker } from "./lib/tracking";
 
@@ -57,6 +58,7 @@ app.route("/v1/public/track", publicTrackApp);
 app.route("/v1", socialApp);
 app.route("/v1/devices", devicesApp);
 app.route("/v1/auth", passwordAuthApp);
+app.route("/v1/home", homeApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;

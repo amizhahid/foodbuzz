@@ -198,6 +198,7 @@ fun GroceryScreen(
                                                     .background(Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))),
                                                 contentAlignment = Alignment.Center,
                                             ) {
+                                                Text(dishEmoji(item.name), fontSize = 34.sp)
                                                 if (!item.imageUrl.isNullOrBlank()) {
                                                     AsyncImage(
                                                         model = item.imageUrl,
@@ -205,8 +206,6 @@ fun GroceryScreen(
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize(),
                                                     )
-                                                } else {
-                                                    Text(dishEmoji(item.name), fontSize = 34.sp)
                                                 }
                                             }
                                             Spacer(Modifier.height(8.dp))

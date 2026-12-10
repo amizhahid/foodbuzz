@@ -4,6 +4,7 @@ import { requireUser } from "../lib/auth";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
 import { serializeOrder } from "./orders";
+import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 
 type Ctx = Context<{ Bindings: Env }>;
@@ -376,6 +377,226 @@ app.patch("/restaurants/:id", async (c) => {
   updates.push("updated_at = ?");
   values.push(Date.now(), c.req.param("id"));
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  return c.json({ ok: true });
+});
+
+// ── Homepage banners (slider) ───────────────────────────────────────────────
+
+const BANNER_TARGET_TYPES = ["none", "category", "restaurant", "promo"] as const;
+type BannerTargetType = (typeof BANNER_TARGET_TYPES)[number];
+
+function serializeBanner(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    title: r.title,
+    subtitle: r.subtitle ?? null,
+    imageUrl: r.image_url ?? null,
+    ctaLabel: r.cta_label ?? null,
+    targetType: r.target_type,
+    targetValue: r.target_value ?? null,
+    sortOrder: r.sort_order ?? 0,
+    isActive: r.is_active === 1,
+    createdAt: r.created_at,
+  };
+}
+
+app.get("/banners", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare(
+    "SELECT * FROM home_banners ORDER BY sort_order ASC, created_at DESC LIMIT 100",
+  ).all<Record<string, unknown>>();
+  return c.json({ items: (rows.results ?? []).map(serializeBanner) });
+});
+
+app.post("/banners", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const title = typeof b.title === "string" ? b.title.trim().slice(0, 120) : "";
+  if (!title) return c.json({ error: "banner_title_required" }, 400);
+  const subtitle = typeof b.subtitle === "string" && b.subtitle.trim() ? b.subtitle.trim().slice(0, 200) : null;
+  const imageUrl = typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 1000) : null;
+  const ctaLabel = typeof b.ctaLabel === "string" && b.ctaLabel.trim() ? b.ctaLabel.trim().slice(0, 60) : null;
+  const targetType: BannerTargetType = BANNER_TARGET_TYPES.includes(b.targetType as BannerTargetType)
+    ? (b.targetType as BannerTargetType)
+    : "none";
+  const targetValue = typeof b.targetValue === "string" && b.targetValue.trim() ? b.targetValue.trim().slice(0, 200) : null;
+  const sortOrder = typeof b.sortOrder === "number" && Number.isInteger(b.sortOrder) ? b.sortOrder : 0;
+  const isActive = typeof b.isActive === "boolean" ? (b.isActive ? 1 : 0) : 1;
+  const now = Date.now();
+  const id = randomId();
+  await c.env.DB.prepare(
+    `INSERT INTO home_banners (id, title, subtitle, image_url, cta_label, target_type, target_value, sort_order, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, title, subtitle, imageUrl, ctaLabel, targetType, targetValue, sortOrder, isActive, now, now).run();
+  const row = await c.env.DB.prepare("SELECT * FROM home_banners WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  return c.json({ banner: row ? serializeBanner(row) : null }, 201);
+});
+
+app.patch("/banners/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof b.title === "string") {
+    const title = b.title.trim().slice(0, 120);
+    if (!title) return c.json({ error: "banner_title_required" }, 400);
+    updates.push("title = ?"); values.push(title);
+  }
+  if (b.subtitle !== undefined) { updates.push("subtitle = ?"); values.push(typeof b.subtitle === "string" && b.subtitle.trim() ? b.subtitle.trim().slice(0, 200) : null); }
+  if (b.imageUrl !== undefined) { updates.push("image_url = ?"); values.push(typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 1000) : null); }
+  if (b.ctaLabel !== undefined) { updates.push("cta_label = ?"); values.push(typeof b.ctaLabel === "string" && b.ctaLabel.trim() ? b.ctaLabel.trim().slice(0, 60) : null); }
+  if (typeof b.targetType === "string" && BANNER_TARGET_TYPES.includes(b.targetType as BannerTargetType)) {
+    updates.push("target_type = ?"); values.push(b.targetType);
+  }
+  if (b.targetValue !== undefined) { updates.push("target_value = ?"); values.push(typeof b.targetValue === "string" && b.targetValue.trim() ? b.targetValue.trim().slice(0, 200) : null); }
+  if (typeof b.sortOrder === "number" && Number.isInteger(b.sortOrder)) { updates.push("sort_order = ?"); values.push(b.sortOrder); }
+  if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), c.req.param("id"));
+  await c.env.DB.prepare(`UPDATE home_banners SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  const row = await c.env.DB.prepare("SELECT * FROM home_banners WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  if (!row) return c.json({ error: "banner_not_found" }, 404);
+  return c.json({ banner: serializeBanner(row) });
+});
+
+app.delete("/banners/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  await c.env.DB.prepare("DELETE FROM home_banners WHERE id = ?").bind(c.req.param("id")).run();
+  return c.json({ ok: true });
+});
+
+// ── Coupons (promos) ──────────────────────────────────────────────────────────
+
+const PROMO_TYPES = ["percent", "flat", "free_delivery"] as const;
+type PromoType = (typeof PROMO_TYPES)[number];
+
+function serializePromo(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    code: r.code,
+    description: r.description ?? null,
+    type: r.type,
+    value: r.value,
+    maxDiscountPoisha: r.max_discount_poisha ?? null,
+    minOrderPoisha: r.min_order_poisha ?? 0,
+    startsAt: r.starts_at ?? null,
+    endsAt: r.ends_at ?? null,
+    usageLimit: r.usage_limit ?? null,
+    usedCount: r.used_count ?? 0,
+    isActive: r.is_active === 1,
+    createdAt: r.created_at,
+  };
+}
+
+function validatePromoInput(b: Record<string, unknown>, partial: boolean) {
+  const errors: string[] = [];
+  let code: string | undefined;
+  let type: PromoType | undefined;
+  let value: number | undefined;
+  if (!partial || b.code !== undefined) {
+    code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9][A-Z0-9_-]{2,19}$/.test(code)) errors.push("valid_coupon_code_required");
+  }
+  if (!partial || b.type !== undefined) {
+    if (typeof b.type === "string" && (PROMO_TYPES as readonly string[]).includes(b.type)) type = b.type as PromoType;
+    else errors.push("valid_coupon_type_required");
+  }
+  if (!partial || b.value !== undefined) {
+    value = typeof b.value === "number" && Number.isInteger(b.value) ? b.value : NaN;
+    const t = type ?? (typeof b.type === "string" ? (b.type as PromoType) : undefined);
+    if (t === "percent" && !(value >= 1 && value <= 90)) errors.push("percent_value_1_to_90_required");
+    if (t === "flat" && !(value > 0)) errors.push("flat_value_poisha_required");
+    if (t === "free_delivery") value = 0;
+  }
+  return { errors, code, type, value };
+}
+
+app.get("/promos", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare("SELECT * FROM promos ORDER BY created_at DESC LIMIT 100").all<Record<string, unknown>>();
+  return c.json({ items: (rows.results ?? []).map(serializePromo) });
+});
+
+app.post("/promos", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const { errors, code, type, value } = validatePromoInput(b, false);
+  if (errors.length) return c.json({ error: errors[0] }, 400);
+  const existing = await c.env.DB.prepare("SELECT id FROM promos WHERE code = ?").bind(code!).first();
+  if (existing) return c.json({ error: "coupon_code_exists" }, 409);
+  const description = typeof b.description === "string" && b.description.trim() ? b.description.trim().slice(0, 200) : null;
+  const maxDiscountPoisha = typeof b.maxDiscountPoisha === "number" && b.maxDiscountPoisha > 0 ? Math.round(b.maxDiscountPoisha) : null;
+  const minOrderPoisha = typeof b.minOrderPoisha === "number" && b.minOrderPoisha >= 0 ? Math.round(b.minOrderPoisha) : 0;
+  const startsAt = typeof b.startsAt === "number" ? Math.round(b.startsAt) : null;
+  const endsAt = typeof b.endsAt === "number" ? Math.round(b.endsAt) : null;
+  const usageLimit = typeof b.usageLimit === "number" && b.usageLimit > 0 ? Math.round(b.usageLimit) : null;
+  const isActive = typeof b.isActive === "boolean" ? (b.isActive ? 1 : 0) : 1;
+  const now = Date.now();
+  const id = randomId();
+  await c.env.DB.prepare(
+    `INSERT INTO promos (id, code, description, type, value, max_discount_poisha, min_order_poisha, starts_at, ends_at, usage_limit, used_count, is_active, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+  ).bind(id, code!, description, type!, value!, maxDiscountPoisha, minOrderPoisha, startsAt, endsAt, usageLimit, isActive, now).run();
+  const row = await c.env.DB.prepare("SELECT * FROM promos WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  return c.json({ promo: row ? serializePromo(row) : null }, 201);
+});
+
+app.patch("/promos/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const { errors } = validatePromoInput(b, true);
+  // percent/flat range errors only matter when value (or type) is being changed
+  const row = await c.env.DB.prepare("SELECT * FROM promos WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  if (!row) return c.json({ error: "coupon_not_found" }, 404);
+  const effectiveType = typeof b.type === "string" ? b.type : String(row.type);
+  if (b.value !== undefined || b.type !== undefined) {
+    if (errors.length) return c.json({ error: errors[0] }, 400);
+  } else if (errors.length && b.code !== undefined) {
+    return c.json({ error: errors[0] }, 400);
+  }
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (b.code !== undefined) {
+    const code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9][A-Z0-9_-]{2,19}$/.test(code)) return c.json({ error: "valid_coupon_code_required" }, 400);
+    const dup = await c.env.DB.prepare("SELECT id FROM promos WHERE code = ? AND id != ?").bind(code, c.req.param("id")).first();
+    if (dup) return c.json({ error: "coupon_code_exists" }, 409);
+    updates.push("code = ?"); values.push(code);
+  }
+  if (b.description !== undefined) { updates.push("description = ?"); values.push(typeof b.description === "string" && b.description.trim() ? b.description.trim().slice(0, 200) : null); }
+  if (typeof b.type === "string" && (PROMO_TYPES as readonly string[]).includes(b.type)) { updates.push("type = ?"); values.push(b.type); }
+  if (b.value !== undefined) {
+    let v = typeof b.value === "number" && Number.isInteger(b.value) ? b.value : NaN;
+    if (effectiveType === "free_delivery") v = 0;
+    updates.push("value = ?"); values.push(v);
+  } else if (b.type === "free_delivery") {
+    updates.push("value = ?"); values.push(0);
+  }
+  if (b.maxDiscountPoisha !== undefined) { updates.push("max_discount_poisha = ?"); values.push(typeof b.maxDiscountPoisha === "number" && b.maxDiscountPoisha > 0 ? Math.round(b.maxDiscountPoisha) : null); }
+  if (typeof b.minOrderPoisha === "number" && b.minOrderPoisha >= 0) { updates.push("min_order_poisha = ?"); values.push(Math.round(b.minOrderPoisha)); }
+  if (b.startsAt !== undefined) { updates.push("starts_at = ?"); values.push(typeof b.startsAt === "number" ? Math.round(b.startsAt) : null); }
+  if (b.endsAt !== undefined) { updates.push("ends_at = ?"); values.push(typeof b.endsAt === "number" ? Math.round(b.endsAt) : null); }
+  if (b.usageLimit !== undefined) { updates.push("usage_limit = ?"); values.push(typeof b.usageLimit === "number" && b.usageLimit > 0 ? Math.round(b.usageLimit) : null); }
+  if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  values.push(c.req.param("id"));
+  await c.env.DB.prepare(`UPDATE promos SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  const updated = await c.env.DB.prepare("SELECT * FROM promos WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  return c.json({ promo: updated ? serializePromo(updated) : null });
+});
+
+app.delete("/promos/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  await c.env.DB.prepare("DELETE FROM promos WHERE id = ?").bind(c.req.param("id")).run();
   return c.json({ ok: true });
 });
 
