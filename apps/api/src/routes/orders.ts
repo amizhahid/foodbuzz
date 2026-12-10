@@ -148,14 +148,21 @@ interface ZoneRow {
 
 async function findZoneAndFee(
   db: D1Database,
-  restaurant: { lat: number | null; lng: number | null },
+  restaurant: { lat: number | null; lng: number | null; zone_id?: string | null },
   dropoff: LatLng,
 ): Promise<{ feePoisha: number; distanceKm: number } | null> {
   if (restaurant.lat == null || restaurant.lng == null) return null;
   const distanceKm = haversineKm({ lat: restaurant.lat, lng: restaurant.lng }, dropoff);
-  const zones = await db
-    .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1")
-    .all<ZoneRow>();
+  // Launch-city scoping: a restaurant only delivers inside its own zone
+  // (e.g. Chandpur restaurants serve the Chandpur zone, Mirpur the Mirpur zone).
+  const zones = restaurant.zone_id
+    ? await db
+        .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1 AND id = ?")
+        .bind(restaurant.zone_id)
+        .all<ZoneRow>()
+    : await db
+        .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1")
+        .all<ZoneRow>();
   let best: number | null = null;
   for (const z of zones.results ?? []) {
     let polygon: Array<[number, number]>;
@@ -186,10 +193,10 @@ app.post("/quote", async (c) => {
     return c.json({ error: "cart_empty" }, 422);
   }
   const restaurant = await c.env.DB.prepare(
-    "SELECT id, lat, lng, delivery_mode FROM restaurants WHERE id = ?",
+    "SELECT id, lat, lng, zone_id, delivery_mode FROM restaurants WHERE id = ?",
   )
     .bind(state.restaurant.id)
-    .first<{ id: string; lat: number | null; lng: number | null; delivery_mode: string }>();
+    .first<{ id: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string }>();
   if (!restaurant) return c.json({ error: "restaurant_unavailable" }, 404);
 
   let lat: number | null = null;
@@ -297,10 +304,10 @@ app.post("/", async (c) => {
     return c.json({ error: "cart_empty" }, 422);
   }
   const restaurant = await c.env.DB.prepare(
-    "SELECT id, name, lat, lng, delivery_mode, is_open, is_active FROM restaurants WHERE id = ?",
+    "SELECT id, name, lat, lng, zone_id, delivery_mode, is_open, is_active FROM restaurants WHERE id = ?",
   )
     .bind(state.restaurant.id)
-    .first<{ id: string; name: string; lat: number | null; lng: number | null; delivery_mode: string; is_open: number; is_active: number }>();
+    .first<{ id: string; name: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string; is_open: number; is_active: number }>();
   if (!restaurant || restaurant.is_active !== 1) return c.json({ error: "restaurant_unavailable" }, 404);
   if (restaurant.is_open !== 1) return c.json({ error: "restaurant_closed" }, 409);
 

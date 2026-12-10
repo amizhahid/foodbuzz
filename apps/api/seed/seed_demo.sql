@@ -45,3 +45,19 @@ INSERT OR IGNORE INTO promos (id, code, description, type, value, max_discount_p
 VALUES
   ('promo-1', 'WELCOME10', '10% off up to ৳100 on orders ৳300+', 'percent', 10, 10000, 30000, 1, 1700000000000),
   ('promo-2', 'FREEDEL', 'Free delivery on orders ৳500+', 'free_delivery', 0, NULL, 50000, 1, 1700000000000);
+
+-- Chandpur launch zone + kitchen (added Phase 5: app currently serving Chandpur)
+INSERT OR IGNORE INTO delivery_zones (id, name, polygon_json, fee_base_poisha, fee_per_km_poisha, avg_speed_kmh, is_active, created_at)
+VALUES ('zone-chandpur', 'Chandpur town', '[[90.62,23.20],[90.72,23.20],[90.72,23.28],[90.62,23.28]]', 4000, 1500, 18, 1, 1700000000000);
+
+INSERT OR IGNORE INTO restaurants (id, name, slug, description, address_text, lat, lng, zone_id, delivery_mode, commission_percent, rating_avg, rating_count, min_order_poisha, created_at, updated_at)
+VALUES ('rest-4', 'Chandpur Kitchen', 'chandpur-kitchen', 'Home-style Bangladeshi favourites in Chandpur', 'Chandpur Sadar, Chandpur', 23.239157, 90.680671, 'zone-chandpur', 'both', 15, 0, 0, 15000, 1700000000000, 1700000000000);
+
+INSERT OR IGNORE INTO categories (id, restaurant_id, name, sort_order) VALUES
+  ('cat-4a', 'rest-4', 'Biryani', 1), ('cat-4b', 'rest-4', 'Sides', 2);
+
+INSERT OR IGNORE INTO menu_items (id, restaurant_id, category_id, name, description, price_poisha, is_veg, is_available, sort_order, created_at, updated_at)
+VALUES
+  ('item-7', 'rest-4', 'cat-4a', 'Kacchi Biryani (Beef)', 'With aloo and salad', 35000, 0, 1, 1, 1700000000000, 1700000000000),
+  ('item-8', 'rest-4', 'cat-4a', 'Chicken Biryani', 'Aromatic, with boiled egg', 28000, 0, 1, 2, 1700000000000, 1700000000000),
+  ('item-9', 'rest-4', 'cat-4b', 'Mixed Vegetables', 'Seasonal vegetables, home style', 18000, 1, 1, 3, 1700000000000, 1700000000000);
