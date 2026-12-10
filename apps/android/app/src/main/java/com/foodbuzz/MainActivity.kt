@@ -157,7 +157,7 @@ class MainActivity : ComponentActivity() {
         // at the shell level (UnifiedShell / LoginScreen / bottom bars).
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
         )
         val sessionStore = SessionStore(this)
 
@@ -247,8 +247,16 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
 
     val backToPicker: () -> Unit = { workspace = Workspace.Picker }
 
-    // Single source of status-bar safe-area padding for every workspace.
-    Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+    // Single source of status-bar safe-area handling for every workspace:
+    // the burgundy background is painted BEFORE statusBarsPadding so the
+    // strip behind the system icons is burgundy (white icons readable),
+    // while content itself starts below the status bar.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF780020))
+            .statusBarsPadding(),
+    ) {
     when {
         probing && workspace == Workspace.Picker -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
