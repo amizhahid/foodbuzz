@@ -728,7 +728,8 @@ private fun CustomerShell(
                         iconActive = R.drawable.ic_nav_account,
                         iconInactive = R.drawable.ic_nav_account_inactive,
                         label = "Account",
-                        selected = screen is CustomerScreen.Account || screen is CustomerScreen.Addresses,
+                        selected = screen is CustomerScreen.Account || screen is CustomerScreen.Addresses ||
+                            screen is CustomerScreen.Orders || screen is CustomerScreen.OrderDetail,
                         onClick = { screen = CustomerScreen.Account },
                     )
                 }
@@ -827,6 +828,8 @@ private fun CustomerShell(
         is CustomerScreen.OrderDetail -> OrderDetailScreen(
             orderId = s.id,
             onBack = { screen = CustomerScreen.Orders },
+            onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
+            onOpenAccount = { screen = CustomerScreen.Account },
         )
     }
 
