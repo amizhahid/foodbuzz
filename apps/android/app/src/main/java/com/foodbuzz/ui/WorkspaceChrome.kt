@@ -25,9 +25,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -439,4 +441,93 @@ fun FoodBuzzAppHeader(
 @Composable
 fun MaroonHeader(subtitle: String) {
     FoodBuzzAppHeader(tagline = subtitle, showAvatar = false)
+}
+
+data class CustomerNavItem(val iconRes: Int, val label: String)
+
+/**
+ * THE customer bottom navigation (reference design): floating white pill
+ * container with soft shadow and thin cream border; five custom outline
+ * icons in burgundy #780020, white inside the burgundy active pill;
+ * orange cart badge at the icon's top-right (hidden at zero).
+ */
+@Composable
+fun FoodBuzzBottomNavigation(
+    items: List<CustomerNavItem>,
+    selectedIndex: Int,
+    cartBadgeCount: Int = 0,
+    cartIndex: Int = 3,
+    onSelect: (Int) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CreamBg)
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(8.dp, RoundedCornerShape(32.dp))
+                .clip(RoundedCornerShape(32.dp))
+                .background(Color.White)
+                .border(1.dp, Color(0xFFF6E8DC), RoundedCornerShape(32.dp))
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { index, item ->
+                val selected = index == selectedIndex
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(index) }
+                        .padding(vertical = 2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) Maroon else Color.Transparent)
+                            .padding(horizontal = 18.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Image(
+                                painter = painterResource(item.iconRes),
+                                contentDescription = item.label,
+                                colorFilter = ColorFilter.tint(if (selected) Color.White else Maroon),
+                                modifier = Modifier.size(28.dp),
+                            )
+                            if (index == cartIndex && cartBadgeCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 7.dp, y = (-6).dp)
+                                        .clip(CircleShape)
+                                        .background(BrandOrange)
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (cartBadgeCount > 99) "99+" else "$cartBadgeCount",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        item.label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) Maroon else Color(0xFF3E2A33),
+                    )
+                }
+            }
+        }
+    }
 }

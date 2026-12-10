@@ -4,6 +4,8 @@ import com.foodbuzz.ui.PandaPinkDark
 import com.foodbuzz.R
 import com.foodbuzz.ui.Maroon
 import com.foodbuzz.ui.MaroonGradient
+import com.foodbuzz.ui.CustomerNavItem
+import com.foodbuzz.ui.FoodBuzzBottomNavigation
 import com.foodbuzz.ui.BrandGold
 import com.foodbuzz.ui.BrandOrange
 import com.foodbuzz.ui.CreamBg
@@ -629,110 +631,33 @@ private fun CustomerShell(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            @Composable
-            fun FloatingTab(
-                iconActive: Int,
-                iconInactive: Int,
-                label: String,
-                selected: Boolean,
-                badgeCount: Int = 0,
-                onClick: () -> Unit,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 2.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) Maroon else Color.Transparent)
-                            .padding(horizontal = 16.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(contentAlignment = Alignment.TopEnd) {
-                            Image(
-                                painter = painterResource(if (selected) iconActive else iconInactive),
-                                contentDescription = label,
-                                modifier = Modifier.size(25.dp),
-                            )
-                            if (badgeCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(Color(0xFFF97316))
-                                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                                ) {
-                                    Text("$badgeCount", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                }
-                            }
-                        }
+            FoodBuzzBottomNavigation(
+                items = listOf(
+                    CustomerNavItem(R.drawable.ic_nav2_food, "Food"),
+                    CustomerNavItem(R.drawable.ic_nav2_grocery, "Grocery"),
+                    CustomerNavItem(R.drawable.ic_nav2_search, "Search"),
+                    CustomerNavItem(R.drawable.ic_nav2_carts, "Carts"),
+                    CustomerNavItem(R.drawable.ic_nav2_account, "Account"),
+                ),
+                selectedIndex = when (screen) {
+                    is CustomerScreen.Grocery -> 1
+                    is CustomerScreen.Search -> 2
+                    is CustomerScreen.Cart, is CustomerScreen.Checkout -> 3
+                    is CustomerScreen.Account, is CustomerScreen.Addresses,
+                    is CustomerScreen.Orders, is CustomerScreen.OrderDetail -> 4
+                    else -> 0
+                },
+                cartBadgeCount = cartCount,
+                onSelect = { idx ->
+                    screen = when (idx) {
+                        1 -> CustomerScreen.Grocery
+                        2 -> CustomerScreen.Search
+                        3 -> CustomerScreen.Cart
+                        4 -> CustomerScreen.Account
+                        else -> CustomerScreen.Home
                     }
-                    Text(
-                        label,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) Maroon else Color(0xFF756B78),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CreamBg)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(8.dp, RoundedCornerShape(28.dp))
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Color.White)
-                        .border(1.dp, Color(0xFFF3E4D8), RoundedCornerShape(28.dp))
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FloatingTab(
-                        iconActive = R.drawable.ic_nav_food,
-                        iconInactive = R.drawable.ic_nav_food_inactive,
-                        label = "Food",
-                        selected = screen is CustomerScreen.Home || screen is CustomerScreen.Restaurant ||
-                            screen is CustomerScreen.Favourites,
-                        onClick = { screen = CustomerScreen.Home },
-                    )
-                    FloatingTab(
-                        iconActive = R.drawable.ic_nav_grocery,
-                        iconInactive = R.drawable.ic_nav_grocery_inactive,
-                        label = "Grocery",
-                        selected = screen is CustomerScreen.Grocery,
-                        onClick = { screen = CustomerScreen.Grocery },
-                    )
-                    FloatingTab(
-                        iconActive = R.drawable.ic_nav_search,
-                        iconInactive = R.drawable.ic_nav_search_inactive,
-                        label = "Search",
-                        selected = screen is CustomerScreen.Search,
-                        onClick = { screen = CustomerScreen.Search },
-                    )
-                    FloatingTab(
-                        iconActive = R.drawable.ic_nav_carts,
-                        iconInactive = R.drawable.ic_nav_carts_inactive,
-                        label = "Carts",
-                        selected = screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout,
-                        badgeCount = cartCount,
-                        onClick = { screen = CustomerScreen.Cart },
-                    )
-                    FloatingTab(
-                        iconActive = R.drawable.ic_nav_account,
-                        iconInactive = R.drawable.ic_nav_account_inactive,
-                        label = "Account",
-                        selected = screen is CustomerScreen.Account || screen is CustomerScreen.Addresses ||
-                            screen is CustomerScreen.Orders || screen is CustomerScreen.OrderDetail,
-                        onClick = { screen = CustomerScreen.Account },
-                    )
-                }
-            }
+                },
+            )
         },
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
