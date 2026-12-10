@@ -102,6 +102,14 @@ fun friendlyError(code: String): String = when (code) {
     else -> code.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
+/** Full-page loader pinned to the middle-center of the available screen area. */
+@Composable
+fun BrandLoaderCentered(darkBackground: Boolean = false) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        BrandLoader(darkBackground = darkBackground)
+    }
+}
+
 /** Small status/payment pill used on order and admin cards (tones follow the brand palette). */
 @Composable
 fun StatusPill(label: String, status: String) {

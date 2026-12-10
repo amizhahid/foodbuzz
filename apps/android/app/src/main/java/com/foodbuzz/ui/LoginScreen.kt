@@ -209,7 +209,9 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     }
                 }
                 if (busy) {
-                    BrandLoader(darkBackground = true)
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        BrandLoader(darkBackground = true)
+                    }
                 } else {
                     Button(
                         onClick = {
@@ -448,7 +450,9 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
 
                 Spacer(Modifier.height(20.dp))
                 if (busy) {
-                    BrandLoader(darkBackground = true)
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        BrandLoader(darkBackground = true)
+                    }
                 } else {
                     Button(
                         onClick = {

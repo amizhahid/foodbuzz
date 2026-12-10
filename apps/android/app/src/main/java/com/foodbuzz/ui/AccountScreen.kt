@@ -440,7 +440,7 @@ fun AddressesScreen(onBack: () -> Unit) {
             ErrorText(error)
         }
         if (loading) {
-            item { Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
+            item { Box(modifier = Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
         } else if (addresses.isEmpty()) {
             item { Text("No saved addresses yet. Add your home or office below.", color = Color(0xFF756B78)) }
         }

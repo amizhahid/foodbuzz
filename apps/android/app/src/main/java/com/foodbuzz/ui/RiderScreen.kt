@@ -627,7 +627,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
         TextButton(onClick = onBack) { Text("← Back") }
         val current = order
         when {
-            loading -> BrandLoader()
+            loading -> Box(modifier = Modifier.fillMaxWidth().height(380.dp), contentAlignment = Alignment.Center) { BrandLoader() }
             current == null -> {
                 ErrorText(error)
                 Text("Order not found.")
@@ -713,7 +713,9 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
 
                 Spacer(Modifier.height(16.dp))
                 if (busy) {
-                    BrandLoader()
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        BrandLoader()
+                    }
                 } else {
                     when (current.status) {
                         "ready" -> Button(onClick = { transition("pickup") }, modifier = Modifier.fillMaxWidth()) {

@@ -348,7 +348,7 @@ fun RestaurantScreen(
             Spacer(Modifier.height(8.dp))
 
             when {
-                loading -> BrandLoader()
+                loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
                 menu == null -> Text("Menu unavailable.")
                 else -> {
                     val data = menu!!

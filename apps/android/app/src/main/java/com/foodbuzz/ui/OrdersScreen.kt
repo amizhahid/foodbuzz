@@ -113,7 +113,7 @@ fun OrdersScreen(
             }
         }
         when {
-            loading -> BrandLoader()
+            loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
             visibleOrders.isEmpty() -> Text(
                 if (orders.isEmpty()) "No orders yet. Hungry? Browse restaurants from Home."
                 else "No orders in this filter.",
@@ -227,7 +227,7 @@ fun OrderDetailScreen(
         TextButton(onClick = onBack) { Text("← Back") }
         val current = order
         when {
-            loading -> BrandLoader()
+            loading -> Box(modifier = Modifier.fillMaxWidth().height(380.dp), contentAlignment = Alignment.Center) { BrandLoader() }
             current == null -> {
                 ErrorText(error)
                 Text("Order not found.")

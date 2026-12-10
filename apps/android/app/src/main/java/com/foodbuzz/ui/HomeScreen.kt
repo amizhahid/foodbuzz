@@ -495,7 +495,7 @@ fun HomeScreen(
 
             when {
                 loading -> item {
-                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.fillMaxWidth().height(440.dp), contentAlignment = Alignment.Center) {
                         BrandLoader()
                     }
                 }

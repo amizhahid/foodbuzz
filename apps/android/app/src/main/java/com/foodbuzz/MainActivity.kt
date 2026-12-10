@@ -231,7 +231,7 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     LogoMark(size = 72.dp)
                     Spacer(Modifier.height(16.dp))
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    BrandLoader()
                 }
             }
         }
@@ -301,15 +301,17 @@ private fun WorkspacePicker(
             color = androidx.compose.ui.graphics.Color.White,
         )
         if (probing) {
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BrandLoader(darkBackground = true)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "  Checking your services…",
-                    fontSize = 13.sp,
-                    color = androidx.compose.ui.graphics.Color(0xFFD8CFC7),
-                )
+            Spacer(Modifier.height(28.dp))
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    BrandLoader(darkBackground = true)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Checking your services…",
+                        fontSize = 13.sp,
+                        color = androidx.compose.ui.graphics.Color(0xFFD8CFC7),
+                    )
+                }
             }
         }
         Spacer(Modifier.height(16.dp))

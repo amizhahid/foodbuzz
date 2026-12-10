@@ -141,7 +141,7 @@ fun GroceryScreen(
 
             when {
                 loading -> item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(440.dp), contentAlignment = Alignment.Center) {
                         BrandLoader()
                     }
                 }
