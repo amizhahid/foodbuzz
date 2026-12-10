@@ -1,7 +1,9 @@
 package com.foodbuzz
 
 import com.foodbuzz.ui.PandaPinkDark
+import com.foodbuzz.R
 import com.foodbuzz.ui.Maroon
+import com.foodbuzz.ui.MaroonGradient
 import com.foodbuzz.ui.CreamBg
 import android.Manifest
 import android.content.Context
@@ -11,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -51,13 +56,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -278,110 +290,262 @@ private fun WorkspacePicker(
     onOpen: (Workspace) -> Unit,
     onLogout: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(
-                        androidx.compose.ui.graphics.Color(0xFF3B2548),
-                        androidx.compose.ui.graphics.Color(0xFF24132F),
-                    ),
-                ),
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        // ── Maroon header: cloche logo, wordmark, signed-in account ──
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaroonGradient),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 40.dp, y = 30.dp)
+                    .size(170.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.05f)),
             )
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-    ) {
-        LogoWordmark(subtitle = "Signed in as $email", markSize = 54.dp, darkBackground = true)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Choose a service",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = androidx.compose.ui.graphics.Color.White,
-        )
-        if (probing) {
-            Spacer(Modifier.height(28.dp))
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    BrandLoader(darkBackground = true)
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Checking your services…",
-                        fontSize = 13.sp,
-                        color = androidx.compose.ui.graphics.Color(0xFFD8CFC7),
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(R.drawable.logo_cloche),
+                        contentDescription = "FoodBuzz logo",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.height(50.dp).width(74.dp),
                     )
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = androidx.compose.ui.text.buildAnnotatedString {
+                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append("Food") }
+                                withStyle(SpanStyle(color = Color(0xFFF97316), fontStyle = FontStyle.Italic)) { append("Buzz") }
+                            },
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            "Your Food Delivery Platform",
+                            fontSize = 13.5.sp,
+                            color = Color.White.copy(alpha = 0.82f),
+                        )
+                    }
                 }
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("👤", fontSize = 23.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            email,
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text("Signed in", fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f))
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
             }
         }
-        Spacer(Modifier.height(16.dp))
 
-        WorkspaceCard(
-            icon = "🍔",
-            title = "Order food",
-            subtitle = "Browse restaurants, cart, live tracking",
-            onClick = { onOpen(Workspace.Customer) },
-        )
-        WorkspaceCard(
-            icon = "🚴",
-            title = if (hasRider) "Deliver — Rider" else "Become a rider",
-            subtitle = if (hasRider) "Assigned deliveries, navigation, earnings" else "Register your vehicle to start delivering",
-            onClick = { onOpen(Workspace.Rider) },
-        )
-        WorkspaceCard(
-            icon = "🏪",
-            title = "Restaurant",
-            subtitle = if (hasPartner) "Order board, menu, your riders" else "No restaurant linked to this account yet",
-            onClick = { onOpen(Workspace.Partner) },
-        )
-        if (isAdmin) {
-            WorkspaceCard(
-                icon = "🛡️",
-                title = "Admin",
-                subtitle = "Payment verification, dispatch, riders, restaurants",
-                onClick = { onOpen(Workspace.Admin) },
-            )
-        }
+        // ── Cream sheet with workspace choices ───────────────────────
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .offset(y = (-20).dp)
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(Color(0xFFFFFBF7))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
+            ) {
+                Text(
+                    text = androidx.compose.ui.text.buildAnnotatedString {
+                        append("Choose your ")
+                        withStyle(SpanStyle(color = Color(0xFFF97316))) { append("workspace") }
+                    },
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF24132F),
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "Select how you want to use FoodBuzz",
+                    fontSize = 14.sp,
+                    color = Color(0xFF756B78),
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(46.dp)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFFFBBF24), Color(0xFFF97316)))),
+                )
+                Spacer(Modifier.height(18.dp))
 
-        Spacer(Modifier.height(24.dp))
-        TextButton(onClick = onLogout, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("Logout", color = androidx.compose.ui.graphics.Color(0xFFF4D58D))
+                if (probing) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(380.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            BrandLoader()
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "Checking your services…",
+                                fontSize = 13.5.sp,
+                                color = Color(0xFF756B78),
+                            )
+                        }
+                    }
+                } else {
+                    WorkspaceChoiceCard(
+                        icon = "🍔",
+                        tileBackground = Color(0xFFFFE3C2),
+                        cardBackground = Color(0xFFFFF3E6),
+                        accent = Color(0xFFFFE0B8),
+                        illustration = "🛍️",
+                        badge = "✨",
+                        title = "Order Food",
+                        subtitle = "Browse restaurants, add to cart and track your order live.",
+                        onClick = { onOpen(Workspace.Customer) },
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    WorkspaceChoiceCard(
+                        icon = "🛵",
+                        tileBackground = Color(0xFFE3DCFA),
+                        cardBackground = Color(0xFFF2EEFD),
+                        accent = Color(0xFFDDD2F7),
+                        illustration = "🛵",
+                        badge = "📍",
+                        title = if (hasRider) "Deliver – Rider" else "Become a rider",
+                        subtitle = if (hasRider) "Assigned deliveries, navigation and track your earnings."
+                        else "Register your vehicle to start delivering",
+                        onClick = { onOpen(Workspace.Rider) },
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    WorkspaceChoiceCard(
+                        icon = "🏪",
+                        tileBackground = Color(0xFFFFEDBE),
+                        cardBackground = Color(0xFFFFF8E8),
+                        accent = Color(0xFFFFECBB),
+                        illustration = "🏪",
+                        badge = "✨",
+                        title = "Restaurant Partner",
+                        subtitle = if (hasPartner) "Manage orders, menu, earnings and restaurant settings."
+                        else "No restaurant linked to this account yet",
+                        onClick = { onOpen(Workspace.Partner) },
+                    )
+                    if (isAdmin) {
+                        Spacer(Modifier.height(14.dp))
+                        WorkspaceChoiceCard(
+                            icon = "🛡️",
+                            tileBackground = Color(0xFFD3E6FD),
+                            cardBackground = Color(0xFFEAF3FE),
+                            accent = Color(0xFFCBE2FC),
+                            illustration = "💻",
+                            badge = "⚙️",
+                            title = "Admin",
+                            subtitle = "Payment verification, dispatch, riders and restaurants.",
+                            onClick = { onOpen(Workspace.Admin) },
+                        )
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(999.dp))
+                            .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                            .clickable(onClick = onLogout)
+                            .padding(vertical = 15.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("↪", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Logout", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun WorkspaceCard(
+private fun WorkspaceChoiceCard(
     icon: String,
+    tileBackground: Color,
+    cardBackground: Color,
+    accent: Color,
+    illustration: String,
+    badge: String,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
 ) {
-    Card(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .clickable(onClick = onClick),
+            .clip(RoundedCornerShape(26.dp))
+            .background(cardBackground)
+            .clickable(onClick = onClick)
+            .padding(16.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // Bottom wave decoration (screenshot-style soft accent blob).
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 34.dp, y = 52.dp)
+                .size(150.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.55f)),
+        )
+        Row(verticalAlignment = Alignment.Top) {
             Box(
                 modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFFFF1E6)),
+                    .size(62.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(tileBackground),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(icon, fontSize = 24.sp)
+                Text(icon, fontSize = 31.sp)
             }
-            Spacer(Modifier.height(4.dp))
-            Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
-                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, fontSize = 13.sp)
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                Spacer(Modifier.height(3.dp))
+                Text(subtitle, fontSize = 13.5.sp, color = Color(0xFF6B6159), lineHeight = 19.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Maroon)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Continue", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Spacer(Modifier.width(7.dp))
+                    Text("→", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
             }
-            Text("›", fontSize = 28.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            Box(contentAlignment = Alignment.TopEnd) {
+                Text(illustration, fontSize = 56.sp)
+                Text(badge, fontSize = 17.sp, modifier = Modifier.offset(x = 4.dp, y = (-4).dp))
+            }
         }
     }
 }
