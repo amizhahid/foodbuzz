@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -109,11 +110,11 @@ fun CartScreen(
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Your Cart",
-            titleIcon = "🛒",
+            titleIcon = FoodBuzzIcons.Carts,
             onBellClick = onOpenOrders,
             onAvatarClick = onOpenAccount,
         )
-        Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
+        Column(modifier = Modifier.weight(1f).fillMaxSize().imePadding().padding(16.dp)) {
         Spacer(Modifier.height(2.dp))
         ErrorText(error)
         Spacer(Modifier.height(4.dp))
@@ -171,7 +172,7 @@ fun CartScreen(
                                     modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("🏪", fontSize = 19.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 21.dp)
                                 }
                                 Spacer(Modifier.width(11.dp))
                                 Text(
@@ -188,7 +189,7 @@ fun CartScreen(
                             deliverTo?.let {
                                 Spacer(Modifier.height(10.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("📍", fontSize = 15.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 17.dp)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         "Deliver to: $it",
@@ -217,7 +218,7 @@ fun CartScreen(
                                         .background(Color(0xFFF8EFD9)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Image(painter = painterResource(dishIconRes(item.name)), contentDescription = null, modifier = Modifier.size(44.dp))
+                                    FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 42.dp)
                                     if (!item.imageUrl.isNullOrBlank()) {
                                         AsyncImage(
                                             model = item.imageUrl,
@@ -271,7 +272,7 @@ fun CartScreen(
                                                 runBusy { ApiClient.patchCartItem(item.id, 0) }
                                             }.padding(6.dp),
                                         ) {
-                                            Text("🗑", fontSize = 15.sp)
+                                            FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 16.dp)
                                             Spacer(Modifier.width(4.dp))
                                             Text("Remove", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                                         }
@@ -303,7 +304,7 @@ fun CartScreen(
                             value = promoInput,
                             onValueChange = { promoInput = it },
                             placeholder = { Text("Promo code", color = Color(0xFF9A909D)) },
-                            leadingIcon = { Text("🏷️", fontSize = 15.sp) },
+                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Tag, tint = BrandOrange, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),

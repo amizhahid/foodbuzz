@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -97,7 +98,7 @@ fun SearchScreen(
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Search",
-            titleIcon = "🔍",
+            titleIcon = FoodBuzzIcons.Search,
             onBellClick = onOpenOrders,
             onAvatarClick = onOpenAccount,
             bottomContent = {
@@ -106,7 +107,7 @@ fun SearchScreen(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text("Search FoodBuzz", color = Color(0xFF9A909D)) },
-                    leadingIcon = { Text("🔍", fontSize = 17.sp) },
+                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
                     trailingIcon = {
                         if (query.isNotBlank()) {
                             TextButton(onClick = { doSearch(query) }) { Text("Go", color = PandaPink, fontWeight = FontWeight.Bold) }
@@ -139,7 +140,7 @@ fun SearchScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🍴", fontSize = 13.sp)
+                    FoodBuzzIcon(FoodBuzzIcons.Fork, tint = Color.White, size = 16.dp)
                     Spacer(Modifier.width(6.dp))
                     Text("Restaurants", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.5.sp)
                 }
@@ -151,7 +152,7 @@ fun SearchScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🧺", fontSize = 13.sp)
+                    FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Maroon, size = 16.dp)
                     Spacer(Modifier.width(6.dp))
                     Text("Grocery", fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450), fontSize = 13.5.sp)
                 }
@@ -159,7 +160,7 @@ fun SearchScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -182,7 +183,7 @@ fun SearchScreen(
                 item {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("🍴", fontSize = 16.sp)
+                            FoodBuzzIcon(FoodBuzzIcons.Fork, tint = Maroon, size = 18.dp)
                             Spacer(Modifier.width(6.dp))
                             Text("Cuisines", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                         }
@@ -198,11 +199,7 @@ fun SearchScreen(
                                             .border(1.dp, Color(0xFFE9E0D4), CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Image(
-                                            painter = painterResource(category.iconRes),
-                                            contentDescription = category.label,
-                                            modifier = Modifier.size(38.dp),
-                                        )
+                                        FoodBuzzIcon(category.iconRes, contentDescription = category.label, tint = Maroon, size = 38.dp)
                                     }
                                     Spacer(Modifier.height(5.dp))
                                     Text(category.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -215,7 +212,7 @@ fun SearchScreen(
                     item {
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("⭐", fontSize = 16.sp)
+                                FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 18.dp)
                                 Spacer(Modifier.width(6.dp))
                                 Text("Featured on FoodBuzz", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                             }
@@ -237,11 +234,7 @@ fun SearchScreen(
                                                         .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Image(
-                                                        painter = painterResource(categoryIconRes(restaurant)),
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(48.dp),
-                                                    )
+                                                    FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 48.dp)
                                                     if (!restaurant.imageUrl.isNullOrBlank()) {
                                                         AsyncImage(
                                                             model = restaurant.imageUrl,
@@ -273,7 +266,11 @@ fun SearchScreen(
                 }
                 item {
                     Column {
-                        Text("🔥 Popular searches in restaurants", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Flame, tint = BrandOrange, size = 18.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Text("Popular searches in restaurants", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(POPULAR_RESTAURANT_SEARCHES) { term ->
@@ -281,7 +278,11 @@ fun SearchScreen(
                             }
                         }
                         Spacer(Modifier.height(18.dp))
-                        Text("🏪 Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 18.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Text("Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(POPULAR_SHOP_SEARCHES) { term ->
@@ -326,11 +327,7 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
                 .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
             contentAlignment = Alignment.Center,
         ) {
-            Image(
-                painter = painterResource(categoryIconRes(restaurant)),
-                contentDescription = null,
-                modifier = Modifier.size(32.dp),
-            )
+            FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 32.dp)
             if (!restaurant.imageUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = restaurant.imageUrl,

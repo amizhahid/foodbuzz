@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FoodBuzz unified outline icon: ic_fb_store. Black strokes/fills, tinted at runtime. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8,22 C8,15 12.5,12 17,14 C20,11 28,11 31,14 C35.5,12 40,15 40,22" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M10,25.5 C11,28 14,28 15,25.5 C16,28 19,28 20,25.5 C21,28 24,28 25,25.5 C26,28 29,28 30,25.5 C31,28 34,28 35,25.5 C36,28 39,28 40,25.5" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M13,27 h22 a2,2 0 1,1 2,2 v11 a2,2 0 1,1 -2,2 h-22 a2,2 0 1,1 -2,-2 v-11 a2,2 0 1,1 2,-2 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M21.5,32 h5.0 a1.5,1.5 0 1,1 1.5,1.5 v7.0 a1.5,1.5 0 1,1 -1.5,1.5 h-5.0 a1.5,1.5 0 1,1 -1.5,-1.5 v-7.0 a1.5,1.5 0 1,1 1.5,-1.5 Z" />
+</vector>

@@ -1,26 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FoodBuzz custom icon: ic_cat_dessert. Generated brand asset (burgundy/gold/orange). -->
+<!-- FoodBuzz unified outline icon: ic_cat_dessert. Black strokes/fills, tinted at runtime. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
     <path
-        android:fillColor="#D8434F"
-        android:pathData="M20.6,9 a3.4,3.4 0 1,1 6.8,0 a3.4,3.4 0 1,1 -6.8,0 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M20.6,9.5 a3.4,3.4 0 1,1 6.8,0 a3.4,3.4 0 1,1 -6.8,0 Z" />
     <path
-        android:fillColor="#6DB33F"
-        android:pathData="M24,6 C27,3 30,3 31,5 C28,7 25,7 24,6 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M25,6.5 C28,3.5 31,3.5 32,5.5 C29,7.5 26,7.5 25,6.5 Z" />
     <path
-        android:fillColor="#F7A8B8"
-        android:pathData="M11,16 L37,16 L29,38 L11,38 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M11,39 L11,17 L37,24 L37,39 Z" />
     <path
-        android:fillColor="#FFF9F2"
-        android:pathData="M11,24 L34,24 L32,30 L11,30 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M11,26 L36,32" />
     <path
-        android:fillColor="#F7A8B8"
-        android:pathData="M11,32 L31,32 L29,38 L11,38 Z" />
-    <path
-        android:fillColor="#780020"
-        android:pathData="M8,41.5 a16,2.8 0 1,1 32,0 a16,2.8 0 1,1 -32,0 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8,42.5 L40,42.5" />
 </vector>

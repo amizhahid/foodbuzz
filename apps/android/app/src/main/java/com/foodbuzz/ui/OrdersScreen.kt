@@ -95,7 +95,7 @@ fun OrdersScreen(
         // ── Unified global header ──────────────────────────────────────
         FoodBuzzAppHeader(
             title = "Your Orders",
-            titleIcon = "🧾",
+            titleIcon = FoodBuzzIcons.Receipt,
             onBack = onBack,
             onBellClick = null,
             onAvatarClick = null,
@@ -472,7 +472,7 @@ fun OrderDetailScreen(
                                     modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFE3F7EC)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("💵", fontSize = 19.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Cash, tint = Color(0xFF16A34A), size = 21.dp)
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
@@ -503,7 +503,7 @@ fun OrderDetailScreen(
                                     modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("🛵", fontSize = 19.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 21.dp)
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
@@ -526,7 +526,7 @@ fun OrderDetailScreen(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("💵", fontSize = 18.sp)
+                                FoodBuzzIcon(FoodBuzzIcons.Cash, tint = Color(0xFF16A34A), size = 19.dp)
                                 Spacer(Modifier.width(9.dp))
                                 Text(
                                     "Please keep ${formatTaka(current.totalPoisha)} ready — pay cash on delivery.",
@@ -562,7 +562,7 @@ fun OrderDetailScreen(
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("🛍️", fontSize = 18.sp)
+                                FoodBuzzIcon(FoodBuzzIcons.Bag, tint = BrandOrange, size = 20.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     "Items (${current.items.sumOf { it.qty }})",
@@ -617,7 +617,7 @@ fun OrderDetailScreen(
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("🧾", fontSize = 18.sp)
+                                FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = BrandOrange, size = 20.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Bill Summary", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
                             }
@@ -666,7 +666,7 @@ fun OrderDetailScreen(
                                             modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Text("📍", fontSize = 19.sp)
+                                            FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 20.dp)
                                         }
                                         Spacer(Modifier.width(10.dp))
                                         Column {
@@ -694,7 +694,7 @@ fun OrderDetailScreen(
                                             modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Text("📞", fontSize = 18.sp)
+                                            FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 19.dp)
                                         }
                                         Spacer(Modifier.width(10.dp))
                                         Column {
@@ -725,7 +725,7 @@ fun OrderDetailScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("📞", fontSize = 16.sp)
+                                FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 17.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Call restaurant rider", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF780020))
                             }
@@ -779,7 +779,7 @@ fun OrderDetailScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("🚚", fontSize = 18.sp)
+                                FoodBuzzIcon(FoodBuzzIcons.Truck, tint = BrandOrange, size = 21.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Tracking", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
                             }

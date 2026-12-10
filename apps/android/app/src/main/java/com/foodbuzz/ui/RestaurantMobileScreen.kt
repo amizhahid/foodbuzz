@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -620,7 +621,7 @@ fun RestaurantMobileScreen(
         AccountHeaderCard(
             email = email,
             roleLabel = "Restaurant partner",
-            avatarEmoji = "👤",
+            avatarIconRes = FoodBuzzIcons.Person,
             trailing = {
                 if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace) else LogoutPill(onLogout)
             },
@@ -834,7 +835,7 @@ fun RestaurantMobileScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     StatTile(
                                         modifier = Modifier.weight(1f),
-                                        icon = "📦",
+                                        iconRes = FoodBuzzIcons.Bag,
                                         value = "$activeOrdersCount",
                                         label = "Active orders",
                                         background = Color(0xFFFDECEC),
@@ -842,7 +843,7 @@ fun RestaurantMobileScreen(
                                     )
                                     StatTile(
                                         modifier = Modifier.weight(1f),
-                                        icon = "✅",
+                                        iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D),
                                         value = "$deliveredTotal",
                                         label = "Delivered",
                                         background = Color(0xFFE3F7EC),
@@ -850,7 +851,7 @@ fun RestaurantMobileScreen(
                                     )
                                     StatTile(
                                         modifier = Modifier.weight(1f),
-                                        icon = "🔔",
+                                        iconRes = FoodBuzzIcons.Bell,
                                         value = "${menuItems.size}",
                                         label = "Menu items",
                                         background = Color(0xFFFFF3D9),
@@ -916,14 +917,14 @@ fun RestaurantMobileScreen(
                                 0 -> {
                                     item {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            StatTile(modifier = Modifier.weight(1f), icon = "📋", value = "${menuItems.size}", label = "Total items", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
-                                            StatTile(modifier = Modifier.weight(1f), icon = "✅", value = "${menuItems.count { it.derivedStatus == "available" }}", label = "Available", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Receipt, value = "${menuItems.size}", label = "Total items", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D), value = "${menuItems.count { it.derivedStatus == "available" }}", label = "Available", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
                                         }
                                     }
                                     item {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            StatTile(modifier = Modifier.weight(1f), icon = "🛑", value = "${menuItems.count { it.derivedStatus == "out_of_stock" }}", label = "Out of stock", background = Color(0xFFFFF3D9), iconBackground = Color(0xFFFCE3AC))
-                                            StatTile(modifier = Modifier.weight(1f), icon = "🙈", value = "${menuItems.count { it.derivedStatus == "hidden" }}", label = "Hidden", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Blocked, iconTint = Color(0xFFB4232E), value = "${menuItems.count { it.derivedStatus == "out_of_stock" }}", label = "Out of stock", background = Color(0xFFFFF3D9), iconBackground = Color(0xFFFCE3AC))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.EyeOff, iconTint = Color(0xFF6B6159), value = "${menuItems.count { it.derivedStatus == "hidden" }}", label = "Hidden", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
                                         }
                                     }
                                     item {
@@ -1066,7 +1067,11 @@ fun RestaurantMobileScreen(
                                                 }
                                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
                                                     TextButton(onClick = { openEditItem(item) }) {
-                                                        Text("✎ Edit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        FoodBuzzIcon(FoodBuzzIcons.Edit, tint = Color(0xFFD97706), size = 15.dp)
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text("Edit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                                    }
                                                     }
                                                     TextButton(onClick = {
                                                         scope.launch {
@@ -1076,7 +1081,11 @@ fun RestaurantMobileScreen(
                                                     }) { Text("Duplicate", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F)) }
                                                     Spacer(Modifier.weight(1f))
                                                     TextButton(onClick = { confirmDeleteItem = item }) {
-                                                        Text("🗑 Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 15.dp)
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                                    }
                                                     }
                                                 }
                                             }
@@ -1086,14 +1095,14 @@ fun RestaurantMobileScreen(
                                 1 -> {
                                     item {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            StatTile(modifier = Modifier.weight(1f), icon = "🎟", value = "${coupons.size}", label = "Total coupons", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
-                                            StatTile(modifier = Modifier.weight(1f), icon = "✅", value = "${coupons.count { it.status == "active" }}", label = "Active", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Ticket, value = "${coupons.size}", label = "Total coupons", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D), value = "${coupons.count { it.status == "active" }}", label = "Active", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
                                         }
                                     }
                                     item {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            StatTile(modifier = Modifier.weight(1f), icon = "🗓", value = "${coupons.count { it.status == "scheduled" }}", label = "Scheduled", background = Color(0xFFFFF3D9), iconBackground = Color(0xFFFCE3AC))
-                                            StatTile(modifier = Modifier.weight(1f), icon = "⏸", value = "${coupons.count { it.status == "paused" }}", label = "Paused", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Clock, value = "${coupons.count { it.status == "scheduled" }}", label = "Scheduled", background = Color(0xFFFFF3D9), iconBackground = Color(0xFFFCE3AC))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Pause, value = "${coupons.count { it.status == "paused" }}", label = "Paused", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
                                         }
                                     }
                                     item {
@@ -1215,7 +1224,11 @@ fun RestaurantMobileScreen(
                                                         Text("📊 Analytics", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
                                                     }
                                                     TextButton(onClick = { openEditCoupon(coupon) }) {
-                                                        Text("✎ Edit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        FoodBuzzIcon(FoodBuzzIcons.Edit, tint = Maroon, size = 15.dp)
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text("Edit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                                    }
                                                     }
                                                     TextButton(onClick = {
                                                         scope.launch {
@@ -1224,10 +1237,20 @@ fun RestaurantMobileScreen(
                                                                 refreshMenu()
                                                             }.onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                                                         }
-                                                    }) { Text(if (coupon.isActive) "⏸ Pause" else "▶ Resume", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450)) }
+                                                    }) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            FoodBuzzIcon(if (coupon.isActive) FoodBuzzIcons.Pause else FoodBuzzIcons.Play, tint = Color(0xFF4A4450), size = 15.dp)
+                                                            Spacer(Modifier.width(5.dp))
+                                                            Text(if (coupon.isActive) "Pause" else "Resume", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450))
+                                                        }
+                                                    }
                                                     Spacer(Modifier.weight(1f))
                                                     TextButton(onClick = { confirmDeleteCoupon = coupon }) {
-                                                        Text("🗑 Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 15.dp)
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                                    }
                                                     }
                                                 }
                                             }
@@ -1306,7 +1329,11 @@ fun RestaurantMobileScreen(
                                                                 .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                                                         }
                                                     },
-                                                ) { Text("🗑 Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (count == 0) Color(0xFFDC2626) else Color(0xFFC9BFB4)) }
+                                                ) { Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    FoodBuzzIcon(FoodBuzzIcons.Trash, tint = if (count == 0) Color(0xFFDC2626) else Color(0xFFC9BFB4), size = 15.dp)
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (count == 0) Color(0xFFDC2626) else Color(0xFFC9BFB4))
+                                                } }
                                             }
                                         }
                                     }
@@ -1322,7 +1349,7 @@ fun RestaurantMobileScreen(
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        SectionHeading("📊", "Reports")
+                                        SectionHeading(FoodBuzzIcons.Chart, "Reports")
                                         ReportRow("Active orders", "$activeOrdersCount")
                                         ReportRow("Delivered (all time)", "$deliveredTotal")
                                         ReportRow("Menu items", "${menuItems.size}")
@@ -1361,7 +1388,7 @@ fun RestaurantMobileScreen(
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        SectionHeading("⚙️", "Settings")
+                                        SectionHeading(FoodBuzzIcons.Gear, "Settings")
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(rest.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -1420,11 +1447,11 @@ fun RestaurantMobileScreen(
 
                 WorkspaceBottomNav(
                     items = listOf(
-                        BottomNavItem("⌂", "Home"),
-                        BottomNavItem("📋", "Orders"),
-                        BottomNavItem("🍴", "Menu"),
-                        BottomNavItem("📊", "Reports"),
-                        BottomNavItem("⚙️", "Settings"),
+                        BottomNavItem(FoodBuzzIcons.Food, "Home"),
+                        BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
+                        BottomNavItem(FoodBuzzIcons.Fork, "Menu"),
+                        BottomNavItem(FoodBuzzIcons.Chart, "Reports"),
+                        BottomNavItem(FoodBuzzIcons.Gear, "Settings"),
                     ),
                     selected = tab,
                     onSelect = { tab = it },
@@ -1746,7 +1773,7 @@ private fun MenuItemFormScreen(
             onBack = onBack,
         )
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -1779,13 +1806,25 @@ private fun MenuItemFormScreen(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Maroon)
                                     .clickable { onGallery() }.padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center,
-                            ) { Text("🖼 Gallery", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.ImageIcon, tint = Color.White, size = 16.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Gallery", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                }
+                            }
                             Box(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Color.White)
                                     .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
                                     .clickable { onCamera() }.padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center,
-                            ) { Text("📷 Camera", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F)) }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Camera, tint = Maroon, size = 16.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Camera", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                }
+                            }
                             if (pickedUri != null || imageUrl.isNotBlank()) {
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFFDECEC))
@@ -1987,15 +2026,12 @@ private fun MenuItemFormScreen(
             item { Spacer(Modifier.height(4.dp)) }
         }
         Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Button(
-                onClick = onSave,
-                enabled = !saving,
-                colors = ButtonDefaults.buttonColors(containerColor = Maroon),
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) {
-                Text(if (saving) "Saving…" else if (isEditing) "Save changes" else "✓ Add food", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
-            }
+            FoodBuzzPrimaryButton(
+                    text = if (saving) "Saving…" else if (isEditing) "Save changes" else "✓ Add food",
+                    onClick = onSave,
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                )
         }
     }
 }
@@ -2093,15 +2129,12 @@ private fun CouponFormScreen(
             item { Spacer(Modifier.height(4.dp)) }
         }
         Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Button(
-                onClick = onSave,
-                enabled = !saving,
-                colors = ButtonDefaults.buttonColors(containerColor = Maroon),
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) {
-                Text(if (saving) "Saving…" else if (isEditing) "Save changes" else "✓ Create coupon", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
-            }
+            FoodBuzzPrimaryButton(
+                    text = if (saving) "Saving…" else if (isEditing) "Save changes" else "✓ Create coupon",
+                    onClick = onSave,
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                )
         }
     }
 }

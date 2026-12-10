@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -103,7 +104,7 @@ fun AccountScreen(
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Account",
-            titleIcon = "👤",
+            titleIcon = FoodBuzzIcons.Account,
             onBellClick = onOpenOrders,
             onAvatarClick = null,
         )
@@ -178,9 +179,9 @@ fun AccountScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AccountShortcut(modifier = Modifier.weight(1f), icon = "🧾", label = "Orders") { onOpenOrders() }
-                AccountShortcut(modifier = Modifier.weight(1f), icon = "♥", label = "Favourites", iconColor = Color(0xFFE11D48)) { onOpenFavourites() }
-                AccountShortcut(modifier = Modifier.weight(1f), icon = "📍", label = "Addresses") { onOpenAddresses() }
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Receipt, label = "Orders") { onOpenOrders() }
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Heart, label = "Favourites", iconTint = Color(0xFFE11D48)) { onOpenFavourites() }
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Pin, label = "Addresses") { onOpenAddresses() }
             }
         }
         item {
@@ -189,7 +190,7 @@ fun AccountScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("👛", fontSize = 26.sp)
+                    FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 28.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -206,7 +207,7 @@ fun AccountScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("✉️", fontSize = 19.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Email, tint = Maroon, size = 20.dp)
                         Spacer(Modifier.width(8.dp))
                         Text("Email verification", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         if (me?.emailVerified == true) {
@@ -308,16 +309,20 @@ fun AccountScreen(
         }
         item {
             Column {
-                Text("🎁 Perks for you", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 19.dp)
+                    Spacer(Modifier.width(7.dp))
+                    Text("Perks for you", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                }
                 Spacer(Modifier.height(8.dp))
-                PerkRow("👑", "Become a pro") { showPro = !showPro }
+                PerkRow(FoodBuzzIcons.Crown, "Become a pro") { showPro = !showPro }
                 if (showPro) {
                     Text(
                         "FoodBuzz Pro: free delivery on orders over ৳500 plus member vouchers. Coming soon.",
                         fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
-                PerkRow("🎟️", "Vouchers") { showVouchers = !showVouchers }
+                PerkRow(FoodBuzzIcons.Ticket, "Vouchers") { showVouchers = !showVouchers }
                 if (showVouchers) {
                     Column(modifier = Modifier.padding(start = 44.dp, bottom = 6.dp)) {
                         VoucherRow("WELCOME10", "10% off up to ৳100 (min. order ৳300)") { code ->
@@ -331,14 +336,14 @@ fun AccountScreen(
                         copiedCode?.let { Text("Copied $it — paste it in your cart", fontSize = 12.5.sp, color = PandaPink) }
                     }
                 }
-                PerkRow("🎁", "Invite friends") {
+                PerkRow(FoodBuzzIcons.Gift, "Invite friends") {
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "Hungry? Order on FoodBuzz with code WELCOME10 for 10% off your first order!")
                     }
                     runCatching { context.startActivity(Intent.createChooser(intent, "Invite friends")) }
                 }
-                PerkRow("⭐", "FoodBuzz rewards") { showHelp = !showHelp }
+                PerkRow(FoodBuzzIcons.Star, "FoodBuzz rewards") { showHelp = !showHelp }
                 if (showHelp) {
                     Text(
                         "Earn points on every order and redeem them for food. Launching soon.",
@@ -351,16 +356,16 @@ fun AccountScreen(
             Column {
                 Text("General", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(8.dp))
-                PerkRow("💬", "Help center") { showTerms = !showTerms }
+                PerkRow(FoodBuzzIcons.Chat, "Help center") { showTerms = !showTerms }
                 if (showTerms) {
                     Text(
                         "Need help with an order? Email support@foodbuzz.demo (demo address) with your order code and we'll sort it out.",
                         fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
-                PerkRow("🔔", "Order updates") { onOpenOrders() }
-                PerkRow("🏪", "Become a partner") { onOpenAddresses() }
-                PerkRow("📄", "Terms & policies") { showTerms = !showTerms }
+                PerkRow(FoodBuzzIcons.Bell, "Order updates") { onOpenOrders() }
+                PerkRow(FoodBuzzIcons.Store, "Become a partner") { onOpenAddresses() }
+                PerkRow(FoodBuzzIcons.Receipt, "Terms & policies") { showTerms = !showTerms }
                 if (showTerms) {
                     Text(
                         "Demo terms: prices include all charges shown at checkout. bKash/Nagad payments are confirmed by TrxID verification before preparation; COD is collected on delivery. Scheduled orders are prepared at their scheduled time where possible.",
@@ -384,7 +389,7 @@ fun AccountScreen(
 }
 
 @Composable
-private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: String, iconColor: Color = Color.Unspecified, onClick: () -> Unit) {
+private fun AccountShortcut(modifier: Modifier = Modifier, iconRes: Int, label: String, iconTint: Color = Maroon, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -394,14 +399,14 @@ private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: 
             .clickable(onClick = onClick)
             .padding(vertical = 16.dp),
     ) {
-        Text(icon, fontSize = 24.sp, color = iconColor)
+        FoodBuzzIcon(iconRes, tint = iconTint, size = 27.dp)
         Spacer(Modifier.height(6.dp))
         Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-private fun PerkRow(icon: String, label: String, onClick: () -> Unit) {
+private fun PerkRow(iconRes: Int, label: String, onClick: () -> Unit) {
     Column {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -413,7 +418,9 @@ private fun PerkRow(icon: String, label: String, onClick: () -> Unit) {
                 .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 13.dp),
         ) {
-            Text(icon, fontSize = 20.sp, modifier = Modifier.width(36.dp))
+            Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                FoodBuzzIcon(iconRes, tint = Maroon, size = 22.dp)
+            }
             Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
         }
@@ -485,13 +492,13 @@ fun AddressesScreen(onBack: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
             title = "Your Addresses",
-            titleIcon = "📍",
+            titleIcon = FoodBuzzIcons.Pin,
             onBack = onBack,
             onBellClick = null,
             onAvatarClick = null,
         )
     LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
+        modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -513,7 +520,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFFDECEC)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("📍", fontSize = 25.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 27.dp)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -588,7 +595,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(contentAlignment = Alignment.TopEnd) {
-                            Text("📍", fontSize = 21.sp)
+                            FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 22.dp)
                             Box(
                                 modifier = Modifier
                                     .size(15.dp)
@@ -607,7 +614,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         value = addressText,
                         onValueChange = { addressText = it },
                         placeholder = { Text("House / flat, road, landmark", color = Color(0xFF9A909D)) },
-                        leadingIcon = { Text("🏠", fontSize = 16.sp) },
+                        leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Home, tint = Maroon, size = 19.dp) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -617,7 +624,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         value = area,
                         onValueChange = { area = it },
                         placeholder = { Text("Area (e.g. Chandpur)", color = Color(0xFF9A909D)) },
-                        leadingIcon = { Text("📍", fontSize = 16.sp) },
+                        leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 18.dp) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -628,7 +635,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                             value = latText,
                             onValueChange = { latText = it },
                             placeholder = { Text("Latitude", color = Color(0xFF9A909D)) },
-                            leadingIcon = { Text("◎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon) },
+                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
@@ -637,7 +644,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                             value = lngText,
                             onValueChange = { lngText = it },
                             placeholder = { Text("Longitude", color = Color(0xFF9A909D)) },
-                            leadingIcon = { Text("◎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon) },
+                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
@@ -663,7 +670,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("◎", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFD97706))
+                        FoodBuzzIcon(FoodBuzzIcons.Target, tint = Color(0xFFD97706), size = 18.dp)
                         Spacer(Modifier.width(7.dp))
                         Text("Use my current location", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
                     }

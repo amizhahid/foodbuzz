@@ -226,11 +226,7 @@ fun RestaurantScreen(
         ) {
             if (restaurant != null) {
                 // Illustration fallback stays behind the photo (slow/failed loads never go blank).
-                Image(
-                    painter = painterResource(categoryIconRes(restaurant)),
-                    contentDescription = null,
-                    modifier = Modifier.size(96.dp),
-                )
+                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 84.dp)
             }
             if (!restaurant?.imageUrl.isNullOrBlank()) {
                 AsyncImage(
@@ -393,7 +389,7 @@ fun RestaurantScreen(
                                 item(key = "restaurant-coupons") {
                                     Column {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text("🎟", fontSize = 16.sp)
+                                            FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 18.dp)
                                             Spacer(Modifier.width(6.dp))
                                             Text("Restaurant coupons", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
                                             Spacer(Modifier.weight(1f))
@@ -676,7 +672,7 @@ private fun MenuItemRow(
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
-                Image(painter = painterResource(dishIconRes(item.name)), contentDescription = null, modifier = Modifier.size(36.dp))
+                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 36.dp)
                 if (!item.imageUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = item.imageUrl,

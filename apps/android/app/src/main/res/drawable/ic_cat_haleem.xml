@@ -1,47 +1,64 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FoodBuzz custom icon: ic_cat_haleem. Generated brand asset (burgundy/gold/orange). -->
+<!-- FoodBuzz unified outline icon: ic_cat_haleem. Black strokes/fills, tinted at runtime. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
     <path
-        android:fillColor="#FFB629"
-        android:strokeColor="#FFB629"
-        android:strokeWidth="2.4"
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
         android:strokeLineCap="round"
-        android:pathData="M19,7 C17.5,4.5 20.5,3.5 20,1.5" />
+        android:strokeLineJoin="round"
+        android:pathData="M18,8 C16.5,5.5 19.5,4.5 19,2" />
     <path
-        android:fillColor="#FFB629"
-        android:strokeColor="#FFB629"
-        android:strokeWidth="2.4"
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
         android:strokeLineCap="round"
-        android:pathData="M28,8 C26.5,5.5 29.5,4.5 29,2" />
+        android:strokeLineJoin="round"
+        android:pathData="M27,8 C25.5,5.5 28.5,4.5 28,2" />
     <path
-        android:fillColor="#780020"
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
         android:pathData="M16,18 h16 a5,5 0 1,1 5,5 v13 a5,5 0 1,1 -5,5 h-16 a5,5 0 1,1 -5,-5 v-13 a5,5 0 1,1 5,-5 Z" />
     <path
-        android:fillColor="#780020"
-        android:pathData="M11.2,14 h25.6 a2.7,2.7 0 1,1 2.7,2.7 v0.09999999999999964 a2.7,2.7 0 1,1 -2.7,2.7 h-25.6 a2.7,2.7 0 1,1 -2.7,-2.7 v-0.09999999999999964 a2.7,2.7 0 1,1 2.7,-2.7 Z" />
-    <path
-        android:fillColor="#E8A24B"
-        android:pathData="M12,19.5 a12,3.2 0 1,1 24,0 a12,3.2 0 1,1 -24,0 Z" />
-    <path
-        android:fillColor="#FFB629"
-        android:strokeColor="#FFB629"
-        android:strokeWidth="3.6"
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
         android:strokeLineCap="round"
-        android:pathData="M28,21 L38,9" />
+        android:strokeLineJoin="round"
+        android:pathData="M8.5,18 C8.5,13.5 15,11.5 24,11.5 C33,11.5 39.5,13.5 39.5,18" />
     <path
-        android:fillColor="#FFB629"
-        android:pathData="M33,8.5 a5,3.4 0 1,1 10,0 a5,3.4 0 1,1 -10,0 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M33,20 L24,11.5" />
     <path
-        android:fillColor="#FFF9F2"
-        android:pathData="M15.4,29 a2.6,2.6 0 1,1 5.2,0 a2.6,2.6 0 1,1 -5.2,0 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M20,14 a4,2.6 0 1,1 8,0 a4,2.6 0 1,1 -8,0 Z" />
     <path
-        android:fillColor="#FFF9F2"
-        android:pathData="M24.4,35 a2.6,2.6 0 1,1 5.2,0 a2.6,2.6 0 1,1 -5.2,0 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M16.8,29 a2.2,2.2 0 1,1 4.4,0 a2.2,2.2 0 1,1 -4.4,0 Z" />
     <path
-        android:fillColor="#FFF9F2"
-        android:pathData="M29.4,26.5 a2.1,2.1 0 1,1 4.2,0 a2.1,2.1 0 1,1 -4.2,0 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M25.8,34 a2.2,2.2 0 1,1 4.4,0 a2.2,2.2 0 1,1 -4.4,0 Z" />
 </vector>

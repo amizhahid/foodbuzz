@@ -107,7 +107,7 @@ fun GroceryScreen(
         // ── Burgundy header: mini brand row + screen title ───────────
         FoodBuzzAppHeader(
             title = "Grocery",
-            titleIcon = "🧺",
+            titleIcon = FoodBuzzIcons.Grocery,
             subtitle = "Everyday essentials from nearby shops",
             onBellClick = onOpenOrders,
             onAvatarClick = onOpenAccount,
@@ -181,17 +181,21 @@ fun GroceryScreen(
                                         )
                                     }
                                     Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        "🛵 ${deliveryModeLabel(shop.deliveryMode)}",
-                                        fontSize = 12.5.sp,
-                                        color = Color.White.copy(alpha = 0.85f),
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = BrandGold, size = 16.dp)
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            deliveryModeLabel(shop.deliveryMode),
+                                            fontSize = 12.5.sp,
+                                            color = Color.White.copy(alpha = 0.9f),
+                                        )
+                                    }
                                 }
                                 Box(
                                     modifier = Modifier.weight(0.95f).fillMaxHeight(),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Image(painter = painterResource(categoryIconRes(shop)), contentDescription = null, modifier = Modifier.size(56.dp))
+                                    FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Color.White, size = 52.dp)
                                     if (!shop.imageUrl.isNullOrBlank()) {
                                         AsyncImage(
                                             model = shop.imageUrl,
@@ -222,7 +226,7 @@ fun GroceryScreen(
                         item {
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    Text("🎁", fontSize = 17.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 19.dp)
                                     Spacer(Modifier.width(6.dp))
                                     Text("Featured products", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                                     Text(
@@ -248,7 +252,7 @@ fun GroceryScreen(
                                                     .background(Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                Image(painter = painterResource(dishIconRes(item.name)), contentDescription = null, modifier = Modifier.size(48.dp))
+                                                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Color.White, size = 44.dp)
                                                 if (!item.imageUrl.isNullOrBlank()) {
                                                     AsyncImage(
                                                         model = item.imageUrl,
@@ -315,7 +319,7 @@ fun GroceryScreen(
 
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("🏪", fontSize = 17.sp)
+                            FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 19.dp)
                             Spacer(Modifier.width(6.dp))
                             Text("All shops", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                         }
@@ -339,7 +343,7 @@ fun GroceryScreen(
                                     .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Image(painter = painterResource(categoryIconRes(shop)), contentDescription = null, modifier = Modifier.size(30.dp))
+                                FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Maroon, size = 30.dp)
                                 if (!shop.imageUrl.isNullOrBlank()) {
                                     AsyncImage(
                                         model = shop.imageUrl,

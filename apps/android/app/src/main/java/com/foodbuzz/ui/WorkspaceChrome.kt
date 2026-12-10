@@ -21,7 +21,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +38,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,7 +63,7 @@ val BrandOrangeHi = Color(0xFFFFB629)
 fun AccountHeaderCard(
     email: String,
     roleLabel: String,
-    avatarEmoji: String,
+    avatarIconRes: Int,
     avatarBackground: Color = Maroon,
     trailing: @Composable () -> Unit,
 ) {
@@ -69,7 +79,7 @@ fun AccountHeaderCard(
             modifier = Modifier.size(46.dp).clip(CircleShape).background(avatarBackground),
             contentAlignment = Alignment.Center,
         ) {
-            Text(avatarEmoji, fontSize = 22.sp)
+            FoodBuzzIcon(avatarIconRes, tint = Color.White, size = 24.dp)
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -117,7 +127,7 @@ fun LogoutPill(onClick: () -> Unit) {
     }
 }
 
-data class BottomNavItem(val icon: String, val label: String)
+data class BottomNavItem(val iconRes: Int, val label: String)
 
 /** Maroon bottom navigation bar (workspace screens). */
 @Composable
@@ -140,7 +150,7 @@ fun WorkspaceBottomNav(items: List<BottomNavItem>, selected: Int, onSelect: (Int
                         .padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(item.icon, fontSize = 21.sp, color = if (isSelected) BrandOrangeHi else Color.White.copy(alpha = 0.75f))
+                    FoodBuzzIcon(item.iconRes, tint = if (isSelected) BrandOrangeHi else Color.White.copy(alpha = 0.75f), size = 23.dp)
                     Spacer(Modifier.height(2.dp))
                     Text(
                         item.label,
@@ -159,11 +169,12 @@ fun WorkspaceBottomNav(items: List<BottomNavItem>, selected: Int, onSelect: (Int
 @Composable
 fun StatTile(
     modifier: Modifier = Modifier,
-    icon: String,
+    iconRes: Int,
     value: String,
     label: String,
     background: Color,
     iconBackground: Color,
+    iconTint: Color = Maroon,
 ) {
     Row(
         modifier = modifier
@@ -176,7 +187,7 @@ fun StatTile(
             modifier = Modifier.size(42.dp).clip(CircleShape).background(iconBackground),
             contentAlignment = Alignment.Center,
         ) {
-            Text(icon, fontSize = 19.sp)
+            FoodBuzzIcon(iconRes, tint = iconTint, size = 21.dp)
         }
         Spacer(Modifier.width(9.dp))
         Column {
@@ -242,9 +253,9 @@ fun EmptyState(emoji: String, title: String, subtitle: String) {
 
 /** Small section heading with an orange glyph (📊 Workspaces / Earnings snapshot). */
 @Composable
-fun SectionHeading(icon: String, title: String) {
+fun SectionHeading(iconRes: Int, title: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(icon, fontSize = 18.sp, color = BrandOrangeHi)
+        FoodBuzzIcon(iconRes, tint = Maroon, size = 20.dp)
         Spacer(Modifier.width(7.dp))
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
     }
@@ -270,7 +281,7 @@ fun SectionHeading(icon: String, title: String) {
 @Composable
 fun FoodBuzzAppHeader(
     title: String? = null,
-    titleIcon: String? = null,
+    titleIcon: Int? = null,
     subtitle: String? = null,
     locationText: String? = null,
     tagline: String = "GOOD FOOD, GOOD MOOD",
@@ -323,7 +334,7 @@ fun FoodBuzzAppHeader(
                     modifier = Modifier.clickable { onBellClick?.invoke() },
                     contentAlignment = Alignment.TopEnd,
                 ) {
-                    Text("🔔", fontSize = 23.sp)
+                    FoodBuzzIcon(FoodBuzzIcons.Bell, tint = BrandGold, size = 24.dp)
                     if (bellBadgeCount > 0) {
                         Box(
                             modifier = Modifier
@@ -358,7 +369,7 @@ fun FoodBuzzAppHeader(
                             .clickable { onAvatarClick?.invoke() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("👤", fontSize = 20.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Person, tint = Color.White, size = 22.dp)
                     }
                 }
             }
@@ -369,7 +380,7 @@ fun FoodBuzzAppHeader(
                     modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("📍", fontSize = 13.sp)
+                    FoodBuzzIcon(FoodBuzzIcons.Pin, tint = BrandGold, size = 15.dp)
                     Spacer(Modifier.width(4.dp))
                     Text(
                         locationText,
@@ -399,8 +410,8 @@ fun FoodBuzzAppHeader(
                         }
                         Spacer(Modifier.width(12.dp))
                     }
-                    if (!titleIcon.isNullOrBlank()) {
-                        Text(titleIcon, fontSize = 22.sp)
+                    if (titleIcon != null) {
+                        FoodBuzzIcon(titleIcon, tint = Color.White, size = 24.dp)
                         Spacer(Modifier.width(9.dp))
                     }
                     Column {
@@ -493,11 +504,11 @@ fun FoodBuzzBottomNavigation(
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(contentAlignment = Alignment.TopEnd) {
-                            Image(
-                                painter = painterResource(item.iconRes),
+                            FoodBuzzIcon(
+                                item.iconRes,
                                 contentDescription = item.label,
-                                colorFilter = ColorFilter.tint(if (selected) Color.White else Maroon),
-                                modifier = Modifier.size(28.dp),
+                                tint = if (selected) Color.White else Maroon,
+                                size = 28.dp,
                             )
                             if (index == cartIndex && cartBadgeCount > 0) {
                                 Box(
@@ -528,6 +539,214 @@ fun FoodBuzzBottomNavigation(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * THE unified FoodBuzz icon system: one outline vector set (consistent
+ * 3.2dp stroke, round caps/joins, 48dp grid), rendered through
+ * [FoodBuzzIcon] tinted burgundy by default (white on burgundy active
+ * states, orange badges, status colors only where meaning needs them).
+ * No emojis, no mixed libraries — every glyph in the app is one of these.
+ */
+object FoodBuzzIcons {
+    // Bottom navigation
+    val Food = R.drawable.ic_nav2_food
+    val Grocery = R.drawable.ic_nav2_grocery
+    val Search = R.drawable.ic_nav2_search
+    val Carts = R.drawable.ic_nav2_carts
+    val Account = R.drawable.ic_nav2_account
+
+    // Food categories (same outline language)
+    val Biryani = R.drawable.ic_cat_biryani
+    val Kebab = R.drawable.ic_cat_kebab
+    val Burger = R.drawable.ic_cat_burger
+    val Pizza = R.drawable.ic_cat_pizza
+    val GroceryCat = R.drawable.ic_cat_grocery
+    val Bengali = R.drawable.ic_cat_bengali
+    val Haleem = R.drawable.ic_cat_haleem
+    val Tea = R.drawable.ic_cat_tea
+    val Healthy = R.drawable.ic_cat_healthy
+    val Drinks = R.drawable.ic_cat_drinks
+    val Dessert = R.drawable.ic_cat_dessert
+    val More = R.drawable.ic_cat_more
+
+    // UI glyphs
+    val Bell = R.drawable.ic_fb_bell
+    val Email = R.drawable.ic_fb_email
+    val Phone = R.drawable.ic_fb_phone
+    val Lock = R.drawable.ic_fb_lock
+    val Eye = R.drawable.ic_fb_eye
+    val EyeOff = R.drawable.ic_fb_eyeoff
+    val Person = R.drawable.ic_fb_person
+    val PersonAdd = R.drawable.ic_fb_person_add
+    val Customers = R.drawable.ic_fb_customers
+    val Store = R.drawable.ic_fb_store
+    val Scooter = R.drawable.ic_fb_scooter
+    val Tag = R.drawable.ic_fb_tag
+    val Pin = R.drawable.ic_fb_pin
+    val Home = R.drawable.ic_fb_home
+    val Target = R.drawable.ic_fb_target
+    val Star = R.drawable.ic_fb_star
+    val Gift = R.drawable.ic_fb_gift
+    val Crown = R.drawable.ic_fb_crown
+    val Ticket = R.drawable.ic_fb_ticket
+    val Receipt = R.drawable.ic_fb_receipt
+    val Bag = R.drawable.ic_fb_bag
+    val Truck = R.drawable.ic_fb_truck
+    val Cash = R.drawable.ic_fb_cash
+    val Flame = R.drawable.ic_fb_flame
+    val Chart = R.drawable.ic_fb_chart
+    val Gear = R.drawable.ic_fb_gear
+    val Coins = R.drawable.ic_fb_coins
+    val Card = R.drawable.ic_fb_card
+    val Trash = R.drawable.ic_fb_trash
+    val Wallet = R.drawable.ic_fb_wallet
+    val Fork = R.drawable.ic_fb_fork
+    val Heart = R.drawable.ic_fb_heart
+    val Edit = R.drawable.ic_fb_edit
+    val Pause = R.drawable.ic_fb_pause
+    val Play = R.drawable.ic_fb_play
+    val Check = R.drawable.ic_fb_check
+    val Clock = R.drawable.ic_fb_clock
+    val Blocked = R.drawable.ic_fb_blocked
+    val Chat = R.drawable.ic_fb_chat
+    val Shield = R.drawable.ic_fb_shield
+    val ImageIcon = R.drawable.ic_fb_image
+    val Camera = R.drawable.ic_fb_camera
+}
+
+/** Muted burgundy used for disabled icons. */
+val IconDisabled = Color(0xFFB59A8E)
+
+/** Renders one [FoodBuzzIcons] vector at a consistent size, tinted per state. */
+@Composable
+fun FoodBuzzIcon(
+    res: Int,
+    contentDescription: String? = null,
+    modifier: Modifier = Modifier,
+    tint: Color = Maroon,
+    size: androidx.compose.ui.unit.Dp = 24.dp,
+) {
+    Image(
+        painter = painterResource(res),
+        contentDescription = contentDescription,
+        colorFilter = ColorFilter.tint(tint),
+        modifier = modifier.size(size),
+    )
+}
+
+/** Premium shared text field: white 18dp-rounded, icon slot, maroon focus. */
+@Composable
+fun FoodBuzzTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    iconRes: Int? = null,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    enabled: Boolean = true,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder, color = Color(0xFF9A909D)) },
+        leadingIcon = iconRes?.let { res ->
+            { FoodBuzzIcon(res, tint = Maroon, size = 20.dp) }
+        },
+        singleLine = singleLine,
+        minLines = minLines,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = Color.White,
+            unfocusedContainerColor = Color.White,
+            focusedTextColor = Color(0xFF241F27),
+            unfocusedTextColor = Color(0xFF241F27),
+            cursorColor = Maroon,
+            focusedBorderColor = Maroon,
+            unfocusedBorderColor = Color(0xFFEFE3D8),
+        ),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+/** Password field with lock icon and eye visibility toggle (vector icons). */
+@Composable
+fun FoodBuzzPasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    var show by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder, color = Color(0xFF9A909D)) },
+        leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Lock, tint = Maroon, size = 20.dp) },
+        trailingIcon = {
+            Box(
+                modifier = Modifier.clickable { show = !show }.padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                FoodBuzzIcon(
+                    if (show) FoodBuzzIcons.EyeOff else FoodBuzzIcons.Eye,
+                    tint = if (show) Maroon else Color(0xFF9A909D),
+                    size = 21.dp,
+                )
+            }
+        },
+        singleLine = true,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = Color.White,
+            unfocusedContainerColor = Color.White,
+            focusedTextColor = Color(0xFF241F27),
+            unfocusedTextColor = Color(0xFF241F27),
+            cursorColor = Maroon,
+            focusedBorderColor = Maroon,
+            unfocusedBorderColor = Color(0xFFEFE3D8),
+        ),
+        visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+/** The one primary action button: burgundy pill, consistent height/disabled tint. */
+@Composable
+fun FoodBuzzPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    iconRes: Int? = null,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Maroon,
+            contentColor = Color.White,
+            disabledContainerColor = Color(0xFFE8DCD2),
+            disabledContentColor = Color(0xFF9A909D),
+        ),
+        shape = RoundedCornerShape(999.dp),
+        modifier = modifier.fillMaxWidth().height(54.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (iconRes != null) {
+                FoodBuzzIcon(iconRes, tint = if (enabled) Color.White else Color(0xFF9A909D), size = 19.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(text, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
         }
     }
 }

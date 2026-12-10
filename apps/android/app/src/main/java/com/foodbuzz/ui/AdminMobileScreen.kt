@@ -153,11 +153,11 @@ fun AdminMobileScreen(
     fun AdminBottomBar() {
         WorkspaceBottomNav(
             items = listOf(
-                BottomNavItem("⌂", "Dashboard"),
-                BottomNavItem("💳", "Payments"),
-                BottomNavItem("📋", "Orders"),
-                BottomNavItem("🛵", "Riders"),
-                BottomNavItem("🏪", "Restaurants"),
+                BottomNavItem(FoodBuzzIcons.Food, "Dashboard"),
+                BottomNavItem(FoodBuzzIcons.Card, "Payments"),
+                BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
+                BottomNavItem(FoodBuzzIcons.Scooter, "Riders"),
+                BottomNavItem(FoodBuzzIcons.Store, "Restaurants"),
             ),
             selected = bottomTab,
             onSelect = { idx ->
@@ -178,7 +178,7 @@ fun AdminMobileScreen(
         AccountHeaderCard(
             email = email,
             roleLabel = "Admin",
-            avatarEmoji = "👤",
+            avatarIconRes = FoodBuzzIcons.Person,
             trailing = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace)
@@ -199,16 +199,16 @@ fun AdminMobileScreen(
         if (bottomTab == 0) {
             stats?.let { s ->
                 Spacer(Modifier.height(12.dp))
-                SectionHeading("🗂️", "Workspaces")
+                SectionHeading(FoodBuzzIcons.Bag, "Workspaces")
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile(modifier = Modifier.weight(1f), icon = "🛒", value = "${s.ordersToday}", label = "Orders today", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
-                    StatTile(modifier = Modifier.weight(1f), icon = "👛", value = "${s.pendingClaims}", label = "Payments to verify", background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Carts, value = "${s.ordersToday}", label = "Orders today", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Wallet, value = "${s.pendingClaims}", label = "Payments to verify", background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile(modifier = Modifier.weight(1f), icon = "📦", value = "${s.activeOrders}", label = "Active orders", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
-                    StatTile(modifier = Modifier.weight(1f), icon = "🛵", value = "${s.ridersOnline}", label = "Riders online", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Bag, value = "${s.activeOrders}", label = "Active orders", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Scooter, value = "${s.ridersOnline}", label = "Riders online", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -244,7 +244,7 @@ fun AdminMobileScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        SectionHeading("📊", "Recent orders by status")
+                        SectionHeading(FoodBuzzIcons.Chart, "Recent orders by status")
                         Spacer(Modifier.height(10.dp))
                         for ((status, group) in orders.groupBy { it.status }.entries.sortedByDescending { it.value.size }) {
                             Row(

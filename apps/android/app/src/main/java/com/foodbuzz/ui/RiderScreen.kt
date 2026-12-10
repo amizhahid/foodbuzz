@@ -179,7 +179,7 @@ fun RiderScreen(
         AccountHeaderCard(
             email = email,
             roleLabel = "Rider workspace",
-            avatarEmoji = "🪖",
+            avatarIconRes = FoodBuzzIcons.Scooter,
             avatarBackground = Color(0xFFF59E0B),
             trailing = {
                 if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace) else LogoutPill(onLogout)
@@ -250,7 +250,7 @@ fun RiderScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                SectionHeading("📊", "Earnings snapshot")
+                                SectionHeading(FoodBuzzIcons.Chart, "Earnings snapshot")
                                 Spacer(Modifier.weight(1f))
                                 Row(
                                     modifier = Modifier
@@ -269,7 +269,7 @@ fun RiderScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     StatTile(
                                         modifier = Modifier.weight(1f),
-                                        icon = "📦",
+                                        iconRes = FoodBuzzIcons.Bag,
                                         value = "${earn?.deliveredCount ?: 0}",
                                         label = "Delivered orders",
                                         background = Color(0xFFFDECEC),
@@ -277,7 +277,7 @@ fun RiderScreen(
                                     )
                                     StatTile(
                                         modifier = Modifier.weight(1f),
-                                        icon = "🪙",
+                                        iconRes = FoodBuzzIcons.Coins, iconTint = Color(0xFFD97706),
                                         value = formatTaka(earn?.deliveryFeePoisha ?: 0),
                                         label = "Delivery fees\n(all time)",
                                         background = Color(0xFFFFF3D9),
@@ -287,7 +287,7 @@ fun RiderScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     StatTile(
                                         modifier = Modifier.weight(1f),
-                                        icon = "👛",
+                                        iconRes = FoodBuzzIcons.Wallet,
                                         value = formatTaka(earn?.codCollectedPoisha ?: 0),
                                         label = "COD collected\n(all time)",
                                         background = Color(0xFFE8F1FD),
@@ -295,7 +295,7 @@ fun RiderScreen(
                                     )
                                     StatTile(
                                         modifier = Modifier.weight(1f),
-                                        icon = "📅",
+                                        iconRes = FoodBuzzIcons.Clock,
                                         value = "$todayDelivered delivered",
                                         label = "${formatTaka(todayCodPoisha)} COD collected today",
                                         background = Color(0xFFE3F7EC),
@@ -455,7 +455,7 @@ fun RiderScreen(
                                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    SectionHeading("👤", "Profile")
+                                    SectionHeading(FoodBuzzIcons.Person, "Profile")
                                     ProfileRow("Email", email)
                                     ProfileRow("Vehicle", "${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}")
                                     ProfileRow("Verified", if (currentRider.isVerified) "Yes ✓" else "Waiting for admin")
@@ -532,11 +532,11 @@ fun RiderScreen(
 
                 WorkspaceBottomNav(
                     items = listOf(
-                        BottomNavItem("⌂", "Home"),
-                        BottomNavItem("📋", "Orders"),
-                        BottomNavItem("🪙", "Earnings"),
-                        BottomNavItem("👤", "Profile"),
-                        BottomNavItem("⋮⋮", "More"),
+                        BottomNavItem(FoodBuzzIcons.Food, "Home"),
+                        BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
+                        BottomNavItem(FoodBuzzIcons.Coins, "Earnings"),
+                        BottomNavItem(FoodBuzzIcons.Person, "Profile"),
+                        BottomNavItem(FoodBuzzIcons.More, "More"),
                     ),
                     selected = tab,
                     onSelect = { tab = it },

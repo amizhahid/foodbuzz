@@ -225,7 +225,7 @@ fun HomeScreen(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text("Search for food, restaurants, grocery...", color = Color(0xFF9A909D), fontSize = 14.sp, maxLines = 1) },
-                    leadingIcon = { Text("🔍", fontSize = 18.sp) },
+                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
                     trailingIcon = {
                         Box(
                             modifier = Modifier
@@ -309,7 +309,7 @@ fun HomeScreen(
             item {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("▦", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFF97316))
+                        FoodBuzzIcon(FoodBuzzIcons.More, tint = BrandOrange, size = 18.dp)
                         Spacer(Modifier.width(6.dp))
                         Text("Shop by category", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                         Text(
@@ -336,11 +336,7 @@ fun HomeScreen(
                                     .border(1.dp, Color(0xFFF3E4D8), RoundedCornerShape(18.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Image(
-                                    painter = painterResource(iconRes),
-                                    contentDescription = label,
-                                    modifier = Modifier.size(38.dp),
-                                )
+                                FoodBuzzIcon(iconRes, contentDescription = label, tint = Maroon, size = 38.dp)
                             }
                             Spacer(Modifier.height(5.dp))
                             Text(
@@ -411,7 +407,7 @@ fun HomeScreen(
                 item {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text("🏷️", fontSize = 17.sp)
+                            FoodBuzzIcon(FoodBuzzIcons.Tag, tint = BrandOrange, size = 19.dp)
                             Spacer(Modifier.width(5.dp))
                             Text("Deals for you", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                             Text("⧉ Tap a code to copy", fontSize = 12.sp, color = Color(0xFF756B78))
@@ -845,11 +841,7 @@ private fun RestaurantCard(
             ) {
                 // Fallback layer stays behind the photo so a slow/failed
                 // image never leaves a blank tile.
-                Image(
-                    painter = painterResource(categoryIconRes(restaurant)),
-                    contentDescription = null,
-                    modifier = Modifier.size(76.dp),
-                )
+                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 64.dp)
                 if (!restaurant.imageUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = restaurant.imageUrl,

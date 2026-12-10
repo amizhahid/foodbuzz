@@ -6,6 +6,8 @@ import com.foodbuzz.ui.Maroon
 import com.foodbuzz.ui.MaroonGradient
 import com.foodbuzz.ui.CustomerNavItem
 import com.foodbuzz.ui.FoodBuzzBottomNavigation
+import com.foodbuzz.ui.FoodBuzzIcon
+import com.foodbuzz.ui.FoodBuzzIcons
 import com.foodbuzz.ui.BrandGold
 import com.foodbuzz.ui.BrandOrange
 import com.foodbuzz.ui.CreamBg
@@ -455,24 +457,24 @@ private fun WorkspacePicker(
                     }
                 } else {
                     WorkspaceChoiceCard(
-                        icon = "🍔",
+                        iconRes = FoodBuzzIcons.Burger,
                         tileBackground = Color(0xFFFFE3C2),
                         cardBackground = Color(0xFFFFF3E6),
                         accent = Color(0xFFFFE0B8),
                         illustration = "🛍️",
-                        badge = "✨",
+                        badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
                         title = "Order Food",
                         subtitle = "Browse restaurants, add to cart and track your order live.",
                         onClick = { onOpen(Workspace.Customer) },
                     )
                     Spacer(Modifier.height(14.dp))
                     WorkspaceChoiceCard(
-                        icon = "🛵",
+                        iconRes = FoodBuzzIcons.Scooter,
                         tileBackground = Color(0xFFE3DCFA),
                         cardBackground = Color(0xFFF2EEFD),
                         accent = Color(0xFFDDD2F7),
                         illustration = "🛵",
-                        badge = "📍",
+                        badgeRes = FoodBuzzIcons.Pin, badgeTint = Maroon,
                         title = if (hasRider) "Deliver – Rider" else "Become a rider",
                         subtitle = if (hasRider) "Assigned deliveries, navigation and track your earnings."
                         else "Register your vehicle to start delivering",
@@ -480,12 +482,12 @@ private fun WorkspacePicker(
                     )
                     Spacer(Modifier.height(14.dp))
                     WorkspaceChoiceCard(
-                        icon = "🏪",
+                        iconRes = FoodBuzzIcons.Store,
                         tileBackground = Color(0xFFFFEDBE),
                         cardBackground = Color(0xFFFFF8E8),
                         accent = Color(0xFFFFECBB),
                         illustration = "🏪",
-                        badge = "✨",
+                        badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
                         title = "Restaurant Partner",
                         subtitle = if (hasPartner) "Manage orders, menu, earnings and restaurant settings."
                         else "No restaurant linked to this account yet",
@@ -494,12 +496,12 @@ private fun WorkspacePicker(
                     if (isAdmin) {
                         Spacer(Modifier.height(14.dp))
                         WorkspaceChoiceCard(
-                            icon = "🛡️",
+                            iconRes = FoodBuzzIcons.Shield,
                             tileBackground = Color(0xFFD3E6FD),
                             cardBackground = Color(0xFFEAF3FE),
                             accent = Color(0xFFCBE2FC),
                             illustration = "💻",
-                            badge = "⚙️",
+                            badgeRes = FoodBuzzIcons.Gear, badgeTint = Maroon,
                             title = "Admin",
                             subtitle = "Payment verification, dispatch, riders and restaurants.",
                             onClick = { onOpen(Workspace.Admin) },
@@ -530,12 +532,13 @@ private fun WorkspacePicker(
 
 @Composable
 private fun WorkspaceChoiceCard(
-    icon: String,
+    iconRes: Int,
     tileBackground: Color,
     cardBackground: Color,
     accent: Color,
     illustration: String,
-    badge: String,
+    badgeRes: Int,
+    badgeTint: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -565,7 +568,7 @@ private fun WorkspaceChoiceCard(
                     .background(tileBackground),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(icon, fontSize = 31.sp)
+                FoodBuzzIcon(iconRes, tint = Maroon, size = 36.dp)
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -588,7 +591,7 @@ private fun WorkspaceChoiceCard(
             Spacer(Modifier.width(8.dp))
             Box(contentAlignment = Alignment.TopEnd) {
                 Text(illustration, fontSize = 56.sp)
-                Text(badge, fontSize = 17.sp, modifier = Modifier.offset(x = 4.dp, y = (-4).dp))
+                FoodBuzzIcon(badgeRes, tint = badgeTint, size = 17.dp, modifier = Modifier.offset(x = 4.dp, y = (-4).dp))
             }
         }
     }
@@ -833,8 +836,8 @@ private fun CustomerShell(
                                     .background(Brush.horizontalGradient(listOf(Color(0xFF780020).copy(alpha = 0.95f), Color.Transparent))),
                             )
                         }
-                        Text("✨", fontSize = 20.sp, color = BrandGold, modifier = Modifier.align(Alignment.CenterStart).padding(start = 22.dp, bottom = 26.dp))
-                        Text("✨", fontSize = 16.sp, color = BrandGold, modifier = Modifier.align(Alignment.TopEnd).padding(top = 30.dp, end = 96.dp))
+                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 19.dp, modifier = Modifier.align(Alignment.CenterStart).padding(start = 22.dp, bottom = 26.dp))
+                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 15.dp, modifier = Modifier.align(Alignment.TopEnd).padding(top = 30.dp, end = 96.dp))
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -871,7 +874,7 @@ private fun CustomerShell(
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("🎁", fontSize = 19.sp)
+                            FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Color(0xFF390014), size = 20.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 "Special Offer for You!",
@@ -992,7 +995,7 @@ private fun CustomerShell(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
-                            Text("🛒", fontSize = 15.sp)
+                            FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Maroon, size = 17.dp)
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 if (coupon.minOrderPoisha > 0) "On orders over ${formatTakaPublic(coupon.minOrderPoisha)}" else "On all orders",
@@ -1033,7 +1036,7 @@ private fun CustomerShell(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("🛒", fontSize = 17.sp)
+                                    FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color(0xFF390014), size = 20.dp)
                                     Spacer(Modifier.width(7.dp))
                                     Text("Order now", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
                                 }
