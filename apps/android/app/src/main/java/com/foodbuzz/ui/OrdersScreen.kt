@@ -584,3 +584,25 @@ private fun OrderStepper(status: String, events: List<com.foodbuzz.data.OrderEve
         }
     }
 }
+
+private fun orderEmoji(restaurantName: String): String {
+    val text = restaurantName.lowercase()
+    return when {
+        "biryani" in text || "kacchi" in text -> "🍛"
+        "burger" in text -> "🍔"
+        "pizza" in text -> "🍕"
+        "salad" in text || "healthy" in text || "bowl" in text -> "🥗"
+        "coffee" in text -> "☕"
+        else -> "🍽️"
+    }
+}
+
+private fun paymentPillLabel(status: String): String = when (status) {
+    "paid" -> "Paid"
+    "cod_due" -> "COD due"
+    "unpaid" -> "Unpaid"
+    "pending_verification" -> "Verifying"
+    "refunded" -> "Refunded"
+    "partially_refunded" -> "Partly refunded"
+    else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
