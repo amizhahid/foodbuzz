@@ -231,13 +231,13 @@ fun RestaurantScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(150.dp)
+                .height(112.dp)
                 .background(Brush.horizontalGradient(listOf(PandaPinkDark, Color(0xFF3B2548)))),
             contentAlignment = Alignment.Center,
         ) {
             if (restaurant != null) {
                 // Illustration fallback stays behind the photo (slow/failed loads never go blank).
-                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 60.dp)
+                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 38.dp)
             }
             if (!restaurant?.imageUrl.isNullOrBlank()) {
                 AsyncImage(
@@ -250,17 +250,17 @@ fun RestaurantScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(14.dp)
-                    .size(42.dp)
+                    .padding(10.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(Color.White)
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(FoodBuzzIcons.Back, tint = Maroon, size = 20.dp, contentDescription = "Back")
+                FoodBuzzIcon(FoodBuzzIcons.Back, tint = Maroon, size = 17.dp, contentDescription = "Back")
             }
             Row(
-                modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth().padding(14.dp),
+                modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth().padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.weight(1f))
@@ -275,20 +275,20 @@ fun RestaurantScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .offset(y = (-30).dp),
+                .offset(y = (-24).dp),
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
             elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        modifier = Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFF8EFD9)),
+                        modifier = Modifier.size(44.dp).clip(CircleShape).background(Color(0xFFF8EFD9)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             restaurant?.name?.take(1)?.uppercase() ?: "F",
-                            fontSize = 20.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = PandaPinkDark,
                         )
@@ -315,9 +315,9 @@ fun RestaurantScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF0E8DD)))
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     InfoStat(
                         modifier = Modifier.weight(1f),
@@ -326,12 +326,13 @@ fun RestaurantScreen(
                     )
                     InfoStat(
                         modifier = Modifier.weight(1f),
-                        value = formatTaka(restaurant?.minOrderPoisha ?: 0),
+                        value = if (restaurant == null) "—" else formatTaka(restaurant.minOrderPoisha),
                         label = "Min order",
                     )
                     InfoStat(
                         modifier = Modifier.weight(1f),
                         value = when (restaurant?.deliveryMode) {
+                            null -> "—"
                             "platform" -> "FoodBuzz"
                             "restaurant" -> "Restaurant"
                             else -> "Both"
@@ -353,7 +354,7 @@ fun RestaurantScreen(
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (tab in RestaurantTab.entries) {
                         val selected = selectedTab == tab
@@ -367,7 +368,7 @@ fun RestaurantScreen(
                                     RoundedCornerShape(999.dp),
                                 )
                                 .clickable { selectedTab = tab }
-                                .padding(horizontal = 15.dp, vertical = 9.dp),
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
                             Text(
                                 when (tab) {
@@ -379,7 +380,7 @@ fun RestaurantScreen(
                                     }
                                     RestaurantTab.Info -> "Info"
                                 },
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (selected) Color.White else Color(0xFF756B78),
                                 maxLines = 1,
@@ -401,7 +402,7 @@ fun RestaurantScreen(
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (!menuLayoutGrid) Maroon else Color.Transparent)
                                 .clickable { menuLayoutGrid = false }
-                                .padding(7.dp),
+                                .padding(6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             FoodBuzzIcon(
@@ -417,7 +418,7 @@ fun RestaurantScreen(
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (menuLayoutGrid) Maroon else Color.Transparent)
                                 .clickable { menuLayoutGrid = true }
-                                .padding(7.dp),
+                                .padding(6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             FoodBuzzIcon(
@@ -431,7 +432,7 @@ fun RestaurantScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             ErrorText(error)
             status?.let { Text(it, fontSize = 13.sp, color = Color(0xFF23845D), fontWeight = FontWeight.SemiBold) }
             Spacer(Modifier.height(8.dp))
@@ -472,7 +473,7 @@ fun RestaurantScreen(
                             // Category filters (fixed above the scrolling menu)
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                             ) {
                                 item(key = "cat-all") {
                                     CategoryPill(
@@ -499,7 +500,7 @@ fun RestaurantScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 if (recommended.isNotEmpty()) {
                                     item(key = "recommended-header") {
@@ -767,21 +768,21 @@ fun RestaurantScreen(
 private fun CircleIconButton(iconRes: Int, tint: Color = Color(0xFF24132F), onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(42.dp)
+            .size(36.dp)
             .clip(CircleShape)
             .background(Color.White)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        FoodBuzzIcon(iconRes, tint = tint, size = 20.dp)
+        FoodBuzzIcon(iconRes, tint = tint, size = 17.dp)
     }
 }
 
 @Composable
 private fun InfoStat(modifier: Modifier = Modifier, value: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
-        Text(value, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-        Text(label, fontSize = 11.5.sp, color = Color(0xFF756B78))
+        Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+        Text(label, fontSize = 11.sp, color = Color(0xFF756B78))
     }
 }
 
@@ -799,17 +800,17 @@ private fun MenuItemRow(
         colors = CardDefaults.cardColors(containerColor = Color.White),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(56.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 36.dp)
+                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 32.dp)
                 if (!item.imageUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = ApiClient.absoluteImageUrl(item.imageUrl),
@@ -819,7 +820,7 @@ private fun MenuItemRow(
                     )
                 }
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(item.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -877,11 +878,11 @@ private fun CategoryPill(label: String, selected: Boolean, onClick: () -> Unit) 
             .background(if (selected) Maroon else Color.White)
             .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
             .clickable { onClick() }
-            .padding(horizontal = 15.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Text(
             label,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (selected) Color.White else Color(0xFF756B78),
             maxLines = 1,
@@ -944,9 +945,9 @@ private fun MenuAddControl(
                 .clip(RoundedCornerShape(999.dp))
                 .background(BrandGold)
                 .clickable { onAdd() }
-                .padding(horizontal = 14.dp, vertical = 7.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
-            Text("Add +", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), maxLines = 1)
+            Text("Add +", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), maxLines = 1)
         }
     }
 }
@@ -970,7 +971,7 @@ private fun MenuItemGridCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(4f / 3f)
+                    .aspectRatio(16f / 10f)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
@@ -1005,7 +1006,7 @@ private fun MenuItemGridCard(
                     }
                 }
             }
-            Column(modifier = Modifier.padding(10.dp)) {
+            Column(modifier = Modifier.padding(9.dp)) {
                 Text(
                     item.name,
                     fontWeight = FontWeight.Bold,
@@ -1041,7 +1042,7 @@ private fun MenuItemGridCard(
                     Spacer(Modifier.height(2.dp))
                     Text("Customisable", fontSize = 11.sp, color = Color(0xFF9A909D))
                 }
-                Spacer(Modifier.height(7.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         formatTaka(item.pricePoisha),
