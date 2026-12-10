@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.Session
 import kotlinx.coroutines.launch
@@ -44,14 +45,36 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
             .fillMaxSize()
             .padding(24.dp),
     ) {
-        Text(text = appTitle)
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = androidx.compose.ui.Alignment.Center,
+        ) {
+            LogoMark(size = 76.dp)
+        }
         Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Welcome to FoodBuzz",
+            fontSize = 24.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Order food, deliver, or manage your restaurant — one app for everyone on the platform.",
+            fontSize = 14.sp,
+            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(28.dp))
 
         OutlinedTextField(
             value = email,
             onValueChange = { email = it },
             label = { Text("Email") },
             singleLine = true,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth(),
         )

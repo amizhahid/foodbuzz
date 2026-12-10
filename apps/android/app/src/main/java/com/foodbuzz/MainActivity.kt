@@ -21,7 +21,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +55,7 @@ import com.foodbuzz.ui.CartScreen
 import com.foodbuzz.ui.CheckoutScreen
 import com.foodbuzz.ui.HomeScreen
 import com.foodbuzz.ui.LoginScreen
+import com.foodbuzz.ui.LogoWordmark
 import com.foodbuzz.ui.OrderDetailScreen
 import com.foodbuzz.ui.OrdersScreen
 import com.foodbuzz.ui.RestaurantMobileScreen
@@ -71,14 +79,39 @@ private enum class Workspace { Picker, Customer, Rider, Partner, Admin }
  * every service this account qualifies for (probed from the API — the server
  * still enforces permissions on every call).
  */
+private val FoodBuzzColors = lightColorScheme(
+    primary = androidx.compose.ui.graphics.Color(0xFFE85D04),
+    onPrimary = androidx.compose.ui.graphics.Color.White,
+    primaryContainer = androidx.compose.ui.graphics.Color(0xFFFFF1E6),
+    onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFF9A3B00),
+    secondary = androidx.compose.ui.graphics.Color(0xFF171210),
+    background = androidx.compose.ui.graphics.Color(0xFFFFFAF5),
+    surface = androidx.compose.ui.graphics.Color.White,
+    surfaceVariant = androidx.compose.ui.graphics.Color(0xFFF7EEE4),
+    onSurface = androidx.compose.ui.graphics.Color(0xFF1F1A17),
+    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFF6B6159),
+    error = androidx.compose.ui.graphics.Color(0xFFB3261E),
+)
+
+private val FoodBuzzShapes = Shapes(
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sessionStore = SessionStore(this)
 
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+            MaterialTheme(colorScheme = FoodBuzzColors, shapes = FoodBuzzShapes) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
                     // Restore a persisted session (if any) as the initial state,
                     // apply its tokens before children make API calls, and
                     // persist rotated tokens on refresh.
@@ -202,8 +235,7 @@ private fun WorkspacePicker(
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
-        Text("FoodBuzz", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Signed in as $email", fontSize = 14.sp)
+        LogoWordmark(subtitle = "Signed in as $email", markSize = 54.dp)
         Spacer(Modifier.height(4.dp))
         Text("Choose a service", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         if (probing) {
@@ -277,10 +309,11 @@ private fun WorkspaceCard(
                 Text(icon, fontSize = 24.sp)
             }
             Spacer(Modifier.height(4.dp))
-            Column(modifier = Modifier.padding(start = 14.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text(subtitle, fontSize = 13.sp)
             }
+            Text("›", fontSize = 28.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -292,6 +325,47 @@ private fun CustomerShell(
     onSwitchWorkspace: (() -> Unit)? = null,
 ) {
     var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
+    var cartCount by remember { mutableStateOf(0) }
+
+    LaunchedEffect(screen) {
+        runCatching { cartCount = ApiClient.fetchCart().itemCount }
+    }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(
+                    selected = screen is CustomerScreen.Home,
+                    onClick = { screen = CustomerScreen.Home },
+                    icon = { Text("⌂", fontSize = 22.sp) },
+                    label = { Text("Home") },
+                )
+                NavigationBarItem(
+                    selected = screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout,
+                    onClick = { screen = CustomerScreen.Cart },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (cartCount > 0) {
+                                    Badge { Text("$cartCount") }
+                                }
+                            },
+                        ) {
+                            Text("🛒", fontSize = 20.sp)
+                        }
+                    },
+                    label = { Text("Cart") },
+                )
+                NavigationBarItem(
+                    selected = screen is CustomerScreen.Orders || screen is CustomerScreen.OrderDetail,
+                    onClick = { screen = CustomerScreen.Orders },
+                    icon = { Text("🧾", fontSize = 20.sp) },
+                    label = { Text("Orders") },
+                )
+            }
+        },
+    ) { padding ->
+        Box(modifier = Modifier.padding(padding)) {
 
     BackHandler(enabled = screen !is CustomerScreen.Home) {
         screen = when (val s = screen) {
@@ -335,5 +409,7 @@ private fun CustomerShell(
             orderId = s.id,
             onBack = { screen = CustomerScreen.Orders },
         )
+    }
+        }
     }
 }

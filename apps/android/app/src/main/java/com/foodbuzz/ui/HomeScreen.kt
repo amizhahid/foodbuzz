@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,7 +47,6 @@ fun HomeScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
-    var cartCount by remember { mutableStateOf(0) }
     var favIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var favouritesOnly by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -65,7 +65,6 @@ fun HomeScreen(
             } finally {
                 loading = false
             }
-            runCatching { cartCount = ApiClient.fetchCart().itemCount }
         }
     }
 
@@ -73,9 +72,14 @@ fun HomeScreen(
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text("FoodBuzz", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text(email, fontSize = 13.sp)
+                Text(
+                    text = email,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
             }
             if (onSwitchWorkspace != null) {
                 TextButton(onClick = onSwitchWorkspace) { Text("Workspaces") }
@@ -83,21 +87,14 @@ fun HomeScreen(
             TextButton(onClick = onLogout) { Text("Logout") }
         }
         Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onOpenCart, modifier = Modifier.weight(1f)) {
-                Text(if (cartCount > 0) "Cart ($cartCount)" else "Cart")
-            }
-            Button(onClick = onOpenOrders, modifier = Modifier.weight(1f)) {
-                Text("My Orders")
-            }
-        }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 label = { Text("Search restaurants") },
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.weight(1f),
             )
             Button(onClick = { load() }) { Text("Search") }

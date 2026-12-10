@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FoodBuzz launcher foreground: white map pin with an orange flame inside.
+     Drawn inside the adaptive-icon safe zone (center 66x66 of the 108 viewport). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Map pin -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,27 C41.8,27 33,36.6 33,48.2 C33,63.2 54,86 54,86 C54,86 75,63.2 75,48.2 C75,36.6 66.2,27 54,27 Z" />
+    <!-- Flame (brand orange) -->
+    <path
+        android:fillColor="#E85D04"
+        android:pathData="M54,37.5 C58.2,44.5 62.5,49 62.5,55.2 a8.5,8.5 0 1,1 -17,0 C45.5,49 49.8,44.5 54,37.5 Z" />
+    <!-- Flame core (amber) -->
+    <path
+        android:fillColor="#FFC53D"
+        android:pathData="M54,48.5 C56.8,52.3 58.2,54.6 58.2,57.2 a4.2,4.2 0 1,1 -8.4,0 C49.8,54.6 51.2,52.3 54,48.5 Z" />
+</vector>
