@@ -19,6 +19,7 @@ import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
 import homeApp from "./routes/home";
 import profileApp, { usersApp } from "./routes/profile";
+import discoveryApp, { cuisinesByRestaurant, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
 import { updateProfileDetails } from "./services/profile";
 
 export { OrderTracker } from "./lib/tracking";
@@ -63,6 +64,7 @@ app.route("/v1/auth", passwordAuthApp);
 app.route("/v1/home", homeApp);
 app.route("/v1/profile", profileApp);
 app.route("/v1/users", usersApp);
+app.route("/v1/discovery", discoveryApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -251,28 +253,93 @@ app.get("/v1/restaurants", async (c) => {
   return edgeCached(c, async () => {
     const q = (c.req.query("q") ?? "").trim();
     const mode = c.req.query("deliveryMode");
-    const rows = q
-      ? await c.env.DB.prepare(
-          "SELECT id, name, slug, description, image_url, logo_image_id, cover_image_id, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE is_active = 1 AND (name LIKE ? OR description LIKE ?) ORDER BY rating_avg DESC LIMIT 50",
-        )
-          .bind(`%${q}%`, `%${q}%`)
-          .all()
-      : await c.env.DB.prepare(
-          "SELECT id, name, slug, description, image_url, logo_image_id, cover_image_id, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE is_active = 1 ORDER BY rating_avg DESC LIMIT 50",
-        ).all();
-    let items = rows.results as unknown[];
-    if (mode === "platform" || mode === "restaurant" || mode === "both") {
-      items = (items as Array<{ delivery_mode: string }>).filter(
-        (r) => r.delivery_mode === mode || r.delivery_mode === "both",
-      );
+    const sort = c.req.query("sort") ?? "recommended";
+    const minRating = Number(c.req.query("minRating") ?? "");
+    const cuisine = (c.req.query("cuisine") ?? "").trim();
+    const openOnly = c.req.query("openOnly") === "1";
+    const offersOnly = c.req.query("offersOnly") === "1";
+    const freeDelivery = c.req.query("freeDelivery") === "1";
+    const maxMinOrder = Number(c.req.query("maxMinOrder") ?? "");
+    const limit = Math.min(50, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
+    const offset = Math.max(0, Number(c.req.query("offset") ?? 0) || 0);
+    const now = Date.now();
+
+    const where: string[] = ["r.is_active = 1"];
+    const binds: unknown[] = [];
+    if (q) {
+      where.push("(r.name LIKE ? OR r.description LIKE ?)");
+      binds.push(`%${q}%`, `%${q}%`);
     }
+    if (mode === "platform" || mode === "restaurant" || mode === "both") {
+      where.push("(r.delivery_mode = ? OR r.delivery_mode = 'both')");
+      binds.push(mode);
+    }
+    if (openOnly) where.push("r.is_open = 1");
+    if (Number.isFinite(minRating) && minRating > 0) {
+      where.push("r.rating_avg >= ?");
+      binds.push(minRating);
+    }
+    if (Number.isFinite(maxMinOrder) && maxMinOrder > 0) {
+      where.push("r.min_order_poisha <= ?");
+      binds.push(maxMinOrder);
+    }
+    if (cuisine) {
+      where.push("EXISTS (SELECT 1 FROM categories cc WHERE cc.restaurant_id = r.id AND cc.name = ?)");
+      binds.push(cuisine);
+    }
+    if (offersOnly || freeDelivery) {
+      where.push(
+        `EXISTS (SELECT 1 FROM promos p WHERE p.restaurant_id = r.id AND p.is_active = 1
+           AND (p.starts_at IS NULL OR p.starts_at <= ?) AND (p.ends_at IS NULL OR p.ends_at > ?)` +
+          (freeDelivery ? " AND p.type = 'free_delivery'" : "") +
+          ")",
+      );
+      binds.push(now, now);
+    }
+    const whereSql = where.join(" AND ");
+    const orderBy =
+      sort === "fastest"
+        ? "r.eta_minutes IS NULL, r.eta_minutes ASC, r.rating_avg DESC"
+        : sort === "price_low"
+          ? "r.min_order_poisha ASC, r.rating_avg DESC"
+          : "r.rating_avg DESC, r.rating_count DESC";
+
+    const totalRow = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM restaurants r WHERE ${whereSql}`)
+      .bind(...binds)
+      .first<{ n: number }>();
+    const rows = await c.env.DB.prepare(
+      `SELECT r.id, r.name, r.slug, r.description, r.image_url, r.logo_image_id, r.cover_image_id,
+              r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.opens_at, r.closes_at
+       FROM restaurants r WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+    )
+      .bind(...binds, limit, offset)
+      .all<DiscoveryRestaurantRow>();
+
+    const page = rows.results ?? [];
+    const ids = page.map((r) => r.id);
+    const [offers, cuisines] = await Promise.all([
+      offersByRestaurant(c.env.DB, ids, now),
+      cuisinesByRestaurant(c.env.DB, ids),
+    ]);
     const origin = new URL(c.req.url).origin;
-    items = (items as Array<Record<string, unknown>>).map((r) => ({
-      ...r,
-      logoUrl: r.logo_image_id ? `${origin}/v1/partner/images/${r.logo_image_id}` : null,
-      coverUrl: r.cover_image_id ? `${origin}/v1/partner/images/${r.cover_image_id}` : null,
+    const items = page.map((r) => ({
+      ...slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null),
+      // legacy snake_case fields kept for existing clients
+      image_url: r.image_url,
+      delivery_mode: r.delivery_mode,
+      rating_avg: r.rating_avg,
+      rating_count: r.rating_count,
+      min_order_poisha: r.min_order_poisha,
     }));
-    return c.json({ items });
+
+    const cuisineRows = await c.env.DB.prepare(
+      `SELECT cc.name AS name, COUNT(*) AS n FROM categories cc
+       JOIN restaurants r ON r.id = cc.restaurant_id
+       WHERE r.is_active = 1 GROUP BY cc.name ORDER BY n DESC LIMIT 20`,
+    ).all<{ name: string }>();
+    const cuisinesList = (cuisineRows.results ?? []).map((r) => r.name);
+
+    return c.json({ items, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
   });
 });
 

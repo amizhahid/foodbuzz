@@ -230,6 +230,21 @@ app.patch("/restaurant", async (c) => {
   if (typeof b.minOrderPoisha === "number" && Number.isInteger(b.minOrderPoisha) && b.minOrderPoisha >= 0) {
     updates.push("min_order_poisha = ?"); values.push(b.minOrderPoisha);
   }
+  if (b.etaMinutes !== undefined) {
+    if (b.etaMinutes !== null && !(Number.isInteger(b.etaMinutes) && (b.etaMinutes as number) >= 5 && (b.etaMinutes as number) <= 240)) {
+      return c.json({ error: "valid_eta_required" }, 422);
+    }
+    updates.push("eta_minutes = ?"); values.push(b.etaMinutes as number | null);
+  }
+  for (const [key, column] of [["opensAt", "opens_at"], ["closesAt", "closes_at"]] as const) {
+    if (b[key] !== undefined) {
+      const v = b[key];
+      if (v !== null && !(typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) {
+        return c.json({ error: "valid_opening_hours_required" }, 422);
+      }
+      updates.push(`${column} = ?`); values.push(v as string | null);
+    }
+  }
   if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
   updates.push("updated_at = ?");
   values.push(Date.now(), restaurant.id);

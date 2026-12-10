@@ -382,7 +382,7 @@ app.patch("/restaurants/:id", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const b = body as Record<string, unknown>;
   const updates: string[] = [];
-  const values: Array<number | string> = [];
+  const values: Array<string | number | null> = [];
   if (typeof b.commissionPercent === "number" && b.commissionPercent >= 0 && b.commissionPercent <= 50) {
     updates.push("commission_percent = ?"); values.push(b.commissionPercent);
   }
@@ -390,12 +390,147 @@ app.patch("/restaurants/:id", async (c) => {
     updates.push("delivery_mode = ?"); values.push(b.deliveryMode);
   }
   if (typeof b.isOpen === "boolean") { updates.push("is_open = ?"); values.push(b.isOpen ? 1 : 0); }
+  if (b.etaMinutes !== undefined) {
+    if (b.etaMinutes !== null && !(Number.isInteger(b.etaMinutes) && (b.etaMinutes as number) >= 5 && (b.etaMinutes as number) <= 240)) {
+      return c.json({ error: "valid_eta_required" }, 422);
+    }
+    updates.push("eta_minutes = ?"); values.push(b.etaMinutes as number | null);
+  }
+  for (const [key, column] of [["opensAt", "opens_at"], ["closesAt", "closes_at"]] as const) {
+    if (b[key] !== undefined) {
+      const v = b[key];
+      if (v !== null && !(typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) {
+        return c.json({ error: "valid_opening_hours_required" }, 422);
+      }
+      updates.push(`${column} = ?`); values.push(v as string | null);
+    }
+  }
   if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
   if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
   updates.push("updated_at = ?");
   values.push(Date.now(), c.req.param("id"));
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
   return c.json({ ok: true });
+});
+
+// ── Merchandising placements (platform-wide homepage curation, admin only) ──
+
+const PLACEMENT_SECTIONS = ["popular_restaurants", "featured_products", "try_something_new", "fast_delivery", "late_night"] as const;
+
+app.get("/merchandising/placements", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const section = c.req.query("section");
+  const rows = await c.env.DB.prepare(
+    `SELECT p.id, p.section_key, p.restaurant_id, p.menu_item_id, p.sort_order, p.is_active, p.starts_at, p.ends_at,
+            r.name AS restaurant_name, mi.name AS menu_item_name
+     FROM home_placements p
+     LEFT JOIN restaurants r ON r.id = p.restaurant_id
+     LEFT JOIN menu_items mi ON mi.id = p.menu_item_id
+     WHERE (? IS NULL OR p.section_key = ?)
+     ORDER BY p.section_key, p.sort_order, p.created_at`,
+  )
+    .bind(section ?? null, section ?? null)
+    .all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    section: r.section_key,
+    restaurantId: r.restaurant_id,
+    restaurantName: r.restaurant_name ?? null,
+    menuItemId: r.menu_item_id,
+    menuItemName: r.menu_item_name ?? null,
+    sortOrder: r.sort_order,
+    isActive: r.is_active === 1,
+    startsAt: r.starts_at,
+    endsAt: r.ends_at,
+  }));
+  return c.json({ items });
+});
+
+app.post("/merchandising/placements", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const section = body.section;
+  if (typeof section !== "string" || !(PLACEMENT_SECTIONS as readonly string[]).includes(section)) {
+    return c.json({ error: "valid_section_required" }, 422);
+  }
+  let restaurantId: string | null = typeof body.restaurantId === "string" ? body.restaurantId : null;
+  let menuItemId: string | null = typeof body.menuItemId === "string" ? body.menuItemId : null;
+  if (section === "featured_products") {
+    if (!menuItemId) return c.json({ error: "menu_item_required" }, 422);
+    const item = await c.env.DB.prepare("SELECT id, restaurant_id FROM menu_items WHERE id = ?")
+      .bind(menuItemId)
+      .first<{ id: string; restaurant_id: string }>();
+    if (!item) return c.json({ error: "menu_item_not_found" }, 404);
+    restaurantId = item.restaurant_id;
+  } else {
+    if (!restaurantId) return c.json({ error: "restaurant_required" }, 422);
+    menuItemId = null;
+    const rest = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ?").bind(restaurantId).first();
+    if (!rest) return c.json({ error: "restaurant_not_found" }, 404);
+  }
+  const sortOrder = typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder) ? body.sortOrder : 0;
+  const startsAt = typeof body.startsAt === "number" ? body.startsAt : null;
+  const endsAt = typeof body.endsAt === "number" ? body.endsAt : null;
+  const id = randomId();
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "INSERT INTO home_placements (id, section_key, restaurant_id, menu_item_id, sort_order, is_active, starts_at, ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+  )
+    .bind(id, section, restaurantId, menuItemId, sortOrder, startsAt, endsAt, now, now)
+    .run();
+  return c.json({ id }, 201);
+});
+
+app.patch("/merchandising/placements/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
+  if (typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder)) { updates.push("sort_order = ?"); values.push(body.sortOrder); }
+  if (body.startsAt !== undefined) { updates.push("starts_at = ?"); values.push(typeof body.startsAt === "number" ? body.startsAt : null); }
+  if (body.endsAt !== undefined) { updates.push("ends_at = ?"); values.push(typeof body.endsAt === "number" ? body.endsAt : null); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE home_placements SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "placement_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+app.delete("/merchandising/placements/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const res = await c.env.DB.prepare("DELETE FROM home_placements WHERE id = ?").bind(c.req.param("id")).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "placement_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+/** Item picker source for merchandising: one restaurant's visible menu items. */
+app.get("/merchandising/menu-items", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const restaurantId = c.req.query("restaurantId") ?? "";
+  const q = (c.req.query("q") ?? "").trim();
+  if (!restaurantId) return c.json({ error: "restaurant_required" }, 422);
+  const rows = await c.env.DB.prepare(
+    `SELECT id, name, price_poisha, is_available, stock_status FROM menu_items
+     WHERE restaurant_id = ? AND IFNULL(is_hidden, 0) = 0 AND (? = '' OR name LIKE ?)
+     ORDER BY sort_order, name LIMIT 30`,
+  )
+    .bind(restaurantId, q, `%${q}%`)
+    .all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    name: r.name,
+    pricePoisha: r.price_poisha,
+    isAvailable: r.is_available === 1,
+    stockStatus: r.stock_status ?? "in_stock",
+  }));
+  return c.json({ items });
 });
 
 // ── Branding images (admin-authorized; same shared image store) ─────────────
