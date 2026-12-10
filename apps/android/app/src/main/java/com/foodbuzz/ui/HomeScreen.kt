@@ -217,14 +217,34 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Here's 50% off your first order!",
+                                "Biryani Festival",
                                 color = Color.White,
-                                fontSize = 20.sp,
+                                fontSize = 22.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                lineHeight = 24.sp,
+                                lineHeight = 26.sp,
                             )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "Kacchi, tehari & kebab — hot and fresh",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 12.5.sp,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFF4D58D))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    "Up to 30% OFF",
+                                    color = Color(0xFF24132F),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
                             Spacer(Modifier.height(8.dp))
-                            Text("Start ordering  ›", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Code WELCOME10 in cart", color = Color.White.copy(alpha = 0.8f), fontSize = 11.5.sp)
                         }
                         Text("🍕", fontSize = 56.sp)
                     }
@@ -422,15 +442,15 @@ private fun RestaurantCard(
     val (dark, light) = offerColors(restaurant)
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
-        Column {
+        Row(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
+                    .width(104.dp)
+                    .height(118.dp)
                     .background(Brush.horizontalGradient(listOf(dark, light))),
                 contentAlignment = Alignment.Center,
             ) {
@@ -442,73 +462,67 @@ private fun RestaurantCard(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Text(categoryEmoji(restaurant), fontSize = 62.sp)
+                    Text(categoryEmoji(restaurant), fontSize = 44.sp)
                 }
                 if (restaurant.ratingAvg >= 4.7) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(12.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(7.dp))
                             .background(Color.White.copy(alpha = 0.92f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
                     ) {
-                        Text("Sponsored", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B6159))
+                        Text("Sponsored", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF756B78))
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .clickable(onClick = onToggleFavourite),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (isFavourite) "♥" else "♡",
-                        fontSize = 20.sp,
-                        color = if (isFavourite) PandaPink else Color(0xFF9A8B84),
-                    )
-                }
             }
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f).padding(13.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
                     Text(
                         restaurant.name,
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isFavourite) "♥" else "♡",
+                        fontSize = 20.sp,
+                        color = if (isFavourite) PandaPink else Color(0xFF9A909D),
+                        modifier = Modifier.clickable { onToggleFavourite() }.padding(start = 4.dp),
+                    )
+                }
+                restaurant.description?.let {
+                    Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     if (restaurant.ratingCount > 0) {
                         Text(
-                            "★ ${restaurant.ratingAvg}",
-                            fontSize = 13.5.sp,
+                            "★ ${restaurant.ratingAvg} (${restaurant.ratingCount})",
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF23845D),
                         )
+                        Text("  •  ", fontSize = 13.sp, color = Color(0xFF756B78))
                     }
+                    Text(
+                        "Min ${formatTaka(restaurant.minOrderPoisha)}",
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF756B78),
+                    )
                 }
-                restaurant.description?.let {
-                    Text(it, fontSize = 13.sp, color = Color(0xFF6B6159), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Min ${formatTaka(restaurant.minOrderPoisha)} • ${deliveryModeLabel(restaurant.deliveryMode)}" +
-                        if (restaurant.ratingCount > 0) " • ${restaurant.ratingCount} ratings" else "",
-                    fontSize = 12.5.sp,
-                    color = Color(0xFF6B6159),
-                )
-                Spacer(Modifier.height(6.dp))
+                Text(deliveryModeLabel(restaurant.deliveryMode), fontSize = 12.sp, color = Color(0xFF756B78))
+                Spacer(Modifier.height(5.dp))
                 Text(
                     if (restaurant.ratingAvg >= 4.8) "60% off first order • Code WELCOME10"
                     else "Free first-order delivery • Code WELCOME10",
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = PandaPink,
+                    color = PandaPinkDark,
                 )
             }
         }

@@ -22,13 +22,20 @@ data class Session(
     val role: String,
 )
 
-data class Me(val email: String, val displayName: String?, val phone: String?, val role: String = "")
+data class Me(
+    val email: String,
+    val displayName: String?,
+    val phone: String?,
+    val role: String = "",
+    val emailVerified: Boolean = false,
+)
 
 data class RestaurantSummary(
     val id: String,
     val name: String,
     val description: String?,
     val imageUrl: String?,
+    val addressText: String?,
     val deliveryMode: String,
     val ratingAvg: Double,
     val ratingCount: Int,
@@ -485,6 +492,7 @@ object ApiClient {
             displayName = user.optString("displayName").ifBlank { null },
             phone = user.optString("phone").ifBlank { null },
             role = user.optString("role"),
+            emailVerified = user.optBoolean("emailVerified"),
         )
     }
 
@@ -499,6 +507,7 @@ object ApiClient {
         name = json.optString("name"),
         description = json.optString("description").ifBlank { null },
         imageUrl = json.optString("image_url", json.optString("imageUrl")).ifBlank { null },
+        addressText = json.optString("address_text", json.optString("addressText")).ifBlank { null },
         deliveryMode = json.optString("delivery_mode", json.optString("deliveryMode", "both")),
         ratingAvg = json.optDouble("rating_avg", json.optDouble("ratingAvg", 0.0)),
         ratingCount = json.optInt("rating_count", json.optInt("ratingCount", 0)),

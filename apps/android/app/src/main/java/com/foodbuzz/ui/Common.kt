@@ -1,5 +1,14 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import java.text.SimpleDateFormat
@@ -64,4 +73,26 @@ fun friendlyError(code: String): String = when (code) {
     "item_unavailable" -> "That item is no longer available."
     "unauthorized" -> "Session expired — please sign in again."
     else -> code.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+/** Small status/payment pill used on order and admin cards (tones follow the brand palette). */
+@Composable
+fun StatusPill(label: String, status: String) {
+    val (bg, fg) = when (status) {
+        "delivered", "paid" -> Color(0xFFDCFCE7) to Color(0xFF166534)
+        "cancelled", "rejected" -> Color(0xFFFEE2E2) to Color(0xFF991B1B)
+        "on_the_way" -> Color(0xFFCCFBF1) to Color(0xFF115E59)
+        "picked_up" -> Color(0xFFFFEDD5) to Color(0xFF9A3412)
+        "preparing", "ready" -> Color(0xFFE0E7FF) to Color(0xFF3730A3)
+        "accepted" -> Color(0xFFDBEAFE) to Color(0xFF1E40AF)
+        else -> Color(0xFFF8EFD9) to Color(0xFF6D4E19)
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = fg)
+    }
 }

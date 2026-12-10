@@ -99,7 +99,8 @@ private enum class Workspace { Picker, Customer, Rider, Partner, Admin }
  */
 private val FoodBuzzColors = lightColorScheme(
     primary = androidx.compose.ui.graphics.Color(0xFFC79A45),
-    onPrimary = androidx.compose.ui.graphics.Color.White,
+    // Gold buttons need dark/plum text for contrast (reference design rule).
+    onPrimary = androidx.compose.ui.graphics.Color(0xFF24132F),
     primaryContainer = androidx.compose.ui.graphics.Color(0xFFF8EFD9),
     onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFF6D4E19),
     secondary = androidx.compose.ui.graphics.Color(0xFF24132F),
@@ -266,18 +267,35 @@ private fun WorkspacePicker(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(
+                        androidx.compose.ui.graphics.Color(0xFF3B2548),
+                        androidx.compose.ui.graphics.Color(0xFF24132F),
+                    ),
+                ),
+            )
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
-        LogoWordmark(subtitle = "Signed in as $email", markSize = 54.dp)
+        LogoWordmark(subtitle = "Signed in as $email", markSize = 54.dp, darkBackground = true)
         Spacer(Modifier.height(4.dp))
-        Text("Choose a service", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Choose a service",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = androidx.compose.ui.graphics.Color.White,
+        )
         if (probing) {
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp))
                 Spacer(Modifier.height(4.dp))
-                Text("  Checking your services…", fontSize = 13.sp)
+                Text(
+                    "  Checking your services…",
+                    fontSize = 13.sp,
+                    color = androidx.compose.ui.graphics.Color(0xFFD8CFC7),
+                )
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -311,7 +329,7 @@ private fun WorkspacePicker(
 
         Spacer(Modifier.height(24.dp))
         TextButton(onClick = onLogout, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("Logout")
+            Text("Logout", color = androidx.compose.ui.graphics.Color(0xFFF4D58D))
         }
     }
 }

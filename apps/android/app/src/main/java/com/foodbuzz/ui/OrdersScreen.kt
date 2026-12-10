@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -121,15 +123,44 @@ fun OrdersScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order.id) },
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(order.orderCode, fontWeight = FontWeight.Bold)
-                                Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(orderEmoji(order.restaurantName), fontSize = 26.sp)
                             }
-                            Text(order.restaurantName)
-                            Text(orderStatusLabel(order.status), fontSize = 13.sp)
-                            Text(paymentStatusLabel(order.paymentStatus), fontSize = 13.sp)
-                            Text(formatTime(order.placedAt), fontSize = 12.sp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        order.restaurantName,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold)
+                                }
+                                Text(
+                                    "Order #${order.orderCode}",
+                                    fontSize = 12.5.sp,
+                                    color = Color(0xFF756B78),
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StatusPill(orderStatusLabel(order.status), order.status)
+                                    StatusPill(paymentPillLabel(order.paymentStatus), order.paymentStatus)
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(formatTime(order.placedAt), fontSize = 11.5.sp, color = Color(0xFF9A909D))
+                            }
                         }
                     }
                 }

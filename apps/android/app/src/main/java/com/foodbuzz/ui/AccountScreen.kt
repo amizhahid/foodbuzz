@@ -73,6 +73,11 @@ fun AccountScreen(
     var showHelp by remember { mutableStateOf(false) }
     var showTerms by remember { mutableStateOf(false) }
     var copiedCode by remember { mutableStateOf<String?>(null) }
+    var verifySent by remember { mutableStateOf(false) }
+    var verifyCode by remember { mutableStateOf("") }
+    var verifyDevCode by remember { mutableStateOf<String?>(null) }
+    var verifyBusy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -166,6 +171,94 @@ fun AccountScreen(
                         Text("৳0", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = PandaPink)
                     }
                     Text("Refund account — wallet top-up & refunds are coming in the next release.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                }
+            }
+        }
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Email verification", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (me?.emailVerified == true) {
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFDCFCE7))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text("Verified ✓", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF166534))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (me?.emailVerified == true) {
+                        Text("Your email is verified. Thanks!", fontSize = 13.sp, color = Color(0xFF756B78))
+                    } else if (!verifySent) {
+                        Text(
+                            "Optional — your account works without it. Verify to enable password resets by email code.",
+                            fontSize = 13.sp,
+                            color = Color(0xFF756B78),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            enabled = !verifyBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = PandaPink, contentColor = Color(0xFF24132F)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                verifyBusy = true
+                                scope.launch {
+                                    try {
+                                        verifyDevCode = ApiClient.requestEmailVerification()
+                                        verifySent = true
+                                    } catch (e: ApiException) {
+                                        error = friendlyError(e.code)
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Couldn't send verification code"
+                                    } finally {
+                                        verifyBusy = false
+                                    }
+                                }
+                            },
+                        ) { Text("Send verification code", fontWeight = FontWeight.Bold) }
+                    } else {
+                        Text("Enter the 6-digit code sent to your email.", fontSize = 13.sp, color = Color(0xFF756B78))
+                        verifyDevCode?.let { Text("Dev mode code: $it", fontSize = 13.sp) }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = verifyCode,
+                            onValueChange = { verifyCode = it.filter(Char::isDigit).take(6) },
+                            label = { Text("Verification code") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            enabled = !verifyBusy && verifyCode.length == 6,
+                            colors = ButtonDefaults.buttonColors(containerColor = PandaPink, contentColor = Color(0xFF24132F)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                verifyBusy = true
+                                scope.launch {
+                                    try {
+                                        ApiClient.verifyEmailCode(verifyCode.trim())
+                                        me = me?.copy(emailVerified = true)
+                                        verifySent = false
+                                        verifyCode = ""
+                                    } catch (e: ApiException) {
+                                        error = friendlyError(e.code)
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Couldn't verify email"
+                                    } finally {
+                                        verifyBusy = false
+                                    }
+                                }
+                            },
+                        ) { Text("Verify email", fontWeight = FontWeight.Bold) }
+                    }
                 }
             }
         }

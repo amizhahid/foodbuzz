@@ -1,5 +1,8 @@
 package com.foodbuzz.ui
 
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Brush
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -120,9 +123,11 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF3B2548), Color(0xFF24132F))))
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
     ) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             LogoMark(size = 84.dp)
         }
@@ -135,6 +140,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
             },
             fontSize = 25.sp,
             fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -146,7 +152,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 AuthMode.Forgot -> "Enter your account email and we'll send a 6-digit reset code."
             },
             fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Color(0xFFD8CFC7),
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -174,11 +180,17 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
         Spacer(Modifier.height(18.dp))
 
         info?.let {
-            Text(it, color = Color(0xFF137333), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(it, color = Color(0xFF8FE3B0), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
         }
-        ErrorText(error)
-        if (error != null) Spacer(Modifier.height(10.dp))
+        if (error != null) {
+            Box(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White).padding(12.dp),
+            ) {
+                ErrorText(error)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
 
         when (mode) {
             AuthMode.Login -> {
@@ -471,7 +483,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 Text(
                     "By creating an account you agree to our Terms & Privacy Policy (demo). Email verification is optional — you can verify later from your account settings.",
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Color(0xFFD8CFC7),
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -554,6 +566,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
             }
         }
         Spacer(Modifier.height(28.dp))
+        }
     }
 }
 
