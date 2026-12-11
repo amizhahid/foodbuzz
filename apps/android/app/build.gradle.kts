@@ -78,8 +78,29 @@ android {
     // per-role flavours were replaced by the single com.foodbuzz app ("standard"
     // flavor below, identity unchanged) plus the separate "next" testing flavor.
 
+    // Production signing identity (Option A, approved 2026-12-11; see
+    // docs/production-signing-setup.md). INACTIVE until the owner has created
+    // the production keystore locally (interactive keytool, never via an
+    // agent) and loaded the FOODBUZZ_PROD_* values from protected CI secrets.
+    // Staging/debug keeps the default Android debug signing untouched.
+    signingConfigs {
+        create("production") {
+            val ksFile = System.getenv("FOODBUZZ_PROD_KEYSTORE_FILE")
+            val ksPass = System.getenv("FOODBUZZ_PROD_STORE_PASSWORD")
+            val kAlias = System.getenv("FOODBUZZ_PROD_KEY_ALIAS")
+            val kPass = System.getenv("FOODBUZZ_PROD_KEY_PASSWORD")
+            if (!ksFile.isNullOrBlank()) {
+                storeFile = file(ksFile)
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = if (!kPass.isNullOrBlank()) kPass else ksPass
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("production")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -114,4 +135,24 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+// Fail closed: a production (release) assemble/bundle without the owner's
+// FOODBUZZ_PROD_* credentials must never fall back to debug or unsigned
+// signing. Debug/staging tasks are unaffected. See
+// docs/production-signing-setup.md.
+gradle.taskGraph.whenReady {
+    val releaseBuildTasks = allTasks.filter {
+        (it.name.startsWith("assemble") || it.name.startsWith("bundle")) &&
+            it.name.contains("Release", ignoreCase = true)
+    }
+    val hasProdCreds = !System.getenv("FOODBUZZ_PROD_KEYSTORE_FILE").isNullOrBlank() &&
+        !System.getenv("FOODBUZZ_PROD_STORE_PASSWORD").isNullOrBlank() &&
+        !System.getenv("FOODBUZZ_PROD_KEY_ALIAS").isNullOrBlank()
+    if (releaseBuildTasks.isNotEmpty() && !hasProdCreds) {
+        throw GradleException(
+            "Production signing credentials missing (FOODBUZZ_PROD_* env). " +
+                "Release builds fail closed by design; debug/staging builds are unaffected.",
+        )
+    }
 }

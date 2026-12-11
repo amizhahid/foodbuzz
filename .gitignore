@@ -19,6 +19,16 @@ local.properties
 *.aab
 captures/
 
+# Signing material — NEVER commit (production keystore lives only with the
+# owner + protected CI secrets; see docs/production-signing-setup.md)
+*.jks
+*.keystore
+*.p12
+*.pk8
+keystore.properties
+*.keystore.b64
+foodbuzz-production.jks.b64
+
 # misc
 .DS_Store
 *.log
