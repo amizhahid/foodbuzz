@@ -48,6 +48,12 @@ class RiderLocationService : Service() {
         /** Latest fix sent (or attempted) — the rider detail map previews from this. */
         val latestFix = MutableStateFlow<Pair<Double, Double>?>(null)
 
+        /** First backend-accepted fix — drives the rider's "live" indicator. */
+        val acceptedFix = MutableStateFlow<Pair<Double, Double>?>(null)
+
+        /** True when every device location provider is currently disabled. */
+        val gpsDisabled = MutableStateFlow(false)
+
         fun start(context: Context, orderId: String) {
             val intent = Intent(context, RiderLocationService::class.java)
                 .putExtra(EXTRA_ORDER_ID, orderId)
@@ -55,6 +61,9 @@ class RiderLocationService : Service() {
         }
 
         fun stop(context: Context) {
+            acceptedFix.value = null
+            gpsDisabled.value = false
+            latestFix.value = null
             context.stopService(Intent(context, RiderLocationService::class.java))
         }
     }
@@ -76,8 +85,8 @@ class RiderLocationService : Service() {
             locations.forEach { onLocationChanged(it) }
         }
 
-        override fun onProviderEnabled(provider: String) = Unit
-        override fun onProviderDisabled(provider: String) = Unit
+        override fun onProviderEnabled(provider: String) = refreshGpsDisabledState()
+        override fun onProviderDisabled(provider: String) = refreshGpsDisabledState()
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
     }
 
@@ -113,6 +122,13 @@ class RiderLocationService : Service() {
         super.onDestroy()
     }
 
+    private fun refreshGpsDisabledState() {
+        val manager = locationManager ?: return
+        gpsDisabled.value = !listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).any { provider ->
+            runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+        }
+    }
+
     private fun startUpdates() {
         val manager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         locationManager = manager
@@ -123,6 +139,7 @@ class RiderLocationService : Service() {
                 }
             }
         }
+        refreshGpsDisabledState()
     }
 
     private fun maybeSend(lat: Double, lng: Double, fixTimeMs: Long) {
@@ -152,6 +169,7 @@ class RiderLocationService : Service() {
         latestFix.value = lat to lng
         scope.launch {
             runCatching { ApiClient.postRiderLocation(lat, lng, oid, fixTimeMs) }
+                .onSuccess { acceptedFix.value = lat to lng }
             // Network failures are transient: the next fix retries naturally.
         }
     }

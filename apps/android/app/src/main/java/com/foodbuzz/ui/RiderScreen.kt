@@ -13,6 +13,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -39,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +54,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +82,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 internal fun deviceLastLocation(context: Context): Pair<Double, Double>? {
     val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
@@ -95,6 +103,26 @@ internal fun hasLocationPermission(context: Context): Boolean =
         PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
+
+/** True when device Location Services (GPS/network) are currently enabled. */
+internal fun isDeviceLocationEnabled(context: Context): Boolean {
+    val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        manager.isLocationEnabled
+    } else {
+        runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) ||
+            runCatching { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+    }
+}
+
+/** Android rationale state for the fine-location permission (false after "don't ask again"). */
+internal fun shouldShowLocationRationale(context: Context): Boolean {
+    val activity = context as? android.app.Activity ?: return false
+    return androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+        activity,
+        Manifest.permission.ACCESS_FINE_LOCATION,
+    )
+}
 
 /**
  * Rider panel (maroon workspace UI): verified/online status card, earnings
@@ -789,11 +817,23 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
+    // Pre-departure location gate state ("On the way" pending checks).
+    var pendingGoOnTheWay by remember { mutableStateOf(false) }
+    var showLocationOffDialog by remember { mutableStateOf(false) }
+    var showPermDeniedDialog by remember { mutableStateOf(false) }
+    var permPermanentlyDenied by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { granted -> hasPermission = granted }
+    ) { granted ->
+        hasPermission = granted
+        if (!granted && pendingGoOnTheWay) {
+            permPermanentlyDenied = !shouldShowLocationRationale(context)
+            showPermDeniedDialog = true
+        }
+        // Granted while a departure is pending: the continuation effect below departs.
+    }
 
     fun reload() {
         scope.launch {
@@ -837,6 +877,21 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
 
     fun transition(action: String) {
         if (busy) return // repeated taps while a transition is in flight are ignored
+        if (action == "on-the-way") {
+            // Never depart (or start customer-visible tracking) until device
+            // location services are ON and permission is granted. Cancelling
+            // either dialog leaves the order picked_up for a safe retry.
+            if (!isDeviceLocationEnabled(context)) {
+                pendingGoOnTheWay = true
+                showLocationOffDialog = true
+                return
+            }
+            if (!hasPermission) {
+                pendingGoOnTheWay = true
+                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                return
+            }
+        }
         busy = true
         error = null
         scope.launch {
@@ -850,6 +905,34 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                 busy = false
             }
         }
+    }
+
+    // Permission granted (prompt / returning from Settings) while a departure
+    // is pending: re-verify services, then depart exactly once.
+    LaunchedEffect(pendingGoOnTheWay, hasPermission, status) {
+        if (pendingGoOnTheWay && hasPermission && status == "picked_up" && isDeviceLocationEnabled(context)) {
+            pendingGoOnTheWay = false
+            transition("on-the-way")
+        }
+    }
+
+    // Returning from Location Settings re-runs the checks automatically.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, status) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingGoOnTheWay && status == "picked_up") {
+                when {
+                    !isDeviceLocationEnabled(context) -> showLocationOffDialog = true
+                    !hasPermission -> permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                    else -> {
+                        pendingGoOnTheWay = false
+                        transition("on-the-way")
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Column(
@@ -1048,21 +1131,58 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                         FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 22.dp)
                                         Spacer(Modifier.width(10.dp))
                                         Column {
-                                            Text(
-                                                if (hasPermission) {
-                                                    "Sharing your location with the customer every 20s while this delivery is active."
-                                                } else {
-                                                    "Live tracking is off — location permission needed so the customer can follow you."
-                                                },
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = Color(0xFF24152A),
-                                                lineHeight = 18.sp,
-                                            )
-                                            if (!hasPermission) {
-                                                TextButton(onClick = {
-                                                    permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                                                }) { Text("Allow location sharing", fontWeight = FontWeight.Bold, color = Maroon) }
+                                            val liveFix by RiderLocationService.acceptedFix.collectAsState()
+                                            val gpsOffNow by RiderLocationService.gpsDisabled.collectAsState()
+                                            when {
+                                                status == "on_the_way" && gpsOffNow -> Text(
+                                                    "Device location is turned off — the customer can't see you. Turn on location to resume sharing.",
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFFB4232E),
+                                                    lineHeight = 18.sp,
+                                                )
+                                                status == "on_the_way" && liveFix != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(9.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFF16A34A)),
+                                                    )
+                                                    Spacer(Modifier.width(7.dp))
+                                                    Text(
+                                                        "Live location sharing with customer",
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Color(0xFF166534),
+                                                        lineHeight = 18.sp,
+                                                    )
+                                                }
+                                                status == "on_the_way" && hasPermission -> Text(
+                                                    "Starting live location…",
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF24152A),
+                                                    lineHeight = 18.sp,
+                                                )
+                                                hasPermission -> Text(
+                                                    "Your location will be shared with the customer once you confirm On The Way.",
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF24152A),
+                                                    lineHeight = 18.sp,
+                                                )
+                                                else -> {
+                                                    Text(
+                                                        "Live tracking is off — location permission needed so the customer can follow you.",
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = Color(0xFF24152A),
+                                                        lineHeight = 18.sp,
+                                                    )
+                                                    TextButton(onClick = {
+                                                        permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                                    }) { Text("Allow location sharing", fontWeight = FontWeight.Bold, color = Maroon) }
+                                                }
                                             }
                                         }
                                     }
@@ -1312,6 +1432,83 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                     }
                 }
             }
+        }
+
+        // ── Pre-departure location dialogs (GPS off / permission denied) ──
+        if (showLocationOffDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showLocationOffDialog = false
+                    pendingGoOnTheWay = false
+                },
+                containerColor = Color.White,
+                title = { Text("Turn On Your Location", fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A)) },
+                text = {
+                    Text(
+                        "Your device location is currently turned off. Please enable location to share your live delivery position with the customer.",
+                        color = Color(0xFF4A4450),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showLocationOffDialog = false
+                            runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                                .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                    ) { Text("Turn On Location", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showLocationOffDialog = false
+                        pendingGoOnTheWay = false
+                    }) { Text("Cancel", fontWeight = FontWeight.Bold, color = Maroon) }
+                },
+            )
+        }
+        if (showPermDeniedDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showPermDeniedDialog = false
+                    pendingGoOnTheWay = false
+                },
+                containerColor = Color.White,
+                title = { Text("Location Permission Needed", fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A)) },
+                text = {
+                    Text(
+                        "FoodBuzz needs your device location only while you are delivering, so the customer can follow your order live. Your location is never shared outside an active delivery.",
+                        color = Color(0xFF4A4450),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showPermDeniedDialog = false
+                            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                    ) { Text("Try Again", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    Row {
+                        if (permPermanentlyDenied) {
+                            TextButton(onClick = {
+                                showPermDeniedDialog = false
+                                val intent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}"),
+                                )
+                                runCatching { context.startActivity(intent) }
+                            }) { Text("Open App Settings", fontWeight = FontWeight.Bold, color = Maroon) }
+                        }
+                        TextButton(onClick = {
+                            showPermDeniedDialog = false
+                            pendingGoOnTheWay = false
+                        }) { Text("Cancel", fontWeight = FontWeight.Bold, color = Maroon) }
+                    }
+                },
+            )
         }
     }
 }
