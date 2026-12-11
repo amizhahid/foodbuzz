@@ -30,15 +30,17 @@ fun RatingRow(
     ratingAvg: Double,
     ratingCount: Int,
     modifier: Modifier = Modifier,
+    showCount: Boolean = true,
+    starTint: Color = BrandGold,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.height(18.dp),
     ) {
-        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 13.dp)
+        FoodBuzzIcon(FoodBuzzIcons.Star, tint = starTint, size = 13.dp)
         Spacer(Modifier.width(3.dp))
         Text(
-            "${formatRating(ratingAvg)} ($ratingCount reviews)",
+            if (showCount) "${formatRating(ratingAvg)} ($ratingCount reviews)" else formatRating(ratingAvg),
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = Color(0xFF24132F),

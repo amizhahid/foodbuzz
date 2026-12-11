@@ -75,3 +75,8 @@ fun AnnouncementBanner(
         Spacer(Modifier.height(0.dp))
     }
 }
+
+/** Parses a validated theme hex token (#RRGGBB) with a safe fallback. */
+fun themeColor(hex: String?, fallback: Color): Color =
+    if (hex.isNullOrBlank()) fallback
+    else runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrElse { fallback }

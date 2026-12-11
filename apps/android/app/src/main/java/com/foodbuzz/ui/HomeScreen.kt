@@ -159,6 +159,14 @@ fun HomeScreen(
         remoteConfig.announcement.message.isNotBlank()
     val showCategories = !BuildConfig.IS_NEXT ||
         (remoteConfig.section("categories")?.visible ?: true)
+    val categoryCfg = remoteConfig.section("categories")
+    val orderedCategories = remember(remoteConfig) {
+        val ord = categoryCfg?.categoryOrder ?: emptyList()
+        if (ord.isEmpty()) HOME_CATEGORIES
+        else HOME_CATEGORIES.sortedBy { cat ->
+            ord.indexOf(cat.keyword).let { if (it < 0) Int.MAX_VALUE else it }
+        }
+    }
     var copiedCode by remember { mutableStateOf<String?>(null) }
     var expandedCategories by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -290,7 +298,7 @@ fun HomeScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+    Column(modifier = Modifier.fillMaxSize().background(if (BuildConfig.IS_NEXT) themeColor(remoteConfig.theme.creamColor, CreamBg) else CreamBg)) {
         // ── Unified global header (location variant + search slot) ───────
         FoodBuzzAppHeader(
             locationText = locationLabel,
@@ -411,9 +419,16 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(Color.White)
-                                    .border(1.dp, Color(0xFFF3E4D8), RoundedCornerShape(18.dp)),
+                                    .clip(when (categoryCfg?.iconStyle) { "circle" -> CircleShape; else -> RoundedCornerShape(18.dp) })
+                                    .background(if (categoryCfg?.iconStyle == "plain") Color.Transparent else Color.White)
+                                    .then(
+                                        if (categoryCfg?.iconStyle == "plain") Modifier
+                                        else Modifier.border(
+                                            1.dp,
+                                            Color(0xFFF3E4D8),
+                                            when (categoryCfg?.iconStyle) { "circle" -> CircleShape; else -> RoundedCornerShape(18.dp) },
+                                        ),
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 FoodBuzzIcon(iconRes, contentDescription = label, tint = Maroon, size = 38.dp)
@@ -433,7 +448,7 @@ fun HomeScreen(
                     if (!expandedCategories) {
                         // Six equal tiles across the full width (reference layout).
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            HOME_CATEGORIES.take(4).forEach { category ->
+                            orderedCategories.take((categoryCfg?.limit ?: 4).coerceIn(1, 6)).forEach { category ->
                                 Box(modifier = Modifier.weight(1f)) {
                                     CategoryTile(category.iconRes, category.label) {
                                         query = category.keyword
@@ -446,13 +461,15 @@ fun HomeScreen(
                                     CategoryTile(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() }
                                 }
                             }
-                            Box(modifier = Modifier.weight(1f)) {
-                                CategoryTile(R.drawable.ic_cat_more, "More") { expandedCategories = true }
+                            if (categoryCfg?.showMore != false) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    CategoryTile(R.drawable.ic_cat_more, "More") { expandedCategories = true }
+                                }
                             }
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            val tiles = HOME_CATEGORIES.chunked(4)
+                            val tiles = orderedCategories.chunked(4)
                             tiles.forEach { rowTiles ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     rowTiles.forEach { category ->
@@ -558,6 +575,7 @@ fun HomeScreen(
                         onOpenRestaurant = onOpenRestaurant,
                         onOpenExplore = onOpenExplore,
                         onCartChanged = onCartChanged,
+                        modifier = Modifier.padding(bottom = if (BuildConfig.IS_NEXT) remoteConfig.theme.sectionSpacingDp.dp else 0.dp),
                     )
                 }
             }

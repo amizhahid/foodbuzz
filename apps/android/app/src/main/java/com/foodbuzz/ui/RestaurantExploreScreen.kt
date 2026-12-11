@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,6 +117,8 @@ fun RestaurantExploreScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showFilters by remember { mutableStateOf(false) }
+    val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
+    val filtersEnabled = !com.foodbuzz.BuildConfig.IS_NEXT || remoteConfig.feature("explore_filters")
     var filterVersion by remember { mutableStateOf(0) }
 
     LaunchedEffect(presetSort) {
@@ -176,6 +179,7 @@ fun RestaurantExploreScreen(
             onAvatarClick = null,
         )
 
+        if (filtersEnabled) {
         // ── Filter bar ────────────────────────────────────────────────
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -234,6 +238,7 @@ fun RestaurantExploreScreen(
                     state.sort = if (state.sort == "fastest") "recommended" else "fastest"
                 }
             }
+        }
         }
 
         when {

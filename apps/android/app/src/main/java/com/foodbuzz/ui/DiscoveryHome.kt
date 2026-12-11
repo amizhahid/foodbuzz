@@ -81,6 +81,8 @@ fun DiscoverySectionBlock(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val remoteTheme = if (BuildConfig.IS_NEXT) com.foodbuzz.data.RemoteConfigRepository.current().theme else com.foodbuzz.data.RemoteTheme()
+    val cardSpacing = remoteTheme.cardSpacingDp.dp
     val scope = rememberCoroutineScope()
     var selectedProduct by remember { mutableStateOf<DiscoveryProduct?>(null) }
     var cartQtyByItem by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
@@ -159,7 +161,7 @@ fun DiscoverySectionBlock(
             if (section.type != "collection") {
                 Text(
                     section.title,
-                    fontSize = 17.sp,
+                    fontSize = remoteTheme.sectionTitleSp.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color(0xFF24132F),
                     modifier = Modifier.weight(1f),
@@ -172,7 +174,7 @@ fun DiscoverySectionBlock(
                 "fast_delivery" -> "fastest"
                 else -> "recommended"
             }
-            if (section.type == "restaurant_carousel" || section.type == "banner" || section.type == "collection") {
+            if (section.seeAll && (section.type == "restaurant_carousel" || section.type == "banner" || section.type == "collection")) {
                 Text(
                     "See All",
                     fontSize = 13.sp,
@@ -184,14 +186,56 @@ fun DiscoverySectionBlock(
         }
         Spacer(Modifier.height(10.dp))
 
-        when (section.type) {
+        val sectionEmpty = section.restaurants.isEmpty() && section.products.isEmpty() && section.promos.isEmpty()
+        if (sectionEmpty) {
+            if (section.emptyBehavior == "placeholder") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(remoteTheme.cardRadiusDp.dp))
+                        .background(Color(0xFFFFF9F2))
+                        .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(remoteTheme.cardRadiusDp.dp))
+                        .padding(18.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        FoodBuzzIcon(FoodBuzzIcons.Food, tint = Maroon, size = 26.dp)
+                        Spacer(Modifier.height(6.dp))
+                        Text("Nothing here right now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                    }
+                }
+            }
+        } else when (section.type) {
             "restaurant_carousel" -> {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(section.restaurants, key = { it.id }) { restaurant ->
-                        DiscoveryRestaurantCard(
-                            restaurant = restaurant,
-                            onClick = { onOpenRestaurant(restaurant) },
-                        )
+                if (section.layout == "grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(cardSpacing)) {
+                        section.restaurants.chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(cardSpacing), modifier = Modifier.fillMaxWidth()) {
+                                row.forEach { restaurant ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        DiscoveryRestaurantCard(
+                                            restaurant = restaurant,
+                                            onClick = { onOpenRestaurant(restaurant) },
+                                            card = section.card,
+                                            theme = remoteTheme,
+                                            fillWidth = true,
+                                        )
+                                    }
+                                }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(cardSpacing)) {
+                        items(section.restaurants, key = { it.id }) { restaurant ->
+                            DiscoveryRestaurantCard(
+                                restaurant = restaurant,
+                                onClick = { onOpenRestaurant(restaurant) },
+                                card = section.card,
+                                theme = remoteTheme,
+                            )
+                        }
                     }
                 }
             }
@@ -206,21 +250,45 @@ fun DiscoverySectionBlock(
                         DiscoveryRestaurantCard(
                             restaurant = restaurant,
                             onClick = { onOpenRestaurant(restaurant) },
+                                            card = section.card,
+                                            theme = remoteTheme,
                         )
                     }
                 }
             }
             "product_carousel" -> {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(section.products, key = { it.id }) { product ->
-                        DiscoveryProductCard(
-                            product = product,
-                            cartQty = cartQtyByItem[product.id] ?: 0,
-                            onAdd = { onAddClicked(product) },
-                            onIncrement = { stepProduct(product, 1) },
-                            onDecrement = { stepProduct(product, -1) },
-                            onClick = { onOpenRestaurant(summaryFor(product)) },
-                        )
+                if (section.layout == "grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(cardSpacing)) {
+                        section.products.chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(cardSpacing), modifier = Modifier.fillMaxWidth()) {
+                                row.forEach { product ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        DiscoveryProductCard(
+                                            product = product,
+                                            cartQty = cartQtyByItem[product.id] ?: 0,
+                                            onAdd = { onAddClicked(product) },
+                                            onIncrement = { stepProduct(product, 1) },
+                                            onDecrement = { stepProduct(product, -1) },
+                                            onClick = { onOpenRestaurant(summaryFor(product)) },
+                                        )
+                                    }
+                                }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(cardSpacing)) {
+                        items(section.products, key = { it.id }) { product ->
+                            DiscoveryProductCard(
+                                product = product,
+                                cartQty = cartQtyByItem[product.id] ?: 0,
+                                onAdd = { onAddClicked(product) },
+                                onIncrement = { stepProduct(product, 1) },
+                                onDecrement = { stepProduct(product, -1) },
+                                onClick = { onOpenRestaurant(summaryFor(product)) },
+                            )
+                        }
                     }
                 }
             }
@@ -251,15 +319,18 @@ fun DiscoverySectionBlock(
                             DiscoveryRestaurantCard(
                                 restaurant = restaurant,
                                 onClick = { onOpenRestaurant(restaurant) },
+                                            card = section.card,
+                                            theme = remoteTheme,
                             )
                         }
                     }
                 }
             }
             "promo_carousel" -> {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(section.promos, key = { it.id }) { promo ->
-                        DiscoveryPromoCard(
+                if (section.layout == "grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(cardSpacing)) {
+                        section.promos.forEach { promo ->
+                            DiscoveryPromoCard(
                             promo = promo,
                             onClick = {
                                 if (promo.restaurantId != null) {
@@ -284,7 +355,38 @@ fun DiscoverySectionBlock(
                                 Toast.makeText(context, "Code ${promo.code} copied — paste it in your cart", Toast.LENGTH_LONG).show()
                             },
                         )
+                        }
                     }
+                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        items(section.promos, key = { it.id }) { promo ->
+                                            DiscoveryPromoCard(
+                                                promo = promo,
+                                                onClick = {
+                                                    if (promo.restaurantId != null) {
+                                                        onOpenRestaurant(
+                                                            RestaurantSummary(
+                                                                id = promo.restaurantId,
+                                                                name = promo.restaurantName.orEmpty(),
+                                                                description = null,
+                                                                imageUrl = promo.restaurantImageUrl,
+                                                                addressText = null,
+                                                                deliveryMode = "both",
+                                                                ratingAvg = 0.0,
+                                                                ratingCount = 0,
+                                                                minOrderPoisha = promo.minOrderPoisha,
+                                                            ),
+                                                        )
+                                                    }
+                                                },
+                                                onCopy = {
+                                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FoodBuzz promo code", promo.code))
+                                                    Toast.makeText(context, "Code ${promo.code} copied — paste it in your cart", Toast.LENGTH_LONG).show()
+                                                },
+                                            )
+                                        }
+                                    }
                 }
             }
         }
@@ -307,10 +409,16 @@ internal fun DiscoveryRestaurantCard(
     restaurant: RestaurantSummary,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    card: com.foodbuzz.data.RemoteCardConfig? = null,
+    theme: com.foodbuzz.data.RemoteTheme? = null,
+    fillWidth: Boolean = false,
 ) {
+    val radiusDp = (card?.radiusDp ?: theme?.cardRadiusDp ?: 18).dp
+    val shapedModifier = if (fillWidth) modifier.fillMaxWidth()
+        else modifier.width(when (card?.variant) { "compact" -> 208.dp; "wide" -> 288.dp; else -> 248.dp })
     Card(
-        modifier = modifier.width(248.dp).clickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
+        modifier = shapedModifier.clickable { onClick() },
+        shape = RoundedCornerShape(radiusDp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
@@ -318,8 +426,15 @@ internal fun DiscoveryRestaurantCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(118.dp)
-                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                    .then(
+                        when (card?.imageAspect) {
+                            "wide" -> Modifier.aspectRatio(16f / 9f)
+                            "square" -> Modifier.aspectRatio(1f)
+                            "portrait" -> Modifier.aspectRatio(4f / 5f)
+                            else -> Modifier.height((card?.imageHeightDp ?: 118).dp)
+                        },
+                    )
+                    .clip(RoundedCornerShape(topStart = radiusDp, topEnd = radiusDp))
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -332,13 +447,13 @@ internal fun DiscoveryRestaurantCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                restaurant.offer?.let { offer ->
+                if (card?.showOffer != false) restaurant.offer?.let { offer ->
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(8.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(BrandGold)
+                            .background(themeColor(theme?.goldColor, BrandGold))
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     ) {
                         Text(
@@ -351,10 +466,10 @@ internal fun DiscoveryRestaurantCard(
                     }
                 }
             }
-            Column(modifier = Modifier.padding(10.dp)) {
+            Column(modifier = Modifier.padding(if (card?.density == "compact") 8.dp else 10.dp)) {
                 Text(
                     restaurant.name,
-                    fontSize = 15.sp,
+                    fontSize = (theme?.cardTitleSp ?: 15).sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color(0xFF24132F),
                     maxLines = 1,
@@ -362,7 +477,12 @@ internal fun DiscoveryRestaurantCard(
                 )
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    RatingRow(ratingAvg = restaurant.ratingAvg, ratingCount = restaurant.ratingCount)
+                    RatingRow(
+                        ratingAvg = restaurant.ratingAvg,
+                        ratingCount = restaurant.ratingCount,
+                        showCount = card?.showReviewCount ?: true,
+                        starTint = themeColor(theme?.goldColor, BrandGold),
+                    )
                     restaurant.cuisine?.let { cuisine ->
                         Spacer(Modifier.width(6.dp))
                         Text(cuisine, fontSize = 12.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -381,17 +501,19 @@ internal fun DiscoveryRestaurantCard(
                         )
                         Spacer(Modifier.width(8.dp))
                     }
-                    restaurant.etaMinutes?.let { eta ->
+                    if (card?.showDeliveryTime != false) restaurant.etaMinutes?.let { eta ->
                         FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF756B78), size = 12.dp)
                         Spacer(Modifier.width(3.dp))
                         Text("~$eta min", fontSize = 12.sp, color = Color(0xFF756B78))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(
-                        "Min ${formatTaka(restaurant.minOrderPoisha)}",
-                        fontSize = 12.sp,
-                        color = Color(0xFF756B78),
-                    )
+                    if (card?.showMinOrder != false) {
+                        Text(
+                            "Min ${formatTaka(restaurant.minOrderPoisha)}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF756B78),
+                        )
+                    }
                 }
             }
         }
