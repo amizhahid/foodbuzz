@@ -251,3 +251,39 @@ correctly showed the placeholder. Fixed remotely via admin PATCH setting
 image_url to the restaurant's own cover asset URL (logo not used; cover/logo
 unchanged; reversible). Verified live in menu + all discovery payloads;
 existing v7 installs pick it up on refresh with no new APK.
+
+## v7 baseline directive (no v8): what is remote vs native
+
+Installed v7 (`com.foodbuzz.next` v7) is the baseline. No new APK is built for
+changes the v7 renderer already supports. Audit:
+
+Remotely configurable in v7 (validated schema, published via admin/API):
+- Homepage sections: visibility, order, titles, descriptions, limits,
+  layout carousel|grid, see_all (including time collections), empty_behavior,
+  banner image override, announcements (message/image/visibility)
+- Restaurant/product/promo card presentation: variant, density, image
+  aspect/height, radius, show_review_count / show_delivery_time /
+  show_min_order / show_offer (rating row always shown)
+- Design tokens: brand colors, card radius, section/card spacing, typography
+- Categories: visibility, limit, show_more, icon_style, order
+- Feature gates: featured_restaurants, featured_products, promotions,
+  customer_reviews, time_collections, explore_filters, new_homepage,
+  announcements (UX gates only, never authorization)
+- All content data: banners, coupons/promos, collections (schedule/title/
+  banner/order), placements, restaurant images (image_url/logo/cover)
+
+Requires a future approved native build (cannot be expressed in v7):
+- New component/section types or layouts beyond carousel/grid + card schema
+- Discovery error/retry card (branch-only candidate in HomeScreen; v7 keeps
+  silent keep-stale behavior)
+- New screens/navigation, permissions, icon/font assets, minimum-version flow
+- Collection-specific listing screen beyond existing Explore/restaurant taps
+
+Collection See All is a remote property in v7 (`see_all` per section). The
+hard-forcing added in 5638b99 was reverted in-branch so the property stays
+admin-controlled; staging config v6 (published as data only, no code deploy)
+sets collections see_all=false, all other sections true. Verified end-to-end:
+published config fetched via the app's conditional-request path (stale ETag
+200, fresh ETag 304) and rendered through the v7 parser/renderer — Lunch
+Specials banner+cards with no See All, Nearby/Featured/Try unchanged.
+Branch code for a future native build remains unbuilt and undeployed.

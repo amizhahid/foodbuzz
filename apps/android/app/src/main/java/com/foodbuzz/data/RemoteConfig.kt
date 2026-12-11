@@ -264,13 +264,7 @@ fun applyRemoteConfig(
     }
 
     fun applySection(cfg: RemoteSection, disc: DiscoverySection): DiscoverySection {
-        var out = disc.copy(
-            layout = cfg.layout,
-            // Collections: See All is ALWAYS suppressed (banner/cards navigate).
-            seeAll = if (disc.type == "collection") false else cfg.seeAll,
-            emptyBehavior = cfg.emptyBehavior,
-            card = cfg.card,
-        )
+        var out = disc.copy(layout = cfg.layout, seeAll = cfg.seeAll, emptyBehavior = cfg.emptyBehavior, card = cfg.card)
         // Per-campaign titles/banners live in the collections engine; a remote
         // section title must not stamp one title onto every collection.
         if (disc.type != "collection") cfg.title?.let { out = out.copy(title = it) }
