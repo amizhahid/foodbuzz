@@ -102,3 +102,26 @@ Branch is ready for an explicitly authorized build sequence:
 Until authorization: **no APK built/published, no deploy, no package
 change** — v10 remains the installed baseline and all previous release
 assets are preserved.
+
+## Post-audit preparation (owner-approved, pre-v11)
+
+- **Backend deployed to staging** (`e7f08af`): type-change guard +
+  deletion cart-cleanup (see stage-2 audit). Admin-list `businessType`
+  field + grocery `?cuisine=` filter committed in branch (`b0945e7`);
+  staging deploy of those rides the merge-to-main workflow below.
+- **Android admin parity (branch, compile-verified, not built):**
+  Next-only type filter chips (All/Restaurant/Grocery), type-change
+  action (server 409 surfaced), and safe-delete dialog (detail counts,
+  exact-name confirmation, active-order block) mirroring web safeguards.
+- **Grocery typed categories (branch):** Next GroceryScreen chips now map
+  to seeded global category IDs and filter server-side via
+  `/v1/grocery/shops?cuisine=` (verified locally: healthy in, drinks out);
+  legacy keyword filtering remains only on the standard path.
+- **Hosted dashboard:** merge-to-main approved for this prep phase —
+  `web-dashboard.yml` deploys on main push (plus API staging deploy and
+  landing deploy on the same push). Production alias for the dashboard
+  Pages project is the staging admin surface; no production backend is
+  deployed by these workflows.
+- Remaining before v11 authorization: device verification of the branch
+  Android changes (grocery experience, admin parity, perf package) —
+  requires the authorized build itself.
