@@ -413,6 +413,11 @@ app.patch("/restaurants/:id", async (c) => {
   }
   if (typeof b.isOpen === "boolean") { updates.push("is_open = ?"); values.push(b.isOpen ? 1 : 0); }
   if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
+  if (b.ownerEmail !== undefined) {
+    const resolved = await resolveUserIdByEmail(c.env.DB, b.ownerEmail);
+    if ("error" in resolved) return c.json({ error: resolved.error }, resolved.status);
+    updates.push("owner_user_id = ?"); values.push(resolved.id);
+  }
   if (b.businessType !== undefined) {
     if (b.businessType !== "restaurant" && b.businessType !== "grocery") {
       return c.json({ error: "invalid_business_type" }, 422);
@@ -1063,12 +1068,27 @@ app.get("/businesses/:id", async (c) => {
   });
 });
 
+
+async function resolveUserIdByEmail(db: D1Database, email: unknown): Promise<{ id: string } | { error: string; status: 422 | 404 }> {
+  if (typeof email !== "string" || !email.trim() || !email.includes("@")) {
+    return { error: "valid_owner_email_required", status: 422 };
+  }
+  const row = await db.prepare("SELECT id FROM users WHERE lower(email) = lower(?)").bind(email.trim()).first<{ id: string }>();
+  if (!row) return { error: "user_not_found", status: 404 };
+  return { id: row.id };
+}
+
 app.patch("/businesses/:id", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const updates: string[] = [];
   const values: Array<string | number | null> = [];
+  if (body.ownerEmail !== undefined) {
+    const resolved = await resolveUserIdByEmail(c.env.DB, body.ownerEmail);
+    if ("error" in resolved) return c.json({ error: resolved.error }, resolved.status);
+    updates.push("owner_user_id = ?"); values.push(resolved.id);
+  }
   if (body.businessType !== undefined) {
     if (body.businessType !== "restaurant" && body.businessType !== "grocery") {
       return c.json({ error: "invalid_business_type" }, 422);
