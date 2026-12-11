@@ -333,7 +333,7 @@ app.get("/v1/restaurants", async (c) => {
     const items = page.map((r) => ({
       ...slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null),
       // legacy snake_case fields kept for existing clients
-      image_url: r.image_url,
+      image_url: r.image_url && r.image_url.startsWith("/") ? `${origin}${r.image_url}` : r.image_url,
       delivery_mode: r.delivery_mode,
       rating_avg: r.rating_avg,
       rating_count: r.rating_count,

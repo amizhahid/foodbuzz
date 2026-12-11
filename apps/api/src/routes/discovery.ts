@@ -23,7 +23,7 @@ type Ctx = Context<{ Bindings: Env }>;
 const app = new Hono<{ Bindings: Env }>();
 
 const RESTAURANT_SELECT =
-  "id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, eta_minutes";
+  "id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, eta_minutes, lat, lng";
 
 export interface DiscoveryRestaurantRow {
   id: string;
@@ -38,6 +38,8 @@ export interface DiscoveryRestaurantRow {
   rating_count: number;
   min_order_poisha: number;
   eta_minutes: number | null;
+  lat: number | null;
+  lng: number | null;
   opens_at: string | null;
   closes_at: string | null;
 }
@@ -111,16 +113,33 @@ export async function cuisinesByRestaurant(db: D1Database, restaurantIds: string
   return out;
 }
 
+export function absolutizeImageUrl(origin: string, url: string | null | undefined): string | null {
+  if (!url) return null;
+  return url.startsWith("/") ? `${origin}${url}` : url;
+}
+
+export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 export function slimRestaurant(
   origin: string,
   r: DiscoveryRestaurantRow,
   offer: Record<string, unknown> | null,
   cuisine: CuisineRef | null,
+  distanceKm: number | null = null,
 ) {
   return {
     id: r.id,
     name: r.name,
-    imageUrl: r.image_url,
+    imageUrl: absolutizeImageUrl(origin, r.image_url),
+    distanceKm,
     logoUrl: imageUrl(origin, r.logo_image_id),
     coverUrl: imageUrl(origin, r.cover_image_id),
     ratingAvg: r.rating_avg,
@@ -139,13 +158,16 @@ export async function slimRestaurants(
   origin: string,
   rows: DiscoveryRestaurantRow[],
   now: number,
+  distances?: Map<string, number>,
 ): Promise<Array<ReturnType<typeof slimRestaurant>>> {
   const ids = rows.map((r) => r.id);
   const [offers, cuisines] = await Promise.all([
     offersByRestaurant(db, ids, now),
     cuisinesByRestaurant(db, ids),
   ]);
-  return rows.map((r) => slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null));
+  return rows.map((r) =>
+    slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null, distances?.get(r.id) ?? null),
+  );
 }
 
 interface PlacementRow {
@@ -356,45 +378,55 @@ app.get("/home", async (c) => {
   };
   const sections: Section[] = [];
 
-  // ── Popular restaurants: pinned placements first, rating auto-fill ──────
+  // ── Restaurants Nearby: real proximity when coords exist, else area ────
+  // Coordinates come from the caller's selected delivery address (lat/lng
+  // query params). Distance is computed server-side from stored restaurant
+  // coordinates and only shown when calculable. Without coords, the
+  // selected area text matches restaurant address_text. With neither, the
+  // section is omitted (the app shows a location-selection prompt instead).
   {
-    const pinnedIds = bySection("popular_restaurants")
-      .map((pl) => pl.restaurant_id)
-      .filter((v): v is string => !!v);
-    const rows: DiscoveryRestaurantRow[] = [];
-    const seen = new Set<string>();
-    if (pinnedIds.length > 0) {
-      const placeholders = pinnedIds.map(() => "?").join(", ");
-      const pinned = await db
-        .prepare(`SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1`)
-        .bind(...pinnedIds)
-        .all<DiscoveryRestaurantRow>();
-      const byId = new Map((pinned.results ?? []).map((r) => [r.id, r]));
-      for (const id of pinnedIds) {
-        const r = byId.get(id);
-        if (r && !seen.has(r.id)) { seen.add(r.id); rows.push(r); }
-      }
-    }
-    if (rows.length < 10) {
-      const auto = await db
+    const latRaw = Number(c.req.query("lat") ?? "");
+    const lngRaw = Number(c.req.query("lng") ?? "");
+    const area = (c.req.query("area") ?? "").trim();
+    const hasCoords =
+      Number.isFinite(latRaw) && Number.isFinite(lngRaw) &&
+      latRaw >= 20.5 && latRaw <= 26.8 && lngRaw >= 88.0 && lngRaw <= 92.7;
+
+    let rows: DiscoveryRestaurantRow[] = [];
+    const distances = new Map<string, number>();
+    if (hasCoords) {
+      const res = await db
         .prepare(
           `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-           WHERE is_active = 1 AND is_open = 1 ORDER BY rating_avg DESC, rating_count DESC LIMIT 12`,
+           WHERE is_active = 1 AND is_open = 1 AND lat IS NOT NULL AND lng IS NOT NULL
+           ORDER BY rating_avg DESC, rating_count DESC LIMIT 200`,
         )
+        .all<DiscoveryRestaurantRow & { lat: number | null; lng: number | null }>();
+      const withDist = (res.results ?? [])
+        .map((r) => ({ r, d: haversineKm(latRaw, lngRaw, r.lat as number, r.lng as number) }))
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 10);
+      rows = withDist.map((x) => x.r);
+      for (const x of withDist) distances.set(x.r.id, Math.round(x.d * 10) / 10);
+    } else if (area) {
+      const res = await db
+        .prepare(
+          `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+           WHERE is_active = 1 AND is_open = 1 AND address_text LIKE ?
+           ORDER BY rating_avg DESC, rating_count DESC LIMIT 10`,
+        )
+        .bind(`%${area}%`)
         .all<DiscoveryRestaurantRow>();
-      for (const r of auto.results ?? []) {
-        if (rows.length >= 10) break;
-        if (!seen.has(r.id)) { seen.add(r.id); rows.push(r); }
-      }
+      rows = res.results ?? [];
     }
     if (rows.length > 0) {
       rows.forEach((r) => usedRestaurantIds.add(r.id));
       sections.push({
-        key: "popular_restaurants",
-        title: "Popular Restaurants",
+        key: "restaurants_nearby",
+        title: "Restaurants Nearby",
         type: "restaurant_carousel",
         order: 10,
-        items: await slimRestaurants(db, origin, rows, now),
+        items: await slimRestaurants(db, origin, rows, now, distances),
       });
     }
   }
@@ -437,52 +469,8 @@ app.get("/home", async (c) => {
         key: "featured_products",
         title: "Featured Products",
         type: "product_carousel",
-        order: 30,
+        order: 45,
         items: products,
-      });
-    }
-  }
-
-  // ── Try Something New: deterministic low-exposure discovery ─────────────
-  {
-    const rows = await db
-      .prepare(
-        `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-         WHERE is_active = 1 AND is_open = 1 ORDER BY rating_count ASC, rating_avg DESC LIMIT 24`,
-      )
-      .all<DiscoveryRestaurantRow>();
-    const fresh = (rows.results ?? []).filter((r) => !usedRestaurantIds.has(r.id)).slice(0, 8);
-    const picked = fresh.length > 0 ? fresh : (rows.results ?? []).slice(0, 8);
-    if (picked.length > 0) {
-      picked.forEach((r) => usedRestaurantIds.add(r.id));
-      sections.push({
-        key: "try_something_new",
-        title: "Try Something New",
-        type: "restaurant_carousel",
-        order: 40,
-        items: await slimRestaurants(db, origin, picked, now),
-      });
-    }
-  }
-
-  // ── Fast Delivery: only restaurants with a real ETA estimate ────────────
-  {
-    const rows = await db
-      .prepare(
-        `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-         WHERE is_active = 1 AND is_open = 1 AND eta_minutes IS NOT NULL ORDER BY eta_minutes ASC LIMIT 24`,
-      )
-      .all<DiscoveryRestaurantRow>();
-    const all = rows.results ?? [];
-    const fresh = all.filter((r) => !usedRestaurantIds.has(r.id)).slice(0, 8);
-    const picked = fresh.length > 0 ? fresh : all.slice(0, 8);
-    if (picked.length > 0) {
-      sections.push({
-        key: "fast_delivery",
-        title: "Fast Delivery",
-        type: "restaurant_carousel",
-        order: 50,
-        items: await slimRestaurants(db, origin, picked, now),
       });
     }
   }
@@ -562,9 +550,96 @@ app.get("/home", async (c) => {
         description: coll.description,
         bannerImageUrl: imageUrl(origin, coll.banner_image_id),
         type: "collection",
-        order: 35 + coll.display_order,
+        order: 34 + coll.display_order,
         restaurants: await slimRestaurants(db, origin, picked, now),
         products,
+      });
+    }
+  }
+
+  // ── Featured Restaurants: admin pins (popular_restaurants placements) ──
+  {
+    const pinnedIds = bySection("popular_restaurants")
+      .map((pl) => pl.restaurant_id)
+      .filter((v): v is string => !!v);
+    const rows: DiscoveryRestaurantRow[] = [];
+    const seen = new Set<string>();
+    if (pinnedIds.length > 0) {
+      const placeholders = pinnedIds.map(() => "?").join(", ");
+      const pinned = await db
+        .prepare(`SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1`)
+        .bind(...pinnedIds)
+        .all<DiscoveryRestaurantRow>();
+      const byId = new Map((pinned.results ?? []).map((r) => [r.id, r]));
+      for (const id of pinnedIds) {
+        const r = byId.get(id);
+        if (r && !seen.has(r.id)) { seen.add(r.id); rows.push(r); }
+      }
+    }
+    if (rows.length < 10) {
+      const auto = await db
+        .prepare(
+          `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+           WHERE is_active = 1 AND is_open = 1 ORDER BY rating_avg DESC, rating_count DESC LIMIT 16`,
+        )
+        .all<DiscoveryRestaurantRow>();
+      for (const r of auto.results ?? []) {
+        if (rows.length >= 10) break;
+        if (!seen.has(r.id) && !usedRestaurantIds.has(r.id)) { seen.add(r.id); rows.push(r); }
+      }
+    }
+    if (rows.length > 0) {
+      rows.forEach((r) => usedRestaurantIds.add(r.id));
+      sections.push({
+        key: "featured_restaurants",
+        title: "Featured Restaurants",
+        type: "restaurant_carousel",
+        order: 38,
+        items: await slimRestaurants(db, origin, rows, now),
+      });
+    }
+  }
+
+  // ── Try Something New: deterministic low-exposure discovery ─────────────
+  {
+    const rows = await db
+      .prepare(
+        `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+         WHERE is_active = 1 AND is_open = 1 ORDER BY rating_count ASC, rating_avg DESC LIMIT 24`,
+      )
+      .all<DiscoveryRestaurantRow>();
+    const fresh = (rows.results ?? []).filter((r) => !usedRestaurantIds.has(r.id)).slice(0, 8);
+    const picked = fresh.length > 0 ? fresh : (rows.results ?? []).slice(0, 8);
+    if (picked.length > 0) {
+      picked.forEach((r) => usedRestaurantIds.add(r.id));
+      sections.push({
+        key: "try_something_new",
+        title: "Try Something New",
+        type: "restaurant_carousel",
+        order: 40,
+        items: await slimRestaurants(db, origin, picked, now),
+      });
+    }
+  }
+
+  // ── Fast Delivery: only restaurants with a real ETA estimate ────────────
+  {
+    const rows = await db
+      .prepare(
+        `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+         WHERE is_active = 1 AND is_open = 1 AND eta_minutes IS NOT NULL ORDER BY eta_minutes ASC LIMIT 24`,
+      )
+      .all<DiscoveryRestaurantRow>();
+    const all = rows.results ?? [];
+    const fresh = all.filter((r) => !usedRestaurantIds.has(r.id)).slice(0, 8);
+    const picked = fresh.length > 0 ? fresh : all.slice(0, 8);
+    if (picked.length > 0) {
+      sections.push({
+        key: "fast_delivery",
+        title: "Fast Delivery",
+        type: "restaurant_carousel",
+        order: 50,
+        items: await slimRestaurants(db, origin, picked, now),
       });
     }
   }
