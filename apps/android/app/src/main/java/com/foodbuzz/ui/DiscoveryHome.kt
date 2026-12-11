@@ -325,7 +325,9 @@ internal fun DiscoveryRestaurantCard(
             ) {
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 52.dp)
                 AsyncImage(
-                    model = ApiClient.absoluteImageUrl(restaurant.coverUrl ?: restaurant.imageUrl),
+                    model = ApiClient.absoluteImageUrl(
+                        if (BuildConfig.IS_NEXT) restaurant.imageUrl else (restaurant.coverUrl ?: restaurant.imageUrl),
+                    ),
                     contentDescription = restaurant.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

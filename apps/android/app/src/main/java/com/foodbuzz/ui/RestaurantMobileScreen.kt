@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.BuildConfig
+
 import com.foodbuzz.ui.profile.ProfileUi
 
 import com.foodbuzz.ui.profile.ProfileRepository
@@ -650,6 +652,9 @@ fun RestaurantMobileScreen(
             },
         )
         Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorText(error) }
+        if (BuildConfig.IS_NEXT) {
+            Spacer(Modifier.height(12.dp))
+        }
 
         when {
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1434,6 +1439,7 @@ fun RestaurantMobileScreen(
                                 item {
                                     FoodBuzzProfileSettings(
                                         profile = prof,
+                                        showHeader = !BuildConfig.IS_NEXT,
                                         brandingRestaurants = listOfNotNull(prof.ownBrandingTarget()),
                                         onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } },
                                     )

@@ -63,6 +63,7 @@ fun FoodBuzzProfileSettings(
     brandingRestaurants: List<BrandingTarget> = emptyList(),
     onProfileChanged: () -> Unit = {},
     modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -112,7 +113,9 @@ fun FoodBuzzProfileSettings(
     }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        FoodBuzzProfileHeader(profile = profile)
+        if (showHeader) {
+            FoodBuzzProfileHeader(profile = profile)
+        }
 
         if (status != null) {
             Text(status ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
