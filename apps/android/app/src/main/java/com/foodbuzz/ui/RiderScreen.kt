@@ -41,6 +41,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,6 +66,7 @@ import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Order
 import com.foodbuzz.data.RiderEarnings
 import com.foodbuzz.data.RiderInfo
+import com.foodbuzz.data.RiderOffer
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -108,6 +110,9 @@ fun RiderScreen(
     var vehicleType by remember { mutableStateOf("Motorbike") }
     var vehicleNumber by remember { mutableStateOf("") }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var offers by remember { mutableStateOf<List<RiderOffer>>(emptyList()) }
+    var respondingOfferId by remember { mutableStateOf<String?>(null) }
+    var offerNowMs by remember { mutableStateOf(0L) }
     var showHistory by remember { mutableStateOf(false) }
     var earnings by remember { mutableStateOf<RiderEarnings?>(null) }
     var todayDelivered by remember { mutableStateOf(0) }
@@ -174,6 +179,45 @@ fun RiderScreen(
                 error = friendlyError(e.code)
             } catch (e: Exception) {
                 error = e.message ?: "Couldn't update status"
+            }
+        }
+    }
+
+    fun respondOffer(offer: RiderOffer, accept: Boolean) {
+        if (respondingOfferId != null) return
+        respondingOfferId = offer.id
+        scope.launch {
+            try {
+                if (accept) ApiClient.acceptRiderOffer(offer.id) else ApiClient.declineRiderOffer(offer.id)
+                offers = offers.filter { it.id != offer.id }
+                loadAll()
+            } catch (e: ApiException) {
+                error = when (e.code) {
+                    "offer_expired" -> "That offer expired. A new assignment is being arranged."
+                    "offer_not_active" -> "That offer is no longer active."
+                    "order_already_assigned" -> "That order was just assigned to another rider."
+                    "rider_busy" -> "You already have an active delivery in progress."
+                    else -> friendlyError(e.code)
+                }
+                runCatching { offers = ApiClient.fetchRiderOffers() }
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't respond to the offer"
+            } finally {
+                respondingOfferId = null
+            }
+        }
+    }
+
+    // Hybrid assignment offers: fetch now + every 15s while this workspace is
+    // the active layer; the 1s ticks drive the countdown locally.
+    LaunchedEffect(rider?.id, isActive) {
+        if (rider?.id == null || !isActive) return@LaunchedEffect
+        while (true) {
+            runCatching { offers = ApiClient.fetchRiderOffers() }
+            offerNowMs = System.currentTimeMillis()
+            repeat(15) {
+                delay(1000)
+                offerNowMs = System.currentTimeMillis()
             }
         }
     }
@@ -339,6 +383,73 @@ fun RiderScreen(
                 }
 
                 @Composable
+                fun OffersSection() {
+                    val liveOffers = offers.filter { it.expiresAt > offerNowMs }
+                    if (liveOffers.isEmpty()) return
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionHeading(FoodBuzzIcons.Scooter, "New delivery offer")
+                        liveOffers.forEach { offer ->
+                            val secondsLeft = ((offer.expiresAt - offerNowMs) / 1000).coerceAtLeast(0)
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(offer.orderCode, fontWeight = FontWeight.ExtraBold)
+                                        Text(
+                                            "⏱ ${secondsLeft / 60}:${"%02d".format(secondsLeft % 60)}",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (secondsLeft <= 10) Color(0xFFB4232E) else Maroon,
+                                        )
+                                    }
+                                    Text(offer.restaurantName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    offer.pickupAddress?.takeIf { it.isNotBlank() }?.let {
+                                        Text("Pickup: $it", fontSize = 13.sp, color = Color(0xFF756B78))
+                                    }
+                                    offer.deliveryAddress?.takeIf { it.isNotBlank() }?.let {
+                                        Text("Deliver to: $it", fontSize = 13.sp, color = Color(0xFF756B78))
+                                    }
+                                    val distText = listOfNotNull(
+                                        offer.distanceKm?.let { "Pickup ~${"%.1f".format(it)} km" },
+                                        offer.deliveryDistanceKm?.let { "Delivery ~${"%.1f".format(it)} km" },
+                                    ).joinToString(" • ")
+                                    if (distText.isNotBlank()) {
+                                        Text(distText, fontSize = 13.sp, color = Color(0xFF756B78))
+                                    }
+                                    Text(
+                                        "You earn ${formatTaka(offer.estimatedEarningsPoisha)} delivery fee",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF15803D),
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedButton(
+                                            enabled = respondingOfferId == null,
+                                            onClick = { respondOffer(offer, accept = false) },
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text("Decline") }
+                                        Button(
+                                            enabled = respondingOfferId == null,
+                                            colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                                            onClick = { respondOffer(offer, accept = true) },
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text(if (respondingOfferId == offer.id) "Accepting…" else "Accept") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                @Composable
                 fun OrdersSection() {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SegmentedPills(
@@ -479,6 +590,7 @@ fun RiderScreen(
                                     }
                                 }
                             }
+                            item { OffersSection() }
                             item { EarningsCard() }
                             item { OrdersSection() }
                         }

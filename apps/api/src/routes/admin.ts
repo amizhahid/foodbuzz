@@ -4,6 +4,7 @@ import { requireUser } from "../lib/auth";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
 import { serializeOrder, serializeOrders } from "./orders";
+import { cancelActiveOffer, createNextOffer, expireAndAdvance, getAssignmentView } from "../lib/assignment";
 import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { serializeGlobalCategory, slugifyCategory } from "./categories";
@@ -226,6 +227,7 @@ app.post("/orders/:id/auto-dispatch", async (c) => {
     }
   }
 
+  await cancelActiveOffer(c.env.DB, c.env, c, orderId);
   await assignRiderToOrder(c.env.DB, orderId, chosen.id, user.id, "Rider auto-assigned (nearest available)");
   return c.json({
     order: await serializeOrder(c.env.DB, orderId),
@@ -242,12 +244,45 @@ app.post("/orders/:id/assign-rider", async (c) => {
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (order.delivery_type !== "platform") return c.json({ error: "restaurant_delivery_order" }, 409);
-  const rider = await c.env.DB.prepare("SELECT id, is_verified, is_active FROM riders WHERE id = ?")
+  if (!["accepted", "preparing", "ready"].includes(String(order.status))) {
+    return c.json({ error: "order_not_ready_for_dispatch", status: order.status }, 409);
+  }
+  const rider = await c.env.DB.prepare(
+    "SELECT rd.id, rd.user_id, rd.is_verified, rd.is_active, u.display_name AS display_name FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?",
+  )
     .bind(riderId)
-    .first<{ id: string; is_verified: number; is_active: number }>();
+    .first<{ id: string; user_id: string; is_verified: number; is_active: number; display_name: string | null }>();
   if (!rider || rider.is_active !== 1) return c.json({ error: "rider_not_found" }, 404);
   if (rider.is_verified !== 1) return c.json({ error: "rider_not_verified" }, 422);
-  await assignRiderToOrder(c.env.DB, c.req.param("id"), riderId, user.id, "Rider assigned by admin");
+  const force = (body as Record<string, unknown>).force === true;
+  const reason = typeof (body as Record<string, unknown>).reason === "string"
+    ? ((body as Record<string, unknown>).reason as string).trim().slice(0, 200)
+    : "";
+  const previousRiderId = (order as { rider_id: string | null }).rider_id;
+  // Idempotent re-assign of the same rider: no duplicate event or push.
+  if (previousRiderId === riderId) return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
+  let previousRiderUserId: string | null = null;
+  let note = "Rider assigned by admin";
+  if (previousRiderId && previousRiderId !== riderId) {
+    if (!force) return c.json({ error: "rider_already_assigned" }, 409);
+    const prev = await c.env.DB.prepare(
+      "SELECT u.display_name AS display_name, u.id AS user_id FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?",
+    ).bind(previousRiderId).first<{ display_name: string | null; user_id: string }>();
+    previousRiderUserId = prev?.user_id ?? null;
+    note = `Rider reassigned by admin: ${prev?.display_name ?? previousRiderId} -> ${rider.display_name ?? riderId}${reason ? ` (${reason})` : ""}`;
+  }
+  await cancelActiveOffer(c.env.DB, c.env, c, c.req.param("id"));
+  await assignRiderToOrder(c.env.DB, c.req.param("id"), riderId, user.id, note);
+  pushInBackground(
+    c,
+    sendPushToUser(c.env.DB, c.env, rider.user_id, "Delivery assigned", "An admin assigned a delivery order to you", { orderId: c.req.param("id"), type: "rider_assigned" }),
+  );
+  if (previousRiderUserId) {
+    pushInBackground(
+      c,
+      sendPushToUser(c.env.DB, c.env, previousRiderUserId, "Assignment changed", "An admin reassigned this delivery to another rider", { orderId: c.req.param("id"), type: "rider_reassigned" }),
+    );
+  }
   return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
 });
 
@@ -1180,6 +1215,95 @@ app.delete("/businesses/:id", async (c) => {
       cartItemsCleared,
     },
   });
+});
+
+
+// ── Hybrid assignment: admin view + override ────────────────────────────────
+
+app.get("/orders/:id/assignment", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const orderId = c.req.param("id");
+  await expireAndAdvance(c.env.DB, c.env, c, orderId);
+  const view = await getAssignmentView(c.env.DB, orderId);
+  if (!view) return c.json({ error: "order_not_found" }, 404);
+  return c.json({ assignment: view });
+});
+
+app.get("/riders/available-for-order/:orderId", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const order = await c.env.DB.prepare(
+    "SELECT o.id, o.delivery_type, r.lat AS r_lat, r.lng AS r_lng FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
+  ).bind(c.req.param("orderId")).first<Record<string, unknown>>();
+  if (!order) return c.json({ error: "order_not_found" }, 404);
+  if (order.delivery_type !== "platform") return c.json({ error: "restaurant_delivery_order" }, 409);
+  const now = Date.now();
+  const rows = await c.env.DB.prepare(
+    `SELECT rd.id, rd.user_id, u.display_name, rd.is_online, rd.current_lat, rd.current_lng, rd.last_seen_at,
+            (SELECT COUNT(*) FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
+     FROM riders rd JOIN users u ON u.id = rd.user_id
+     WHERE rd.is_verified = 1 AND rd.is_active = 1
+     ORDER BY rd.is_online DESC, rd.last_seen_at DESC`,
+  ).all<Record<string, unknown>>();
+  const rLat = order.r_lat as number | null;
+  const rLng = order.r_lng as number | null;
+  const items = (rows.results ?? []).map((r) => {
+    const distanceKm =
+      rLat != null && rLng != null && r.current_lat != null && r.current_lng != null
+        ? Math.round(haversineKm({ lat: rLat, lng: rLng }, { lat: r.current_lat as number, lng: r.current_lng as number }) * 100) / 100
+        : null;
+    return {
+      id: r.id,
+      userId: r.user_id,
+      name: r.display_name,
+      isOnline: r.is_online === 1,
+      distanceKm,
+      workload: Number(r.workload ?? 0),
+      lastSeenAt: r.last_seen_at ?? null,
+      hasFreshGps: typeof r.last_seen_at === "number" && now - (r.last_seen_at as number) <= 120_000 && r.current_lat != null,
+    };
+  });
+  items.sort((a, b) => {
+    const da = a.distanceKm ?? Number.POSITIVE_INFINITY;
+    const dbd = b.distanceKm ?? Number.POSITIVE_INFINITY;
+    return da - dbd || a.workload - b.workload;
+  });
+  return c.json({ items });
+});
+
+app.post("/orders/:id/cancel-assignment-offer", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const orderId = c.req.param("id");
+  const order = await c.env.DB.prepare("SELECT id, status FROM orders WHERE id = ?").bind(orderId).first<{ id: string; status: string }>();
+  if (!order) return c.json({ error: "order_not_found" }, 404);
+  const cancelled = await cancelActiveOffer(c.env.DB, c.env, c, orderId);
+  if (!cancelled) return c.json({ error: "no_active_offer" }, 409);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 200) : "";
+  await c.env.DB.prepare(
+    "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, ?, ?, 'admin', ?, ?)",
+  ).bind(randomId(), orderId, order.status, `assignment_offer_cancelled${reason ? `: ${reason}` : ""}`, user.id, Date.now()).run();
+  return c.json({ ok: true });
+});
+
+app.post("/orders/:id/retry-assignment", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const orderId = c.req.param("id");
+  const order = await c.env.DB.prepare("SELECT id, status, rider_id FROM orders WHERE id = ?").bind(orderId).first<{ id: string; status: string; rider_id: string | null }>();
+  if (!order) return c.json({ error: "order_not_found" }, 404);
+  if (order.rider_id) return c.json({ error: "rider_already_assigned" }, 409);
+  if (!["accepted", "preparing", "ready"].includes(order.status)) {
+    return c.json({ error: "order_not_ready_for_dispatch", status: order.status }, 409);
+  }
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, ?, 'assignment_retry by admin', 'admin', ?, ?)",
+  ).bind(randomId(), orderId, order.status, user.id, now).run();
+  const result = await createNextOffer(c.env.DB, c.env, c, orderId, { force: true });
+  return c.json({ ok: true, assignmentStatus: result.status, offer: result.offer ?? null });
 });
 
 // ── Branding images (admin-authorized; same shared image store) ─────────────

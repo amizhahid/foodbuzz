@@ -4,6 +4,7 @@ import { requireUser } from "../lib/auth";
 import { randomId, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
+import { acceptOffer, declineOffer, expireAndAdvance, riderWentOffline } from "../lib/assignment";
 import { getOrderLocation, putOrderLocation } from "../lib/tracking";
 import { isValidLatLng } from "../lib/validate";
 import { serializeOrder, serializeOrders } from "./orders";
@@ -90,6 +91,12 @@ app.post("/status", async (c) => {
       Date.now(), Date.now(), rider.id,
     )
     .run();
+  // Going offline cancels the rider's pending offers; chains advance now.
+  if (!b.online) {
+    await riderWentOffline(c.env.DB, c.env, c, rider.id).catch((e) => {
+      console.error("assignment offline advance failed", rider.id, e);
+    });
+  }
   const updated = await riderForUser(c.env.DB, user.id);
   return c.json({ rider: updated ? serializeRider(updated) : null });
 });
@@ -226,6 +233,83 @@ app.post("/orders/:id/transition", async (c) => {
     ),
   );
   return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+});
+
+
+// ── Hybrid assignment offers ────────────────────────────────────────────────
+
+app.get("/assignment-offers", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const now = Date.now();
+  const stale = await c.env.DB.prepare(
+    "SELECT order_id FROM rider_assignment_offers WHERE rider_id = ? AND status = 'offered' AND expires_at <= ?",
+  ).bind(rider.id, now).all<{ order_id: string }>();
+  for (const row of stale.results ?? []) {
+    await expireAndAdvance(c.env.DB, c.env, c, row.order_id);
+  }
+  const rows = await c.env.DB.prepare(
+    `SELECT a.id, a.order_id, a.expires_at, o.order_code, o.total_poisha, o.delivery_fee_poisha,
+            o.address_text AS delivery_address, o.lat AS cust_lat, o.lng AS cust_lng,
+            r.name AS restaurant_name, r.address_text AS pickup_address, r.lat AS r_lat, r.lng AS r_lng
+     FROM rider_assignment_offers a
+     JOIN orders o ON o.id = a.order_id
+     JOIN restaurants r ON r.id = o.restaurant_id
+     WHERE a.rider_id = ? AND a.status = 'offered' AND a.expires_at > ?
+     ORDER BY a.expires_at ASC`,
+  ).bind(rider.id, now).all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => {
+    const pickupDistanceKm =
+      rider.current_lat != null && rider.current_lng != null && r.r_lat != null && r.r_lng != null
+        ? Math.round(haversineKm({ lat: r.r_lat as number, lng: r.r_lng as number }, { lat: rider.current_lat, lng: rider.current_lng }) * 100) / 100
+        : null;
+    const deliveryDistanceKm =
+      r.r_lat != null && r.r_lng != null && r.cust_lat != null && r.cust_lng != null
+        ? Math.round(haversineKm({ lat: r.r_lat as number, lng: r.r_lng as number }, { lat: r.cust_lat as number, lng: r.cust_lng as number }) * 100) / 100
+        : null;
+    return {
+      id: r.id,
+      orderId: r.order_id,
+      orderCode: r.order_code,
+      restaurantName: r.restaurant_name,
+      pickupAddress: r.pickup_address ?? null,
+      deliveryAddress: r.delivery_address ?? null,
+      distanceKm: pickupDistanceKm,
+      deliveryDistanceKm,
+      estimatedEarningsPoisha: r.delivery_fee_poisha,
+      totalPoisha: r.total_poisha,
+      expiresAt: r.expires_at,
+    };
+  });
+  return c.json({ items });
+});
+
+app.post("/assignment-offers/:id/accept", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const offer = await c.env.DB.prepare("SELECT order_id FROM rider_assignment_offers WHERE id = ?")
+    .bind(c.req.param("id")).first<{ order_id: string }>();
+  if (!offer) return c.json({ error: "offer_not_found" }, 404);
+  const result = await acceptOffer(c.env.DB, c.env, c, c.req.param("id"), rider.id, user.id);
+  if ("error" in result) return c.json({ error: result.error }, result.status as 403 | 404 | 409 | 410);
+  return c.json({ ok: true, orderId: offer.order_id });
+});
+
+app.post("/assignment-offers/:id/decline", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const offer = await c.env.DB.prepare("SELECT order_id FROM rider_assignment_offers WHERE id = ?")
+    .bind(c.req.param("id")).first<{ order_id: string }>();
+  if (!offer) return c.json({ error: "offer_not_found" }, 404);
+  const result = await declineOffer(c.env.DB, c.env, c, c.req.param("id"), rider.id);
+  if ("error" in result) return c.json({ error: result.error }, result.status as 403 | 404 | 409 | 410);
+  return c.json({ ok: true, nextStatus: result.next.status });
 });
 
 export default app;

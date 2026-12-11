@@ -325,6 +325,37 @@ data class AdminRider(
     val isActive: Boolean,
 )
 
+data class AssignmentOfferInfo(
+    val id: String,
+    val riderId: String,
+    val riderName: String?,
+    val status: String,
+    val offeredAt: Long,
+    val expiresAt: Long,
+    val respondedAt: Long?,
+)
+
+data class OrderAssignment(
+    val orderId: String,
+    val orderCode: String,
+    val orderStatus: String,
+    val status: String,
+    val assignedRiderId: String?,
+    val assignedRiderName: String?,
+    val currentOffer: AssignmentOfferInfo?,
+    val history: List<AssignmentOfferInfo>,
+)
+
+data class AvailableRider(
+    val id: String,
+    val name: String?,
+    val isOnline: Boolean,
+    val distanceKm: Double?,
+    val workload: Int,
+    val lastSeenAt: Long?,
+    val hasFreshGps: Boolean,
+)
+
 data class AdminUser(
     val id: String,
     val email: String,
@@ -570,6 +601,20 @@ data class RiderEarnings(
     val codCollectedPoisha: Int,
 )
 
+data class RiderOffer(
+    val id: String,
+    val orderId: String,
+    val orderCode: String,
+    val restaurantName: String,
+    val pickupAddress: String?,
+    val deliveryAddress: String?,
+    val distanceKm: Double?,
+    val deliveryDistanceKm: Double?,
+    val estimatedEarningsPoisha: Int,
+    val totalPoisha: Int,
+    val expiresAt: Long,
+)
+
 data class Order(
     val id: String,
     val orderCode: String,
@@ -598,6 +643,7 @@ data class Order(
     val placedAt: Long,
     val riderName: String? = null,
     val riderAvatarUrl: String? = null,
+    val assignmentStatus: String = "none",
 )
 
 /**
@@ -1580,6 +1626,7 @@ object ApiClient {
             riderId = json.optString("riderId").ifBlank { null },
             riderAvatarUrl = json.optString("riderAvatarUrl").ifBlank { null },
             riderName = json.optStr("riderName"),
+            assignmentStatus = json.optString("assignmentStatus", "none").ifBlank { "none" },
             restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
             restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
             items = items,
@@ -1712,6 +1759,32 @@ object ApiClient {
         if (orderId != null) body.put("orderId", orderId)
         request("/v1/rider/location", "POST", body, auth = true)
     }
+
+    suspend fun fetchRiderOffers(): List<RiderOffer> {
+        val items = request("/v1/rider/assignment-offers", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val o = items.optJSONObject(i) ?: JSONObject()
+            RiderOffer(
+                id = o.optString("id"),
+                orderId = o.optString("orderId"),
+                orderCode = o.optString("orderCode"),
+                restaurantName = o.optString("restaurantName"),
+                pickupAddress = o.optStr("pickupAddress"),
+                deliveryAddress = o.optStr("deliveryAddress"),
+                distanceKm = if (o.isNull("distanceKm")) null else o.optDouble("distanceKm"),
+                deliveryDistanceKm = if (o.isNull("deliveryDistanceKm")) null else o.optDouble("deliveryDistanceKm"),
+                estimatedEarningsPoisha = o.optInt("estimatedEarningsPoisha"),
+                totalPoisha = o.optInt("totalPoisha"),
+                expiresAt = o.optLong("expiresAt"),
+            )
+        }
+    }
+
+    suspend fun acceptRiderOffer(offerId: String): String =
+        request("/v1/rider/assignment-offers/$offerId/accept", "POST", JSONObject(), auth = true).optString("orderId")
+
+    suspend fun declineRiderOffer(offerId: String): String =
+        request("/v1/rider/assignment-offers/$offerId/decline", "POST", JSONObject(), auth = true).optString("nextStatus")
 
     suspend fun fetchRiderEarnings(): RiderEarnings {
         val json = request("/v1/rider/earnings", auth = true)
@@ -2095,6 +2168,70 @@ object ApiClient {
             request("/v1/admin/orders/$orderId/auto-dispatch", "POST", JSONObject(), auth = true)
                 .optJSONObject("order") ?: JSONObject(),
         )
+
+    suspend fun fetchOrderAssignment(orderId: String): OrderAssignment {
+        val a = request("/v1/admin/orders/$orderId/assignment", auth = true).optJSONObject("assignment") ?: JSONObject()
+        fun parseOffer(o: JSONObject?): AssignmentOfferInfo? {
+            if (o == null) return null
+            return AssignmentOfferInfo(
+                id = o.optString("id"),
+                riderId = o.optString("rider_id").ifBlank { o.optString("riderId") },
+                riderName = o.optString("rider_name").ifBlank { o.optString("riderName") }.ifBlank { null },
+                status = o.optString("status"),
+                offeredAt = o.optLong("offered_at").takeIf { it > 0 } ?: o.optLong("offeredAt"),
+                expiresAt = o.optLong("expires_at").takeIf { it > 0 } ?: o.optLong("expiresAt"),
+                respondedAt = when {
+                    o.isNull("responded_at") && o.isNull("respondedAt") -> null
+                    o.optLong("responded_at") > 0 -> o.optLong("responded_at")
+                    else -> o.optLong("respondedAt").takeIf { it > 0 }
+                },
+            )
+        }
+        val historyJson = a.optJSONArray("history") ?: JSONArray()
+        val assigned = a.optJSONObject("assignedRider")
+        return OrderAssignment(
+            orderId = a.optString("orderId"),
+            orderCode = a.optString("orderCode"),
+            orderStatus = a.optString("orderStatus"),
+            status = a.optString("status", "none"),
+            assignedRiderId = assigned?.optString("id")?.ifBlank { null },
+            assignedRiderName = assigned?.optStr("name"),
+            currentOffer = parseOffer(a.optJSONObject("currentOffer")),
+            history = List(historyJson.length()) { i -> parseOffer(historyJson.optJSONObject(i)) }.filterNotNull(),
+        )
+    }
+
+    suspend fun fetchAvailableRidersForOrder(orderId: String): List<AvailableRider> {
+        val items = request("/v1/admin/riders/available-for-order/$orderId", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            AvailableRider(
+                id = r.optString("id"),
+                name = r.optStr("name"),
+                isOnline = r.optBoolean("isOnline"),
+                distanceKm = if (r.isNull("distanceKm")) null else r.optDouble("distanceKm"),
+                workload = r.optInt("workload"),
+                lastSeenAt = if (r.isNull("lastSeenAt")) null else r.optLong("lastSeenAt"),
+                hasFreshGps = r.optBoolean("hasFreshGps"),
+            )
+        }
+    }
+
+    suspend fun assignRiderToOrderByAdmin(orderId: String, riderId: String, force: Boolean = false, reason: String = ""): Order {
+        val body = JSONObject().put("riderId", riderId)
+        if (force) body.put("force", true)
+        if (reason.isNotBlank()) body.put("reason", reason)
+        return parseOrder(request("/v1/admin/orders/$orderId/assign-rider", "POST", body, auth = true).optJSONObject("order") ?: JSONObject())
+    }
+
+    suspend fun cancelAssignmentOffer(orderId: String, reason: String = ""): Boolean {
+        val body = JSONObject()
+        if (reason.isNotBlank()) body.put("reason", reason)
+        return request("/v1/admin/orders/$orderId/cancel-assignment-offer", "POST", body, auth = true).optBoolean("ok")
+    }
+
+    suspend fun retryAssignment(orderId: String): String =
+        request("/v1/admin/orders/$orderId/retry-assignment", "POST", JSONObject(), auth = true).optString("assignmentStatus")
 
     suspend fun cancelAdminOrder(orderId: String): Order =
         parseOrder(

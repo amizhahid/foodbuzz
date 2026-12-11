@@ -132,7 +132,7 @@ export function validateRemoteConfig(input: unknown):
   const errors: string[] = [];
   if (!isRecord(input)) return { ok: false, errors: ["config must be an object"] };
 
-  const allowedTop = new Set(["version", "minimum_app_version", "features", "homepage", "theme"]);
+  const allowedTop = new Set(["version", "minimum_app_version", "features", "homepage", "theme", "assignment"]);
   for (const k of Object.keys(input)) if (!allowedTop.has(k)) errors.push(`unknown top-level key: ${k}`);
 
   const minApp = input.minimum_app_version;
@@ -322,6 +322,31 @@ export function validateRemoteConfig(input: unknown):
   }
   theme.typography = typography;
 
+  // Hybrid rider assignment settings (server-consumed; validated data only,
+  // never executable). Defaults are safe: enabled, 30s acceptance window,
+  // 25km max pickup distance, 3 offers per chain.
+  const assignment: Record<string, unknown> = { enabled: true, timeoutSec: 30, maxDistanceKm: 25, maxRetries: 3 };
+  if (input.assignment !== undefined) {
+    if (!isRecord(input.assignment)) errors.push("assignment must be an object");
+    else {
+      for (const [k, v] of Object.entries(input.assignment)) {
+        if (k === "enabled") {
+          if (typeof v !== "boolean") errors.push("assignment.enabled must be boolean");
+          else assignment.enabled = v;
+        } else if (k === "timeoutSec") {
+          if (!Number.isInteger(v) || (v as number) < 10 || (v as number) > 300) errors.push("assignment.timeoutSec must be an integer 10..300");
+          else assignment.timeoutSec = v;
+        } else if (k === "maxDistanceKm") {
+          if (typeof v !== "number" || !Number.isFinite(v) || (v as number) < 1 || (v as number) > 100) errors.push("assignment.maxDistanceKm must be a number 1..100");
+          else assignment.maxDistanceKm = v;
+        } else if (k === "maxRetries") {
+          if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 10) errors.push("assignment.maxRetries must be an integer 0..10");
+          else assignment.maxRetries = v;
+        } else errors.push(`unknown assignment field: ${k}`);
+      }
+    }
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -331,6 +356,7 @@ export function validateRemoteConfig(input: unknown):
       features,
       homepage: { sections: normSections, announcement: normAnnouncement },
       theme,
+      assignment,
     },
   };
 }

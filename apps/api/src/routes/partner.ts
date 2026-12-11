@@ -4,6 +4,7 @@ import { requireUser } from "../lib/auth";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { serializeOrder, serializeOrders } from "./orders";
+import { createNextOffer } from "../lib/assignment";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { purgePublicCaches } from "../lib/cache";
 import {
@@ -678,6 +679,20 @@ app.post("/orders/:id/transition", async (c) => {
       { orderId, type: "order_status", status: toStatus },
     ),
   );
+  // Hybrid assignment: accepting a platform order kicks the offer chain.
+  // Best-effort — assignment problems never fail the restaurant's accept.
+  if (action === "accept" && String(order.delivery_type) === "platform") {
+    pushInBackground(
+      c,
+      (async () => {
+        try {
+          await createNextOffer(c.env.DB, c.env, c, orderId);
+        } catch (e) {
+          console.error("assignment kickoff failed", orderId, e);
+        }
+      })(),
+    );
+  }
   return c.json({ order: await serializeOrder(c.env.DB, orderId) });
 });
 

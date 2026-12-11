@@ -1,0 +1,441 @@
+import type { Env } from "../env";
+import { randomId } from "./crypto";
+import { haversineKm } from "./pricing";
+import { eventStatement } from "./orderStatus";
+import { pushInBackground, sendPushToAdmins, sendPushToUser } from "./push";
+
+/**
+ * Hybrid automatic rider assignment engine.
+ *
+ * One active offer per order at a time (partial unique index). Offers are
+ * created when a restaurant accepts a platform order, ranked by pickup
+ * distance → workload → GPS freshness, and advance on decline/expiry with
+ * a bounded retry policy. Acceptance is conditional-update based, so
+ * concurrent accepts cannot double-assign. Expiry is lazy (no cron on
+ * Workers free): every touchpoint expires stale offers before acting.
+ * Manual admin assignment (assign-rider, auto-dispatch) remains available
+ * and always wins over a pending offer (which it cancels).
+ */
+
+export interface AssignmentConfig {
+  enabled: boolean;
+  timeoutSec: number;
+  maxDistanceKm: number;
+  maxRetries: number;
+}
+
+export const ASSIGNMENT_DEFAULTS: AssignmentConfig = {
+  enabled: true,
+  timeoutSec: 30,
+  maxDistanceKm: 25,
+  maxRetries: 3,
+};
+
+const GPS_FRESH_MS = 120_000;
+
+/** Structured assignment logs (Workers logs; no metrics infra on free tier). */
+function alog(event: string, fields: Record<string, unknown>): void {
+  try {
+    console.log(JSON.stringify({ event, ...fields }));
+  } catch {
+    console.log(event);
+  }
+}
+
+function envName(env: Env): string {
+  const raw = (env.ENVIRONMENT ?? "local").trim();
+  return ["staging", "production", "local"].includes(raw) ? raw : "local";
+}
+
+function clampInt(v: unknown, min: number, max: number, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : fallback;
+}
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+}
+
+export async function getAssignmentConfig(db: D1Database, env: Env): Promise<AssignmentConfig> {
+  try {
+    const row = await db
+      .prepare(
+        "SELECT v.config_json FROM remote_config_current cur JOIN remote_config_versions v ON v.environment = cur.environment AND v.version = cur.version WHERE cur.environment = ?",
+      )
+      .bind(envName(env))
+      .first<{ config_json: string }>();
+    if (!row) return { ...ASSIGNMENT_DEFAULTS };
+    const cfg = JSON.parse(row.config_json) as Record<string, unknown>;
+    const a = (cfg.assignment ?? {}) as Record<string, unknown>;
+    return {
+      enabled: a.enabled !== false,
+      timeoutSec: clampInt(a.timeoutSec, 10, 300, ASSIGNMENT_DEFAULTS.timeoutSec),
+      maxDistanceKm: clampNum(a.maxDistanceKm, 1, 100, ASSIGNMENT_DEFAULTS.maxDistanceKm),
+      maxRetries: clampInt(a.maxRetries, 0, 10, ASSIGNMENT_DEFAULTS.maxRetries),
+    };
+  } catch {
+    return { ...ASSIGNMENT_DEFAULTS };
+  }
+}
+
+type PushCtx = { executionCtx?: { waitUntil: (p: Promise<unknown>) => void } } | undefined;
+
+interface OfferRow {
+  id: string;
+  order_id: string;
+  rider_id: string;
+  status: string;
+  offered_at: number;
+  expires_at: number;
+  responded_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+interface Candidate {
+  id: string;
+  user_id: string;
+  display_name: string | null;
+  distanceKm: number;
+  workload: number;
+  lastSeenAt: number | null;
+}
+
+export async function expireStaleOffer(db: D1Database, orderId: string, now = Date.now()): Promise<boolean> {
+  const res = await db
+    .prepare(
+      "UPDATE rider_assignment_offers SET status = 'expired', responded_at = ?, updated_at = ? WHERE order_id = ? AND status = 'offered' AND expires_at <= ?",
+    )
+    .bind(now, now, orderId, now)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+async function rankCandidates(
+  db: D1Database,
+  restaurantLat: number | null,
+  restaurantLng: number | null,
+  cfg: AssignmentConfig,
+  excludeRiderIds: Set<string>,
+  now: number,
+): Promise<Candidate[]> {
+  const rows = await db
+    .prepare(
+      `SELECT rd.id, rd.user_id, rd.current_lat, rd.current_lng, rd.last_seen_at, u.display_name,
+        (SELECT COUNT(*) FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
+       FROM riders rd JOIN users u ON u.id = rd.user_id
+       WHERE rd.is_verified = 1 AND rd.is_active = 1 AND rd.is_online = 1
+         AND rd.current_lat IS NOT NULL AND rd.current_lng IS NOT NULL
+         AND rd.last_seen_at IS NOT NULL AND rd.last_seen_at >= ?
+         AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.rider_id = rd.id AND o3.status IN ('picked_up','on_the_way'))`,
+    )
+    .bind(now - GPS_FRESH_MS)
+    .all<{ id: string; user_id: string; display_name: string | null; current_lat: number; current_lng: number; last_seen_at: number | null; workload: number }>();
+  const out: Candidate[] = [];
+  for (const r of rows.results ?? []) {
+    if (excludeRiderIds.has(r.id)) continue;
+    const distanceKm =
+      restaurantLat != null && restaurantLng != null
+        ? haversineKm({ lat: restaurantLat, lng: restaurantLng }, { lat: r.current_lat, lng: r.current_lng })
+        : 0;
+    if (distanceKm > cfg.maxDistanceKm) continue;
+    out.push({ id: r.id, user_id: r.user_id, display_name: r.display_name, distanceKm, workload: r.workload ?? 0, lastSeenAt: r.last_seen_at });
+  }
+  out.sort((a, b) => a.distanceKm - b.distanceKm || a.workload - b.workload || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
+  return out;
+}
+
+export interface CreateOfferResult {
+  status: "offered" | "assigned" | "waiting" | "exhausted" | "disabled" | "not_ready" | "not_platform" | "not_found";
+  offer?: OfferRow;
+}
+
+export async function createNextOffer(
+  db: D1Database,
+  env: Env,
+  ctx: PushCtx,
+  orderId: string,
+  opts?: { force?: boolean },
+): Promise<CreateOfferResult> {
+  const cfg = await getAssignmentConfig(db, env);
+  const order = await db
+    .prepare(
+      "SELECT o.id, o.order_code, o.status, o.delivery_type, o.rider_id, o.user_id, r.lat AS r_lat, r.lng AS r_lng, r.name AS r_name FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
+    )
+    .bind(orderId)
+    .first<Record<string, unknown>>();
+  if (!order) return { status: "not_found" };
+  if (order.delivery_type !== "platform") return { status: "not_platform" };
+  if (order.rider_id) {
+    await cancelActiveOffer(db, env, ctx, orderId);
+    return { status: "assigned" };
+  }
+  if (!["accepted", "preparing", "ready"].includes(String(order.status))) return { status: "not_ready" };
+  if (!cfg.enabled && !opts?.force) return { status: "disabled" };
+
+  const now = Date.now();
+  await expireStaleOffer(db, orderId, now);
+  const existing = await db
+    .prepare("SELECT * FROM rider_assignment_offers WHERE order_id = ? AND status = 'offered' LIMIT 1")
+    .bind(orderId)
+    .first<OfferRow>();
+  if (existing) return { status: "offered", offer: existing };
+
+  const retryRow = await db
+    .prepare("SELECT MAX(created_at) AS m FROM order_events WHERE order_id = ? AND note LIKE 'assignment_retry%'")
+    .bind(orderId)
+    .first<{ m: number | null }>();
+  const chainStart = retryRow?.m ?? 0;
+  const countRow = await db
+    .prepare("SELECT COUNT(*) AS n FROM rider_assignment_offers WHERE order_id = ? AND created_at > ?")
+    .bind(orderId, chainStart)
+    .first<{ n: number }>();
+  if (!opts?.force && (countRow?.n ?? 0) >= cfg.maxRetries) {
+    pushInBackground(ctx ?? {},
+      sendPushToAdmins(db, env, "No rider assigned", `Order ${String(order.order_code)} exhausted automatic offers`, { orderId, type: "assignment_exhausted" }),
+    );
+    alog("assignment_exhausted", { orderId, offersTried: countRow?.n ?? 0 });
+    return { status: "exhausted" };
+  }
+
+  const excludedRows = await db
+    .prepare(
+      "SELECT rider_id FROM rider_assignment_offers WHERE order_id = ? AND created_at > ? AND status IN ('declined','expired','cancelled')",
+    )
+    .bind(orderId, chainStart)
+    .all<{ rider_id: string }>();
+  const excluded = new Set((excludedRows.results ?? []).map((r) => r.rider_id));
+  const candidates = await rankCandidates(
+    db,
+    (order.r_lat as number | null) ?? null,
+    (order.r_lng as number | null) ?? null,
+    cfg,
+    excluded,
+    now,
+  );
+  if (candidates.length === 0) {
+    pushInBackground(ctx ?? {},
+      sendPushToAdmins(db, env, "Waiting for a rider", `Order ${String(order.order_code)} from ${String(order.r_name)} has no eligible rider`, { orderId, type: "assignment_waiting" }),
+    );
+    alog("assignment_waiting_no_candidate", { orderId });
+    return { status: "waiting" };
+  }
+
+  const candidate = candidates[0];
+  const offerId = randomId();
+  const expiresAt = now + cfg.timeoutSec * 1000;
+  try {
+    await db
+      .prepare(
+        "INSERT INTO rider_assignment_offers (id, order_id, rider_id, status, offered_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'offered', ?, ?, ?, ?)",
+      )
+      .bind(offerId, orderId, candidate.id, now, expiresAt, now, now)
+      .run();
+  } catch {
+    // Lost the race to a concurrent offer creation (partial unique index):
+    // return whoever's active offer now exists.
+    const raced = await db
+      .prepare("SELECT * FROM rider_assignment_offers WHERE order_id = ? AND status = 'offered' LIMIT 1")
+      .bind(orderId)
+      .first<OfferRow>();
+    return raced ? { status: "offered", offer: raced } : { status: "waiting" };
+  }
+  pushInBackground(ctx ?? {},
+    sendPushToUser(
+      db,
+      env,
+      candidate.user_id,
+      "New delivery offer",
+      `${String(order.order_code)} from ${String(order.r_name)} — accept within ${cfg.timeoutSec}s`,
+      { orderId, type: "assignment_offer", offerId },
+    ),
+  );
+  alog("assignment_offer_created", { orderId, offerId, riderId: candidate.id, distanceKm: Math.round(candidate.distanceKm * 100) / 100, workload: candidate.workload });
+  const offer = await db.prepare("SELECT * FROM rider_assignment_offers WHERE id = ?").bind(offerId).first<OfferRow>();
+  return { status: "offered", offer: offer ?? undefined };
+}
+
+export async function cancelActiveOffer(
+  db: D1Database,
+  env: Env,
+  ctx: PushCtx,
+  orderId: string,
+  notifyRider = true,
+): Promise<boolean> {
+  const now = Date.now();
+  const active = await db
+    .prepare("SELECT * FROM rider_assignment_offers WHERE order_id = ? AND status = 'offered' LIMIT 1")
+    .bind(orderId)
+    .first<OfferRow & { user_id?: string }>();
+  if (!active) return false;
+  const res = await db
+    .prepare("UPDATE rider_assignment_offers SET status = 'cancelled', responded_at = ?, updated_at = ? WHERE id = ? AND status = 'offered'")
+    .bind(now, now, active.id)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) return false;
+  if (notifyRider) {
+    const rider = await db.prepare("SELECT user_id FROM riders WHERE id = ?").bind(active.rider_id).first<{ user_id: string }>();
+    if (rider) {
+      pushInBackground(ctx ?? {},
+        sendPushToUser(db, env, rider.user_id, "Assignment changed", "A delivery offer you were considering has changed", { orderId, type: "assignment_cancelled" }),
+      );
+    }
+  }
+  return true;
+}
+
+export async function expireAndAdvance(
+  db: D1Database,
+  env: Env,
+  ctx: PushCtx,
+  orderId: string,
+): Promise<CreateOfferResult | null> {
+  const expired = await expireStaleOffer(db, orderId);
+  if (!expired) return null;
+  return createNextOffer(db, env, ctx, orderId);
+}
+
+export async function riderWentOffline(
+  db: D1Database,
+  env: Env,
+  ctx: PushCtx,
+  riderId: string,
+): Promise<string[]> {
+  const rows = await db
+    .prepare("SELECT order_id FROM rider_assignment_offers WHERE rider_id = ? AND status = 'offered'")
+    .bind(riderId)
+    .all<{ order_id: string }>();
+  const advanced: string[] = [];
+  for (const r of rows.results ?? []) {
+    const cancelled = await cancelActiveOffer(db, env, ctx, r.order_id, false);
+    if (cancelled) {
+      alog("assignment_offer_cancelled_rider_offline", { orderId: r.order_id, riderId });
+      await createNextOffer(db, env, ctx, r.order_id);
+      advanced.push(r.order_id);
+    }
+  }
+  return advanced;
+}
+
+export async function acceptOffer(
+  db: D1Database,
+  env: Env,
+  ctx: PushCtx,
+  offerId: string,
+  riderId: string,
+  riderUserId: string,
+): Promise<{ ok: true } | { error: string; status: number }> {
+  const offer = await db.prepare("SELECT * FROM rider_assignment_offers WHERE id = ?").bind(offerId).first<OfferRow>();
+  if (!offer) return { error: "offer_not_found", status: 404 };
+  if (offer.rider_id !== riderId) return { error: "not_your_offer", status: 403 };
+  const now = Date.now();
+  const acceptRes = await db
+    .prepare(
+      "UPDATE rider_assignment_offers SET status = 'accepted', responded_at = ?, updated_at = ? WHERE id = ? AND status = 'offered' AND expires_at > ?",
+    )
+    .bind(now, now, offerId, now)
+    .run();
+  if ((acceptRes.meta?.changes ?? 0) === 0) {
+    const fresh = await db.prepare("SELECT status, expires_at FROM rider_assignment_offers WHERE id = ?").bind(offerId).first<OfferRow>();
+    if (fresh && (fresh.status === "expired" || fresh.expires_at <= now)) return { error: "offer_expired", status: 410 };
+    return { error: "offer_not_active", status: 409 };
+  }
+  // Atomic confirm: order must still be dispatchable and unassigned, and
+  // this rider must not already be mid-delivery on another order.
+  const orderRes = await db
+    .prepare(
+      `UPDATE orders SET rider_id = ?, updated_at = ?
+       WHERE id = ? AND rider_id IS NULL AND status IN ('accepted','preparing','ready')
+         AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = ? AND o2.status IN ('picked_up','on_the_way'))`,
+    )
+    .bind(riderId, now, offer.order_id, riderId)
+    .run();
+  if ((orderRes.meta?.changes ?? 0) === 0) {
+    // Lost a race: compensate the offer back to expired, then classify.
+    await db
+      .prepare("UPDATE rider_assignment_offers SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'accepted'")
+      .bind(now, offerId)
+      .run();
+    const state = await db
+      .prepare("SELECT rider_id, status FROM orders WHERE id = ?")
+      .bind(offer.order_id)
+      .first<{ rider_id: string | null; status: string }>();
+    if (state?.rider_id) return { error: "order_already_assigned", status: 409 };
+    if (state && !["accepted", "preparing", "ready"].includes(state.status)) {
+      return { error: "order_not_ready_for_dispatch", status: 409 };
+    }
+    return { error: "rider_busy", status: 409 };
+  }
+  alog("assignment_accepted", { orderId: offer.order_id, offerId, riderId });
+  await db
+    .prepare(
+      "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) SELECT ?, id, status, 'Rider accepted automatic assignment', 'rider', ?, ? FROM orders WHERE id = ?",
+    )
+    .bind(randomId(), riderUserId, now, offer.order_id)
+    .run();
+  const order = await db.prepare("SELECT user_id, order_code FROM orders WHERE id = ?").bind(offer.order_id).first<{ user_id: string; order_code: string }>();
+  if (order) {
+    pushInBackground(ctx ?? {},
+      sendPushToUser(db, env, order.user_id, "Rider assigned", `A rider accepted order ${order.order_code}`, { orderId: offer.order_id, type: "rider_assigned" }),
+    );
+  }
+  return { ok: true };
+}
+
+export async function declineOffer(
+  db: D1Database,
+  env: Env,
+  ctx: PushCtx,
+  offerId: string,
+  riderId: string,
+): Promise<{ ok: true; next: CreateOfferResult } | { error: string; status: number }> {
+  const offer = await db.prepare("SELECT * FROM rider_assignment_offers WHERE id = ?").bind(offerId).first<OfferRow>();
+  if (!offer) return { error: "offer_not_found", status: 404 };
+  if (offer.rider_id !== riderId) return { error: "not_your_offer", status: 403 };
+  const now = Date.now();
+  const res = await db
+    .prepare("UPDATE rider_assignment_offers SET status = 'declined', responded_at = ?, updated_at = ? WHERE id = ? AND status = 'offered' AND expires_at > ?")
+    .bind(now, now, offerId, now)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) {
+    const fresh = await db.prepare("SELECT status, expires_at FROM rider_assignment_offers WHERE id = ?").bind(offerId).first<OfferRow>();
+    if (fresh && fresh.expires_at <= now && fresh.status === "offered") {
+      await expireStaleOffer(db, offer.order_id, now);
+      const next = await createNextOffer(db, env, ctx, offer.order_id);
+      return { ok: true, next };
+    }
+    return { error: "offer_not_active", status: 409 };
+  }
+  alog("assignment_declined", { orderId: offer.order_id, offerId, riderId });
+  const next = await createNextOffer(db, env, ctx, offer.order_id);
+  return { ok: true, next };
+}
+
+export async function getAssignmentView(db: D1Database, orderId: string) {
+  const order = await db
+    .prepare(
+      "SELECT o.id, o.order_code, o.status, o.rider_id, o.user_id, r.name AS restaurant_name, u.display_name AS rider_name, u.avatar_url AS rider_avatar_url FROM orders o JOIN restaurants r ON r.id = o.restaurant_id LEFT JOIN riders rd ON rd.id = o.rider_id LEFT JOIN users u ON u.id = rd.user_id WHERE o.id = ?",
+    )
+    .bind(orderId)
+    .first<Record<string, unknown>>();
+  if (!order) return null;
+  const offers = await db
+    .prepare(
+      "SELECT a.id, a.rider_id, a.status, a.offered_at, a.expires_at, a.responded_at, u.display_name AS rider_name FROM rider_assignment_offers a JOIN riders rd ON rd.id = a.rider_id JOIN users u ON u.id = rd.user_id WHERE a.order_id = ? ORDER BY a.created_at ASC",
+    )
+    .bind(orderId)
+    .all<Record<string, unknown>>();
+  const history = offers.results ?? [];
+  const currentOffer = history.find((o) => o.status === "offered") ?? null;
+  const dispatchable = ["accepted", "preparing", "ready"].includes(String(order.status));
+  const status = order.rider_id ? "assigned" : currentOffer ? "offered" : dispatchable ? "waiting" : "none";
+  return {
+    orderId,
+    orderCode: order.order_code,
+    orderStatus: order.status,
+    status,
+    assignedRider: order.rider_id
+      ? { id: order.rider_id, name: order.rider_name ?? null, avatarUrl: order.rider_avatar_url ?? null }
+      : null,
+    currentOffer,
+    history,
+  };
+}

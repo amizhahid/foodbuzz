@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.AdminPaymentClaim
 import com.foodbuzz.data.AdminPromo
 import com.foodbuzz.data.AdminRider
+import com.foodbuzz.data.AvailableRider
+import com.foodbuzz.data.OrderAssignment
 import com.foodbuzz.data.MerchCollection
 import com.foodbuzz.data.MerchMenuItemOption
 import com.foodbuzz.data.MerchPlacement
@@ -214,6 +216,12 @@ fun AdminMobileScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
     var confirmCancelId by remember { mutableStateOf<String?>(null) }
+    var assignmentPanelId by remember { mutableStateOf<String?>(null) }
+    var assignmentView by remember { mutableStateOf<OrderAssignment?>(null) }
+    var availableRiders by remember { mutableStateOf<List<AvailableRider>>(emptyList()) }
+    var assignmentLoading by remember { mutableStateOf(false) }
+    var reassignTargetId by remember { mutableStateOf<String?>(null) }
+    var reassignReason by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     fun applyAnnConfig(cfg: org.json.JSONObject?) {
@@ -346,6 +354,29 @@ fun AdminMobileScreen(
     }
 
     LaunchedEffect(Unit) { loadAll() }
+
+    fun assignmentStatusLabel(status: String): String = when (status) {
+        "assigned" -> "Rider assigned"
+        "offered" -> "Offer pending"
+        "waiting" -> "Waiting for rider"
+        else -> "No rider yet"
+    }
+
+    fun loadAssignmentPanel(orderId: String) {
+        assignmentLoading = true
+        scope.launch {
+            try {
+                assignmentView = ApiClient.fetchOrderAssignment(orderId)
+                availableRiders = ApiClient.fetchAvailableRidersForOrder(orderId)
+            } catch (e: ApiException) {
+                error = friendlyError(e.code)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't load rider assignment"
+            } finally {
+                assignmentLoading = false
+            }
+        }
+    }
 
     fun act(id: String, block: suspend () -> Unit) {
         busyId = id
@@ -662,7 +693,8 @@ fun AdminMobileScreen(
                                 Text(orderStatusLabel(order.status), fontSize = 13.sp)
                                 Text(
                                     "${order.deliveryType} • ${order.paymentMethod.uppercase()}/${order.paymentStatus}" +
-                                        (if (order.riderId != null) " • rider assigned" else ""),
+                                        (if (order.riderId != null) " • rider: ${order.riderName ?: "assigned"}" else "") +
+                                        (if (order.deliveryType == "platform") " • " + assignmentStatusLabel(order.assignmentStatus) else ""),
                                     fontSize = 13.sp,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -674,6 +706,22 @@ fun AdminMobileScreen(
                                             enabled = busyId != order.id,
                                             onClick = { act(order.id) { ApiClient.autoDispatch(order.id) } },
                                         ) { Text("Auto-dispatch") }
+                                    }
+                                    if (order.deliveryType == "platform" &&
+                                        order.status in listOf("accepted", "preparing", "ready")
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                if (assignmentPanelId == order.id) {
+                                                    assignmentPanelId = null
+                                                } else {
+                                                    assignmentPanelId = order.id
+                                                    reassignTargetId = null
+                                                    reassignReason = ""
+                                                    loadAssignmentPanel(order.id)
+                                                }
+                                            },
+                                        ) { Text(if (assignmentPanelId == order.id) "Hide rider assignment" else "Rider assignment") }
                                     }
                                     if (order.status !in listOf("delivered", "cancelled", "rejected")) {
                                         TextButton(
@@ -688,6 +736,133 @@ fun AdminMobileScreen(
                                             },
                                         ) {
                                             Text(if (confirmCancelId == order.id) "Tap again to cancel" else "Cancel")
+                                        }
+                                    }
+                                }
+                                if (assignmentPanelId == order.id) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFEDE6DA)))
+                                    Spacer(Modifier.height(8.dp))
+                                    val view = assignmentView
+                                    if (assignmentLoading) {
+                                        Text("Loading rider assignment…", fontSize = 13.sp)
+                                    } else if (view != null) {
+                                        Text(
+                                            "Rider assignment: ${assignmentStatusLabel(view.status)}",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp,
+                                        )
+                                        view.assignedRiderName?.let { Text("Assigned rider: $it", fontSize = 13.sp) }
+                                        view.currentOffer?.let { off ->
+                                            Text(
+                                                "Offered to ${off.riderName ?: "a rider"} • expires ${formatTime(off.expiresAt)}",
+                                                fontSize = 13.sp,
+                                            )
+                                            TextButton(
+                                                enabled = busyId != order.id,
+                                                onClick = {
+                                                    act(order.id) {
+                                                        ApiClient.cancelAssignmentOffer(order.id)
+                                                        assignmentView = ApiClient.fetchOrderAssignment(order.id)
+                                                        availableRiders = ApiClient.fetchAvailableRidersForOrder(order.id)
+                                                    }
+                                                },
+                                            ) { Text("Cancel pending offer") }
+                                        }
+                                        if (view.status == "waiting") {
+                                            TextButton(
+                                                enabled = busyId != order.id,
+                                                onClick = {
+                                                    act(order.id) {
+                                                        ApiClient.retryAssignment(order.id)
+                                                        assignmentView = ApiClient.fetchOrderAssignment(order.id)
+                                                        availableRiders = ApiClient.fetchAvailableRidersForOrder(order.id)
+                                                    }
+                                                },
+                                            ) { Text("Retry auto-assignment") }
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text("Available riders", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                        if (availableRiders.isEmpty()) {
+                                            Text("No riders registered yet.", fontSize = 13.sp)
+                                        }
+                                        availableRiders.forEach { rider ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(rider.name ?: rider.id, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    Text(
+                                                        listOfNotNull(
+                                                            rider.distanceKm?.let { "~${"%.1f".format(it)} km" },
+                                                            "workload ${rider.workload}",
+                                                            if (rider.isOnline) "online" else "offline",
+                                                            if (rider.hasFreshGps) "GPS fresh" else "GPS stale",
+                                                        ).joinToString(" • "),
+                                                        fontSize = 12.sp,
+                                                        color = Color(0xFF756B78),
+                                                    )
+                                                }
+                                                when {
+                                                    view.assignedRiderId == rider.id -> Text(
+                                                        "Current rider",
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFF15803D),
+                                                    )
+                                                    view.assignedRiderId == null -> TextButton(
+                                                        enabled = busyId != order.id,
+                                                        onClick = {
+                                                            act(order.id) {
+                                                                ApiClient.assignRiderToOrderByAdmin(order.id, rider.id)
+                                                                assignmentView = ApiClient.fetchOrderAssignment(order.id)
+                                                            }
+                                                        },
+                                                    ) { Text("Assign") }
+                                                    reassignTargetId != rider.id -> TextButton(
+                                                        enabled = busyId != order.id,
+                                                        onClick = { reassignTargetId = rider.id; reassignReason = "" },
+                                                    ) { Text("Reassign") }
+                                                    else -> TextButton(
+                                                        enabled = busyId != order.id,
+                                                        onClick = { reassignTargetId = null },
+                                                    ) { Text("Cancel") }
+                                                }
+                                            }
+                                            if (reassignTargetId == rider.id && view.assignedRiderId != null && view.assignedRiderId != rider.id) {
+                                                OutlinedTextField(
+                                                    value = reassignReason,
+                                                    onValueChange = { reassignReason = it },
+                                                    label = { Text("Reason (recorded)") },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    singleLine = true,
+                                                )
+                                                Spacer(Modifier.height(6.dp))
+                                                Button(
+                                                    enabled = busyId != order.id,
+                                                    onClick = {
+                                                        val targetId = rider.id
+                                                        val reason = reassignReason.trim()
+                                                        act(order.id) {
+                                                            ApiClient.assignRiderToOrderByAdmin(order.id, targetId, force = true, reason = reason)
+                                                            assignmentView = ApiClient.fetchOrderAssignment(order.id)
+                                                            reassignTargetId = null
+                                                        }
+                                                    },
+                                                ) { Text("Confirm reassign") }
+                                            }
+                                        }
+                                        if (view.history.isNotEmpty()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Text("Assignment history", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                            view.history.forEach { h ->
+                                                Text(
+                                                    "${h.riderName ?: h.riderId} — ${h.status} • ${formatTime(h.offeredAt)}",
+                                                    fontSize = 12.5.sp,
+                                                    color = Color(0xFF756B78),
+                                                )
+                                            }
                                         }
                                     }
                                 }

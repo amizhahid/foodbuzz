@@ -66,6 +66,7 @@ function composeOrder(
   claim: Record<string, unknown> | null,
   riderAvatarUrl: string | null,
   riderName: string | null = null,
+  assignmentStatus: string = "none",
 ) {
   return {
     id: order.id,
@@ -92,6 +93,7 @@ function composeOrder(
     riderId: order.rider_id,
     riderName,
     riderAvatarUrl,
+    assignmentStatus,
     restaurantRiderName: order.restaurant_rider_name,
     restaurantRiderPhone: order.restaurant_rider_phone,
     scheduledAt: order.scheduled_at,
@@ -161,7 +163,25 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     riderName = riderRow?.display_name ?? null;
   }
 
-  return composeOrder(order, itemsRes.results ?? [], eventsRes.results ?? [], claim ?? null, riderAvatarUrl, riderName);
+  let latestOffer: { status: string } | null = null;
+  try {
+    latestOffer = await db
+      .prepare("SELECT status FROM rider_assignment_offers WHERE order_id = ? ORDER BY created_at DESC LIMIT 1")
+      .bind(orderId)
+      .first<{ status: string }>();
+  } catch {
+    // Table absent (migration not yet applied in this env): treat as none.
+    latestOffer = null;
+  }
+  const dispatchableNow = order.delivery_type === "platform" && ["accepted", "preparing", "ready"].includes(order.status);
+  const assignmentStatus = order.rider_id
+    ? "assigned"
+    : latestOffer?.status === "offered"
+      ? "offered"
+      : dispatchableNow
+        ? "waiting"
+        : "none";
+  return composeOrder(order, itemsRes.results ?? [], eventsRes.results ?? [], claim ?? null, riderAvatarUrl, riderName, assignmentStatus);
 }
 
 /**
@@ -234,10 +254,32 @@ export async function serializeOrders(db: D1Database, orderIds: string[]) {
       riderNameBy.set(a.rider_id, a.display_name);
     }
   }
+  let offerResults: Array<{ order_id: string; status: string }> = [];
+  try {
+    const offerRows = await db
+      .prepare(`SELECT order_id, status FROM rider_assignment_offers WHERE order_id IN (${ph2}) ORDER BY order_id, created_at DESC`)
+      .bind(...uniqueIds)
+      .all<{ order_id: string; status: string }>();
+    offerResults = offerRows.results ?? [];
+  } catch {
+    offerResults = [];
+  }
+  const latestOfferBy = new Map<string, string>();
+  for (const r of offerResults) {
+    if (!latestOfferBy.has(r.order_id)) latestOfferBy.set(r.order_id, r.status);
+  }
   const out: Array<ReturnType<typeof composeOrder>> = [];
   for (const id of orderIds) {
     const o = byId.get(id);
     if (!o) continue;
+    const latest = latestOfferBy.get(id);
+    const assignmentStatus = o.rider_id
+      ? "assigned"
+      : latest === "offered"
+        ? "offered"
+        : o.delivery_type === "platform" && ["accepted", "preparing", "ready"].includes(o.status)
+          ? "waiting"
+          : "none";
     out.push(composeOrder(
       o,
       itemsBy.get(id) ?? [],
@@ -245,6 +287,7 @@ export async function serializeOrders(db: D1Database, orderIds: string[]) {
       claimBy.get(id) ?? null,
       o.rider_id ? (avatarBy.get(o.rider_id) ?? null) : null,
       o.rider_id ? (riderNameBy.get(o.rider_id) ?? null) : null,
+      assignmentStatus,
     ));
   }
   return out;
