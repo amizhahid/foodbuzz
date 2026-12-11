@@ -320,3 +320,22 @@ on next foreground/start refresh. Launcher name/icon remain "FoodBuzz
 Next"/orange until an approved rebuild — by Android platform design,
 launcher identity is baked into the installed package and no server
 response can change it.
+
+## Home Announcement Manager (admin-managed, v8-compatible)
+
+Admins manage the homepage announcement from the web dashboard's
+**Home Announcement** card (existing Remote Configuration draft/publish
+machinery — no second system): enable/disable, message (≤200 chars),
+background color (via `theme.announcement_color`, live in v8), icon image
+(upload via `POST /v1/admin/images` or URL — replaces the bell in v8),
+start/expiry (epoch ms via datetime pickers), restore-published-to-draft,
+save draft, publish. Text color / icon-background color / native icon
+names are validated + stored now for a future approved app build; the
+installed v8 safely ignores them (white text, bell-or-image). Scheduling
+is enforced **server-side** in `GET /v1/config` (served hidden outside the
+window, stored config untouched, `-sched-hidden` ETag variant so
+conditional requests flip at boundaries) — no native schedule support
+needed. No migration (config_json). Staging backend deployed at `fa2e158`;
+dashboard preview workflow exists but GitHub only dispatches workflows
+present on the default branch, so the hosted staging dashboard updates
+when this branch merges to main (or via local dashboard dev).
