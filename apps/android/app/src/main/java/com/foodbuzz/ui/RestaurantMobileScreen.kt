@@ -77,6 +77,8 @@ import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Order
 import com.foodbuzz.data.PartnerMenuItem
 import com.foodbuzz.data.PartnerRestaurant
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -223,18 +225,29 @@ fun RestaurantMobileScreen(
     suspend fun loadAll() {
         error = null
         try {
-            restaurant = ApiClient.fetchPartnerRestaurant()
-            notPartner = false
-            loadOrders()
-            runCatching { deliveredTotal = ApiClient.fetchPartnerOrders("history").size }
-            runCatching { activeOrdersCount = ApiClient.fetchPartnerOrders("active").size }
-            runCatching {
-                val pm = ApiClient.fetchPartnerMenu()
-                menuItems = pm.items
-                categories = pm.categories
-                globalCategories = pm.globalCategories
+            // Independent fetches in parallel; the active-orders count is
+            // derived from the already-fetched active list (no duplicate call).
+            coroutineScope {
+                val restD = async { ApiClient.fetchPartnerRestaurant() }
+                val ordersD = async { runCatching { ApiClient.fetchPartnerOrders(if (showHistory) "history" else "active") } }
+                val historyD = async { runCatching { ApiClient.fetchPartnerOrders("history") } }
+                val menuD = async { runCatching { ApiClient.fetchPartnerMenu() } }
+                val couponsD = async { runCatching { ApiClient.fetchPartnerCoupons() } }
+                restaurant = restD.await()
+                notPartner = false
+                loading = false
+                ordersD.await().onSuccess {
+                    orders = it
+                    if (!showHistory) activeOrdersCount = it.size
+                }
+                historyD.await().onSuccess { deliveredTotal = it.size }
+                menuD.await().onSuccess { pm ->
+                    menuItems = pm.items
+                    categories = pm.categories
+                    globalCategories = pm.globalCategories
+                }
+                couponsD.await().onSuccess { coupons = it }
             }
-            runCatching { coupons = ApiClient.fetchPartnerCoupons() }
         } catch (e: ApiException) {
             if (e.code == "not_a_partner") notPartner = true else error = friendlyError(e.code)
         } catch (e: Exception) {

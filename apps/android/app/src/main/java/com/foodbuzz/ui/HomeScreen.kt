@@ -75,6 +75,8 @@ import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.HomeCoupon
 import com.foodbuzz.data.RestaurantSummary
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -196,35 +198,45 @@ fun HomeScreen(
             loading = true
             error = null
             try {
-                restaurants = ApiClient.fetchRestaurants(query.trim())
-                runCatching { banners = ApiClient.fetchHomeBanners() }
-                runCatching { coupons = ApiClient.fetchHomeCoupons() }
-                runCatching {
-                    val first = ApiClient.fetchAddresses().firstOrNull()
-                    if (first != null) {
-                        hasDeliveryAddress = true
-                        locationLabel = first.area?.takeIf { it.isNotBlank() }
-                            ?: first.addressText.take(28)
-                        deliveryLat = first.lat
-                        deliveryLng = first.lng
-                        deliveryArea = first.area?.takeIf { it.isNotBlank() }
-                            ?: first.addressText.substringBefore(",").trim().take(28)
-                    } else {
-                        hasDeliveryAddress = false
-                        deliveryLat = null
-                        deliveryLng = null
-                        deliveryArea = null
+                // Independent secondary fetches run concurrently; the address
+                // lookup still completes before discovery (it supplies lat/lng).
+                coroutineScope {
+                    val bannersD = async { runCatching { ApiClient.fetchHomeBanners() } }
+                    val couponsD = async { runCatching { ApiClient.fetchHomeCoupons() } }
+                    val favsD = async { runCatching { ApiClient.fetchFavourites() } }
+                    val restaurantsD = async { ApiClient.fetchRestaurants(query.trim()) }
+                    val addressD = async {
+                        runCatching { ApiClient.fetchAddresses().firstOrNull() }
                     }
+                    restaurants = restaurantsD.await()
+                    bannersD.await().onSuccess { banners = it }
+                    couponsD.await().onSuccess { coupons = it }
+                    addressD.await().onSuccess { first ->
+                        if (first != null) {
+                            hasDeliveryAddress = true
+                            locationLabel = first.area?.takeIf { it.isNotBlank() }
+                                ?: first.addressText.take(28)
+                            deliveryLat = first.lat
+                            deliveryLng = first.lng
+                            deliveryArea = first.area?.takeIf { it.isNotBlank() }
+                                ?: first.addressText.substringBefore(",").trim().take(28)
+                        } else {
+                            hasDeliveryAddress = false
+                            deliveryLat = null
+                            deliveryLng = null
+                            deliveryArea = null
+                        }
+                    }
+                    runCatching {
+                        discoverySections = ApiClient.fetchDiscoveryHome(
+                            lat = deliveryLat,
+                            lng = deliveryLng,
+                            area = deliveryArea,
+                        )
+                        discoveryError = null
+                    }.onFailure { discoveryError = it.message ?: "discovery_failed" }
+                    favsD.await().onSuccess { favIds = it.map { f -> f.id }.toSet() }
                 }
-                runCatching {
-                    discoverySections = ApiClient.fetchDiscoveryHome(
-                        lat = deliveryLat,
-                        lng = deliveryLng,
-                        area = deliveryArea,
-                    )
-                    discoveryError = null
-                }.onFailure { discoveryError = it.message ?: "discovery_failed" }
-                runCatching { favIds = ApiClient.fetchFavourites().map { it.id }.toSet() }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: Exception) {

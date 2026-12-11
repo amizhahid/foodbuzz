@@ -76,6 +76,8 @@ import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.Order
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising, Categories, Reviews, Announcement }
@@ -284,26 +286,48 @@ fun AdminMobileScreen(
     suspend fun loadAll() {
         error = null
         try {
-            stats = ApiClient.fetchAdminStats()
-            claims = ApiClient.fetchAdminPaymentClaims()
-            orders = ApiClient.fetchAdminOrders()
-            riders = ApiClient.fetchAdminRiders()
-            restaurants = ApiClient.fetchAdminRestaurants()
-            runCatching { users = ApiClient.fetchAdminUsers(searchQuery) }
-            runCatching { banners = ApiClient.fetchAdminBanners() }
-            runCatching { promos = ApiClient.fetchAdminPromos() }
-            runCatching { merchPlacements = ApiClient.fetchMerchPlacements() }
-            runCatching { merchCollections = ApiClient.fetchMerchCollections() }
-            runCatching { adminCategories = ApiClient.fetchAdminCategories() }
-            runCatching { adminReviews = ApiClient.fetchAdminReviews() }
-            if (BuildConfig.IS_NEXT) {
-                runCatching {
-                    val rc = ApiClient.fetchAdminRemoteConfig()
-                    annPublishedVersion = rc.optJSONObject("current")?.optInt("version") ?: 0
-                    applyAnnConfig(rc.optJSONObject("draft")?.optJSONObject("config") ?: rc.optJSONObject("current")?.optJSONObject("config"))
+            // All dashboard fetches are independent: start them together and
+            // await the core set first so the shell/content unblocks after
+            // roughly one round-trip; secondary sections fill in as they land.
+            coroutineScope {
+                val statsD = async { ApiClient.fetchAdminStats() }
+                val claimsD = async { ApiClient.fetchAdminPaymentClaims() }
+                val ordersD = async { ApiClient.fetchAdminOrders() }
+                val ridersD = async { ApiClient.fetchAdminRiders() }
+                val restaurantsD = async { ApiClient.fetchAdminRestaurants() }
+                val usersD = async { runCatching { ApiClient.fetchAdminUsers(searchQuery) } }
+                val bannersD = async { runCatching { ApiClient.fetchAdminBanners() } }
+                val promosD = async { runCatching { ApiClient.fetchAdminPromos() } }
+                val placementsD = async { runCatching { ApiClient.fetchMerchPlacements() } }
+                val collectionsD = async { runCatching { ApiClient.fetchMerchCollections() } }
+                val categoriesD = async { runCatching { ApiClient.fetchAdminCategories() } }
+                val reviewsD = async { runCatching { ApiClient.fetchAdminReviews() } }
+                val annD = async {
+                    if (BuildConfig.IS_NEXT) {
+                        runCatching {
+                            val rc = ApiClient.fetchAdminRemoteConfig()
+                            annPublishedVersion = rc.optJSONObject("current")?.optInt("version") ?: 0
+                            applyAnnConfig(rc.optJSONObject("draft")?.optJSONObject("config") ?: rc.optJSONObject("current")?.optJSONObject("config"))
+                        }
+                    }
                 }
+                val imagesD = async { runCatching { ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } } }
+                stats = statsD.await()
+                claims = claimsD.await()
+                orders = ordersD.await()
+                riders = ridersD.await()
+                restaurants = restaurantsD.await()
+                loading = false
+                usersD.await().onSuccess { users = it }
+                bannersD.await().onSuccess { banners = it }
+                promosD.await().onSuccess { promos = it }
+                placementsD.await().onSuccess { merchPlacements = it }
+                collectionsD.await().onSuccess { merchCollections = it }
+                categoriesD.await().onSuccess { adminCategories = it }
+                reviewsD.await().onSuccess { adminReviews = it }
+                annD.await()
+                imagesD.await().onSuccess { restaurantImages = it }
             }
-            runCatching { restaurantImages = ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
                 "This account is not an admin. Sign in with an admin email (role=admin)."

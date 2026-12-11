@@ -65,6 +65,8 @@ import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Order
 import com.foodbuzz.data.RiderEarnings
 import com.foodbuzz.data.RiderInfo
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -123,22 +125,31 @@ fun RiderScreen(
 
     suspend fun loadAll() {
         try {
-            rider = ApiClient.fetchRiderMe()
-            notRegistered = false
-            runCatching { earnings = ApiClient.fetchRiderEarnings() }
-            runCatching {
-                val history = ApiClient.fetchRiderOrders(true)
-                val nowCal = java.util.Calendar.getInstance()
-                val todayItems = history.filter { order ->
-                    val c = java.util.Calendar.getInstance()
-                    c.timeInMillis = order.placedAt
-                    c.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) &&
-                        c.get(java.util.Calendar.DAY_OF_YEAR) == nowCal.get(java.util.Calendar.DAY_OF_YEAR)
+            // Independent fetches in parallel; shell unblocks after rider
+            // identity resolves, earnings/history/active fill in behind it.
+            coroutineScope {
+                val riderD = async { ApiClient.fetchRiderMe() }
+                val earningsD = async { runCatching { ApiClient.fetchRiderEarnings() } }
+                val historyD = async { runCatching { ApiClient.fetchRiderOrders(true) } }
+                val activeD = async { runCatching { ApiClient.fetchRiderOrders(false) } }
+                rider = riderD.await()
+                notRegistered = false
+                loading = false
+                earningsD.await().onSuccess { earnings = it }
+                historyD.await().onSuccess { history ->
+                    val nowCal = java.util.Calendar.getInstance()
+                    val todayItems = history.filter { order ->
+                        val c = java.util.Calendar.getInstance()
+                        c.timeInMillis = order.placedAt
+                        c.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) &&
+                            c.get(java.util.Calendar.DAY_OF_YEAR) == nowCal.get(java.util.Calendar.DAY_OF_YEAR)
+                    }
+                    todayDelivered = todayItems.size
+                    todayCodPoisha = todayItems.filter { it.paymentMethod == "cod" }.sumOf { it.totalPoisha }
+                    if (showHistory) orders = history
                 }
-                todayDelivered = todayItems.size
-                todayCodPoisha = todayItems.filter { it.paymentMethod == "cod" }.sumOf { it.totalPoisha }
+                activeD.await().onSuccess { if (!showHistory) orders = it }
             }
-            loadOrders()
         } catch (e: ApiException) {
             if (e.code == "not_registered_as_rider") {
                 notRegistered = true

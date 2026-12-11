@@ -125,6 +125,8 @@ import com.foodbuzz.ui.OrdersScreen
 import com.foodbuzz.ui.RestaurantMobileScreen
 import com.foodbuzz.ui.RestaurantScreen
 import com.foodbuzz.ui.RiderScreen
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -285,10 +287,16 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
     var probing by remember { mutableStateOf(true) }
 
     LaunchedEffect(session.email) {
-        runCatching { ApiClient.fetchMe() }
-            .onSuccess { me -> if (me.role.isNotBlank()) isAdmin = me.role == "admin" }
-        hasRider = runCatching { ApiClient.fetchRiderMe() }.isSuccess
-        hasPartner = runCatching { ApiClient.fetchPartnerRestaurant() }.isSuccess
+        // Capability probes are independent — run concurrently (one round-trip
+        // of latency instead of three) before showing the picker/destination.
+        coroutineScope {
+            val meD = async { runCatching { ApiClient.fetchMe() } }
+            val riderD = async { runCatching { ApiClient.fetchRiderMe() } }
+            val partnerD = async { runCatching { ApiClient.fetchPartnerRestaurant() } }
+            meD.await().onSuccess { me -> if (me.role.isNotBlank()) isAdmin = me.role == "admin" }
+            hasRider = riderD.await().isSuccess
+            hasPartner = partnerD.await().isSuccess
+        }
         probing = false
         // Regular customer accounts skip the workspace picker entirely and land
         // straight in ordering. The picker is only for accounts with a rider,
