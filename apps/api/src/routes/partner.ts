@@ -3,7 +3,7 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
-import { serializeOrder, serializeOrders } from "./orders";
+import { serializeOrder, serializeOrders, restockOrderStock } from "./orders";
 import { createNextOffer } from "../lib/assignment";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { purgePublicCaches } from "../lib/cache";
@@ -70,6 +70,8 @@ interface MenuItemRow {
   is_veg: number;
   is_available: number;
   stock_status: string;
+  unit?: string | null;
+  stock_quantity?: number | null;
   is_hidden: number;
   prep_time_min: number | null;
   ingredients: string | null;
@@ -170,6 +172,13 @@ async function loadItemModifiers(db: D1Database, itemIds: string[]) {
   return byItem;
 }
 
+function deriveStockStatus(qty: number): string {
+  // Stored statuses are constrained to in_stock/out_of_stock by the schema
+  // CHECK; "low stock" (qty 1..10) is derived at presentation from quantity.
+  if (qty <= 0) return "out_of_stock";
+  return "in_stock";
+}
+
 function serializeMenuItem(row: MenuItemRow, modifiers: Array<Record<string, unknown>> = []) {
   return {
     id: row.id,
@@ -188,12 +197,14 @@ function serializeMenuItem(row: MenuItemRow, modifiers: Array<Record<string, unk
     dietary_info: row.dietary_info ?? null,
     is_featured: row.is_featured === 1,
     global_category_id: row.global_category_id ?? null,
+    unit: row.unit ?? null,
+    stockQuantity: row.stock_quantity ?? null,
     modifiers,
   };
 }
 
 const MENU_ITEM_SELECT =
-  "id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured";
+  "id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, unit, stock_quantity";
 
 async function ownedRestaurant(
   db: D1Database,
@@ -285,7 +296,7 @@ app.get("/menu", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
   const categories = await c.env.DB.prepare(
-    "SELECT id, name, sort_order FROM categories WHERE restaurant_id = ? ORDER BY sort_order, name",
+    "SELECT id, name, image_url, is_hidden, sort_order FROM categories WHERE restaurant_id = ? ORDER BY sort_order, name",
   ).bind(restaurant.id).all();
   const items = await c.env.DB.prepare(
     `SELECT ${MENU_ITEM_SELECT} FROM menu_items WHERE restaurant_id = ? ORDER BY sort_order, name`,
@@ -296,7 +307,13 @@ app.get("/menu", async (c) => {
     "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
   ).all<Record<string, unknown>>();
   return c.json({
-    categories: categories.results,
+    categories: (categories.results ?? []).map((cat) => ({
+      id: cat.id,
+      name: cat.name,
+      imageUrl: cat.image_url ?? null,
+      isHidden: cat.is_hidden === 1,
+      sortOrder: cat.sort_order,
+    })),
     globalCategories: (globalCats.results ?? []).map((g) => ({
       id: g.id, name: g.name, description: g.description ?? null, imageUrl: g.image_url ?? null, sortOrder: g.sort_order,
     })),
@@ -313,24 +330,39 @@ app.post("/categories", async (c) => {
     ? ((body as Record<string, unknown>).name as string).trim().slice(0, 80)
     : "";
   if (!name) return c.json({ error: "category_name_required" }, 400);
+  const imageUrl = typeof (body as Record<string, unknown>).imageUrl === "string"
+    ? ((body as Record<string, unknown>).imageUrl as string).trim().slice(0, 2000) || null
+    : null;
   const id = randomId();
-  await c.env.DB.prepare("INSERT INTO categories (id, restaurant_id, name, sort_order) VALUES (?, ?, ?, ?)")
-    .bind(id, restaurant.id, name, 0)
+  await c.env.DB.prepare("INSERT INTO categories (id, restaurant_id, name, image_url, is_hidden, sort_order) VALUES (?, ?, ?, ?, 0, 0)")
+    .bind(id, restaurant.id, name, imageUrl)
     .run();
-  return c.json({ category: { id, name } }, 201);
+  return c.json({ category: { id, name, imageUrl, isHidden: false } }, 201);
 });
 
 app.patch("/categories/:id", async (c) => {
   const { user, restaurant } = await requirePartner(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
-  const body = await c.req.json().catch(() => ({}));
-  const name = typeof (body as Record<string, unknown>).name === "string"
-    ? ((body as Record<string, unknown>).name as string).trim().slice(0, 80)
-    : "";
-  if (!name) return c.json({ error: "category_name_required" }, 400);
-  const res = await c.env.DB.prepare("UPDATE categories SET name = ? WHERE id = ? AND restaurant_id = ?")
-    .bind(name, c.req.param("id"), restaurant.id)
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof body.name === "string") {
+    const name = body.name.trim().slice(0, 80);
+    if (!name) return c.json({ error: "category_name_required" }, 400);
+    updates.push("name = ?"); values.push(name);
+  }
+  if (body.imageUrl !== undefined) {
+    updates.push("image_url = ?");
+    values.push(typeof body.imageUrl === "string" && body.imageUrl.trim() ? body.imageUrl.trim().slice(0, 2000) : null);
+  }
+  if (typeof body.isHidden === "boolean") {
+    updates.push("is_hidden = ?"); values.push(body.isHidden ? 1 : 0);
+  }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  const res = await c.env.DB.prepare(
+    `UPDATE categories SET ${updates.join(", ")} WHERE id = ? AND restaurant_id = ?`,
+  ).bind(...values, c.req.param("id"), restaurant.id)
     .run();
   if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "category_not_found" }, 404);
   return c.json({ ok: true });
@@ -390,12 +422,22 @@ app.post("/menu-items", async (c) => {
   }
   const parsedMods = parseModifiersInput(b.modifiers);
   if ("error" in parsedMods) return c.json({ error: parsedMods.error }, 422);
-  const stockStatus = b.stockStatus === "out_of_stock" ? "out_of_stock" : "in_stock";
+  const unit = typeof b.unit === "string" && b.unit.trim() ? b.unit.trim().slice(0, 24) : null;
+  let stockQuantity: number | null = null;
+  if (b.stockQuantity !== undefined && b.stockQuantity !== null) {
+    if (typeof b.stockQuantity !== "number" || !Number.isFinite(b.stockQuantity) || b.stockQuantity < 0 || b.stockQuantity > 1e9) {
+      return c.json({ error: "invalid_stock_quantity" }, 400);
+    }
+    stockQuantity = b.stockQuantity;
+  }
+  const stockStatus = stockQuantity != null
+    ? deriveStockStatus(stockQuantity)
+    : b.stockStatus === "out_of_stock" ? "out_of_stock" : "in_stock";
   const now = Date.now();
   const id = randomId();
   await c.env.DB.prepare(
-    `INSERT INTO menu_items (id, restaurant_id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    `INSERT INTO menu_items (id, restaurant_id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, unit, stock_quantity, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
       id, restaurant.id, categoryId, globalCategoryId, name,
@@ -410,6 +452,7 @@ app.post("/menu-items", async (c) => {
       typeof b.ingredients === "string" && b.ingredients.trim() ? b.ingredients.trim().slice(0, 1000) : null,
       typeof b.dietaryInfo === "string" && b.dietaryInfo.trim() ? b.dietaryInfo.trim().slice(0, 500) : null,
       b.isFeatured === true ? 1 : 0,
+      unit, stockQuantity,
       now, now,
     )
     .run();
@@ -449,7 +492,21 @@ app.patch("/menu-items/:id", async (c) => {
         : null,
     );
   }
-  if (b.stockStatus === "in_stock" || b.stockStatus === "out_of_stock") { updates.push("stock_status = ?"); values.push(b.stockStatus); }
+  if ((b.stockStatus === "in_stock" || b.stockStatus === "out_of_stock") && b.stockQuantity === undefined) { updates.push("stock_status = ?"); values.push(b.stockStatus); }
+  if (b.unit !== undefined) {
+    updates.push("unit = ?");
+    values.push(typeof b.unit === "string" && b.unit.trim() ? b.unit.trim().slice(0, 24) : null);
+  }
+  if (b.stockQuantity !== undefined) {
+    if (b.stockQuantity === null) {
+      updates.push("stock_quantity = ?"); values.push(null);
+    } else if (typeof b.stockQuantity === "number" && Number.isFinite(b.stockQuantity) && b.stockQuantity >= 0 && b.stockQuantity <= 1e9) {
+      updates.push("stock_quantity = ?"); values.push(b.stockQuantity);
+      updates.push("stock_status = ?"); values.push(deriveStockStatus(b.stockQuantity));
+    } else {
+      return c.json({ error: "invalid_stock_quantity" }, 400);
+    }
+  }
   if (typeof b.isHidden === "boolean") { updates.push("is_hidden = ?"); values.push(b.isHidden ? 1 : 0); }
   if (b.prepTimeMin !== undefined) {
     updates.push("prep_time_min = ?");
@@ -552,13 +609,13 @@ app.post("/menu-items/:id/duplicate", async (c) => {
   const now = Date.now();
   const newId = randomId();
   await c.env.DB.prepare(
-    `INSERT INTO menu_items (id, restaurant_id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    `INSERT INTO menu_items (id, restaurant_id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, unit, stock_quantity, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   ).bind(
     newId, restaurant.id, src.category_id, src.global_category_id ?? null, `${src.name} (copy)`.slice(0, 160), src.description,
     src.price_poisha, src.compare_at_poisha ?? null, src.image_url, src.is_veg, src.is_available,
     src.stock_status ?? "in_stock", src.is_hidden ?? 0, src.prep_time_min ?? null,
-    src.ingredients ?? null, src.dietary_info ?? null, src.is_featured ?? 0, now, now,
+    src.ingredients ?? null, src.dietary_info ?? null, src.is_featured ?? 0, src.unit ?? null, src.stock_quantity ?? null, now, now,
   ).run();
   const mods = await loadItemModifiers(c.env.DB, [itemId]);
   const groups = (mods.get(itemId) ?? []).map((g) => ({
@@ -582,11 +639,13 @@ app.get("/orders", async (c) => {
   if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
   const filter = c.req.query("filter") ?? "active";
   const where =
-    filter === "history"
-      ? "status IN ('delivered','cancelled','rejected')"
-      : filter === "new"
-        ? "status = 'placed'"
-        : "status NOT IN ('delivered','cancelled','rejected')";
+    filter === "all"
+      ? "1 = 1"
+      : filter === "history"
+        ? "status IN ('delivered','cancelled','rejected')"
+        : filter === "new"
+          ? "status = 'placed'"
+          : "status NOT IN ('delivered','cancelled','rejected')";
   const rows = await c.env.DB.prepare(
     `SELECT id FROM orders WHERE restaurant_id = ? AND ${where} ORDER BY placed_at DESC LIMIT 100`,
   ).bind(restaurant.id).all<{ id: string }>();
@@ -668,6 +727,10 @@ app.post("/orders/:id/transition", async (c) => {
     );
   }
   await c.env.DB.batch(statements);
+  if (action === "reject") {
+    // Rejected orders return reserved stock to the shelves.
+    await restockOrderStock(c.env.DB, orderId).catch(() => undefined);
+  }
   pushInBackground(
     c,
     sendPushToUser(
@@ -694,6 +757,52 @@ app.post("/orders/:id/transition", async (c) => {
     );
   }
   return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+});
+
+// Partner reports: delivered-order aggregates for the dashboard/reports tabs.
+// Earnings = partner share of subtotal after commission (rounded per order).
+app.get("/reports", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const daysRaw = Math.floor(Number(c.req.query("days") ?? 30));
+  const days = Number.isFinite(daysRaw) ? Math.min(90, Math.max(1, daysRaw)) : 30;
+  const since = Date.now() - days * 86_400_000;
+  const commission = restaurant.commission_percent ?? 0;
+  const [agg, dailyRows, topRows, productCount] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS orders_count, IFNULL(SUM(total_poisha), 0) AS sales,
+              IFNULL(SUM(ROUND(subtotal_poisha * (100 - ?) / 100.0)), 0) AS earnings
+       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ?`,
+    ).bind(commission, restaurant.id, since).first<{ orders_count: number; sales: number; earnings: number }>(),
+    c.env.DB.prepare(
+      `SELECT strftime('%Y-%m-%d', placed_at / 1000, 'unixepoch') AS day,
+              IFNULL(SUM(total_poisha), 0) AS sales, COUNT(*) AS orders
+       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ?
+       GROUP BY day ORDER BY day ASC`,
+    ).bind(restaurant.id, since).all<{ day: string; sales: number; orders: number }>(),
+    c.env.DB.prepare(
+      `SELECT oi.name AS name, SUM(oi.qty) AS qty_sold, mi.unit AS unit
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       LEFT JOIN menu_items mi ON mi.id = oi.menu_item_id
+       WHERE o.restaurant_id = ? AND o.status = 'delivered' AND o.placed_at >= ?
+       GROUP BY oi.name, mi.unit ORDER BY qty_sold DESC LIMIT 5`,
+    ).bind(restaurant.id, since).all<{ name: string; qty_sold: number; unit: string | null }>(),
+    c.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM menu_items WHERE restaurant_id = ? AND IFNULL(is_hidden, 0) = 0",
+    ).bind(restaurant.id).first<{ n: number }>(),
+  ]);
+  return c.json({
+    days,
+    totalSalesPoisha: agg?.sales ?? 0,
+    completedOrders: agg?.orders_count ?? 0,
+    earningsPoisha: agg?.earnings ?? 0,
+    commissionPercent: commission,
+    totalProducts: productCount?.n ?? 0,
+    daily: (dailyRows.results ?? []).map((d) => ({ day: d.day, salesPoisha: d.sales, orders: d.orders })),
+    topProducts: (topRows.results ?? []).map((t) => ({ name: t.name, qtySold: t.qty_sold, unit: t.unit ?? null })),
+  });
 });
 
 // Browser tracking link for the restaurant's own rider (no app install needed).

@@ -48,6 +48,7 @@ app.get("/shops/:id", async (c) => {
      LEFT JOIN categories cat ON cat.id = mi.category_id
      LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
      WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0
+       AND (mi.category_id IS NULL OR IFNULL(cat.is_hidden, 0) = 0)
      ORDER BY mi.sort_order, mi.name`,
   ).bind(row.id).all<Record<string, unknown>>();
   const items = (itemRows.results ?? []).map((i) => ({

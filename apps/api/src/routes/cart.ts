@@ -230,12 +230,13 @@ app.post("/items", async (c) => {
   }
 
   const item = await c.env.DB.prepare(
-    "SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden FROM menu_items WHERE id = ?",
+    "SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id = ?",
   )
     .bind(menuItemId)
-    .first<{ id: string; restaurant_id: string; name: string; price_poisha: number; is_available: number; stock_status: string; is_hidden: number }>();
+    .first<{ id: string; restaurant_id: string; name: string; price_poisha: number; is_available: number; stock_status: string; is_hidden: number; stock_quantity: number | null }>();
   if (!item || item.is_available !== 1 || item.is_hidden === 1) return c.json({ error: "item_unavailable" }, 404);
   if (item.stock_status === "out_of_stock") return c.json({ error: "item_out_of_stock" }, 409);
+  if (item.stock_quantity != null && qty > item.stock_quantity) return c.json({ error: "insufficient_stock" }, 409);
 
   const restaurant = await c.env.DB.prepare(
     "SELECT id, name, is_open, is_active FROM restaurants WHERE id = ?",

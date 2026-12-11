@@ -513,18 +513,27 @@ app.post("/", async (c) => {
   // Items revalidation at checkout: every cart item must still exist, be
   // available, in stock and not hidden (prices themselves were computed
   // server-side at add-to-cart time and are never client-supplied).
+  const stockById = new Map<string, number | null>();
   {
     const ids = [...new Set(state.items.map((i) => i.menuItemId))];
     if (ids.length) {
       const placeholders = ids.map(() => "?").join(",");
       const availRows = await c.env.DB.prepare(
-        `SELECT id, is_available, stock_status, is_hidden FROM menu_items WHERE id IN (${placeholders})`,
-      ).bind(...ids).all<{ id: string; is_available: number; stock_status: string; is_hidden: number }>();
+        `SELECT id, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id IN (${placeholders})`,
+      ).bind(...ids).all<{ id: string; is_available: number; stock_status: string; is_hidden: number; stock_quantity: number | null }>();
       const availById = new Map((availRows.results ?? []).map((r) => [r.id, r]));
+      const qtyById = new Map<string, number>();
+      for (const item of state.items) {
+        qtyById.set(item.menuItemId, (qtyById.get(item.menuItemId) ?? 0) + item.qty);
+      }
       for (const item of state.items) {
         const row = availById.get(item.menuItemId);
         if (!row || row.is_available !== 1 || row.is_hidden === 1 || row.stock_status === "out_of_stock") {
           return c.json({ error: "item_no_longer_available", itemName: item.name }, 422);
+        }
+        stockById.set(item.menuItemId, row.stock_quantity ?? null);
+        if (row.stock_quantity != null && (qtyById.get(item.menuItemId) ?? 0) > row.stock_quantity) {
+          return c.json({ error: "insufficient_stock", itemName: item.name }, 409);
         }
       }
     }
@@ -584,6 +593,17 @@ app.post("/", async (c) => {
         JSON.stringify(item.modifiers), item.note,
       ),
     );
+    // Reserve tracked stock atomically with order creation (grocery items
+    // with stock_quantity set; untracked restaurant items unaffected).
+    if (stockById.get(item.menuItemId) != null) {
+      statements.push(
+        c.env.DB.prepare(
+          `UPDATE menu_items SET stock_quantity = MAX(stock_quantity - ?, 0),
+             stock_status = CASE WHEN stock_quantity - ? <= 0 THEN 'out_of_stock' ELSE 'in_stock' END,
+             updated_at = ? WHERE id = ?`,
+        ).bind(item.qty, item.qty, now, item.menuItemId),
+      );
+    }
   }
   if (promo) {
     // Transaction-safe usage cap: conditional increment first; the order
@@ -772,6 +792,35 @@ app.post("/:id/payment/claim", async (c) => {
   }, 201);
 });
 
+/**
+ * Returns reserved stock for a cancelled/rejected order (tracked items only).
+ * Status is re-derived from the restored quantity.
+ */
+export async function restockOrderStock(db: D1Database, orderId: string): Promise<void> {
+  const rows = await db
+    .prepare(
+      `SELECT oi.menu_item_id, oi.qty, mi.stock_quantity
+       FROM order_items oi JOIN menu_items mi ON mi.id = oi.menu_item_id
+       WHERE oi.order_id = ? AND mi.stock_quantity IS NOT NULL`,
+    )
+    .bind(orderId)
+    .all<{ menu_item_id: string; qty: number; stock_quantity: number }>();
+  const list = rows.results ?? [];
+  if (list.length === 0) return;
+  const now = Date.now();
+  await db.batch(
+    list.map((r) =>
+      db
+        .prepare(
+          `UPDATE menu_items SET stock_quantity = stock_quantity + ?,
+             stock_status = CASE WHEN stock_quantity + ? <= 0 THEN 'out_of_stock' ELSE 'in_stock' END,
+             updated_at = ? WHERE id = ?`,
+        )
+        .bind(r.qty, r.qty, now, r.menu_item_id),
+    ),
+  );
+}
+
 app.post("/:id/cancel", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
@@ -795,6 +844,7 @@ app.post("/:id/cancel", async (c) => {
       "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'cancelled', 'Cancelled by customer', 'customer', ?, ?)",
     ).bind(randomId(), orderId, user.id, now),
   ]);
+  await restockOrderStock(c.env.DB, orderId).catch(() => undefined);
   const cancelOwner = await c.env.DB.prepare("SELECT owner_user_id FROM restaurants WHERE id = ?")
     .bind(order.restaurant_id)
     .first<{ owner_user_id: string | null }>();
