@@ -24,6 +24,7 @@ interface RestaurantRow {
   image_url: string | null;
   address_text: string | null;
   delivery_mode: string;
+  business_type?: string | null;
   commission_percent: number;
   is_open: number;
   is_active: number;
@@ -48,6 +49,7 @@ const serializeRestaurant = (r: RestaurantRow, origin: string) => ({
   ...serializeBranding(r, origin),
   addressText: r.address_text,
   deliveryMode: r.delivery_mode,
+  businessType: (r as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
   commissionPercent: r.commission_percent,
   isOpen: r.is_open === 1,
   isActive: r.is_active === 1,
@@ -225,6 +227,11 @@ app.patch("/restaurant", async (c) => {
   if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
   const body = await c.req.json().catch(() => ({}));
   const b = body as Record<string, unknown>;
+  // Business type is assigned at registration or by an admin — partners
+  // cannot re-type their own business (would break order/cart separation).
+  if (b.businessType !== undefined && b.businessType !== (restaurant.business_type === "grocery" ? "grocery" : "restaurant")) {
+    return c.json({ error: "business_type_admin_only" }, 422);
+  }
   const updates: string[] = [];
   const values: Array<string | number | null> = [];
   if (typeof b.isOpen === "boolean") { updates.push("is_open = ?"); values.push(b.isOpen ? 1 : 0); }

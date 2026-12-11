@@ -146,12 +146,17 @@ app.post("/register", async (c) => {
     if (!["platform", "restaurant", "both"].includes(mode)) {
       return c.json({ error: "invalid_delivery_mode" }, 400);
     }
+    const businessType = r.businessType === undefined ? "restaurant" : r.businessType;
+    if (businessType !== "restaurant" && businessType !== "grocery") {
+      return c.json({ error: "invalid_business_type" }, 400);
+    }
     const hasCoords = r.lat !== undefined && r.lng !== undefined && r.lat !== null && r.lng !== null;
     if (hasCoords && !isValidLatLng(r.lat, r.lng)) return c.json({ error: "invalid_coordinates" }, 400);
     restaurantPayload = {
       name: rName,
       addressText: rAddress,
       deliveryMode: mode,
+      businessType,
       lat: hasCoords ? (r.lat as number) : null,
       lng: hasCoords ? (r.lng as number) : null,
     };
@@ -184,12 +189,13 @@ app.post("/register", async (c) => {
       if (!clash) break;
       slug = `${slugify(String(restaurantPayload.name))}-${Math.random().toString(36).slice(2, 8)}`;
     }
+    const businessType = restaurantPayload.businessType === "grocery" ? "grocery" : "restaurant";
     statements.push(
       c.env.DB.prepare(
         `INSERT INTO restaurants (id, owner_user_id, name, slug, description, image_url, address_text, lat, lng,
            zone_id, delivery_mode, commission_percent, is_open, is_active, rating_avg, rating_count,
-           min_order_poisha, created_at, updated_at)
-         VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, NULL, ?, 15, 0, 1, 0, 0, 0, ?, ?)`,
+           min_order_poisha, business_type, created_at, updated_at)
+         VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, NULL, ?, 15, 0, 1, 0, 0, 0, ?, ?, ?)`,
       ).bind(
         restaurantId,
         userId,
@@ -199,6 +205,7 @@ app.post("/register", async (c) => {
         restaurantPayload.lat,
         restaurantPayload.lng,
         restaurantPayload.deliveryMode,
+        businessType,
         now,
         now,
       ),

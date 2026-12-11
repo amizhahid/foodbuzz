@@ -22,8 +22,8 @@ type Ctx = Context<{ Bindings: Env }>;
 
 const app = new Hono<{ Bindings: Env }>();
 
-const RESTAURANT_SELECT =
-  "id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, eta_minutes, lat, lng";
+export const RESTAURANT_SELECT =
+  "id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, eta_minutes, lat, lng, business_type";
 
 export interface DiscoveryRestaurantRow {
   id: string;
@@ -42,6 +42,7 @@ export interface DiscoveryRestaurantRow {
   lng: number | null;
   opens_at: string | null;
   closes_at: string | null;
+  business_type?: string | null;
 }
 
 function imageUrl(origin: string, id: string | null | undefined): string | null {
@@ -149,6 +150,7 @@ export function slimRestaurant(
     etaMinutes: r.eta_minutes,
     cuisine: cuisine?.name ?? null,
     cuisineId: cuisine?.id ?? null,
+    businessType: r.business_type === "grocery" ? "grocery" : "restaurant",
     offer,
   };
 }
@@ -159,13 +161,16 @@ export async function slimRestaurants(
   rows: DiscoveryRestaurantRow[],
   now: number,
   distances?: Map<string, number>,
+  options?: { includeGrocery?: boolean },
 ): Promise<Array<ReturnType<typeof slimRestaurant>>> {
-  const ids = rows.map((r) => r.id);
+  // Food discovery is restaurant-only; grocery surfaces opt in explicitly.
+  const foodRows = options?.includeGrocery ? rows : rows.filter((r) => (r.business_type ?? "restaurant") !== "grocery");
+  const ids = foodRows.map((r) => r.id);
   const [offers, cuisines] = await Promise.all([
     offersByRestaurant(db, ids, now),
     cuisinesByRestaurant(db, ids),
   ]);
-  return rows.map((r) =>
+  return foodRows.map((r) =>
     slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null, distances?.get(r.id) ?? null),
   );
 }
@@ -222,7 +227,7 @@ async function buildPinnedProducts(db: D1Database, itemIds: string[]): Promise<A
       `SELECT mi.id, mi.name, mi.image_url, mi.price_poisha, mi.compare_at_poisha, mi.is_veg,
               mi.is_available, mi.stock_status, mi.prep_time_min, mi.restaurant_id, r.name AS restaurant_name
        FROM menu_items mi JOIN restaurants r ON r.id = mi.restaurant_id
-       WHERE mi.id IN (${placeholders}) AND IFNULL(mi.is_hidden, 0) = 0 AND r.is_active = 1 AND r.is_open = 1`,
+       WHERE mi.id IN (${placeholders}) AND IFNULL(mi.is_hidden, 0) = 0 AND r.is_active = 1 AND r.is_open = 1 AND IFNULL(r.business_type, 'restaurant') = 'restaurant'`,
     )
     .bind(...itemIds)
     .all<Record<string, unknown>>();
@@ -406,6 +411,7 @@ app.get("/home", async (c) => {
         .all<DiscoveryRestaurantRow & { lat: number | null; lng: number | null }>();
       const withDist = (res.results ?? [])
         .map((r) => ({ r, d: haversineKm(latRaw, lngRaw, r.lat as number, r.lng as number) }))
+        .filter(({ r }) => (r.business_type ?? "restaurant") !== "grocery")
         .sort((a, b) => a.d - b.d)
         .slice(0, 10);
       rows = withDist.map((x) => x.r);
@@ -440,7 +446,7 @@ app.get("/home", async (c) => {
         `SELECT p.*, r.name AS restaurant_name, r.image_url AS restaurant_image_url
          FROM promos p LEFT JOIN restaurants r ON r.id = p.restaurant_id
          WHERE p.is_active = 1 AND (p.starts_at IS NULL OR p.starts_at <= ?) AND (p.ends_at IS NULL OR p.ends_at > ?)
-           AND (p.restaurant_id IS NULL OR (r.is_active = 1 AND r.is_open = 1))
+           AND (p.restaurant_id IS NULL OR (r.is_active = 1 AND r.is_open = 1 AND IFNULL(r.business_type, 'restaurant') = 'restaurant'))
          ORDER BY p.ends_at IS NULL, p.ends_at ASC LIMIT 24`,
       )
       .bind(now, now)

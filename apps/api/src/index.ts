@@ -21,6 +21,7 @@ import homeApp from "./routes/home";
 import profileApp, { usersApp } from "./routes/profile";
 import discoveryApp, { cuisinesByRestaurant, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
 import categoriesApp from "./routes/categories";
+import groceryApp from "./routes/grocery";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
 
@@ -68,6 +69,7 @@ app.route("/v1/profile", profileApp);
 app.route("/v1/users", usersApp);
 app.route("/v1/discovery", discoveryApp);
 app.route("/v1/categories", categoriesApp);
+app.route("/v1/grocery", groceryApp);
 app.route("/v1", remoteConfigApp);
 
 const nowMs = () => Date.now();
@@ -268,8 +270,11 @@ app.get("/v1/restaurants", async (c) => {
     const offset = Math.max(0, Number(c.req.query("offset") ?? 0) || 0);
     const now = Date.now();
 
-    const where: string[] = ["r.is_active = 1"];
-    const binds: unknown[] = [];
+    // Business-type separation (backend-enforced): food surfaces default to
+    // restaurants only; ?type=grocery is the explicit grocery-scope opt-in.
+    const bizType = c.req.query("type") === "grocery" ? "grocery" : "restaurant";
+    const where: string[] = ["r.is_active = 1", "IFNULL(r.business_type, 'restaurant') = ?"];
+    const binds: unknown[] = [bizType];
     if (q) {
       where.push("(r.name LIKE ? OR r.description LIKE ?)");
       binds.push(`%${q}%`, `%${q}%`);
@@ -319,7 +324,7 @@ app.get("/v1/restaurants", async (c) => {
       .first<{ n: number }>();
     const rows = await c.env.DB.prepare(
       `SELECT r.id, r.name, r.slug, r.description, r.image_url, r.logo_image_id, r.cover_image_id,
-              r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.opens_at, r.closes_at
+              r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.opens_at, r.closes_at, r.business_type
        FROM restaurants r WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     )
       .bind(...binds, limit, offset)
@@ -346,9 +351,9 @@ app.get("/v1/restaurants", async (c) => {
       `SELECT gc.id AS id, gc.name AS name FROM global_categories gc
        WHERE gc.is_active = 1 AND EXISTS (
          SELECT 1 FROM menu_items mi JOIN restaurants r2 ON r2.id = mi.restaurant_id
-         WHERE mi.global_category_id = gc.id AND r2.is_active = 1 AND IFNULL(mi.is_hidden, 0) = 0)
+         WHERE mi.global_category_id = gc.id AND r2.is_active = 1 AND IFNULL(r2.business_type, 'restaurant') = ? AND IFNULL(mi.is_hidden, 0) = 0)
        ORDER BY gc.sort_order, gc.name LIMIT 30`,
-    ).all<{ id: string; name: string }>();
+    ).bind(bizType).all<{ id: string; name: string }>();
     const cuisinesList = (cuisineRows.results ?? []).map((r) => ({ id: r.id, name: r.name }));
 
     return c.json({ items, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
@@ -359,7 +364,7 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
   return edgeCached(c, async () => {
     const id = c.req.param("id");
     const restaurant = await c.env.DB.prepare(
-      "SELECT id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE id = ? AND is_active = 1",
+      "SELECT id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, business_type FROM restaurants WHERE id = ? AND is_active = 1",
     )
       .bind(id)
       .first();
@@ -422,6 +427,7 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
     const menuOrigin = new URL(c.req.url).origin;
     const restaurantOut = {
       ...(restaurant as Record<string, unknown>),
+      businessType: ((restaurant as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant"),
       logoUrl: (restaurant as { logo_image_id?: string | null }).logo_image_id
         ? `${menuOrigin}/v1/partner/images/${(restaurant as { logo_image_id?: string }).logo_image_id}`
         : null,

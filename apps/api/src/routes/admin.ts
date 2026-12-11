@@ -402,6 +402,13 @@ app.patch("/restaurants/:id", async (c) => {
     updates.push("delivery_mode = ?"); values.push(b.deliveryMode);
   }
   if (typeof b.isOpen === "boolean") { updates.push("is_open = ?"); values.push(b.isOpen ? 1 : 0); }
+  if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
+  if (b.businessType !== undefined) {
+    if (b.businessType !== "restaurant" && b.businessType !== "grocery") {
+      return c.json({ error: "invalid_business_type" }, 422);
+    }
+    updates.push("business_type = ?"); values.push(b.businessType);
+  }
   if (b.etaMinutes !== undefined) {
     if (b.etaMinutes !== null && !(Number.isInteger(b.etaMinutes) && (b.etaMinutes as number) >= 5 && (b.etaMinutes as number) <= 240)) {
       return c.json({ error: "valid_eta_required" }, 422);
@@ -925,6 +932,180 @@ app.patch("/reviews/:id", async (c) => {
   await recomputeRestaurantRating(c.env.DB, review.restaurant_id);
   await purgePublicCaches(c);
   return c.json({ ok: true });
+});
+
+// ── Business management (restaurant + grocery unified) ──────────────────────
+
+function serializeBusinessRow(r: Record<string, unknown>, origin: string) {
+  const deleted = r.deleted_flag === 1;
+  return {
+    id: r.id,
+    name: r.name,
+    slug: r.slug,
+    businessType: r.business_type === "grocery" ? "grocery" : "restaurant",
+    description: r.description ?? null,
+    imageUrl: typeof r.image_url === "string" && r.image_url.startsWith("/") ? `${origin}${r.image_url}` : (r.image_url ?? null),
+    logoUrl: r.logo_image_id ? `${origin}/v1/partner/images/${r.logo_image_id}` : null,
+    coverUrl: r.cover_image_id ? `${origin}/v1/partner/images/${r.cover_image_id}` : null,
+    addressText: r.address_text ?? null,
+    deliveryMode: r.delivery_mode,
+    isOpen: r.is_open === 1,
+    isActive: r.is_active === 1,
+    status: deleted ? "deleted" : r.is_active === 1 ? "active" : "suspended",
+    commissionPercent: r.commission_percent,
+    ratingAvg: r.rating_avg,
+    ratingCount: r.rating_count,
+    minOrderPoisha: r.min_order_poisha,
+    ownerEmail: r.owner_email ?? null,
+    ownerName: r.owner_name ?? null,
+    productsCount: Number(r.products_count ?? 0),
+    ordersCount: Number(r.orders_count ?? 0),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+const BUSINESS_LIST_SELECT = `
+  SELECT r.*, u.email AS owner_email, u.display_name AS owner_name,
+    (SELECT COUNT(*) FROM menu_items mi WHERE mi.restaurant_id = r.id) AS products_count,
+    (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id = r.id) AS orders_count,
+    EXISTS (SELECT 1 FROM business_deletion_audit a WHERE a.business_id = r.id) AS deleted_flag
+  FROM restaurants r LEFT JOIN users u ON u.id = r.owner_user_id`;
+
+app.get("/businesses", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const type = c.req.query("type");
+  const q = (c.req.query("q") ?? "").trim();
+  const clauses: string[] = [];
+  const binds: Array<string | number> = [];
+  if (type === "restaurant" || type === "grocery") { clauses.push("IFNULL(r.business_type, 'restaurant') = ?"); binds.push(type); }
+  if (q) { clauses.push("(r.name LIKE ? OR r.slug LIKE ? OR r.address_text LIKE ?)"); binds.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const rows = await c.env.DB.prepare(`${BUSINESS_LIST_SELECT} ${where} ORDER BY r.created_at DESC LIMIT 100`)
+    .bind(...binds)
+    .all<Record<string, unknown>>();
+  const origin = new URL(c.req.url).origin;
+  return c.json({ items: (rows.results ?? []).map((r) => serializeBusinessRow(r, origin)) });
+});
+
+app.get("/businesses/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const id = c.req.param("id");
+  const row = await c.env.DB.prepare(`${BUSINESS_LIST_SELECT} WHERE r.id = ?`).bind(id).first<Record<string, unknown>>();
+  if (!row) return c.json({ error: "business_not_found" }, 404);
+  const db = c.env.DB;
+  const [products, referenced, activeOrders, totalOrders, categories] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM menu_items WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM menu_items mi WHERE mi.restaurant_id = ? AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.menu_item_id = mi.id)").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE restaurant_id = ? AND status NOT IN ('delivered','cancelled','rejected')").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM categories WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+  ]);
+  const origin = new URL(c.req.url).origin;
+  return c.json({
+    business: serializeBusinessRow(row, origin),
+    counts: {
+      products: products?.n ?? 0,
+      referencedProducts: referenced?.n ?? 0,
+      deletableProducts: (products?.n ?? 0) - (referenced?.n ?? 0),
+      activeOrders: activeOrders?.n ?? 0,
+      totalOrders: totalOrders?.n ?? 0,
+      categories: categories?.n ?? 0,
+    },
+  });
+});
+
+app.patch("/businesses/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (body.businessType !== undefined) {
+    if (body.businessType !== "restaurant" && body.businessType !== "grocery") {
+      return c.json({ error: "invalid_business_type" }, 422);
+    }
+    updates.push("business_type = ?"); values.push(body.businessType);
+  }
+  if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
+  if (typeof body.isOpen === "boolean") { updates.push("is_open = ?"); values.push(body.isOpen ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?"); values.push(Date.now());
+  values.push(c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "business_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+/**
+ * Safe business deletion (admin only, requires exact-name confirmation):
+ * soft-deletes the business record (FK/history-safe), deletes unreferenced
+ * products, hides order-referenced products (snapshots preserved), removes
+ * merchandising placements, deactivates promos, deletes now-empty custom
+ * categories, and writes an audit row — all in one atomic batch. Blocked
+ * while active (non-terminal) orders exist. Historical orders, items,
+ * payments and audit history are never deleted.
+ */
+app.delete("/businesses/:id", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const db = c.env.DB;
+  const biz = await db.prepare("SELECT id, name, business_type FROM restaurants WHERE id = ?").bind(id).first<{ id: string; name: string; business_type: string | null }>();
+  if (!biz) return c.json({ error: "business_not_found" }, 404);
+  if (typeof body.confirmName !== "string" || body.confirmName !== biz.name) {
+    return c.json({ error: "confirmation_name_mismatch" }, 422);
+  }
+  const already = await db.prepare("SELECT id FROM business_deletion_audit WHERE business_id = ? LIMIT 1").bind(id).first();
+  if (already) return c.json({ error: "already_deleted" }, 409);
+  const active = await db.prepare(
+    "SELECT COUNT(*) AS n FROM orders WHERE restaurant_id = ? AND status NOT IN ('delivered','cancelled','rejected')",
+  ).bind(id).first<{ n: number }>();
+  if ((active?.n ?? 0) > 0) {
+    return c.json({ error: "active_orders_exist", activeOrders: active?.n ?? 0 }, 409);
+  }
+  const [prodTotal, prodReferenced, placementsBiz, placementsItems, catsKept] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM menu_items WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM menu_items mi WHERE mi.restaurant_id = ? AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.menu_item_id = mi.id)").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM home_placements WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM home_placements WHERE menu_item_id IN (SELECT id FROM menu_items WHERE restaurant_id = ?)").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(DISTINCT category_id) AS n FROM menu_items WHERE restaurant_id = ? AND category_id IS NOT NULL AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.menu_item_id = menu_items.id)").bind(id).first<{ n: number }>(),
+  ]);
+  const productsTotal = prodTotal?.n ?? 0;
+  const productsHidden = prodReferenced?.n ?? 0;
+  const productsDeleted = productsTotal - productsHidden;
+  const placementsRemoved = (placementsBiz?.n ?? 0) + (placementsItems?.n ?? 0);
+  const catsTotalRow = await db.prepare("SELECT COUNT(*) AS n FROM categories WHERE restaurant_id = ?").bind(id).first<{ n: number }>();
+  const categoriesRemoved = Math.max(0, (catsTotalRow?.n ?? 0) - (catsKept?.n ?? 0));
+  const now = Date.now();
+  const bizType = biz.business_type === "grocery" ? "grocery" : "restaurant";
+  await db.batch([
+    db.prepare("DELETE FROM home_placements WHERE restaurant_id = ?").bind(id),
+    db.prepare("DELETE FROM home_placements WHERE menu_item_id IN (SELECT id FROM menu_items WHERE restaurant_id = ?)").bind(id),
+    db.prepare("DELETE FROM menu_items WHERE restaurant_id = ? AND id NOT IN (SELECT menu_item_id FROM order_items WHERE menu_item_id IS NOT NULL)").bind(id),
+    db.prepare("UPDATE menu_items SET is_hidden = 1, is_available = 0, updated_at = ? WHERE restaurant_id = ?").bind(now, id),
+    db.prepare("DELETE FROM categories WHERE restaurant_id = ? AND id NOT IN (SELECT category_id FROM menu_items WHERE category_id IS NOT NULL AND restaurant_id = ?)").bind(id, id),
+    db.prepare("UPDATE promos SET is_active = 0 WHERE restaurant_id = ?").bind(id),
+    db.prepare("UPDATE restaurants SET is_active = 0, is_open = 0, updated_at = ? WHERE id = ?").bind(now, id),
+    db.prepare(
+      "INSERT INTO business_deletion_audit (id, business_id, business_type, admin_id, products_deleted, products_hidden, placements_removed, categories_removed, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'deleted', ?)",
+    ).bind(randomId(), id, bizType, user.id, productsDeleted, productsHidden, placementsRemoved, categoriesRemoved, now),
+  ]);
+  await purgePublicCaches(c);
+  return c.json({
+    ok: true,
+    businessId: id,
+    businessType: bizType,
+    counts: {
+      productsDeleted,
+      productsHidden,
+      placementsRemoved,
+      categoriesRemoved,
+    },
+  });
 });
 
 // ── Branding images (admin-authorized; same shared image store) ─────────────

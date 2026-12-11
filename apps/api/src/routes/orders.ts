@@ -48,6 +48,7 @@ interface OrderRow {
   scheduled_at: number | null;
   placed_at: number;
   updated_at: number;
+  business_type?: string | null;
 }
 
 const ORDER_SELECT = `
@@ -73,6 +74,7 @@ function composeOrder(
     paymentStatus: order.payment_status,
     deliveryType: order.delivery_type,
     restaurantId: order.restaurant_id,
+    businessType: order.business_type === "grocery" ? "grocery" : "restaurant",
     restaurantName: order.restaurant_name,
     customerName: order.customer_name,
     customerPhone: order.customer_phone,
@@ -415,7 +417,7 @@ app.post("/", async (c) => {
     return c.json({ error: "cart_empty" }, 422);
   }
   const restaurant = await c.env.DB.prepare(
-    "SELECT id, name, lat, lng, zone_id, delivery_mode, is_open, is_active FROM restaurants WHERE id = ?",
+    "SELECT id, name, lat, lng, zone_id, delivery_mode, is_open, is_active, business_type FROM restaurants WHERE id = ?",
   )
     .bind(state.restaurant.id)
     .first<{ id: string; name: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string; is_open: number; is_active: number }>();
@@ -500,14 +502,16 @@ app.post("/", async (c) => {
   let promoIncrementedId: string | null = null;
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO orders (id, order_code, user_id, restaurant_id, address_id, address_text, lat, lng,
+      `INSERT INTO orders (id, order_code, user_id, restaurant_id, business_type, address_id, address_text, lat, lng,
          customer_name, customer_phone, delivery_instructions,
          subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
          promo_id, promo_code, distance_km,
          payment_method, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?)`,
     ).bind(
-      orderId, orderCode, user.id, restaurant.id, addressId, addressText, lat, lng,
+      orderId, orderCode, user.id, restaurant.id,
+      (restaurant as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
+      addressId, addressText, lat, lng,
       customerName, customerPhone, instructions,
       state.subtotalPoisha, totals.discountPoisha, zoneFee.feePoisha, totals.totalPoisha,
       promo?.id ?? null, promo?.code ?? null, Math.round(zoneFee.distanceKm * 100) / 100,
