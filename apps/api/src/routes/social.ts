@@ -1,9 +1,50 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId } from "../lib/crypto";
 
 const app = new Hono<{ Bindings: Env }>();
+
+/** ONE authoritative rating aggregation: visible reviews -> stored columns. */
+export async function recomputeRestaurantRating(db: D1Database, restaurantId: string): Promise<void> {
+  const agg = await db
+    .prepare(
+      "SELECT AVG(rating) AS avg_rating, COUNT(*) AS cnt FROM reviews WHERE restaurant_id = ? AND is_hidden = 0",
+    )
+    .bind(restaurantId)
+    .first<{ avg_rating: number | null; cnt: number }>();
+  await db
+    .prepare("UPDATE restaurants SET rating_avg = ?, rating_count = ?, updated_at = ? WHERE id = ?")
+    .bind(agg?.avg_rating ?? 0, agg?.cnt ?? 0, Date.now(), restaurantId)
+    .run();
+}
+
+function serializeReview(
+  r: { id: string; rating: number; comment: string | null; created_at: number; user_id?: string; order_id?: string | null; display_name?: string | null; owner_reply?: string | null; owner_reply_at?: number | null },
+  callerUserId: string | null,
+) {
+  return {
+    id: r.id,
+    userId: r.user_id ?? null,
+    orderId: r.order_id ?? null,
+    isVerified: r.order_id != null,
+    rating: r.rating,
+    comment: r.comment,
+    customerName: r.display_name ?? "Customer",
+    createdAt: r.created_at,
+    ownerReply: r.owner_reply ?? null,
+    ownerReplyAt: r.owner_reply_at ?? null,
+    mine: callerUserId != null && r.user_id === callerUserId,
+  };
+}
+
+async function dbRestaurant(c: Context<{ Bindings: Env }>, restaurantId: string) {
+  return c.env.DB.prepare(
+    "SELECT id, rating_avg, rating_count FROM restaurants WHERE id = ? AND is_active = 1",
+  )
+    .bind(restaurantId)
+    .first<{ id: string; rating_avg: number; rating_count: number }>();
+}
 
 // ── Reviews ─────────────────────────────────────────────────────────────────
 
@@ -41,15 +82,7 @@ app.post("/orders/:id/review", async (c) => {
     throw e;
   }
 
-  // Refresh the restaurant's cached rating.
-  const agg = await c.env.DB.prepare(
-    "SELECT AVG(rating) AS avg_rating, COUNT(*) AS cnt FROM reviews WHERE restaurant_id = ?",
-  )
-    .bind(order.restaurant_id)
-    .first<{ avg_rating: number | null; cnt: number }>();
-  await c.env.DB.prepare("UPDATE restaurants SET rating_avg = ?, rating_count = ?, updated_at = ? WHERE id = ?")
-    .bind(agg?.avg_rating ?? 0, agg?.cnt ?? 0, now, order.restaurant_id)
-    .run();
+  await recomputeRestaurantRating(c.env.DB, order.restaurant_id);
 
   return c.json(
     { review: { id, orderId, rating, comment, createdAt: now } },
@@ -78,31 +111,143 @@ app.get("/orders/:id/review", async (c) => {
 
 app.get("/restaurants/:id/reviews", async (c) => {
   const restaurantId = c.req.param("id");
-  const restaurant = await c.env.DB.prepare(
-    "SELECT id, rating_avg, rating_count FROM restaurants WHERE id = ? AND is_active = 1",
-  )
-    .bind(restaurantId)
-    .first<{ id: string; rating_avg: number; rating_count: number }>();
+  const restaurant = await dbRestaurant(c, restaurantId);
   if (!restaurant) return c.json({ error: "restaurant_not_found" }, 404);
+  const caller = await requireUser(c).catch(() => null);
+  const sort = c.req.query("sort") === "highest" ? "highest" : "newest";
+  const orderBy = sort === "highest" ? "rv.rating DESC, rv.created_at DESC" : "rv.created_at DESC";
   const rows = await c.env.DB.prepare(
-    `SELECT rv.id, rv.rating, rv.comment, rv.created_at, u.display_name
+    `SELECT rv.id, rv.user_id, rv.order_id, rv.rating, rv.comment, rv.created_at, rv.owner_reply, rv.owner_reply_at, u.display_name
      FROM reviews rv JOIN users u ON u.id = rv.user_id
-     WHERE rv.restaurant_id = ?
-     ORDER BY rv.created_at DESC LIMIT 20`,
+     WHERE rv.restaurant_id = ? AND IFNULL(rv.is_hidden, 0) = 0
+     ORDER BY ${orderBy} LIMIT 30`,
   )
     .bind(restaurantId)
-    .all<{ id: string; rating: number; comment: string | null; created_at: number; display_name: string | null }>();
+    .all<Record<string, unknown>>();
+  const distRows = await c.env.DB.prepare(
+    "SELECT rating, COUNT(*) AS n FROM reviews WHERE restaurant_id = ? AND is_hidden = 0 GROUP BY rating",
+  )
+    .bind(restaurantId)
+    .all<{ rating: number; n: number }>();
+  const distribution: Record<string, number> = { "5": 0, "4": 0, "3": 0, "2": 0, "1": 0 };
+  for (const r of distRows.results ?? []) distribution[String(r.rating)] = r.n;
   return c.json({
     ratingAvg: restaurant.rating_avg,
     ratingCount: restaurant.rating_count,
-    items: (rows.results ?? []).map((r) => ({
-      id: r.id,
-      rating: r.rating,
-      comment: r.comment,
-      customerName: r.display_name ?? "Customer",
-      createdAt: r.created_at,
-    })),
+    distribution,
+    sort,
+    items: (rows.results ?? []).map((r) =>
+      serializeReview(r as Parameters<typeof serializeReview>[0], caller?.id ?? null),
+    ),
   });
+});
+
+// ── Submit review from restaurant page (verified-order auto-attach) ─────────
+
+app.post("/restaurants/:id/reviews", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const restaurantId = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const rating = body.rating;
+  if (typeof rating !== "number" || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return c.json({ error: "valid_rating_required" }, 400);
+  }
+  const comment = typeof body.comment === "string" ? body.comment.slice(0, 500) : null;
+
+  const restaurant = await dbRestaurant(c, restaurantId);
+  if (!restaurant) return c.json({ error: "restaurant_not_found" }, 404);
+
+  const db = c.env.DB;
+  let orderId: string;
+  if (typeof body.orderId === "string" && body.orderId) {
+    const order = await db
+      .prepare("SELECT id, user_id, restaurant_id, status FROM orders WHERE id = ?")
+      .bind(body.orderId)
+      .first<{ id: string; user_id: string; restaurant_id: string; status: string }>();
+    if (!order || order.user_id !== user.id) return c.json({ error: "order_not_found" }, 404);
+    if (order.restaurant_id !== restaurantId) return c.json({ error: "order_restaurant_mismatch" }, 422);
+    if (order.status !== "delivered") return c.json({ error: "order_not_delivered" }, 422);
+    orderId = order.id;
+  } else {
+    const order = await db
+      .prepare(
+        `SELECT id FROM orders WHERE user_id = ? AND restaurant_id = ? AND status = 'delivered'
+         ORDER BY placed_at DESC LIMIT 1`,
+      )
+      .bind(user.id, restaurantId)
+      .first<{ id: string }>();
+    if (!order) return c.json({ error: "no_completed_order" }, 422);
+    orderId = order.id;
+  }
+
+  const id = randomId();
+  const now = Date.now();
+  try {
+    await db
+      .prepare(
+        "INSERT INTO reviews (id, order_id, user_id, restaurant_id, rating, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(id, orderId, user.id, restaurantId, rating, comment, now)
+      .run();
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("UNIQUE")) {
+      return c.json({ error: "already_reviewed" }, 409);
+    }
+    throw e;
+  }
+  await recomputeRestaurantRating(db, restaurantId);
+  return c.json(
+    { review: { id, orderId, userId: user.id, isVerified: true, rating, comment, createdAt: now, mine: true } },
+    201,
+  );
+});
+
+// ── Edit / delete own review ──────────────────────────────────────────────────
+
+app.patch("/reviews/:id", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const db = c.env.DB;
+  const review = await db
+    .prepare("SELECT id, user_id, restaurant_id FROM reviews WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ id: string; user_id: string; restaurant_id: string }>();
+  if (!review || review.user_id !== user.id) return c.json({ error: "review_not_found" }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (body.rating !== undefined) {
+    const rating = body.rating;
+    if (typeof rating !== "number" || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return c.json({ error: "valid_rating_required" }, 400);
+    }
+    updates.push("rating = ?");
+    values.push(rating);
+  }
+  if (body.comment !== undefined) {
+    updates.push("comment = ?");
+    values.push(typeof body.comment === "string" ? body.comment.slice(0, 500) : null);
+  }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  values.push(review.id);
+  await db.prepare(`UPDATE reviews SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  await recomputeRestaurantRating(db, review.restaurant_id);
+  return c.json({ ok: true });
+});
+
+app.delete("/reviews/:id", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const db = c.env.DB;
+  const review = await db
+    .prepare("SELECT id, user_id, restaurant_id FROM reviews WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ id: string; user_id: string; restaurant_id: string }>();
+  if (!review || review.user_id !== user.id) return c.json({ error: "review_not_found" }, 404);
+  await db.prepare("DELETE FROM reviews WHERE id = ?").bind(review.id).run();
+  await recomputeRestaurantRating(db, review.restaurant_id);
+  return c.json({ ok: true });
 });
 
 // ── Favourites ──────────────────────────────────────────────────────────────

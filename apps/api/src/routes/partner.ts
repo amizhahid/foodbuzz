@@ -230,6 +230,10 @@ app.patch("/restaurant", async (c) => {
   if (typeof b.isOpen === "boolean") { updates.push("is_open = ?"); values.push(b.isOpen ? 1 : 0); }
   if (typeof b.name === "string" && b.name.trim()) { updates.push("name = ?"); values.push(b.name.trim().slice(0, 120)); }
   if (typeof b.description === "string") { updates.push("description = ?"); values.push(b.description.slice(0, 500)); }
+  if (b.imageUrl !== undefined) {
+    updates.push("image_url = ?");
+    values.push(typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 2000) : null);
+  }
   if (typeof b.minOrderPoisha === "number" && Number.isInteger(b.minOrderPoisha) && b.minOrderPoisha >= 0) {
     updates.push("min_order_poisha = ?"); values.push(b.minOrderPoisha);
   }
@@ -724,6 +728,65 @@ app.get("/images/:id", async (c) => {
       "Cache-Control": "public, max-age=86400, immutable",
     },
   });
+});
+
+// ── Customer reviews (read + reply; partners can never edit/delete them) ────
+
+app.get("/reviews", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const db = c.env.DB;
+  const rows = await db
+    .prepare(
+      `SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.owner_reply, rv.owner_reply_at, rv.order_id, u.display_name
+       FROM reviews rv JOIN users u ON u.id = rv.user_id
+       WHERE rv.restaurant_id = ? AND IFNULL(rv.is_hidden, 0) = 0
+       ORDER BY rv.created_at DESC LIMIT 30`,
+    )
+    .bind(restaurant.id)
+    .all<Record<string, unknown>>();
+  const distRows = await db
+    .prepare("SELECT rating, COUNT(*) AS n FROM reviews WHERE restaurant_id = ? AND is_hidden = 0 GROUP BY rating")
+    .bind(restaurant.id)
+    .all<{ rating: number; n: number }>();
+  const distribution: Record<string, number> = { "5": 0, "4": 0, "3": 0, "2": 0, "1": 0 };
+  for (const r of distRows.results ?? []) distribution[String(r.rating)] = r.n;
+  const fresh = await db
+    .prepare("SELECT rating_avg, rating_count FROM restaurants WHERE id = ?")
+    .bind(restaurant.id)
+    .first<{ rating_avg: number; rating_count: number }>();
+  return c.json({
+    restaurantId: restaurant.id,
+    ratingAvg: fresh?.rating_avg ?? 0,
+    ratingCount: fresh?.rating_count ?? 0,
+    distribution,
+    items: (rows.results ?? []).map((r) => ({
+      id: r.id,
+      rating: r.rating,
+      comment: r.comment ?? null,
+      customerName: r.display_name ?? "Customer",
+      createdAt: r.created_at,
+      orderId: r.order_id ?? null,
+      ownerReply: r.owner_reply ?? null,
+      ownerReplyAt: r.owner_reply_at ?? null,
+    })),
+  });
+});
+
+app.patch("/reviews/:id/reply", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const reply = typeof body.reply === "string" ? body.reply.trim().slice(0, 500) : null;
+  const res = await c.env.DB.prepare(
+    "UPDATE reviews SET owner_reply = ?, owner_reply_at = ? WHERE id = ? AND restaurant_id = ?",
+  )
+    .bind(reply === "" ? null : reply, reply ? Date.now() : null, c.req.param("id"), restaurant.id)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "review_not_found" }, 404);
+  return c.json({ ok: true });
 });
 
 // ── Restaurant coupons (ownership derived from the authenticated user) ───────

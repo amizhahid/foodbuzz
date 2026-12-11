@@ -9,6 +9,7 @@ import { pushInBackground, sendPushToUser } from "../lib/push";
 import { serializeGlobalCategory, slugifyCategory } from "./categories";
 import { purgePublicCaches } from "../lib/cache";
 import { parseCuisineIds } from "./discovery";
+import { recomputeRestaurantRating } from "./social";
 import {
   IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -393,6 +394,10 @@ app.patch("/restaurants/:id", async (c) => {
   if (b.description !== undefined) {
     updates.push("description = ?");
     values.push(typeof b.description === "string" ? b.description.slice(0, 500) : null);
+  }
+  if (b.imageUrl !== undefined) {
+    updates.push("image_url = ?");
+    values.push(typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 2000) : null);
   }
   if (typeof b.commissionPercent === "number" && b.commissionPercent >= 0 && b.commissionPercent <= 50) {
     updates.push("commission_percent = ?"); values.push(b.commissionPercent);
@@ -869,6 +874,61 @@ app.post("/merchandising/collections/:id/items", async (c) => {
     .bind(id, restaurantId, menuItemId, collectionId, sortOrder, now, now)
     .run();
   return c.json({ id }, 201);
+});
+
+// ── Review moderation (admin only; aggregates recomputed, audit preserved) ──
+
+app.get("/reviews", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const restaurantId = c.req.query("restaurantId") ?? "";
+  const rows = await c.env.DB.prepare(
+    `SELECT rv.id, rv.restaurant_id, r.name AS restaurant_name, rv.user_id, u.display_name AS customer_name,
+            rv.rating, rv.comment, rv.created_at, rv.order_id, rv.is_hidden, rv.moderation_reason, rv.moderated_at
+     FROM reviews rv
+     JOIN restaurants r ON r.id = rv.restaurant_id
+     JOIN users u ON u.id = rv.user_id
+     WHERE (? = '' OR rv.restaurant_id = ?)
+     ORDER BY rv.created_at DESC LIMIT 50`,
+  )
+    .bind(restaurantId, restaurantId)
+    .all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    restaurantId: r.restaurant_id,
+    restaurantName: r.restaurant_name,
+    userId: r.user_id,
+    customerName: r.customer_name ?? "Customer",
+    rating: r.rating,
+    comment: r.comment ?? null,
+    createdAt: r.created_at,
+    orderId: r.order_id ?? null,
+    isHidden: r.is_hidden === 1,
+    moderationReason: r.moderation_reason ?? null,
+    moderatedAt: r.moderated_at ?? null,
+  }));
+  return c.json({ items });
+});
+
+app.patch("/reviews/:id", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  if (typeof body.isHidden !== "boolean") return c.json({ error: "valid_is_hidden_required" }, 422);
+  const reason = typeof body.moderationReason === "string" ? body.moderationReason.trim().slice(0, 300) : "";
+  if (body.isHidden && !reason) return c.json({ error: "moderation_reason_required" }, 422);
+  const review = await c.env.DB.prepare("SELECT id, restaurant_id FROM reviews WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ id: string; restaurant_id: string }>();
+  if (!review) return c.json({ error: "review_not_found" }, 404);
+  await c.env.DB.prepare(
+    "UPDATE reviews SET is_hidden = ?, moderation_reason = ?, moderated_by = ?, moderated_at = ? WHERE id = ?",
+  )
+    .bind(body.isHidden ? 1 : 0, reason || null, user.id, Date.now(), review.id)
+    .run();
+  await recomputeRestaurantRating(c.env.DB, review.restaurant_id);
+  await purgePublicCaches(c);
+  return c.json({ ok: true });
 });
 
 // ── Branding images (admin-authorized; same shared image store) ─────────────
