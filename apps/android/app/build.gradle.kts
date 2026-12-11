@@ -12,8 +12,8 @@ android {
         applicationId = "com.foodbuzz"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.8.0"
+        versionCode = 18
+        versionName = "0.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // API base URL: override with -Papi.base.url=https://your-worker.workers.dev/
@@ -63,8 +63,8 @@ android {
         create("next") {
             dimension = "env"
             applicationId = "com.foodbuzz.next"
-            versionCode = 2
-            versionName = "0.2.0-next"
+            versionCode = 3
+            versionName = "0.3.0-next"
             // Staging ONLY: unconditional (a -Papi.base.url production value can never leak in).
             buildConfigField("String", "API_BASE_URL", "\"https://foodbuzz-api-staging.amiz.workers.dev/\"")
             buildConfigField("Boolean", "IS_NEXT", "true")

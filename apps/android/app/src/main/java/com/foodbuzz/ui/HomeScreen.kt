@@ -267,10 +267,10 @@ fun HomeScreen(
         while (true) {
             kotlinx.coroutines.delay(60_000)
             runCatching { discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea) }
+            // Both variants: keep the browse list fresh on the same cadence
+            // as discovery so renames/ETA/open changes appear without reopening.
+            runCatching { restaurants = ApiClient.fetchRestaurants(query.trim()) }
             if (BuildConfig.IS_NEXT) {
-                // Next keeps its browse list fresh too (renames/ETA changes
-                // appear without reopening the app); standard is unchanged.
-                runCatching { restaurants = ApiClient.fetchRestaurants(query.trim()) }
                 Log.d("FBNextHome", "discovery refreshed sections=${discoverySections.map { it.key }}")
             }
         }

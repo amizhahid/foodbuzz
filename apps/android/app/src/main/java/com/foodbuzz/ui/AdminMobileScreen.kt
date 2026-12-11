@@ -1502,23 +1502,21 @@ fun AdminMobileScreen(
                                         fontSize = 12.5.sp,
                                         color = Color(0xFF756B78),
                                     )
-                                    if (BuildConfig.IS_NEXT) {
-                                        var nameDraft by remember(restaurant.id) { mutableStateOf(restaurant.name) }
-                                        Spacer(Modifier.height(8.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            OutlinedTextField(
-                                                value = nameDraft,
-                                                onValueChange = { nameDraft = it },
-                                                label = { Text("Restaurant name") },
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            TextButton(
-                                                enabled = busyId == null && nameDraft.isNotBlank() && nameDraft.trim() != restaurant.name,
-                                                onClick = { act(restaurant.id) { ApiClient.patchAdminRestaurantName(restaurant.id, nameDraft.trim()) } },
-                                            ) { Text("Save name", fontWeight = FontWeight.Bold, color = Maroon) }
-                                        }
+                                    var nameDraft by remember(restaurant.id) { mutableStateOf(restaurant.name) }
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(
+                                            value = nameDraft,
+                                            onValueChange = { nameDraft = it },
+                                            label = { Text("Restaurant name") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        TextButton(
+                                            enabled = busyId == null && nameDraft.isNotBlank() && nameDraft.trim() != restaurant.name,
+                                            onClick = { act(restaurant.id) { ApiClient.patchAdminRestaurantName(restaurant.id, nameDraft.trim()) } },
+                                        ) { Text("Save name", fontWeight = FontWeight.Bold, color = Maroon) }
                                     }
                                     Spacer(Modifier.height(6.dp))
                                     Row(
