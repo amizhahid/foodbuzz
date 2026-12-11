@@ -348,7 +348,7 @@ fun rememberHeaderCollapseProgress(scrollState: ScrollState): Float {
  *
  * Expanded (collapseProgress = 0): branding row (official logo asset,
  * italic wordmark, GOOD FOOD GOOD MOOD tagline, bell + avatar), then the
- * location row (location + chevron, optional Workspaces shortcut on the
+ * location row (location, optional Workspaces shortcut on the
  * right) OR the page-title row (optional back circle, title, subtitle),
  * then the optional [bottomContent] slot (search bar on Home/Search).
  * Compact (collapseProgress = 1, while scrolling down): logo and
@@ -520,7 +520,6 @@ fun FoodBuzzAppHeader(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Text(" ⌄", color = Color.White, fontSize = 13.sp)
                         if (onWorkspacesClick != null) {
                             Spacer(Modifier.width(10.dp))
                             Row(
