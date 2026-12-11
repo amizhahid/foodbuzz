@@ -9,6 +9,7 @@ export interface TrackingLocation {
   lat: number;
   lng: number;
   updatedAt: number;
+  clientTs?: number;
   riderId: string | null;
 }
 
@@ -22,6 +23,16 @@ export class OrderTracker {
     const url = new URL(request.url);
     if (url.pathname === "/location" && request.method === "POST") {
       const loc = (await request.json()) as TrackingLocation;
+      const existing = await this.ctx.storage.get<TrackingLocation>("latest");
+      if (
+        existing &&
+        typeof loc.clientTs === "number" &&
+        typeof existing.clientTs === "number" &&
+        loc.clientTs < existing.clientTs
+      ) {
+        // Out-of-order/stale fix (queued retry, second device): keep latest.
+        return Response.json({ ok: true, ignored: "stale" });
+      }
       await this.ctx.storage.put("latest", loc);
       return Response.json({ ok: true });
     }

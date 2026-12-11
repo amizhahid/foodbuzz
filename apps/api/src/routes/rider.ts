@@ -120,11 +120,18 @@ app.post("/location", async (c) => {
     const order = await c.env.DB.prepare(
       "SELECT id, status FROM orders WHERE id = ? AND rider_id = ?",
     ).bind(b.orderId, rider.id).first<{ id: string; status: string }>();
-    if (order && ["picked_up", "on_the_way", "ready"].includes(order.status)) {
+    // Live customer tracking streams ONLY while the rider is on the way.
+    // Assigned/picked-up riders update their availability row above, but no
+    // customer-visible tracking position is published before departure, and
+    // nothing is accepted after delivery/cancellation.
+    if (order && order.status === "on_the_way") {
+      const clientTs =
+        typeof b.ts === "number" && Number.isFinite(b.ts) && b.ts > 0 ? b.ts : null;
       await putOrderLocation(c.env, order.id, {
         lat: b.lat as number,
         lng: b.lng as number,
         updatedAt: now,
+        ...(clientTs != null ? { clientTs } : {}),
         riderId: rider.id,
       });
     }

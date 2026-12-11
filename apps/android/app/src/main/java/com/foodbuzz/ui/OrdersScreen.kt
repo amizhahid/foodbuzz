@@ -353,13 +353,15 @@ fun OrderDetailScreen(
         }
     }
 
-    // Poll live rider GPS while the delivery is moving (Durable Object-backed endpoint).
+    // Poll live rider GPS only while the rider is on the way (tracking
+    // activates at on_the_way confirmation; polling stops on delivery,
+    // cancellation, or when this screen leaves composition).
     val currentStatus = order?.status
     LaunchedEffect(orderId, currentStatus) {
-        if (currentStatus == "picked_up" || currentStatus == "on_the_way") {
+        if (currentStatus == "on_the_way") {
             while (true) {
                 runCatching { tracking = ApiClient.fetchTracking(orderId) }
-                delay(10_000)
+                delay(7_000)
             }
         }
     }
@@ -823,8 +825,8 @@ fun OrderDetailScreen(
                         }
                     }
 
-                    // ── Live rider map (while moving) ──────────────────────
-                    if (current.status == "picked_up" || current.status == "on_the_way") {
+                    // ── Live rider map (waiting state until on_the_way) ────
+                    if (current.deliveryType == "platform" && !isCancelled && current.status != "rejected") {
                         TrackingCard(
                             tracking = tracking,
                             context = context,
@@ -1169,9 +1171,25 @@ private fun TrackingCard(
         Column(modifier = Modifier.padding(14.dp)) {
             Text("Live tracking", fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, color = Color(0xFF24132F))
             val t = tracking
+            var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(t?.updatedAt) {
+                while (true) {
+                    nowMs = System.currentTimeMillis()
+                    delay(15_000)
+                }
+            }
             if (t != null && t.available && t.lat != null && t.lng != null) {
                 t.distanceKm?.let { Text("Rider is about $it km away") }
                 Text("Last update: ${formatTime(t.updatedAt)}", fontSize = 13.sp)
+                if (t.updatedAt > 0 && nowMs - t.updatedAt > 60_000) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Location hasn't updated for a while — showing the rider's last known position.",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFB45309),
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 TrackingMapView(
                     riderLat = t.lat,
@@ -1185,7 +1203,15 @@ private fun TrackingCard(
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
                 }) { Text("View rider on map") }
             } else {
-                Text("Waiting for the rider's location… it appears here once they're moving.", fontSize = 14.sp)
+                Text(
+                    when (t?.status) {
+                        "delivered" -> "Delivered ✓"
+                        "on_the_way" -> "Connecting to the rider's GPS…"
+                        else -> "Rider will appear here once delivery starts."
+                    },
+                    fontSize = 14.sp,
+                    color = Color(0xFF756B78),
+                )
             }
         }
     }

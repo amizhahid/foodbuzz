@@ -811,21 +811,27 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
 
     LaunchedEffect(Unit) { reload() }
 
-    // Share GPS with the customer while the delivery is active (app-open Phase 2;
-    // a background foreground service is the Phase 3 upgrade).
+    // Live GPS sharing starts ONLY when the rider confirms "On the way"
+    // (status on_the_way) — never when merely assigned or picked up. The
+    // foreground RiderLocationService keeps collecting while the app is
+    // backgrounded; it stops when the order leaves on_the_way (delivered /
+    // cancelled), observed here via the status effect. Leaving this screen
+    // does NOT stop tracking mid-delivery (no dispose-stop).
     val status = order?.status
-    LaunchedEffect(orderId, status) {
-        if (status == "ready" || status == "picked_up" || status == "on_the_way") {
-            while (true) {
-                if (hasPermission && isActiveNow.value) {
-                    val loc = deviceLastLocation(context)
-                    if (loc != null) {
-                        lastLoc = loc
-                        runCatching { ApiClient.postRiderLocation(loc.first, loc.second, orderId) }
-                    }
-                }
-                delay(20_000)
+    LaunchedEffect(orderId, status, hasPermission) {
+        if (status == "on_the_way") {
+            if (hasPermission) {
+                RiderLocationService.start(context, orderId)
+            } else {
+                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
             }
+        } else if (status != null) {
+            RiderLocationService.stop(context)
+        }
+    }
+    LaunchedEffect(Unit) {
+        RiderLocationService.latestFix.collect { fix ->
+            if (fix != null) lastLoc = fix
         }
     }
 

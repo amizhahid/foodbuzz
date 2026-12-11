@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -176,9 +177,27 @@ fun TrackingMapView(
 
     LaunchedEffect(riderLat, riderLng, map) {
         val activeMap = map ?: return@LaunchedEffect
-        riderMarker?.remove()
-        riderMarker = activeMap.addMarker(
-            MarkerOptions().position(LatLng(riderLat, riderLng)).title("Rider"),
-        )
+        val existing = riderMarker
+        if (existing == null) {
+            riderMarker = activeMap.addMarker(
+                MarkerOptions().position(LatLng(riderLat, riderLng)).title("Rider"),
+            )
+            return@LaunchedEffect
+        }
+        // Smoothly animate the marker to the newest fix (~0.6s).
+        val from = existing.position
+        val startMs = withFrameMillis { it }
+        val durationMs = 600f
+        while (true) {
+            val elapsed = withFrameMillis { it } - startMs
+            val fraction = (elapsed / durationMs).coerceIn(0f, 1f)
+            existing.setPosition(
+                LatLng(
+                    from.latitude + (riderLat - from.latitude) * fraction,
+                    from.longitude + (riderLng - from.longitude) * fraction,
+                ),
+            )
+            if (fraction >= 1f) break
+        }
     }
 }

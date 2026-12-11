@@ -1758,9 +1758,10 @@ object ApiClient {
                 .optJSONObject("order") ?: JSONObject(),
         )
 
-    suspend fun postRiderLocation(lat: Double, lng: Double, orderId: String?) {
+    suspend fun postRiderLocation(lat: Double, lng: Double, orderId: String?, ts: Long? = null) {
         val body = JSONObject().put("lat", lat).put("lng", lng)
         if (orderId != null) body.put("orderId", orderId)
+        if (ts != null) body.put("ts", ts)
         request("/v1/rider/location", "POST", body, auth = true)
     }
 
