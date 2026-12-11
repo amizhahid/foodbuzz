@@ -53,7 +53,10 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.CartState
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun CartScreen(
@@ -63,6 +66,7 @@ fun CartScreen(
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
     onOpenRestaurant: ((String, String) -> Unit)? = null,
+    isActive: Boolean = true,
 ) {
     var cart by remember { mutableStateOf<CartState?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -74,11 +78,28 @@ fun CartScreen(
 
     fun reload() {
         scope.launch {
+            // Keep existing content visible during refreshes: only enter the
+            // blocking loader when there is nothing to show yet. A soft 12s
+            // timeout guarantees the loader can never spin indefinitely.
+            val keepContent = cart != null
+            if (!keepContent) loading = true
+            error = null
             try {
-                cart = ApiClient.fetchCart()
-                runCatching {
-                    val first = ApiClient.fetchAddresses().firstOrNull()
-                    deliverTo = first?.area?.takeIf { it.isNotBlank() } ?: first?.addressText?.take(42)
+                val loaded = withTimeoutOrNull(12_000) {
+                    coroutineScope {
+                        val cartD = async { ApiClient.fetchCart() }
+                        val addrD = async { runCatching { ApiClient.fetchAddresses().firstOrNull() } }
+                        val newCart = cartD.await()
+                        addrD.await().onSuccess { first ->
+                            deliverTo = first?.area?.takeIf { it.isNotBlank() } ?: first?.addressText?.take(42)
+                        }
+                        newCart
+                    }
+                }
+                if (loaded == null) {
+                    error = "Cart is taking too long to load. Check your connection and retry."
+                } else {
+                    cart = loaded
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
@@ -106,7 +127,11 @@ fun CartScreen(
         }
     }
 
-    LaunchedEffect(Unit) { reload() }
+    // Load on first entry and refresh (without blanking content) whenever
+    // the preserved Cart becomes active again.
+    LaunchedEffect(isActive) {
+        if (isActive) reload()
+    }
 
     val listState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(listState)
@@ -127,6 +152,23 @@ fun CartScreen(
         val current = cart
         when {
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
+            current == null && error != null -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "Couldn't load your cart",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF390014),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = { reload() }) {
+                        Text("Retry", fontWeight = FontWeight.Bold, color = Maroon)
+                    }
+                }
+            }
             current == null || current.items.isEmpty() -> {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 48.dp),

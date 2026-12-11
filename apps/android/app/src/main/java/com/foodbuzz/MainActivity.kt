@@ -809,6 +809,7 @@ private fun CustomerShell(
             CustomerScreen.Account,
             CustomerScreen.Orders,
             CustomerScreen.Favourites,
+            CustomerScreen.Cart,
         )
         LaunchedEffect(screen) {
             if (screen in preservedScreens && screen !in visitedScreens) {
@@ -846,6 +847,7 @@ private fun CustomerShell(
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
+            isActive = active,
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
