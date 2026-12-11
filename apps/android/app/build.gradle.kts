@@ -43,12 +43,40 @@ android {
         buildConfigField("String", "FIREBASE_APP_ID", "\"${project.findProperty("firebase.app.id") ?: "placeholder"}\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${project.findProperty("firebase.project.id") ?: "placeholder"}\"")
         buildConfigField("String", "FIREBASE_GCM_SENDER_ID", "\"${project.findProperty("firebase.gcm.sender.id") ?: "placeholder"}\"")
+        // Variant identity fields (overridden by the "next" flavor below).
+        buildConfigField("Boolean", "IS_NEXT", "false")
+        buildConfigField("String", "ENVIRONMENT", "\"default\"")
     }
 
-    // ONE unified app: customer / rider / restaurant / admin workspaces chosen after
-    // login by account capabilities (see MainActivity.UnifiedShell). The former
-    // per-role flavours (com.foodbuzz.customer/.rider/.restaurant/.admin) were
-    // replaced by this single package id (com.foodbuzz).
+    // Two independently installable applications from one codebase:
+    //  - standard: the production FoodBuzz app (com.foodbuzz, unchanged identity/versioning).
+    //  - next:     FoodBuzz Next testing app (com.foodbuzz.next), hard-pinned to the
+    //              staging API at build time AND at runtime (see ApiClient.baseUrl()).
+    // Both share all Kotlin/Compose code; only flavor config differs.
+    flavorDimensions += "env"
+    productFlavors {
+        create("standard") {
+            dimension = "env"
+            applicationId = "com.foodbuzz"
+            // versionCode/versionName/API_BASE_URL inherited from defaultConfig.
+        }
+        create("next") {
+            dimension = "env"
+            applicationId = "com.foodbuzz.next"
+            versionCode = 1
+            versionName = "0.1.0-next"
+            // Staging ONLY: unconditional (a -Papi.base.url production value can never leak in).
+            buildConfigField("String", "API_BASE_URL", "\"https://foodbuzz-api-staging.amiz.workers.dev/\"")
+            buildConfigField("Boolean", "IS_NEXT", "true")
+            buildConfigField("String", "ENVIRONMENT", "\"staging\"")
+            resValue("string", "app_name", "FoodBuzz Next")
+        }
+    }
+
+    // ONE unified codebase: customer / rider / restaurant / admin workspaces chosen
+    // after login by account capabilities (see MainActivity.UnifiedShell). The former
+    // per-role flavours were replaced by the single com.foodbuzz app ("standard"
+    // flavor below, identity unchanged) plus the separate "next" testing flavor.
 
     buildTypes {
         release {

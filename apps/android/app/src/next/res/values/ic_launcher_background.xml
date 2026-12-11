@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FoodBuzz Next testing app: orange launcher background distinguishes it
+     from production FoodBuzz (burgundy) in the launcher. Same cloche
+     foreground artwork; only the flavor resources differ. -->
+<resources>
+    <color name="ic_launcher_background">#FF7100</color>
+</resources>

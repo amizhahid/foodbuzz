@@ -574,7 +574,14 @@ object ApiClient {
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    private fun url(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
+    private fun url(path: String) = baseUrl().trimEnd('/') + path
+
+    // FoodBuzz Next (com.foodbuzz.next) is hard-pinned to staging at runtime,
+    // independent of the build-time API_BASE_URL, so the testing app can
+    // never reach production even if built with a production -Papi.base.url.
+    // The standard app keeps its configured API_BASE_URL untouched.
+    private fun baseUrl(): String =
+        if (BuildConfig.IS_NEXT) "https://foodbuzz-api-staging.amiz.workers.dev/" else BuildConfig.API_BASE_URL
 
     /** Resolves API-relative image paths (e.g. /v1/partner/images/:id) for Coil. */
     fun absoluteImageUrl(path: String?): String? {
