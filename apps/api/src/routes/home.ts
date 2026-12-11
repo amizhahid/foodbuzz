@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { isPromoCurrentlyValid, type PromoRow } from "./cart";
+import { requireUser } from "../lib/auth";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -39,9 +40,15 @@ app.get("/banners", async (c) => {
   }
 });
 
-/** Public coupons: currently-valid promos the homepage can advertise. */
+/** Public coupons: currently-valid promos the homepage can advertise.
+ * Customer-only eligibility: a valid session for a non-customer account
+ * (rider / partner / admin) receives no customer promotions. Anonymous
+ * public homepage use is unchanged. Role comes from the verified token's
+ * user row server-side, never from a client-supplied field. */
 app.get("/coupons", async (c) => {
   try {
+    const caller = await requireUser(c);
+    if (caller && caller.role !== "customer") return c.json({ items: [] });
     const rows = await c.env.DB.prepare(
       "SELECT * FROM promos WHERE is_active = 1 AND restaurant_id IS NULL ORDER BY created_at DESC LIMIT 20",
     ).all<PromoRow & { description: string | null }>();

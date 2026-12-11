@@ -1370,7 +1370,9 @@ object ApiClient {
     }
 
     suspend fun fetchHomeCoupons(): List<HomeCoupon> {
-        val items = request("/v1/home/coupons").optJSONArray("items") ?: JSONArray()
+        // Authenticated when a session exists so the backend can apply
+    // customer-only promotion eligibility; anonymous use stays public.
+        val items = request("/v1/home/coupons", auth = true).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i ->
             val c = items.optJSONObject(i) ?: JSONObject()
             HomeCoupon(

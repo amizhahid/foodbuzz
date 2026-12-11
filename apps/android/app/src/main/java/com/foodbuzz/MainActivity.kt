@@ -344,6 +344,7 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
         when (ws) {
             Workspace.Customer -> CustomerShell(
                 email = session.email,
+                accountRole = session.role,
                 onLogout = onLogout,
                 // Pure customer accounts never see the picker or a Workspaces button.
                 onSwitchWorkspace = if (hasRider || hasPartner || isAdmin) backToPicker else null,
@@ -703,6 +704,7 @@ private fun WorkspaceChoiceCard(
 @Composable
 private fun CustomerShell(
     email: String,
+    accountRole: String,
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
     isActive: Boolean = true,
@@ -726,8 +728,13 @@ private fun CustomerShell(
     }
     var showPromo by remember { mutableStateOf(true) }
     var promoCoupon by remember { mutableStateOf<HomeCoupon?>(null) }
-    LaunchedEffect(showPromo) {
-        if (showPromo && promoCoupon == null) {
+    // Customer-only promotion eligibility: authenticated customer account AND
+    // the Customer workspace is the active layer. The promo Dialog renders in
+    // its own window, so without the isActive gate it leaks over the
+    // preserved Rider/Partner/Admin layers after workspace switches.
+    val promoEligible = isActive && accountRole == "customer"
+    LaunchedEffect(showPromo, promoEligible) {
+        if (showPromo && promoEligible && promoCoupon == null) {
             runCatching { promoCoupon = ApiClient.fetchHomeCoupons().firstOrNull { it.type == "percent" } ?: ApiClient.fetchHomeCoupons().firstOrNull() }
         }
     }
@@ -938,7 +945,7 @@ private fun CustomerShell(
     }
 
     val activePromo = promoCoupon
-    if (!showExplainer && showPromo && screen is CustomerScreen.Home && activePromo != null) {
+    if (!showExplainer && promoEligible && showPromo && screen is CustomerScreen.Home && activePromo != null) {
         val clipboard = LocalClipboardManager.current
         var copied by remember { mutableStateOf(false) }
         val scaleAnim = androidx.compose.runtime.remember { Animatable(0.85f) }
