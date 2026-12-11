@@ -6,7 +6,14 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.MediaType.Companion.toMediaType
 import android.util.Log
 import okhttp3.OkHttpClient
@@ -15,7 +22,6 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** API error carrying the server's machine-readable `error` code (e.g. "cart_has_other_restaurant"). */
@@ -622,14 +628,36 @@ object ApiClient {
 
     private data class Raw(val status: Int, val body: String, val etag: String? = null)
 
-    private fun execute(request: Request): Raw {
+    /**
+     * Cancellable HTTP execution: uses OkHttp's async enqueue and cancels the
+     * underlying call when the awaiting coroutine is cancelled (e.g. the
+     * workspace screen is disposed during a switch), instead of blocking a
+     * dispatcher thread until the socket times out. Resume-once is guarded
+     * by the continuation's active state; the response body is fully read
+     * inside use{} before resuming.
+     */
+    private suspend fun execute(request: Request): Raw = suspendCancellableCoroutine { cont ->
         val startedNs = System.nanoTime()
-        val raw = client.newCall(request).execute().use { Raw(it.code, it.body?.string().orEmpty(), it.header("ETag")) }
-        if (BuildConfig.IS_NEXT) {
-            val ms = (System.nanoTime() - startedNs) / 1_000_000
-            Log.d("FBPerf", "${request.method} ${request.url.encodedPath} -> ${raw.status} in ${ms}ms")
-        }
-        return raw
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (BuildConfig.IS_NEXT) {
+                    val ms = (System.nanoTime() - startedNs) / 1_000_000
+                    Log.d("FBPerf", "${request.method} ${request.url.encodedPath} -> FAILED ${e.javaClass.simpleName} in ${ms}ms")
+                }
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val raw = response.use { Raw(it.code, it.body?.string().orEmpty(), it.header("ETag")) }
+                if (BuildConfig.IS_NEXT) {
+                    val ms = (System.nanoTime() - startedNs) / 1_000_000
+                    Log.d("FBPerf", "${request.method} ${request.url.encodedPath} -> ${raw.status} in ${ms}ms")
+                }
+                if (cont.isActive) cont.resume(raw)
+            }
+        })
     }
 
     /**
@@ -711,7 +739,7 @@ object ApiClient {
         parse(raw)
     }
 
-    private fun tryRefresh(): Boolean {
+    private suspend fun tryRefresh(): Boolean {
         val token = refreshToken ?: return false
         val body = JSONObject().put("refreshToken", token)
         val req = Request.Builder()
