@@ -375,6 +375,7 @@ app.get("/home", async (c) => {
   type Section = {
     key: string; title: string; type: string; order: number; items?: unknown[];
     restaurants?: unknown[]; products?: unknown[]; description?: string | null; bannerImageUrl?: string | null;
+    startTime?: string | null; endTime?: string | null;
   };
   const sections: Section[] = [];
 
@@ -549,6 +550,8 @@ app.get("/home", async (c) => {
         title: coll.title,
         description: coll.description,
         bannerImageUrl: imageUrl(origin, coll.banner_image_id),
+        startTime: coll.start_time,
+        endTime: coll.end_time,
         type: "collection",
         order: 34 + coll.display_order,
         restaurants: await slimRestaurants(db, origin, picked, now),
