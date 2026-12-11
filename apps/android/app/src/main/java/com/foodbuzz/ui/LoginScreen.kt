@@ -78,7 +78,7 @@ private enum class AuthMode { Login, Register, Forgot }
 
 private enum class RegisterRole(val apiValue: String, val label: String) {
     Customer("customer", "Customer"),
-    Restaurant("restaurant", "Restaurant"),
+    Restaurant("restaurant", "Restaurant / Grocery"),
     Rider("rider", "Rider"),
 }
 
@@ -88,6 +88,27 @@ private enum class RegisterRole(val apiValue: String, val label: String) {
  * registration for Customer / Restaurant Owner / Rider (email verification is
  * optional — accounts work immediately), and forgot-password via email reset code.
  */
+
+/** Segmented business-kind picker (Restaurant / Grocery Shop) for partner registration. */
+@Composable
+private fun BusinessKindSegment(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Maroon else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) Color.White else Color(0xFF24132F),
+        )
+    }
+}
+
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
@@ -101,6 +122,9 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var phone by remember { mutableStateOf("") }
     var vehicleType by remember { mutableStateOf("Motorbike") }
     var vehicleNumber by remember { mutableStateOf("") }
+    // Required business-kind choice for Restaurant / Grocery registration
+    // ("restaurant" | "grocery"); null = not chosen yet (submit is blocked).
+    var businessKind by remember { mutableStateOf<String?>(null) }
     var restaurantName by remember { mutableStateOf("") }
     var restaurantAddress by remember { mutableStateOf("") }
     var deliveryMode by remember { mutableStateOf("both") }
@@ -489,7 +513,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     }
                     Box(modifier = Modifier.width(1.dp).height(44.dp).background(Color(0xFFEFDFC8)))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        TrioItem(FoodBuzzIcons.Store, "Manage Restaurant") { switchMode(AuthMode.Register); role = RegisterRole.Restaurant }
+                        TrioItem(FoodBuzzIcons.Store, "Restaurant / Grocery") { switchMode(AuthMode.Register); role = RegisterRole.Restaurant }
                     }
                 }
             }
@@ -507,7 +531,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         }
                         val subtitle = when (option) {
                             RegisterRole.Customer -> "Order food &\nshop easily"
-                            RegisterRole.Restaurant -> "Manage your\nrestaurant"
+                            RegisterRole.Restaurant -> "Manage your restaurant or grocery shop."
                             RegisterRole.Rider -> "Deliver orders\n& earn"
                         }
                         Box(modifier = Modifier.weight(1f)) {
@@ -589,12 +613,56 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 when (role) {
                     RegisterRole.Customer -> Unit
                     RegisterRole.Restaurant -> {
+                        val isGrocery = businessKind == "grocery"
                         Spacer(Modifier.height(20.dp))
-                        Text("Restaurant details", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Business type", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White)
+                                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(16.dp))
+                                .padding(4.dp),
+                        ) {
+                            BusinessKindSegment(
+                                label = "Restaurant",
+                                selected = businessKind == "restaurant",
+                                modifier = Modifier.weight(1f),
+                            ) { businessKind = "restaurant" }
+                            BusinessKindSegment(
+                                label = "Grocery Shop",
+                                selected = businessKind == "grocery",
+                                modifier = Modifier.weight(1f),
+                            ) { businessKind = "grocery" }
+                        }
+                        if (businessKind == null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Required — please select Restaurant or Grocery Shop.",
+                                fontSize = 12.5.sp,
+                                color = Color(0xFFB4232E),
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            if (isGrocery) "Grocery shop details" else "Restaurant details",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                         Spacer(Modifier.height(12.dp))
-                        AuthTextField(value = restaurantName, onValueChange = { restaurantName = it }, label = "Restaurant name")
+                        AuthTextField(
+                            value = restaurantName,
+                            onValueChange = { restaurantName = it },
+                            label = if (isGrocery) "Grocery shop name" else "Restaurant name",
+                        )
                         Spacer(Modifier.height(12.dp))
-                        AuthTextField(value = restaurantAddress, onValueChange = { restaurantAddress = it }, label = "Restaurant address")
+                        AuthTextField(
+                            value = restaurantAddress,
+                            onValueChange = { restaurantAddress = it },
+                            label = if (isGrocery) "Shop address" else "Restaurant address",
+                        )
                         Spacer(Modifier.height(12.dp))
                         Text("How will orders be delivered?", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(8.dp))
@@ -657,7 +725,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             } else {
                                 locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                             }
-                        }) { Text("Use my current location for the restaurant") }
+                        }) { Text("Use my current location for the business") }
                     }
                     RegisterRole.Rider -> {
                         Spacer(Modifier.height(20.dp))
@@ -678,14 +746,19 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     }
                 } else {
                     FoodBuzzPrimaryButton(
-                            text = when (role) { RegisterRole.Customer -> "Create Customer Account  →"; RegisterRole.Restaurant -> "Create Restaurant Account  →"; RegisterRole.Rider -> "Create Rider Account  →" },
+                            text = when (role) {
+                                RegisterRole.Customer -> "Create Customer Account  →"
+                                RegisterRole.Restaurant -> if (businessKind == "grocery") "Create Grocery Shop Account  →" else "Create Restaurant Account  →"
+                                RegisterRole.Rider -> "Create Rider Account  →"
+                            },
                             onClick = {
                             when {
                                 name.isBlank() -> error = "Please enter your name."
                                 !email.contains("@") -> error = "Please enter a valid email."
                                 password.length < 8 -> error = "Password must be at least 8 characters."
                                 password != confirmPassword -> error = "Passwords don't match."
-                                role == RegisterRole.Restaurant && restaurantName.isBlank() -> error = "Please enter your restaurant name."
+                                role == RegisterRole.Restaurant && businessKind == null -> error = "Please choose Restaurant or Grocery Shop."
+                                role == RegisterRole.Restaurant && restaurantName.isBlank() -> error = if (businessKind == "grocery") "Please enter your grocery shop name." else "Please enter your restaurant name."
                                 role == RegisterRole.Rider && vehicleNumber.isBlank() -> error = "Please enter your vehicle number."
                                 else -> {
                                     busy = true
@@ -703,6 +776,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                                 restaurantLat = restLat.trim().toDoubleOrNull(),
                                                 restaurantLng = restLng.trim().toDoubleOrNull(),
                                                 deliveryMode = deliveryMode,
+                                                businessType = businessKind,
                                                 vehicleType = vehicleType.ifBlank { null },
                                                 vehicleNumber = vehicleNumber.ifBlank { null },
                                             )

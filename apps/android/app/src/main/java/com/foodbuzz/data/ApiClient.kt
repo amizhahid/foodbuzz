@@ -953,6 +953,7 @@ object ApiClient {
         restaurantLat: Double? = null,
         restaurantLng: Double? = null,
         deliveryMode: String? = null,
+        businessType: String? = null,
         vehicleType: String? = null,
         vehicleNumber: String? = null,
     ): Session {
@@ -967,6 +968,7 @@ object ApiClient {
                 .put("name", restaurantName.orEmpty())
                 .put("addressText", restaurantAddress.orEmpty())
                 .put("deliveryMode", deliveryMode ?: "both")
+            businessType?.let { restaurant.put("businessType", it) }
             if (restaurantLat != null && restaurantLng != null) {
                 restaurant.put("lat", restaurantLat)
                 restaurant.put("lng", restaurantLng)
