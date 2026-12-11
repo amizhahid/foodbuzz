@@ -144,7 +144,7 @@ typed grocery UI remain branch-only pending an authorized v11 build.
 - **CI artifact finding:** the pre-existing `android.yml` ran
   `assembleDebug` in the runner (ephemeral) and attempted artifact
   upload — **0 artifacts stored** (account quota; verified via API
-  `total_count: 0`), nothing published to any Release.und Policy
+  `total_count: 0`), nothing published to any Release. Policy
   correction applied same day: `android.yml` now runs compile +
   unit-test tasks only (commit `d4c54be`, fast-forwarded to main in
   `fa946a1`); verification run `48782356113` succeeded with
