@@ -1,0 +1,104 @@
+# Consolidated integration & release-readiness audit — candidate v11
+
+Date: 2026-12-11 · Baseline installed client: v10 (`com.foodbuzz.next`
+v10/0.10.0-next). Scope: customer, Business Partner, Admin, Rider for both
+Restaurant and Grocery. **No APK built; no deploy in this audit.**
+
+## Feature manifest
+
+Legend: **v10** = already in installed v10 · **Live** = on staging backend
+now (works with v10 today) · **v11-branch** = implemented in branch,
+compile-verified, needs authorized APK · **Tested** = how verified here.
+
+| Capability | v10 | Live backend | v11 branch | Tested |
+|---|---|---|---|---|
+| Food discovery/home/search/categories/collections | ✅ | ✅ restaurant-only enforced | — (unchanged) | Suites + staging reads |
+| Restaurant detail/menu/cart/checkout/tracking | ✅ | ✅ (+`businessType` additive) | — | Suites + staging order compare |
+| Reviews (verified orders, distribution, replies, moderation) | ✅ (write/edit/delete, partner reply, admin moderation) | ✅ migration 0012 deployed earlier | — | Reviews suite green |
+| Remote config (ETag/LKG/rollback/audit) | ✅ | ✅ staging v9 | — | Announcement + phase7 suites |
+| Home Announcement (message/bg/icon-image/schedule) | ✅ renders | ✅ scheduled serving live | Admin Android tab (below) | Announcement suite + live publish |
+| Admin web: Remote Config + Home Announcement + Business Mgmt | ❌ (web only) | ✅ API live | Web code ready; **hosted deploy waits merge-to-main** | Build + local screenshot + API suites |
+| Admin Android: Announcement tab | ❌ (v10 lacks it) | API live | ✅ branch | Compile |
+| Admin Android: type badge on businesses | ❌ | API field live after deploy* | ✅ branch | Compile |
+| Admin Android: business filter/delete/type-change | ❌ | ✅ API live | ❌ not implemented (gap) | API suite local |
+| Grocery customer: shops/products/cart/checkout/tracking | ❌ (v10 Grocery page reads restaurant list) | ✅ typed endpoints live | ✅ branch (Next-gated) | Full local journey incl. rider delivery |
+| Partner panel: Restaurant mode | ✅ | ✅ | labels type-aware | Suites |
+| Partner panel: Grocery mode | ❌ label only in v10? no | ✅ same APIs | ✅ branch (subtitle/badge/Menu→Products/roleLabel) | Suites + compile |
+| Rider workflows (both types) | ✅ | ✅ via assignment flow | — | Stage-2 suite (grocery delivery) |
+| Workspace-switch performance | ⚠️ sequential (v10) | ✅ batch serializer live (orders ~14× local) | ✅ parallel+dedupe+cancellable (branch) | Local timings; device pending FBPerf |
+| Branding: launcher label/icon | ✅ FoodBuzz/burgundy (in v10) | — | `brand_name` token branch (parser/header, def. FoodBuzz) | Compile |
+| Production signing stub | — | — | ✅ branch fail-closed (inactive) | Dry-run verified earlier |
+
+\* Admin restaurants list `businessType` field is committed in this audit
+round but **not yet deployed** (deploy held for owner approval per stage
+rules); Android badge activates once both land (badge defaults safely to
+“Restaurant” on older payloads).
+
+## Findings
+
+### Critical
+None. No auth bypass, no cross-type leakage found, no broken restaurant
+flow. Deletion/type-change guards verified.
+
+### Medium
+1. **Android admin parity gap:** in-app admin lacks business filter,
+   type-change, and safe-delete (web has all three). Grocery businesses
+   are manageable in-app only via generic restaurant controls. Recommend
+   adding to v11 branch follow-up or accepting web-only management.
+2. **v10 Grocery page semantics:** until v11, the installed Grocery tab
+   shows restaurants as “shops” (legacy behavior preserved by design).
+   Backend separation prevents leakage but cannot fix the legacy screen.
+3. **Grocery category chips** in the Next GroceryScreen still filter by
+   legacy keyword heuristics (name/description) rather than product
+   global categories — functional, coarse.
+4. **Hosted dashboard lag:** Business Management + Home Announcement web
+   UIs are branch-only until merge-to-main deploy (GitHub won’t dispatch
+   the preview workflow from a non-default branch).
+
+### Low
+- Partner item form wording remains food-flavored in places (hints/
+  subtitles); core labels (Products, type badge) are type-aware.
+- Grocery detail endpoint returns no modifier groups (variants exist in
+  partner CRUD and in the shared menu endpoint used by shop detail, so
+  customer detail via menu is complete; the typed detail serializer is
+  intentionally minimal).
+- Discovery TTFB ~0.6–0.77s on staging remains the slowest public call
+  (sequential-by-design dedup) — backend restructure deferred.
+- `FBPerf` device measurements outstanding (no emulator/device here).
+
+### Security spot-checks (this audit)
+- Admin business endpoints: anon 401 / customer 403 / partner 403 matrix
+  green; partner self-retype 422; deletion exact-name + active-order 409;
+  audit rows written. Feature flags remain UX-only; server enforces all
+  authorization. FBPerf logs paths/status/ms only (Next-gated).
+
+## Regression results (this audit, local disposable DB + staging reads)
+
+- Suites green: business (stage 1), business stage-2 (journey, promo
+  isolation, type-change guard, deletion matrix, authZ), phase7,
+  announcement, reviews — all failures: none.
+- API vitest 16/16; `tsc` clean; dashboard build clean; both Android
+  flavors compile (incl. new badge/roleLabel changes).
+- Staging reads: health 200, config v9 (announcement visible, owner-edited
+  message intact), food list restaurant-only, grocery shops 200,
+  discovery 200, admin endpoints 401 unauthenticated.
+- Fresh-DB 0001→0014 chain + deletion simulation: PASS (stage-2).
+
+## Recommendation
+
+Branch is ready for an explicitly authorized build sequence:
+1. Approve staging deploy of the small additive admin-list `businessType`
+   field (or fold into the v11 train).
+2. Optionally close the Android-admin parity gap in branch first
+   (filter/type/delete) — small, compile-checkable.
+3. Authorize **v11** build carrying: grocery customer experience,
+   partner-mode completion, Android admin announcement + type badge,
+   performance package, discovery retry card. Verify on device with
+   `FBPerf` (switch timings), grocery journey, and announcement edit
+   round-trip.
+4. Merge-to-main separately for hosted dashboard (Business Management +
+   Home Announcement + Remote Config preview).
+
+Until authorization: **no APK built/published, no deploy, no package
+change** — v10 remains the installed baseline and all previous release
+assets are preserved.

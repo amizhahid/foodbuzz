@@ -347,7 +347,7 @@ app.get("/restaurants", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const rows = await c.env.DB.prepare(
-    `SELECT r.id, r.name, r.slug, r.delivery_mode, r.commission_percent, r.is_open, r.is_active, r.rating_avg,
+    `SELECT r.id, r.name, r.slug, r.delivery_mode, r.business_type, r.commission_percent, r.is_open, r.is_active, r.rating_avg,
             r.logo_image_id, r.cover_image_id, r.gallery_image_ids,
             u.email AS owner_email
      FROM restaurants r LEFT JOIN users u ON u.id = r.owner_user_id
@@ -358,6 +358,7 @@ app.get("/restaurants", async (c) => {
     id: r.id,
     name: r.name,
     slug: r.slug,
+    businessType: (r as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
     deliveryMode: r.delivery_mode,
     commissionPercent: r.commission_percent,
     isOpen: r.is_open === 1,

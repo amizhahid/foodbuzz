@@ -667,7 +667,11 @@ fun RestaurantMobileScreen(
         )
         AccountHeaderCard(
             email = email,
-            roleLabel = "Restaurant partner",
+            roleLabel = if (BuildConfig.IS_NEXT) {
+                if (restaurant?.businessType == "grocery") "Grocery shop partner" else "Business partner"
+            } else {
+                "Restaurant partner"
+            },
             avatarIconRes = FoodBuzzIcons.Person,
             avatarUrl = unifiedProfile?.avatarUrl,
             avatarName = unifiedProfile?.displayName,

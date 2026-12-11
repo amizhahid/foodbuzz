@@ -336,6 +336,7 @@ data class AdminUser(
 data class AdminRestaurant(
     val id: String,
     val name: String,
+    val businessType: String = "restaurant",
     val deliveryMode: String,
     val commissionPercent: Double,
     val isOpen: Boolean,
@@ -1969,6 +1970,7 @@ object ApiClient {
             AdminRestaurant(
                 id = r.optString("id"),
                 name = r.optString("name"),
+                businessType = r.optString("businessType").takeIf { it == "grocery" } ?: "restaurant",
                 deliveryMode = r.optString("deliveryMode"),
                 commissionPercent = r.optDouble("commissionPercent"),
                 isOpen = r.optBoolean("isOpen"),

@@ -1878,6 +1878,18 @@ fun AdminMobileScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(restaurant.name, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                        if (com.foodbuzz.BuildConfig.IS_NEXT) {
+                                            Box(
+                                                modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xFFFFF1DE)).padding(horizontal = 8.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    if (restaurant.businessType == "grocery") "Grocery" else "Restaurant",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFB45309),
+                                                )
+                                            }
+                                        }
                                         Box(
                                             modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (isOpen) Color(0xFFD9F5E3) else Color(0xFFFDE3E5)).padding(horizontal = 9.dp, vertical = 3.dp),
                                         ) {
