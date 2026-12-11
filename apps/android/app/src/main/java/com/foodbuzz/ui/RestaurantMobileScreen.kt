@@ -846,6 +846,15 @@ fun RestaurantMobileScreen(
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(rest.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                            if (BuildConfig.IS_NEXT) {
+                                                Spacer(Modifier.height(3.dp))
+                                                Text(
+                                                    if (rest.businessType == "grocery") "Grocery Shop · stacks grocery products" else "Restaurant · food menu",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White.copy(alpha = 0.85f),
+                                                )
+                                            }
                                             Spacer(Modifier.height(4.dp))
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Box(

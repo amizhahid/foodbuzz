@@ -52,6 +52,7 @@ data class RestaurantSummary(
     val etaMinutes: Int? = null,
     val cuisine: String? = null,
     val cuisineId: String? = null,
+    val businessType: String = "restaurant",
     val distanceKm: Double? = null,
     val offer: DiscoveryOffer? = null,
     val addressText: String?,
@@ -925,6 +926,7 @@ object ApiClient {
             else json.optInt("etaMinutes", json.optInt("eta_minutes")),
         cuisine = json.optStr("cuisine"),
         cuisineId = json.optStr("cuisineId"),
+        businessType = json.optString("businessType").takeIf { it == "grocery" } ?: "restaurant",
         distanceKm = if (json.isNull("distanceKm")) null else json.optDouble("distanceKm"),
         offer = json.optJSONObject("offer")?.let { parseDiscoveryOffer(it) },
         addressText = json.optString("address_text", json.optString("addressText")).ifBlank { null },
@@ -1081,6 +1083,44 @@ object ApiClient {
                 },
             )
         }
+    }
+
+    /** Grocery shops only (backend-enforced business_type=grocery). */
+    suspend fun fetchGroceryShops(): List<RestaurantSummary> {
+        val items = request("/v1/grocery/shops?limit=50").optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { parseRestaurant(items.optJSONObject(it) ?: JSONObject()) }
+    }
+
+    data class GroceryShopDetail(
+        val shop: RestaurantSummary?,
+        val items: List<MenuItem>,
+    )
+
+    /** Grocery shop detail with products (same MenuItem model as food menus). */
+    suspend fun fetchGroceryShop(shopId: String): GroceryShopDetail {
+        val json = request("/v1/grocery/shops/$shopId")
+        val shop = json.optJSONObject("shop")?.let { parseRestaurant(it) }
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val items = List(itemsJson.length()) { i ->
+            val it = itemsJson.optJSONObject(i) ?: JSONObject()
+            MenuItem(
+                id = it.optString("id"),
+                categoryId = it.optStr("categoryId"),
+                name = it.optString("name"),
+                description = it.optStr("description"),
+                pricePoisha = it.optInt("pricePoisha"),
+                imageUrl = it.optStr("imageUrl"),
+                isVeg = it.optBoolean("isVeg"),
+                isAvailable = it.optBoolean("isAvailable"),
+                modifiers = emptyList(),
+                compareAtPoisha = if (it.isNull("compareAtPoisha")) null else it.optInt("compareAtPoisha"),
+                stockStatus = it.optString("stockStatus", "in_stock"),
+                prepTimeMin = if (it.isNull("prepTimeMin")) null else it.optInt("prepTimeMin"),
+                globalCategoryId = it.optStr("globalCategoryId"),
+                globalCategoryName = it.optStr("categoryName"),
+            )
+        }
+        return GroceryShopDetail(shop = shop, items = items)
     }
 
     /** Restaurant exploration with real backend filters/sort/pagination. */

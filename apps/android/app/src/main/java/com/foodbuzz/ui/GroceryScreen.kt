@@ -77,12 +77,24 @@ fun GroceryScreen(
 
     LaunchedEffect(Unit) {
         try {
-            val all = ApiClient.fetchRestaurants("")
-            shops = all
-            val featured = all.firstOrNull()
-            featuredShop = featured
-            if (featured != null) {
-                products = ApiClient.fetchMenu(featured.id).items.filter { it.isAvailable }.take(12)
+            if (com.foodbuzz.BuildConfig.IS_NEXT) {
+                // Typed grocery experience: backend-enforced grocery shops +
+                // their products (same cart/checkout/order pipeline).
+                val all = ApiClient.fetchGroceryShops()
+                shops = all
+                val featured = all.firstOrNull()
+                featuredShop = featured
+                if (featured != null) {
+                    products = ApiClient.fetchGroceryShop(featured.id).items.filter { it.isAvailable }.take(12)
+                }
+            } else {
+                val all = ApiClient.fetchRestaurants("")
+                shops = all
+                val featured = all.firstOrNull()
+                featuredShop = featured
+                if (featured != null) {
+                    products = ApiClient.fetchMenu(featured.id).items.filter { it.isAvailable }.take(12)
+                }
             }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
@@ -335,7 +347,16 @@ fun GroceryScreen(
                         }
                     }
                     if (visibleShops.isEmpty()) {
-                        item { Text("No shops in this category yet in the demo catalog.", color = Color(0xFF6B6159)) }
+                        item {
+                            Text(
+                                if (com.foodbuzz.BuildConfig.IS_NEXT && category == "All") {
+                                    "No grocery shops yet — check back soon."
+                                } else {
+                                    "No shops in this category yet in the demo catalog."
+                                },
+                                color = Color(0xFF6B6159),
+                            )
+                        }
                     }
                     items(visibleShops, key = { it.id }) { shop ->
                         Row(
