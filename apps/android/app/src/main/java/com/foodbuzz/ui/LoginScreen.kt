@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -177,10 +176,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        // ── Illustrated brand header: supplied artwork per mode (login =
-        // customer welcome banner, register = three-account-types banner).
-        // Forgot-password keeps the legacy burgundy header below.
-        if (mode == AuthMode.Forgot) {
+        // ── Burgundy branded header: logo + motto + food photography ───
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -252,13 +248,14 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         FoodBuzzIcon(if (mode == AuthMode.Register) FoodBuzzIcons.Burger else FoodBuzzIcons.Biryani, tint = BrandGold, size = 58.dp)
-                        AsyncImage(
-                            model = if (mode == AuthMode.Register) {
-                                "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/62/NCI_Visuals_Food_Hamburger.jpg/960px-NCI_Visuals_Food_Hamburger.jpg"
-                            } else {
-                                "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Dum_Biryani_Plate.jpg/960px-Dum_Biryani_Plate.jpg"
-                            },
-                            contentDescription = "FoodBuzz food",
+                        // Supplied-illustration crop (customer / rider+owner)
+                        // fitted into the existing photo container unchanged.
+                        Image(
+                            painter = painterResource(
+                                if (mode == AuthMode.Register) R.drawable.foodbuzz_registration_illustration
+                                else R.drawable.foodbuzz_login_illustration,
+                            ),
+                            contentDescription = "FoodBuzz",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -285,41 +282,6 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     close()
                 }
                 drawPath(wave, BrandOrange)
-            }
-        }
-        } else {
-            // Supplied banner artwork (contains its own logo/headline — no
-            // duplicated text overlays). Aspect ratios match the source files
-            // (login 1568x679, registration 1568x572) so nothing distorts.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaroonGradient)
-                    .statusBarsPadding(),
-            ) {
-                Image(
-                    painter = painterResource(
-                        if (mode == AuthMode.Login) R.drawable.foodbuzz_login_header
-                        else R.drawable.foodbuzz_registration_header,
-                    ),
-                    contentDescription = if (mode == AuthMode.Login) {
-                        "Welcome Customers — order your favourite food and groceries on FoodBuzz"
-                    } else {
-                        "Create your FoodBuzz account — join as customer, rider or restaurant owner"
-                    },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(if (mode == AuthMode.Login) 1568f / 679f else 1568f / 572f),
-                )
-                // Invisible long-press target preserving the icon-catalog
-                // shortcut that used to sit on the logo (top-left corner).
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .size(84.dp)
-                        .combinedClickable(onClick = {}, onLongClick = { showIconCatalog = true }),
-                )
             }
         }
 
