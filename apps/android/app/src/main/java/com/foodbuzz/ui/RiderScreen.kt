@@ -16,6 +16,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
@@ -760,6 +763,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
     }
 
     fun transition(action: String) {
+        if (busy) return // repeated taps while a transition is in flight are ignored
         busy = true
         error = null
         scope.launch {
@@ -778,122 +782,315 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaroonGradient)
+            .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        TextButton(onClick = onBack) { Text("← Back") }
+        // Back — explicit white pill so it stays readable on burgundy.
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White)
+                .clickable(onClick = onBack)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            Text("←  Back", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+        }
+        Spacer(Modifier.height(16.dp))
         val current = order
         when {
-            loading -> Box(modifier = Modifier.fillMaxWidth().height(380.dp), contentAlignment = Alignment.Center) { BrandLoader() }
+            loading -> Box(modifier = Modifier.fillMaxWidth().height(380.dp), contentAlignment = Alignment.Center) {
+                BrandLoader(darkBackground = true)
+            }
             current == null -> {
-                ErrorText(error)
-                Text("Order not found.")
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White)
+                        .padding(16.dp),
+                ) {
+                    Column {
+                        ErrorText(error)
+                        Text(
+                            "Order not found.",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF24152A),
+                        )
+                    }
+                }
             }
             else -> {
-                Text(current.orderCode, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(current.restaurantName)
-                Text(orderStatusLabel(current.status), fontWeight = FontWeight.Bold)
-                ErrorText(error)
-                Spacer(Modifier.height(12.dp))
+                // ── Header on burgundy: white/cream text + light status pill ──
+                Text(current.orderCode, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Spacer(Modifier.height(2.dp))
+                Text(current.restaurantName, fontSize = 15.sp, color = CreamBg)
+                Spacer(Modifier.height(10.dp))
+                StatusPill(orderStatusLabel(current.status), current.status)
+                if (!error.isNullOrBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) { ErrorText(error) }
+                }
+                Spacer(Modifier.height(16.dp))
 
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Customer", fontWeight = FontWeight.Bold)
-                        Text(current.customerName ?: "Customer")
-                        current.customerPhone?.let { Text(it) }
-                        current.addressText?.let { Text(it, fontSize = 13.sp) }
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // ── Customer card (light surface, dark readable text) ──
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Customer", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            current.customerName ?: "Customer",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF24152A),
+                        )
+                        current.customerPhone?.let { phone ->
+                            Spacer(Modifier.height(2.dp))
+                            Text(phone, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
+                        }
+                        current.addressText?.let { address ->
+                            Spacer(Modifier.height(2.dp))
+                            Text(address, fontSize = 13.5.sp, color = Color(0xFF77717A), lineHeight = 18.sp)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             current.customerPhone?.let { phone ->
-                                Button(onClick = {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
-                                    }
-                                }) { Text("Call") }
+                                Button(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Maroon,
+                                        contentColor = Color.White,
+                                    ),
+                                ) { Text("Call", fontWeight = FontWeight.Bold) }
                             }
                             if (current.lat != null && current.lng != null) {
-                                Button(onClick = {
-                                    val navUri = Uri.parse("google.navigation:q=${current.lat},${current.lng}&mode=driving")
-                                    val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${current.lat},${current.lng}")
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, navUri))
-                                    }.onFailure {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
-                                    }
-                                }) { Text("Navigate") }
+                                OutlinedButton(
+                                    onClick = {
+                                        val navUri = Uri.parse("google.navigation:q=${current.lat},${current.lng}&mode=driving")
+                                        val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${current.lat},${current.lng}")
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, navUri))
+                                        }.onFailure {
+                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.5.dp, Maroon),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Maroon),
+                                ) { Text("Navigate", fontWeight = FontWeight.Bold) }
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
                         if (!hasPermission) {
-                            Spacer(Modifier.height(8.dp))
-                            Text("Live tracking is off — location permission needed so the customer can follow you.", fontSize = 13.sp)
+                            Text(
+                                "Live tracking is off — location permission needed so the customer can follow you.",
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF77717A),
+                                lineHeight = 17.sp,
+                            )
                             TextButton(onClick = {
                                 permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                            }) { Text("Allow location sharing") }
+                            }) { Text("Allow location sharing", fontWeight = FontWeight.Bold, color = Maroon) }
                         } else {
-                            Text("Sharing your location with the customer every 20s while this delivery is active.", fontSize = 13.sp)
+                            Text(
+                                "Sharing your location with the customer every 20s while this delivery is active.",
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF77717A),
+                                lineHeight = 17.sp,
+                            )
                         }
                     }
                 }
 
+                // ── Map (white frame card; MapLibre view + markers unchanged) ──
                 lastLoc?.let { loc ->
                     val custLat = current.lat
                     val custLng = current.lng
                     if (custLat != null && custLng != null) {
-                        Spacer(Modifier.height(12.dp))
-                        TrackingMapView(
-                            riderLat = loc.first,
-                            riderLng = loc.second,
-                            customerLat = custLat,
-                            customerLng = custLng,
-                        )
+                        Spacer(Modifier.height(16.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.White)
+                                .padding(8.dp),
+                        ) {
+                            TrackingMapView(
+                                riderLat = loc.first,
+                                riderLng = loc.second,
+                                customerLat = custLat,
+                                customerLng = custLng,
+                                modifier = Modifier.clip(RoundedCornerShape(14.dp)),
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "Customer location — tap Navigate for turn-by-turn directions.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.5.sp,
+                            color = CreamBg.copy(alpha = 0.85f),
                         )
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-                Text("Items", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                for (item in current.items) {
-                    Text("${item.qty} × ${item.name} — ${formatTaka(item.lineTotalPoisha)}")
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("Total: ${formatTaka(current.totalPoisha)}")
-                if (current.paymentMethod == "cod") {
-                    Text("Cash to collect: ${formatTaka(current.totalPoisha)}", fontWeight = FontWeight.Bold)
-                } else {
-                    Text("Paid online (${current.paymentMethod}) — no cash to collect.")
-                }
-
+                // ── Order summary card (server-provided totals only) ──
                 Spacer(Modifier.height(16.dp))
-                if (busy) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                        BrandLoader()
-                    }
-                } else {
-                    when (current.status) {
-                        "ready" -> Button(onClick = { transition("pickup") }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Picked up from restaurant")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Items", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                        Spacer(Modifier.height(10.dp))
+                        if (current.items.isEmpty()) {
+                            Text("No items on this order.", fontSize = 14.sp, color = Color(0xFF77717A))
                         }
-                        "picked_up" -> Button(onClick = { transition("on-the-way") }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Start delivery (on the way)")
+                        current.items.forEachIndexed { index, item ->
+                            if (index > 0) Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    "${item.qty} × ${item.name}",
+                                    fontSize = 14.5.sp,
+                                    color = Color(0xFF24152A),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    formatTaka(item.lineTotalPoisha),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF24152A),
+                                )
+                            }
                         }
-                        "on_the_way" -> Button(onClick = { transition("deliver") }, modifier = Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(12.dp))
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFEDE6DA)))
+                        Spacer(Modifier.height(12.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Subtotal", fontSize = 14.sp, color = Color(0xFF77717A))
+                            Text(formatTaka(current.subtotalPoisha), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Delivery fee", fontSize = 14.sp, color = Color(0xFF77717A))
+                            Text(formatTaka(current.deliveryFeePoisha), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
+                        }
+                        if (current.discountPoisha > 0) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Discount", fontSize = 14.sp, color = Color(0xFF77717A))
+                                Text("−${formatTaka(current.discountPoisha)}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                            Text(formatTaka(current.totalPoisha), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        if (current.paymentMethod == "cod") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFFFFF3D9))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Cash to collect", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4A0015))
+                                    Text(formatTaka(current.totalPoisha), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4A0015))
+                                }
+                            }
+                        } else {
                             Text(
-                                if (current.paymentMethod == "cod") {
-                                    "Mark delivered — collected ${formatTaka(current.totalPoisha)}"
-                                } else {
-                                    "Mark delivered"
-                                },
+                                "Paid online (${current.paymentMethod.uppercase()}) — no cash to collect.",
+                                fontSize = 13.5.sp,
+                                color = Color(0xFF77717A),
                             )
                         }
-                        "delivered" -> Text("Delivered ✓")
-                        else -> Text("Waiting for status: ${current.status}")
                     }
+                }
+
+                // ── Primary lifecycle action (unchanged transitions) ──
+                Spacer(Modifier.height(20.dp))
+                when (current.status) {
+                    "ready", "picked_up", "on_the_way" -> {
+                        val action = when (current.status) {
+                            "ready" -> "pickup"
+                            "picked_up" -> "on-the-way"
+                            else -> "deliver"
+                        }
+                        val label = when (current.status) {
+                            "ready" -> "Picked up from restaurant"
+                            "picked_up" -> "Start delivery (on the way)"
+                            else -> if (current.paymentMethod == "cod") {
+                                "Mark delivered — collected ${formatTaka(current.totalPoisha)}"
+                            } else {
+                                "Mark delivered"
+                            }
+                        }
+                        Button(
+                            onClick = { transition(action) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Maroon,
+                                disabledContainerColor = Color.White.copy(alpha = 0.65f),
+                                disabledContentColor = Maroon.copy(alpha = 0.75f),
+                            ),
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = Maroon,
+                                    strokeWidth = 2.5.dp,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("Updating…", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            } else {
+                                Text(label, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    "delivered" -> Text(
+                        "Delivered ✓",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandGold,
+                    )
+                    else -> Text(
+                        "Waiting for status: ${current.status}",
+                        fontSize = 14.sp,
+                        color = CreamBg.copy(alpha = 0.85f),
+                    )
                 }
                 Spacer(Modifier.height(24.dp))
             }
