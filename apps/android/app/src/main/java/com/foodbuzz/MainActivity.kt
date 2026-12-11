@@ -17,6 +17,7 @@ import com.foodbuzz.ui.CreamBg
 import android.Manifest
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -308,6 +309,17 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
 
     val backToPicker: () -> Unit = { workspace = Workspace.Picker }
 
+    // Lightweight switch-latency instrumentation (Next only, logcat tag FBPerf):
+    // measures tap -> destination first composition. No user data logged.
+    var switchStartNs by remember { mutableStateOf(0L) }
+    LaunchedEffect(workspace) {
+        if (switchStartNs > 0L && BuildConfig.IS_NEXT) {
+            val ms = (System.nanoTime() - switchStartNs) / 1_000_000
+            Log.d("FBPerf", "workspace switch -> $workspace first frame in ${ms}ms")
+            switchStartNs = 0L
+        }
+    }
+
     // Single source of status-bar safe-area handling for every workspace:
     // the burgundy background is painted BEFORE statusBarsPadding so the
     // strip behind the system icons is burgundy (white icons readable),
@@ -334,7 +346,10 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
             hasRider = hasRider,
             hasPartner = hasPartner,
             isAdmin = isAdmin,
-            onOpen = { workspace = it },
+            onOpen = {
+                switchStartNs = System.nanoTime()
+                workspace = it
+            },
             onLogout = onLogout,
         )
         workspace == Workspace.Customer -> CustomerShell(

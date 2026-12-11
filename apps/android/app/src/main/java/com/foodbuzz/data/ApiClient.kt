@@ -1,9 +1,14 @@
 package com.foodbuzz.data
 
 import com.foodbuzz.BuildConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MultipartBody
@@ -617,8 +622,15 @@ object ApiClient {
 
     private data class Raw(val status: Int, val body: String, val etag: String? = null)
 
-    private fun execute(request: Request): Raw =
-        client.newCall(request).execute().use { Raw(it.code, it.body?.string().orEmpty(), it.header("ETag")) }
+    private fun execute(request: Request): Raw {
+        val startedNs = System.nanoTime()
+        val raw = client.newCall(request).execute().use { Raw(it.code, it.body?.string().orEmpty(), it.header("ETag")) }
+        if (BuildConfig.IS_NEXT) {
+            val ms = (System.nanoTime() - startedNs) / 1_000_000
+            Log.d("FBPerf", "${request.method} ${request.url.encodedPath} -> ${raw.status} in ${ms}ms")
+        }
+        return raw
+    }
 
     /**
      * JSON-null-safe string read. Android's org.json coerces JSONObject.NULL
@@ -654,7 +666,37 @@ object ApiClient {
         return builder.build()
     }
 
+    // In-flight GET deduplication (no response caching): concurrent identical
+    // GETs (e.g. rapid workspace switching re-entering a dashboard) share one
+    // network call. Keys include the access-token hash, so data can never be
+    // shared across accounts/roles; entries are removed on completion, so
+    // nothing is ever served stale.
+    private val inFlightLock = Any()
+    private val inFlight = HashMap<String, Deferred<JSONObject>>()
+    private val dedupeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private suspend fun request(
+        path: String,
+        method: String = "GET",
+        body: JSONObject? = null,
+        auth: Boolean = false,
+    ): JSONObject {
+        if (method != "GET") return requestInternal(path, method, body, auth)
+        val key = path + "|" + if (auth) (accessToken?.hashCode() ?: 0).toString() else "-"
+        val deferred: Deferred<JSONObject> = synchronized(inFlightLock) {
+            inFlight[key] ?: dedupeScope.async { requestInternal(path, method, body, auth) }
+                .also { inFlight[key] = it }
+        }
+        try {
+            return deferred.await()
+        } finally {
+            synchronized(inFlightLock) {
+                if (inFlight[key] === deferred) inFlight.remove(key)
+            }
+        }
+    }
+
+    private suspend fun requestInternal(
         path: String,
         method: String = "GET",
         body: JSONObject? = null,
