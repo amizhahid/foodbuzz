@@ -144,6 +144,7 @@ fun HomeScreen(
     onOpenExplore: (String) -> Unit = {},
     onCartChanged: () -> Unit = {},
     isActive: Boolean = true,
+    onSearchSubmitted: (String) -> Unit = {},
 ) {
     val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
     var restaurants by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
@@ -333,46 +334,52 @@ fun HomeScreen(
             collapseProgress = headerCollapse,
             bottomContent = {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search for food, restaurants, grocery...", color = Color(0xFF9A909D), fontSize = 14.sp, maxLines = 1) },
-                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
-                    trailingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(Maroon)
-                                .clickable {
-                                    scope.launch { runCatching { listState.animateScrollToItem(pillsIndex) } }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                repeat(3) { row ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(modifier = Modifier.width(6.dp).height(2.dp).background(Color.White))
-                                        Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(BrandGold))
-                                        Box(modifier = Modifier.width(if (row == 1) 4.dp else 6.dp).height(2.dp).background(Color.White))
-                                    }
+                // Display-only search pill: tapping anywhere opens Search with
+                // the current text transferred + auto-executed. The maroon
+                // filter button at the right stays independent (scrolls to
+                // the filter pills) and does not trigger navigation. Text
+                // editing happens on the Search screen itself.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White)
+                        .clickable { onSearchSubmitted(query) }
+                        .padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (query.isBlank()) "Search for food, restaurants, grocery..." else query,
+                        color = if (query.isBlank()) Color(0xFF9A909D) else Color(0xFF24132F),
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Maroon)
+                            .clickable {
+                                scope.launch { runCatching { listState.animateScrollToItem(pillsIndex) } }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            repeat(3) { row ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.width(6.dp).height(2.dp).background(Color.White))
+                                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(BrandGold))
+                                    Box(modifier = Modifier.width(if (row == 1) 4.dp else 6.dp).height(2.dp).background(Color.White))
                                 }
                             }
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { load() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    }
+                }
                     Spacer(Modifier.height(14.dp))
                 }
             },

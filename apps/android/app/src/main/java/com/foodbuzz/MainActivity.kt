@@ -708,6 +708,9 @@ private fun CustomerShell(
     isActive: Boolean = true,
 ) {
     var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
+    // Home search-bar handoff: (text, tick) consumed by SearchScreen on arrival.
+    var searchHandoff by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var searchHandoffTick by remember { mutableStateOf(0) }
     // Tab-level screens stay composed once visited (see ScreenContent stack
     // below) so loaded data, scroll positions and filters survive navigation.
     var visitedScreens by remember { mutableStateOf(setOf<CustomerScreen>(CustomerScreen.Home)) }
@@ -832,6 +835,11 @@ private fun CustomerShell(
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             onCartChanged = { cartRefreshTick++ },
             isActive = active,
+            onSearchSubmitted = { text ->
+                searchHandoffTick++
+                searchHandoff = text to searchHandoffTick
+                screen = CustomerScreen.Search
+            },
         )
         is CustomerScreen.Restaurant -> RestaurantScreen(
             restaurantId = s.id,
@@ -862,6 +870,7 @@ private fun CustomerShell(
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
+            pendingSearch = searchHandoff,
         )
         is CustomerScreen.Grocery -> com.foodbuzz.ui.GroceryScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
@@ -892,6 +901,11 @@ private fun CustomerShell(
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             onCartChanged = { cartRefreshTick++ },
             isActive = active,
+            onSearchSubmitted = { text ->
+                searchHandoffTick++
+                searchHandoff = text to searchHandoffTick
+                screen = CustomerScreen.Search
+            },
         )
         is CustomerScreen.Explore -> RestaurantExploreScreen(
             state = exploreState,

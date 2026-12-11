@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -65,6 +66,7 @@ fun SearchScreen(
     onOpenGrocery: () -> Unit = {},
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
+    pendingSearch: Pair<String, Int>? = null,
 ) {
     var query by remember { mutableStateOf("") }
     // Restaurants/Grocery are filters INSIDE Search (never navigate away):
@@ -76,11 +78,15 @@ fun SearchScreen(
     var groceryFeatured by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var featured by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var searched by remember { mutableStateOf(false) }
+    var lastSearchKey by remember { mutableStateOf<String?>(null) }
+    val searchFocusRequester = androidx.compose.ui.focus.FocusRequester()
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun doSearch(term: String) {
+        val key = (if (groceryMode) "grocery|" else "restaurant|") + term.trim()
+        if (key == lastSearchKey && searched) return
         query = term
         loading = true
         error = null
@@ -94,6 +100,7 @@ fun SearchScreen(
                     results = ApiClient.fetchRestaurants(term.trim())
                 }
                 searched = true
+                lastSearchKey = key
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: Exception) {
@@ -106,6 +113,17 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         runCatching { featured = ApiClient.fetchRestaurants("") }
+    }
+
+    // Home search-bar handoff: populate + auto-execute, then focus the input
+    // so the keyboard opens on Search. Keyed by tick so re-tapping Home's
+    // pill with the same text re-runs (dedupe inside doSearch still applies).
+    LaunchedEffect(pendingSearch) {
+        val handoff = pendingSearch ?: return@LaunchedEffect
+        if (handoff.first.isNotBlank()) {
+            doSearch(handoff.first)
+        }
+        runCatching { searchFocusRequester.requestFocus() }
     }
 
     LaunchedEffect(groceryMode) {
@@ -146,7 +164,7 @@ fun SearchScreen(
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { doSearch(query) }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
                 )
                     Spacer(Modifier.height(14.dp))
                 }
