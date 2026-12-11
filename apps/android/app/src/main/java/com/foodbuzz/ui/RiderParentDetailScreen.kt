@@ -1,0 +1,675 @@
+package com.foodbuzz.ui
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.foodbuzz.data.ApiClient
+import com.foodbuzz.data.ParentBundle
+import com.foodbuzz.data.ParentSubMeta
+import kotlinx.coroutines.launch
+
+/**
+ * Rider multi-pickup delivery screen for a parent (multi-vendor) order.
+ * One rider collects from every vendor (pickup_sequence order), then delivers
+ * the complete order to the customer. Departure is gated on all active
+ * pickups being confirmed (backend enforces too) and on the same
+ * location-services/permission checks as the single-order detail.
+ */
+@Composable
+fun RiderParentDetailContent(
+    bundle: ParentBundle,
+    liveFix: Pair<Double, Double>?,
+    gpsOff: Boolean,
+    busyAction: String?,
+    onBack: () -> Unit,
+    onConfirmPickup: (String) -> Unit,
+    onDepart: () -> Unit,
+    onDeliver: () -> Unit,
+    onNavigateStop: (ParentSubMeta) -> Unit,
+    onCallCustomer: () -> Unit,
+    onNavigateCustomer: () -> Unit,
+) {
+    val parent = bundle.parent
+    val activeSubs = parent.subs.filter { it.status != "rejected" && it.status != "cancelled" }
+    val pickedCount = activeSubs.count { it.status == "picked_up" || it.status == "delivered" }
+    val allPicked = activeSubs.isNotEmpty() && pickedCount == activeSubs.size
+    val order = bundle.order
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CreamBg)
+            .navigationBarsPadding(),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+        ) {
+            // Burgundy header band
+            Box(
+                modifier = Modifier.fillMaxWidth().background(MaroonGradient).padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White)
+                            .clickable(onClick = onBack)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text("←  Back", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(parent.orderCode, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Multi-store delivery · ${order.restaurantName}",
+                        fontSize = 14.sp,
+                        color = CreamBg,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusPill(orderStatusLabel(parent.status), parent.status)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Pickups $pickedCount of ${activeSubs.size} completed",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // Live tracking panel (same states as single-order detail)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFFDECEC))
+                        .padding(12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 22.dp)
+                        Spacer(Modifier.width(10.dp))
+                        when {
+                            parent.status == "on_the_way" && gpsOff -> Text(
+                                "Device location is turned off — the customer can't see you. Turn on location to resume sharing.",
+                                fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFB4232E), lineHeight = 18.sp,
+                            )
+                            parent.status == "on_the_way" && liveFix != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF16A34A)))
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    "Live location sharing with customer",
+                                    fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF166534), lineHeight = 18.sp,
+                                )
+                            }
+                            parent.status == "on_the_way" -> Text(
+                                "Starting live location…",
+                                fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                                color = Color(0xFF24152A), lineHeight = 18.sp,
+                            )
+                            else -> Text(
+                                "Your location will be shared with the customer once you confirm On The Way.",
+                                fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                                color = Color(0xFF24152A), lineHeight = 18.sp,
+                            )
+                        }
+                    }
+                }
+
+                // Pickup stops
+                parent.subs.forEachIndexed { index, sub ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Box(
+                                    modifier = Modifier.size(30.dp).clip(CircleShape)
+                                        .background(if (sub.status in listOf("picked_up", "delivered")) Color(0xFFDCFCE7) else Color(0xFFFFF3D9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (sub.status in listOf("picked_up", "delivered")) "✓" else "${index + 1}",
+                                        fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                                        color = if (sub.status in listOf("picked_up", "delivered")) Color(0xFF15803D) else Maroon,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(sub.businessName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                                    sub.pickupAddress?.let {
+                                        Text(it, fontSize = 13.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                                    }
+                                }
+                                StatusPill(orderStatusLabel(sub.status), sub.status)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            sub.items.forEach { item ->
+                                Text("${item.qty} × ${item.name}", fontSize = 13.5.sp, color = Color(0xFF24152A))
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (sub.status == "ready") {
+                                    Button(
+                                        onClick = { onConfirmPickup(sub.id) },
+                                        enabled = busyAction == null,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                                        shape = RoundedCornerShape(999.dp),
+                                    ) {
+                                        Text(if (busyAction == "pickup-${sub.id}") "Confirming…" else "Confirm pickup", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                if (sub.pickupLat != null && sub.pickupLng != null) {
+                                    OutlinedButtonCompat(
+                                        label = "Navigate",
+                                        onClick = { onNavigateStop(sub) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Customer card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFFFF3D9)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FoodBuzzIcon(FoodBuzzIcons.Person, tint = Maroon, size = 20.dp)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("Customer delivery", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(order.customerName ?: "Customer", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24152A))
+                        order.customerPhone?.let {
+                            Spacer(Modifier.height(3.dp))
+                            Text(it, fontSize = 14.sp, color = Color(0xFF24152A))
+                        }
+                        order.addressText?.let {
+                            Spacer(Modifier.height(3.dp))
+                            Text(it, fontSize = 13.5.sp, color = Color(0xFF756B78), lineHeight = 18.sp)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            order.customerPhone?.let {
+                                Button(
+                                    onClick = onCallCustomer,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                                ) { Text("Call", fontWeight = FontWeight.Bold) }
+                            }
+                            if (order.lat != null && order.lng != null) {
+                                OutlinedButtonCompat(
+                                    label = "Navigate",
+                                    onClick = onNavigateCustomer,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Collect ${formatTaka(parent.totalPoisha)} cash on delivery",
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D),
+                        )
+                    }
+                }
+
+                // Map (rider → customer; pickup stops are in the list above)
+                val riderPos = liveFix
+                    ?: parent.subs.firstOrNull { it.pickupLat != null && it.pickupLng != null }
+                        ?.let { it.pickupLat!! to it.pickupLng!! }
+                if (riderPos != null && order.lat != null && order.lng != null) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Column {
+                            Box(modifier = Modifier.padding(8.dp)) {
+                                TrackingMapView(
+                                    riderLat = riderPos.first,
+                                    riderLng = riderPos.second,
+                                    customerLat = order.lat,
+                                    customerLng = order.lng,
+                                    modifier = Modifier.clip(RoundedCornerShape(14.dp)),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).padding(bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 16.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Customer location — tap Navigate for turn-by-turn directions.",
+                                    fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+
+        // Pinned actions
+        when (parent.status) {
+            "ready", "picked_up" -> {
+                Column(modifier = Modifier.fillMaxWidth().background(CreamBg).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    if (!allPicked) {
+                        Text(
+                            "Pick up from all stores first ($pickedCount of ${activeSubs.size} done)",
+                            fontSize = 13.sp, color = Color(0xFF756B78),
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Brush.verticalGradient(listOf(Color(0xFFFF9A1F), BrandOrangeSolid)))
+                            .clickable(enabled = allPicked && busyAction == null, onClick = onDepart),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (busyAction == "depart") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Updating…", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color.White, size = 28.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Start delivery (on the way)", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+            "on_the_way" -> {
+                Box(
+                    modifier = Modifier.fillMaxWidth().background(CreamBg).padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Brush.verticalGradient(listOf(Color(0xFFFF9A1F), BrandOrangeSolid)))
+                            .clickable(enabled = busyAction == null, onClick = onDeliver),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (busyAction == "deliver") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Updating…", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 26.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    if (order.paymentMethod == "cod") "Mark delivered — collected ${formatTaka(parent.totalPoisha)}" else "Mark delivered",
+                                    fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            "delivered" -> Box(
+                modifier = Modifier.fillMaxWidth().background(CreamBg).padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Delivered ✓", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutlinedButtonCompat(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White)
+            .border(1.5.dp, Maroon, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+    }
+}
+
+/** Loader + lifecycle wiring for the parent delivery screen. */
+@Composable
+fun RiderParentDetailScreen(
+    parentId: String,
+    onBack: () -> Unit,
+    isActive: Boolean = true,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var bundle by remember { mutableStateOf<ParentBundle?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busyAction by remember { mutableStateOf<String?>(null) }
+    var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
+    var pendingDepart by remember { mutableStateOf(false) }
+    var showLocationOffDialog by remember { mutableStateOf(false) }
+    var showPermDeniedDialog by remember { mutableStateOf(false) }
+    var permPermanentlyDenied by remember { mutableStateOf(false) }
+
+    fun reload() {
+        scope.launch {
+            runCatching { bundle = ApiClient.fetchRiderParentBundle(parentId) }
+                .onFailure { e -> error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message }
+        }
+    }
+
+    LaunchedEffect(parentId) { reload() }
+
+    val parentStatus = bundle?.parent?.status
+    LaunchedEffect(parentId, parentStatus, hasPermission) {
+        if (parentStatus == "on_the_way" && hasPermission) {
+            RiderLocationService.start(context, parentId)
+        } else if (parentStatus != null && parentStatus != "on_the_way") {
+            RiderLocationService.stop(context)
+        }
+    }
+    val liveFix by RiderLocationService.acceptedFix.collectAsState()
+    val latestFix by RiderLocationService.latestFix.collectAsState()
+    val gpsOffNow by RiderLocationService.gpsDisabled.collectAsState()
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasPermission = granted
+        if (!granted && pendingDepart) {
+            permPermanentlyDenied = !shouldShowLocationRationale(context)
+            showPermDeniedDialog = true
+        }
+    }
+
+    fun doDepart() {
+        if (busyAction != null) return
+        busyAction = "depart"
+        scope.launch {
+            try {
+                ApiClient.riderTransition(parentId, "on-the-way")
+                reload()
+            } catch (e: Exception) {
+                error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+            } finally {
+                busyAction = null
+            }
+        }
+    }
+
+    fun attemptDepart() {
+        when {
+            !isDeviceLocationEnabled(context) -> {
+                pendingDepart = true
+                showLocationOffDialog = true
+            }
+            !hasPermission -> {
+                pendingDepart = true
+                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            else -> doDepart()
+        }
+    }
+
+    LaunchedEffect(pendingDepart, hasPermission, parentStatus) {
+        if (pendingDepart && hasPermission && parentStatus in listOf("ready", "picked_up") && isDeviceLocationEnabled(context)) {
+            pendingDepart = false
+            doDepart()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, parentStatus) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingDepart && parentStatus in listOf("ready", "picked_up")) {
+                when {
+                    !isDeviceLocationEnabled(context) -> showLocationOffDialog = true
+                    !hasPermission -> permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                    else -> {
+                        pendingDepart = false
+                        doDepart()
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val current = bundle
+    if (current == null) {
+        Column(modifier = Modifier.fillMaxSize().background(CreamBg).padding(16.dp)) {
+            TextButton(onClick = onBack) { Text("← Back", fontWeight = FontWeight.Bold, color = Maroon) }
+            if (error != null) {
+                Text(error ?: "Couldn't load delivery", color = Color(0xFFB4232E))
+            } else {
+                Box(modifier = Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
+                    BrandLoader()
+                }
+            }
+        }
+        return
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        RiderParentDetailContent(
+            bundle = current,
+            liveFix = liveFix ?: latestFix,
+            gpsOff = gpsOffNow,
+            busyAction = busyAction,
+            onBack = onBack,
+            onConfirmPickup = { subId ->
+                if (busyAction == null) {
+                    busyAction = "pickup-$subId"
+                    scope.launch {
+                        try {
+                            ApiClient.riderTransition(subId, "pickup")
+                            reload()
+                        } catch (e: Exception) {
+                            error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+                        } finally {
+                            busyAction = null
+                        }
+                    }
+                }
+            },
+            onDepart = { attemptDepart() },
+            onDeliver = {
+                if (busyAction == null) {
+                    busyAction = "deliver"
+                    scope.launch {
+                        try {
+                            ApiClient.riderTransition(parentId, "deliver")
+                            reload()
+                        } catch (e: Exception) {
+                            error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+                        } finally {
+                            busyAction = null
+                        }
+                    }
+                }
+            },
+            onNavigateStop = { sub ->
+                val lat = sub.pickupLat; val lng = sub.pickupLng
+                if (lat != null && lng != null) {
+                    val navUri = Uri.parse("google.navigation:q=$lat,$lng&mode=driving")
+                    val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, navUri)) }
+                        .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) } }
+                }
+            },
+            onCallCustomer = {
+                current.order.customerPhone?.let { phone ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))) }
+                }
+            },
+            onNavigateCustomer = {
+                val lat = current.order.lat; val lng = current.order.lng
+                if (lat != null && lng != null) {
+                    val navUri = Uri.parse("google.navigation:q=$lat,$lng&mode=driving")
+                    val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, navUri)) }
+                        .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) } }
+                }
+            },
+        )
+
+        if (showLocationOffDialog) {
+            AlertDialog(
+                onDismissRequest = { showLocationOffDialog = false; pendingDepart = false },
+                containerColor = Color.White,
+                title = { Text("Turn On Your Location", fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A)) },
+                text = {
+                    Text(
+                        "Your device location is currently turned off. Please enable location to share your live delivery position with the customer.",
+                        color = Color(0xFF4A4450),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showLocationOffDialog = false
+                            runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                                .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                    ) { Text("Turn On Location", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLocationOffDialog = false; pendingDepart = false }) {
+                        Text("Cancel", fontWeight = FontWeight.Bold, color = Maroon)
+                    }
+                },
+            )
+        }
+        if (showPermDeniedDialog) {
+            AlertDialog(
+                onDismissRequest = { showPermDeniedDialog = false; pendingDepart = false },
+                containerColor = Color.White,
+                title = { Text("Location Permission Needed", fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A)) },
+                text = {
+                    Text(
+                        "FoodBuzz needs your device location only while you are delivering, so the customer can follow your order live. Your location is never shared outside an active delivery.",
+                        color = Color(0xFF4A4450),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showPermDeniedDialog = false
+                            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                    ) { Text("Try Again", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    Row {
+                        if (permPermanentlyDenied) {
+                            TextButton(onClick = {
+                                showPermDeniedDialog = false
+                                val intent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}"),
+                                )
+                                runCatching { context.startActivity(intent) }
+                            }) { Text("Open App Settings", fontWeight = FontWeight.Bold, color = Maroon) }
+                        }
+                        TextButton(onClick = { showPermDeniedDialog = false; pendingDepart = false }) {
+                            Text("Cancel", fontWeight = FontWeight.Bold, color = Maroon)
+                        }
+                    }
+                },
+            )
+        }
+    }
+}

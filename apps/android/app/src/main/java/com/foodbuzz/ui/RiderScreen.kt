@@ -151,6 +151,7 @@ fun RiderScreen(
     var todayDelivered by remember { mutableStateOf(0) }
     var todayCodPoisha by remember { mutableStateOf(0) }
     var selectedOrderId by remember { mutableStateOf<String?>(null) }
+    var selectedParentId by remember { mutableStateOf<String?>(null) }
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
     var tab by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -260,6 +261,18 @@ fun RiderScreen(
         if (rider != null) loadOrders()
     }
 
+    val selectedParent = selectedParentId
+    if (selectedParent != null) {
+        RiderParentDetailScreen(
+            parentId = selectedParent,
+            onBack = {
+                selectedParentId = null
+                scope.launch { loadAll() }
+            },
+            isActive = isActive,
+        )
+        return
+    }
     val selectedId = selectedOrderId
     if (selectedId != null) {
         RiderOrderDetail(
@@ -443,8 +456,31 @@ fun RiderScreen(
                                         )
                                     }
                                     Text(offer.restaurantName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                    offer.pickupAddress?.takeIf { it.isNotBlank() }?.let {
-                                        Text("Pickup: $it", fontSize = 13.sp, color = Color(0xFF756B78))
+                                    val offerPickups = offer.pickups
+                                    if (offer.parentOrderId != null && !offerPickups.isNullOrEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            "Multi-store pickup · ${offerPickups.size} stores · one delivery",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Maroon,
+                                        )
+                                        offerPickups.forEachIndexed { pIndex, stop ->
+                                            Text(
+                                                "${(stop.pickupSequence ?: (pIndex + 1))}. ${stop.businessName}" +
+                                                    (stop.pickupAddress?.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""),
+                                                fontSize = 13.sp,
+                                                color = Color(0xFF24152A),
+                                            )
+                                            val stopItems = stop.items.joinToString(", ") { "${it.qty} × ${it.name}" }
+                                            if (stopItems.isNotBlank()) {
+                                                Text("    $stopItems", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                            }
+                                        }
+                                    } else {
+                                        offer.pickupAddress?.takeIf { it.isNotBlank() }?.let {
+                                            Text("Pickup: $it", fontSize = 13.sp, color = Color(0xFF756B78))
+                                        }
                                     }
                                     offer.deliveryAddress?.takeIf { it.isNotBlank() }?.let {
                                         Text("Deliver to: $it", fontSize = 13.sp, color = Color(0xFF756B78))
@@ -500,7 +536,10 @@ fun RiderScreen(
                         } else {
                             orders.forEach { order ->
                                 Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedOrderId = order.id },
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        if (order.parentOrderId != null) selectedParentId = order.id
+                                        else selectedOrderId = order.id
+                                    },
                                     shape = RoundedCornerShape(20.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color.White),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),

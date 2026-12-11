@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -399,6 +400,20 @@ fun CheckoutScreen(
                     }
                     SummaryRow("Distance", "${q.distanceKm} km")
                     SummaryRow("Total", formatTaka(q.totalPoisha))
+                    if (q.isMultiVendor) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Store subtotals", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color(0xFF24152A))
+                        q.businesses.forEach { biz ->
+                            SummaryRow(biz.name, formatTaka(biz.subtotalPoisha))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "One rider will collect from all stores and deliver your complete order.",
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF756B78),
+                            lineHeight = 17.sp,
+                        )
+                    }
                 } else {
                     Text("Check the delivery fee to see your total.", fontSize = 13.sp)
                 }

@@ -795,6 +795,105 @@ export default function AdminConsole() {
         )}
       </div>
 
+      <div className="card">
+        <h3>Delivery Pricing</h3>
+        <p className="muted">
+          One shared backend pricing engine for Android + Web Admin. Amounts in BDT
+          (stored as poisha). When the engine is OFF, single-vendor orders keep zone
+          fees; multi-vendor orders always use this formula. Save the draft, then
+          Publish to apply everywhere. Previous versions and rollback stay available
+          in Remote Configuration history below.
+        </p>
+        {!rcData && <p className="muted">Loading configuration…</p>}
+        {rcData && (() => {
+          const dp: AnyRow = draftObj?.deliveryPricing ?? {};
+          const feeVal = (key: string, fallback: number) => Number(dp[key] ?? fallback) / 100;
+          const setFee = (key: string) => (e: React.ChangeEvent<HTMLInputElement>) => {
+            const v = parseFloat(e.target.value);
+            if (!Number.isFinite(v) || v < 0) return;
+            updateDraft((cfg) => { cfg.deliveryPricing = { ...(cfg.deliveryPricing ?? {}), [key]: Math.round(v * 100) }; });
+          };
+          const feeField = (label: string, key: string, fallback: number) => (
+            <label key={key} style={{ display: "block", fontSize: 12, flex: "1 1 200px" }}>
+              {label}
+              <input type="number" min="0" step="0.01" value={feeVal(key, fallback).toFixed(2)} onChange={setFee(key)} style={{ display: "block", width: "100%", marginTop: 4 }} />
+            </label>
+          );
+          const previewFee = (() => {
+            const base = Number(dp.baseFeePoisha ?? 3000), perKm = Number(dp.perKmPoisha ?? 1200);
+            const rest = Number(dp.restaurantPickupFeePoisha ?? 0), mixed = Number(dp.mixedPickupFeePoisha ?? 0);
+            const minF = Number(dp.minFeePoisha ?? 3000), maxF = dp.maxFeePoisha == null ? null : Number(dp.maxFeePoisha);
+            let fee = base + Math.round(perKm * 5.4) + rest + mixed;
+            fee = Math.max(minF, fee);
+            if (maxF != null) fee = Math.min(maxF, fee);
+            return fee;
+          })();
+          const maxInvalid = dp.maxFeePoisha != null && Number(dp.maxFeePoisha) < Number(dp.minFeePoisha ?? 3000);
+          return (
+            <>
+              <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={dp.enabled === true}
+                  onChange={(e) => updateDraft((cfg) => { cfg.deliveryPricing = { ...(cfg.deliveryPricing ?? {}), enabled: e.target.checked }; })}
+                />
+                Pricing engine enabled (off = legacy zone fees for single-vendor orders)
+              </label>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "end", marginTop: 12 }}>
+                {feeField("Base delivery fee (৳)", "baseFeePoisha", 3000)}
+                {feeField("Per-kilometre fee (৳)", "perKmPoisha", 1200)}
+                {feeField("Extra restaurant pickup (৳)", "restaurantPickupFeePoisha", 0)}
+                {feeField("Extra grocery pickup (৳)", "groceryPickupFeePoisha", 0)}
+                {feeField("Mixed restaurant+grocery fee (৳)", "mixedPickupFeePoisha", 0)}
+                {feeField("Minimum delivery fee (৳)", "minFeePoisha", 3000)}
+                <label style={{ display: "block", fontSize: 12, flex: "1 1 200px" }}>
+                  Maximum delivery fee (৳) — blank = no maximum
+                  <input
+                    type="number" min="0" step="0.01" placeholder="No maximum"
+                    value={dp.maxFeePoisha == null ? "" : (Number(dp.maxFeePoisha) / 100).toFixed(2)}
+                    onChange={(e) => { const raw = e.target.value.trim(); updateDraft((cfg) => { cfg.deliveryPricing = { ...(cfg.deliveryPricing ?? {}), maxFeePoisha: raw === "" ? null : Math.round(parseFloat(raw) * 100) }; }); }}
+                    style={{ display: "block", width: "100%", marginTop: 4 }}
+                  />
+                </label>
+              </div>
+              {maxInvalid && <p style={{ color: "#B4232E", fontSize: 12, marginTop: 6 }}>Maximum fee cannot be below the minimum fee — the server will reject publishing until fixed.</p>}
+              <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+                {([["multiVendorEnabled", "Multi-vendor checkout"], ["restaurantMultiPickupEnabled", "Multiple restaurant pickups"], ["groceryMultiPickupEnabled", "Multiple grocery pickups"], ["mixedOrdersEnabled", "Mixed restaurant + grocery orders"]] as Array<[string, string]>).map(([key, label]) => (
+                  <label key={key} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={dp[key] !== false}
+                      onChange={(e) => updateDraft((cfg) => { cfg.deliveryPricing = { ...(cfg.deliveryPricing ?? {}), [key]: e.target.checked }; })}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              <p className="muted" style={{ marginTop: 10 }}>
+                Preview example (2 restaurants + 1 grocery shop, 5.4 km route): ৳{(previewFee / 100).toFixed(2)} — the backend calculates the real fee at checkout.
+                Formula: base + per-km × route distance + extra pickup fees + mixed fee, clamped by min/max.
+                Route distance is a straight-line estimate (×1.35 road factor), not road routing.
+              </p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                <button
+                  className="secondary small"
+                  disabled={busyId === "pricing" || !draftObj}
+                  onClick={() => { const cfg = parseDraftOrFail(); if (cfg) void act("pricing", async () => { await api.put("/v1/admin/config/draft", { config: cfg, note: "delivery pricing draft" }); await loadRemoteConfig(); }, "Pricing draft saved"); }}
+                >
+                  Save draft
+                </button>
+                <button
+                  className="small"
+                  disabled={busyId === "pricing" || !rcData.draft}
+                  onClick={() => void act("pricing", async () => { await api.post("/v1/admin/config/publish", {}); await loadRemoteConfig(); }, "Published — pricing applies at next checkout")}
+                >
+                  Publish pricing
+                </button>
+              </div>
+            </>
+          );
+        })()}
+      </div>
 
       <div className="card">
         <h3>Business Management</h3>

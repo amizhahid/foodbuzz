@@ -2055,6 +2055,18 @@ internal fun PartnerOrderCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(paymentStatusLabel(order.paymentStatus), fontSize = 12.sp, color = Color(0xFF756B78))
+                if (order.parentOrderId != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFFFDECEC))
+                            .border(1.dp, Maroon, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text("Multi-store order", fontSize = 11.sp, color = Maroon, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
             Text(formatTime(order.placedAt), fontSize = 12.sp, color = Color(0xFF9A909D))
             for (item in order.items) {

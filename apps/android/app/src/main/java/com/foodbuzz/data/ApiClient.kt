@@ -137,6 +137,20 @@ data class CartItem(
     val lineTotalPoisha: Int,
 )
 
+data class CartBusiness(
+    val restaurantId: String,
+    val name: String,
+    val deliveryMode: String,
+    val businessType: String,
+    val logoImageId: String? = null,
+    val imageUrl: String? = null,
+    val addressText: String? = null,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val items: List<CartItem>,
+    val subtotalPoisha: Int,
+)
+
 data class CartState(
     val restaurantId: String?,
     val restaurantName: String?,
@@ -144,6 +158,7 @@ data class CartState(
     val restaurantImageUrl: String? = null,
     val promoCode: String?,
     val items: List<CartItem>,
+    val businesses: List<CartBusiness> = emptyList(),
     val itemCount: Int,
     val subtotalPoisha: Int,
     val discountPoisha: Int,
@@ -161,6 +176,13 @@ data class Address(
 
 data class PaymentConfig(val bkashNumber: String?, val nagadNumber: String?)
 
+data class QuoteBusiness(
+    val restaurantId: String,
+    val name: String,
+    val businessType: String,
+    val subtotalPoisha: Int,
+)
+
 data class Quote(
     val subtotalPoisha: Int,
     val discountPoisha: Int,
@@ -168,6 +190,9 @@ data class Quote(
     val totalPoisha: Int,
     val distanceKm: Double,
     val deliveryType: String,
+    val routeDistanceKm: Double? = null,
+    val isMultiVendor: Boolean = false,
+    val businesses: List<QuoteBusiness> = emptyList(),
 )
 
 data class OrderItem(
@@ -635,9 +660,68 @@ data class RiderEarnings(
     val codCollectedPoisha: Int,
 )
 
+data class ParentSubMeta(
+    val id: String,
+    val orderCode: String,
+    val businessId: String,
+    val businessType: String,
+    val businessName: String,
+    val pickupAddress: String?,
+    val pickupLat: Double?,
+    val pickupLng: Double?,
+    val pickupSequence: Int?,
+    val status: String,
+    val subtotalPoisha: Int,
+    val discountPoisha: Int,
+    val totalPoisha: Int,
+    val paymentStatus: String,
+    val items: List<OrderItem>,
+)
+
+data class ParentInfo(
+    val id: String,
+    val orderCode: String,
+    val status: String,
+    val subtotalPoisha: Int,
+    val discountPoisha: Int,
+    val deliveryFeePoisha: Int,
+    val totalPoisha: Int,
+    val promoCode: String?,
+    val paymentMethod: String,
+    val paymentStatus: String,
+    val riderId: String?,
+    val routeDistanceKm: Double?,
+    val placedAt: Long,
+    val subs: List<ParentSubMeta>,
+)
+
+data class ParentBundle(
+    val order: Order,
+    val parent: ParentInfo,
+    val subOrders: List<Order>,
+)
+
+data class RiderOfferPickupItem(
+    val name: String,
+    val qty: Int,
+)
+
+data class RiderOfferPickup(
+    val subOrderId: String,
+    val businessName: String,
+    val pickupAddress: String?,
+    val pickupLat: Double?,
+    val pickupLng: Double?,
+    val status: String,
+    val pickupSequence: Int?,
+    val items: List<RiderOfferPickupItem>,
+)
+
 data class RiderOffer(
     val id: String,
     val orderId: String,
+    val parentOrderId: String? = null,
+    val pickups: List<RiderOfferPickup>? = null,
     val orderCode: String,
     val restaurantName: String,
     val pickupAddress: String?,
@@ -678,6 +762,7 @@ data class Order(
     val riderName: String? = null,
     val riderAvatarUrl: String? = null,
     val assignmentStatus: String = "none",
+    val parentOrderId: String? = null,
 )
 
 /**
@@ -1514,6 +1599,38 @@ object ApiClient {
                 lineTotalPoisha = item.optInt("lineTotalPoisha"),
             )
         }
+        val businessesJson = json.optJSONArray("businesses") ?: JSONArray()
+        val businesses = List(businessesJson.length()) { i ->
+            val b = businessesJson.optJSONObject(i) ?: JSONObject()
+            val bItemsJson = b.optJSONArray("items") ?: JSONArray()
+            val bItems = List(bItemsJson.length()) { j ->
+                val item = bItemsJson.optJSONObject(j) ?: JSONObject()
+                CartItem(
+                    id = item.optString("id"),
+                    menuItemId = item.optString("menuItemId"),
+                    name = item.optString("name"),
+                    imageUrl = item.optStr("imageUrl"),
+                    unitPricePoisha = item.optInt("unitPricePoisha"),
+                    qty = item.optInt("qty"),
+                    note = item.optStr("note"),
+                    modifiers = parseModifiers(item.optJSONArray("modifiers")),
+                    lineTotalPoisha = item.optInt("lineTotalPoisha"),
+                )
+            }
+            CartBusiness(
+                restaurantId = b.optString("id"),
+                name = b.optString("name"),
+                deliveryMode = b.optString("deliveryMode", "both"),
+                businessType = b.optString("businessType", "restaurant"),
+                logoImageId = b.optStr("logoImageId"),
+                imageUrl = b.optStr("imageUrl"),
+                addressText = b.optStr("addressText"),
+                lat = if (b.isNull("lat")) null else b.optDouble("lat"),
+                lng = if (b.isNull("lng")) null else b.optDouble("lng"),
+                items = bItems,
+                subtotalPoisha = b.optInt("subtotalPoisha"),
+            )
+        }
         return CartState(
             restaurantId = restaurant?.optString("id")?.ifBlank { null },
             restaurantName = restaurant?.optString("name"),
@@ -1521,6 +1638,7 @@ object ApiClient {
             restaurantImageUrl = restaurant?.optStr("imageUrl") ?: restaurant?.optStr("image_url"),
             promoCode = promo?.optString("code")?.ifBlank { null },
             items = items,
+            businesses = businesses,
             itemCount = json.optInt("itemCount"),
             subtotalPoisha = json.optInt("subtotalPoisha"),
             discountPoisha = json.optInt("discountPoisha"),
@@ -1618,6 +1736,7 @@ object ApiClient {
             body.put("lng", lng)
         }
         val json = request("/v1/orders/quote", "POST", body, auth = true)
+        val qBizJson = json.optJSONArray("businesses") ?: JSONArray()
         return Quote(
             subtotalPoisha = json.optInt("subtotalPoisha"),
             discountPoisha = json.optInt("discountPoisha"),
@@ -1625,6 +1744,17 @@ object ApiClient {
             totalPoisha = json.optInt("totalPoisha"),
             distanceKm = json.optDouble("distanceKm"),
             deliveryType = json.optString("deliveryType"),
+            routeDistanceKm = if (json.isNull("routeDistanceKm")) null else json.optDouble("routeDistanceKm"),
+            isMultiVendor = json.optBoolean("isMultiVendor"),
+            businesses = List(qBizJson.length()) { i ->
+                val b = qBizJson.optJSONObject(i) ?: JSONObject()
+                QuoteBusiness(
+                    restaurantId = b.optString("restaurantId"),
+                    name = b.optString("name"),
+                    businessType = b.optString("businessType", "restaurant"),
+                    subtotalPoisha = b.optInt("subtotalPoisha"),
+                )
+            },
         )
     }
 
@@ -1674,6 +1804,7 @@ object ApiClient {
             riderAvatarUrl = json.optString("riderAvatarUrl").ifBlank { null },
             riderName = json.optStr("riderName"),
             assignmentStatus = json.optString("assignmentStatus", "none").ifBlank { "none" },
+            parentOrderId = json.optString("parentOrderId").ifBlank { null },
             restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
             restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
             items = items,
@@ -1758,6 +1889,78 @@ object ApiClient {
 
     // ── Rider ───────────────────────────────────────────────────────────────
 
+    private fun parseParentBundle(json: JSONObject): ParentBundle {
+        val parentJson = json.optJSONObject("parent") ?: JSONObject()
+        val subsJson = parentJson.optJSONArray("subOrders") ?: JSONArray()
+        fun parseMetaItems(arr: JSONArray?): List<OrderItem> {
+            if (arr == null) return emptyList()
+            return List(arr.length()) { i ->
+                val item = arr.optJSONObject(i) ?: JSONObject()
+                OrderItem(
+                    name = item.optString("name"),
+                    imageUrl = item.optStr("imageUrl"),
+                    unitPricePoisha = item.optInt("unitPricePoisha"),
+                    qty = item.optInt("qty"),
+                    modifiers = parseModifiers(item.optJSONArray("modifiers")),
+                    note = item.optStr("note"),
+                    lineTotalPoisha = item.optInt("lineTotalPoisha"),
+                )
+            }
+        }
+        val subsMeta = List(subsJson.length()) { i ->
+            val sub = subsJson.optJSONObject(i) ?: JSONObject()
+            ParentSubMeta(
+                id = sub.optString("id"),
+                orderCode = sub.optString("orderCode"),
+                businessId = sub.optString("businessId"),
+                businessType = sub.optString("businessType", "restaurant"),
+                businessName = sub.optString("businessName"),
+                pickupAddress = sub.optStr("pickupAddress"),
+                pickupLat = if (sub.isNull("pickupLat")) null else sub.optDouble("pickupLat"),
+                pickupLng = if (sub.isNull("pickupLng")) null else sub.optDouble("pickupLng"),
+                pickupSequence = if (sub.isNull("pickupSequence")) null else sub.optInt("pickupSequence"),
+                status = sub.optString("status"),
+                subtotalPoisha = sub.optInt("subtotalPoisha"),
+                discountPoisha = sub.optInt("discountPoisha"),
+                totalPoisha = sub.optInt("totalPoisha"),
+                paymentStatus = sub.optString("paymentStatus"),
+                items = parseMetaItems(sub.optJSONArray("items")),
+            )
+        }
+        val parentInfo = ParentInfo(
+            id = parentJson.optString("id"),
+            orderCode = parentJson.optString("orderCode"),
+            status = parentJson.optString("status"),
+            subtotalPoisha = parentJson.optInt("subtotalPoisha"),
+            discountPoisha = parentJson.optInt("discountPoisha"),
+            deliveryFeePoisha = parentJson.optInt("deliveryFeePoisha"),
+            totalPoisha = parentJson.optInt("totalPoisha"),
+            promoCode = parentJson.optString("promoCode").ifBlank { null },
+            paymentMethod = parentJson.optString("paymentMethod"),
+            paymentStatus = parentJson.optString("paymentStatus"),
+            riderId = parentJson.optString("riderId").ifBlank { null },
+            routeDistanceKm = if (parentJson.isNull("routeDistanceKm")) null else parentJson.optDouble("routeDistanceKm"),
+            placedAt = parentJson.optLong("placedAt"),
+            subs = subsMeta,
+        )
+        val subsJson2 = json.optJSONArray("subOrders") ?: JSONArray()
+        val subOrders = List(subsJson2.length()) { i -> parseOrder(subsJson2.optJSONObject(i) ?: JSONObject()) }
+        return ParentBundle(
+            order = parseOrder(json.optJSONObject("order") ?: JSONObject()),
+            parent = parentInfo,
+            subOrders = subOrders,
+        )
+    }
+
+    /** Customer/admin view of a parent (multi-vendor) delivery order. */
+    suspend fun fetchParentBundle(orderId: String): ParentBundle =
+        parseParentBundle(request("/v1/orders/$orderId", auth = true))
+
+    /** Rider view of an assigned parent delivery (pickups + items). */
+    suspend fun fetchRiderParentBundle(parentId: String): ParentBundle =
+        parseParentBundle(request("/v1/rider/parent-orders/$parentId", auth = true))
+
+
     private fun parseRider(json: JSONObject): RiderInfo = RiderInfo(
         id = json.optString("id"),
         vehicleType = json.optString("vehicleType").ifBlank { null },
@@ -1815,6 +2018,26 @@ object ApiClient {
             RiderOffer(
                 id = o.optString("id"),
                 orderId = o.optString("orderId"),
+                parentOrderId = o.optString("parentOrderId").ifBlank { null },
+                pickups = o.optJSONArray("pickups")?.let { pickupsJson ->
+                    List(pickupsJson.length()) { pi ->
+                        val pk = pickupsJson.optJSONObject(pi) ?: JSONObject()
+                        val pkItems = pk.optJSONArray("items") ?: JSONArray()
+                        RiderOfferPickup(
+                            subOrderId = pk.optString("subOrderId"),
+                            businessName = pk.optString("businessName"),
+                            pickupAddress = pk.optStr("pickupAddress"),
+                            pickupLat = if (pk.isNull("pickupLat")) null else pk.optDouble("pickupLat"),
+                            pickupLng = if (pk.isNull("pickupLng")) null else pk.optDouble("pickupLng"),
+                            status = pk.optString("status"),
+                            pickupSequence = if (pk.isNull("pickupSequence")) null else pk.optInt("pickupSequence"),
+                            items = List(pkItems.length()) { pj ->
+                                val it = pkItems.optJSONObject(pj) ?: JSONObject()
+                                RiderOfferPickupItem(name = it.optString("name"), qty = it.optInt("qty"))
+                            },
+                        )
+                    }
+                },
                 orderCode = o.optString("orderCode"),
                 restaurantName = o.optString("restaurantName"),
                 pickupAddress = o.optStr("pickupAddress"),
@@ -2862,6 +3085,10 @@ object ApiClient {
 
     suspend fun publishAdminConfig() {
         request("/v1/admin/config/publish", "POST", JSONObject(), auth = true)
+    }
+
+    suspend fun rollbackAdminConfig(version: Int) {
+        request("/v1/admin/config/rollback", "POST", JSONObject().put("version", version), auth = true)
     }
 
     suspend fun fetchOwnReview(orderId: String): RestaurantReview? {

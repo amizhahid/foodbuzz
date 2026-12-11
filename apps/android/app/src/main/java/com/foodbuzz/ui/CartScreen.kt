@@ -263,97 +263,36 @@ fun CartScreen(
                     Spacer(Modifier.height(12.dp))
                 }
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    items(current.items, key = { it.id }) { item ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        ) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(84.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFFF8EFD9)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 42.dp)
-                                    if (!item.imageUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
-                                            contentDescription = item.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.Top) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                item.name,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 15.5.sp,
-                                                lineHeight = 19.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            if (item.modifiers.isNotEmpty()) {
-                                                Text(
-                                                    item.modifiers.joinToString(", ") { m ->
-                                                        m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
-                                                    },
-                                                    fontSize = 12.sp,
-                                                    color = Color(0xFF756B78),
-                                                )
-                                            }
-                                            val validNote = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-                                            validNote?.let {
-                                                Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF756B78))
-                                            }
-                                            TextButton(
-                                                onClick = {
-                                                    noteEditingItemId = item.id
-                                                    noteDraft = validNote ?: ""
-                                                },
-                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                            ) {
-                                                Text(
-                                                    if (validNote != null) "Edit note" else "Add note",
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Maroon,
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF24132F))
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        StepperButton("−", enabled = !busy) {
-                                            runBusy { ApiClient.patchCartItem(item.id, item.qty - 1) }
-                                        }
-                                        Text("${item.qty}", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 12.dp))
-                                        StepperButton("+", enabled = !busy && item.qty < 20) {
-                                            runBusy { ApiClient.patchCartItem(item.id, item.qty + 1) }
-                                        }
-                                        Spacer(Modifier.weight(1f))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.clickable(enabled = !busy) {
-                                                runBusy { ApiClient.patchCartItem(item.id, 0) }
-                                            }.padding(6.dp),
-                                        ) {
-                                            FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 16.dp)
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Remove", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
-                                        }
-                                    }
-                                }
+                    if (current.businesses.size > 1) {
+                        current.businesses.forEach { biz ->
+                            item(key = "biz-${biz.restaurantId}") { CartBusinessHeader(biz) }
+                            items(biz.items, key = { it.id }) { item ->
+                                CartItemCard(
+                                    item = item,
+                                    busy = busy,
+                                    onAddNote = {
+                                        noteEditingItemId = item.id
+                                        noteDraft = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: ""
+                                    },
+                                    onMinus = { runBusy { ApiClient.patchCartItem(item.id, item.qty - 1) } },
+                                    onPlus = { runBusy { ApiClient.patchCartItem(item.id, item.qty + 1) } },
+                                    onRemove = { runBusy { ApiClient.patchCartItem(item.id, 0) } },
+                                )
                             }
+                        }
+                    } else {
+                        items(current.items, key = { it.id }) { item ->
+                            CartItemCard(
+                                item = item,
+                                busy = busy,
+                                onAddNote = {
+                                    noteEditingItemId = item.id
+                                    noteDraft = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: ""
+                                },
+                                onMinus = { runBusy { ApiClient.patchCartItem(item.id, item.qty - 1) } },
+                                onPlus = { runBusy { ApiClient.patchCartItem(item.id, item.qty + 1) } },
+                                onRemove = { runBusy { ApiClient.patchCartItem(item.id, 0) } },
+                            )
                         }
                     }
                 }
@@ -504,4 +443,131 @@ private fun StepperButton(label: String, enabled: Boolean, onClick: () -> Unit) 
         )
     }
 
+}
+
+
+@Composable
+internal fun CartBusinessHeader(biz: com.foodbuzz.data.CartBusiness) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3D9)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                FoodBuzzIcon(
+                    if (biz.businessType == "grocery") FoodBuzzIcons.Grocery else FoodBuzzIcons.Store,
+                    tint = Maroon,
+                    size = 22.dp,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(biz.name, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (biz.businessType == "grocery") "Grocery Shop" else "Restaurant",
+                    fontSize = 12.sp,
+                    color = Color(0xFF756B78),
+                )
+            }
+            Text(formatTaka(biz.subtotalPoisha), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+        }
+    }
+}
+
+@Composable
+private fun CartItemCard(
+    item: com.foodbuzz.data.CartItem,
+    busy: Boolean,
+    onAddNote: () -> Unit,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    onRemove: () -> Unit,
+) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(84.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFFF8EFD9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 42.dp)
+                                    if (!item.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                item.name,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.5.sp,
+                                                lineHeight = 19.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (item.modifiers.isNotEmpty()) {
+                                                Text(
+                                                    item.modifiers.joinToString(", ") { m ->
+                                                        m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
+                                                    },
+                                                    fontSize = 12.sp,
+                                                    color = Color(0xFF756B78),
+                                                )
+                                            }
+                                            val validNote = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                                            validNote?.let {
+                                                Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                            }
+                                            TextButton(
+                                                onClick = onAddNote,
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                            ) {
+                                                Text(
+                                                    if (validNote != null) "Edit note" else "Add note",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Maroon,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF24132F))
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        StepperButton("−", enabled = !busy) { onMinus() }
+                                        Text("${item.qty}", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 12.dp))
+                                        StepperButton("+", enabled = !busy && item.qty < 20) { onPlus() }
+                                        Spacer(Modifier.weight(1f))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.clickable(enabled = !busy) { onRemove() }.padding(6.dp),
+                                        ) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 16.dp)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Remove", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                        }
+                                    }
+                                }
+                            }
+                        }
 }

@@ -1,4 +1,5 @@
 plugins {
+    id("app.cash.paparazzi") version "1.3.5"
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
@@ -134,6 +135,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.maplibre.android)
     implementation(libs.coil.compose)
+    testImplementation("app.cash.paparazzi:paparazzi:1.3.5")
+    testImplementation("junit:junit:4.13.2")
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     debugImplementation("androidx.compose.ui:ui-tooling")

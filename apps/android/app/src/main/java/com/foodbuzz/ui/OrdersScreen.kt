@@ -834,6 +834,9 @@ fun OrderDetailScreen(
                             customerLng = current.lng,
                         )
                     }
+                    if (current.parentOrderId != null) {
+                        ParentProgressCard(parentOrderId = current.parentOrderId!!)
+                    }
 
                     // ── Manual bKash/Nagad claim (restaurant starts after verification) ──
                     if ((current.paymentMethod == "bkash" || current.paymentMethod == "nagad") &&
@@ -1226,4 +1229,63 @@ private fun paymentPillLabel(status: String): String = when (status) {
     "refunded" -> "Refunded"
     "partially_refunded" -> "Partly refunded"
     else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+
+/** Multi-store progress: per-vendor pickup/delivery status for a parent order. */
+@Composable
+fun ParentProgressCard(parentOrderId: String) {
+    var bundle by remember(parentOrderId) { mutableStateOf<com.foodbuzz.data.ParentBundle?>(null) }
+    LaunchedEffect(parentOrderId) {
+        runCatching { bundle = ApiClient.fetchParentBundle(parentOrderId) }
+    }
+    val current = bundle ?: return
+    ParentProgressContent(current)
+}
+
+/** Pure rendering of the multi-store progress card (screenshot-testable). */
+@Composable
+internal fun ParentProgressContent(current: com.foodbuzz.data.ParentBundle) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("Multi-store delivery", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "One rider collects from every store below, then delivers everything to you.",
+                fontSize = 12.5.sp,
+                color = Color(0xFF756B78),
+                lineHeight = 17.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            current.parent.subs.forEachIndexed { index, sub ->
+                if (index > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF3E9DC)))
+                    Spacer(Modifier.height(8.dp))
+                }
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(sub.businessName, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                        sub.pickupAddress?.let {
+                            Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78))
+                        }
+                        sub.items.forEach { item ->
+                            Text("${item.qty} × ${item.name}", fontSize = 13.sp, color = Color(0xFF4A4450))
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        StatusPill(orderStatusLabel(sub.status), sub.status)
+                        Spacer(Modifier.height(4.dp))
+                        Text(formatTaka(sub.subtotalPoisha), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                    }
+                }
+            }
+        }
+    }
 }

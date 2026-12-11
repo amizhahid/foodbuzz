@@ -1955,6 +1955,7 @@ fun AdminMobileScreen(
                         )
                     }
                     }
+                    item { DeliveryPricingCard() }
                 }
                 AdminTab.Reviews -> {
                     if (adminReviews.isEmpty()) {
@@ -2255,3 +2256,281 @@ fun AdminMobileScreen(
     }
 }
 
+
+/**
+ * Centralized delivery-pricing editor (Android Admin). Edits the same
+ * remote-config document as Web Admin (deliveryPricing section):
+ * Save draft → publishAdminConfig; rollback via Remote Configuration history.
+ * Preview is a client-side mirror of the backend formula (backend is
+ * authoritative at checkout).
+ */
+@Composable
+internal fun DeliveryPricingCard() {
+    var baseConfig by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var dpEnabled by remember { mutableStateOf(false) }
+    var dpMulti by remember { mutableStateOf(true) }
+    var dpRestMulti by remember { mutableStateOf(true) }
+    var dpGrocMulti by remember { mutableStateOf(true) }
+    var dpMixed by remember { mutableStateOf(true) }
+    var dpBase by remember { mutableStateOf("30.00") }
+    var dpPerKm by remember { mutableStateOf("12.00") }
+    var dpRestFee by remember { mutableStateOf("0.00") }
+    var dpGrocFee by remember { mutableStateOf("0.00") }
+    var dpMixedFee by remember { mutableStateOf("0.00") }
+    var dpMin by remember { mutableStateOf("30.00") }
+    var dpMax by remember { mutableStateOf("") }
+    var dpStatus by remember { mutableStateOf<String?>(null) }
+    var dpBusy by remember { mutableStateOf(false) }
+    var dpHistory by remember { mutableStateOf<List<Triple<Int, String, String>>>(emptyList()) }
+    var dpCurrentVersion by remember { mutableStateOf(0) }
+    var dpPendingRollback by remember { mutableStateOf<Int?>(null) }
+    val dpScope = androidx.compose.runtime.rememberCoroutineScope()
+
+    fun poishaOf(json: org.json.JSONObject?, key: String, fallback: Int): Int =
+        if (json != null && !json.isNull(key)) json.optInt(key, fallback) else fallback
+
+    fun takaText(poisha: Int): String = "%.2f".format(poisha / 100.0)
+
+    fun loadFrom(remote: org.json.JSONObject) {
+        val cfg = remote.optJSONObject("draft")?.optJSONObject("config")
+            ?: remote.optJSONObject("current")?.optJSONObject("config")
+        baseConfig = cfg?.let { org.json.JSONObject(it.toString()) }
+        val dp = cfg?.optJSONObject("deliveryPricing")
+        dpEnabled = dp?.optBoolean("enabled", false) ?: false
+        dpMulti = dp?.optBoolean("multiVendorEnabled", true) ?: true
+        dpRestMulti = dp?.optBoolean("restaurantMultiPickupEnabled", true) ?: true
+        dpGrocMulti = dp?.optBoolean("groceryMultiPickupEnabled", true) ?: true
+        dpMixed = dp?.optBoolean("mixedOrdersEnabled", true) ?: true
+        dpBase = takaText(poishaOf(dp, "baseFeePoisha", 3000))
+        dpPerKm = takaText(poishaOf(dp, "perKmPoisha", 1200))
+        dpRestFee = takaText(poishaOf(dp, "restaurantPickupFeePoisha", 0))
+        dpGrocFee = takaText(poishaOf(dp, "groceryPickupFeePoisha", 0))
+        dpMixedFee = takaText(poishaOf(dp, "mixedPickupFeePoisha", 0))
+        dpMin = takaText(poishaOf(dp, "minFeePoisha", 3000))
+        dpMax = if (dp == null || dp.isNull("maxFeePoisha")) "" else takaText(dp.optInt("maxFeePoisha"))
+        dpCurrentVersion = remote.optJSONObject("current")?.optInt("version") ?: 0
+        val hist = remote.optJSONArray("history")
+        dpHistory = if (hist == null) emptyList() else List(hist.length()) { i ->
+            val row = hist.optJSONObject(i) ?: org.json.JSONObject()
+            Triple(
+                row.optInt("version"),
+                row.optString("status", ""),
+                row.optString("note", "").ifBlank { "—" },
+            )
+        }
+        dpPendingRollback = null
+    }
+
+    fun rollbackTo(version: Int) {
+        dpBusy = true
+        dpStatus = null
+        dpScope.launch {
+            try {
+                ApiClient.rollbackAdminConfig(version)
+                loadFrom(ApiClient.fetchAdminRemoteConfig())
+                dpStatus = "Rolled back to v$version — published as a new version."
+            } catch (e: Exception) {
+                dpStatus = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Couldn't roll back"
+            } finally {
+                dpBusy = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { loadFrom(ApiClient.fetchAdminRemoteConfig()) }
+            .onFailure { dpStatus = it.message ?: "Couldn't load pricing config" }
+    }
+
+    fun parsePoisha(text: String): Int? {
+        val v = text.trim().toDoubleOrNull() ?: return null
+        if (v < 0) return null
+        return kotlin.math.round(v * 100).toInt()
+    }
+
+    fun pricingJson(): org.json.JSONObject? {
+        val base = parsePoisha(dpBase) ?: return null
+        val perKm = parsePoisha(dpPerKm) ?: return null
+        val restFee = parsePoisha(dpRestFee) ?: return null
+        val grocFee = parsePoisha(dpGrocFee) ?: return null
+        val mixedFee = parsePoisha(dpMixedFee) ?: return null
+        val minFee = parsePoisha(dpMin) ?: return null
+        val maxFee: Int? = if (dpMax.isBlank()) null else parsePoisha(dpMax) ?: return null
+        if (maxFee != null && maxFee < minFee) return null
+        return org.json.JSONObject()
+            .put("enabled", dpEnabled)
+            .put("baseFeePoisha", base)
+            .put("perKmPoisha", perKm)
+            .put("restaurantPickupFeePoisha", restFee)
+            .put("groceryPickupFeePoisha", grocFee)
+            .put("mixedPickupFeePoisha", mixedFee)
+            .put("minFeePoisha", minFee)
+            .put("maxFeePoisha", maxFee ?: org.json.JSONObject.NULL)
+            .put("multiVendorEnabled", dpMulti)
+            .put("restaurantMultiPickupEnabled", dpRestMulti)
+            .put("groceryMultiPickupEnabled", dpGrocMulti)
+            .put("mixedOrdersEnabled", dpMixed)
+    }
+
+    fun previewFee(): Int? {
+        val base = parsePoisha(dpBase) ?: return null
+        val perKm = parsePoisha(dpPerKm) ?: return null
+        val restFee = parsePoisha(dpRestFee) ?: return null
+        val grocFee = parsePoisha(dpGrocFee) ?: return null
+        val mixedFee = parsePoisha(dpMixedFee) ?: return null
+        val minFee = parsePoisha(dpMin) ?: return null
+        val maxFee: Int? = if (dpMax.isBlank()) null else parsePoisha(dpMax) ?: return null
+        // Example: 5.4 km route, 2 restaurant pickups + 1 grocery pickup.
+        var fee = base + kotlin.math.round(perKm * 5.4).toInt() + restFee + mixedFee
+        fee = maxOf(minFee, fee)
+        if (maxFee != null) fee = minOf(maxFee, fee)
+        return fee
+    }
+
+    fun saveDraftAndMaybePublish(publish: Boolean) {
+        val pricing = pricingJson()
+        if (pricing == null) {
+            dpStatus = "Check the amounts: all fees must be 0 or more and Maximum ≥ Minimum."
+            return
+        }
+        dpBusy = true
+        dpStatus = null
+        dpScope.launch {
+            try {
+                val cfg = baseConfig?.let { org.json.JSONObject(it.toString()) } ?: org.json.JSONObject()
+                cfg.put("deliveryPricing", pricing)
+                ApiClient.saveAdminConfigDraft(cfg, "delivery pricing (android admin)")
+                baseConfig = cfg
+                if (publish) {
+                    ApiClient.publishAdminConfig()
+                    loadFrom(ApiClient.fetchAdminRemoteConfig())
+                    dpStatus = "Published — Android and Web Admin now use these prices."
+                } else {
+                    dpStatus = "Draft saved — not live until you Publish."
+                }
+            } catch (e: Exception) {
+                dpStatus = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Couldn't save pricing"
+            } finally {
+                dpBusy = false
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeading(FoodBuzzIcons.Coins, "Delivery Pricing")
+            Text(
+                "One shared backend pricing engine for Android + Web Admin. Amounts in BDT. Publishing applies to the whole configuration draft.",
+                fontSize = 12.5.sp,
+                color = Color(0xFF756B78),
+                lineHeight = 17.sp,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("Pricing engine enabled", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24152A), modifier = Modifier.weight(1f))
+                Switch(checked = dpEnabled, onCheckedChange = { dpEnabled = it },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Maroon, checkedThumbColor = Color.White))
+            }
+            Text(
+                "When OFF, single-vendor orders keep zone fees; multi-vendor orders still use the formula below with these values.",
+                fontSize = 12.sp, color = Color(0xFF9A909D), lineHeight = 16.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = dpBase, onValueChange = { dpBase = it }, label = { Text("Base fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = dpPerKm, onValueChange = { dpPerKm = it }, label = { Text("Per km (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = dpRestFee, onValueChange = { dpRestFee = it }, label = { Text("Extra restaurant pickup (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = dpGrocFee, onValueChange = { dpGrocFee = it }, label = { Text("Extra grocery pickup (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = dpMixedFee, onValueChange = { dpMixedFee = it }, label = { Text("Mixed-order fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = dpMin, onValueChange = { dpMin = it }, label = { Text("Minimum fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            OutlinedTextField(
+                value = dpMax,
+                onValueChange = { dpMax = it },
+                label = { Text("Maximum fee (৳) — blank = no maximum") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            listOf(
+                Triple("Multi-vendor checkout", dpMulti, { v: Boolean -> dpMulti = v }),
+                Triple("Multiple restaurant pickups", dpRestMulti, { v: Boolean -> dpRestMulti = v }),
+                Triple("Multiple grocery pickups", dpGrocMulti, { v: Boolean -> dpGrocMulti = v }),
+                Triple("Mixed restaurant + grocery orders", dpMixed, { v: Boolean -> dpMixed = v }),
+            ).forEach { (label, checked, onChange) ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(label, fontSize = 13.5.sp, color = Color(0xFF24152A), modifier = Modifier.weight(1f))
+                    Switch(checked = checked, onCheckedChange = onChange,
+                        colors = SwitchDefaults.colors(checkedTrackColor = Maroon, checkedThumbColor = Color.White))
+                }
+            }
+            previewFee()?.let { fee ->
+                Text(
+                    "Preview example (2 restaurants + 1 grocery, 5.4 km route): ${formatTaka(fee)} — backend calculates the real fee at checkout.",
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF756B78),
+                    lineHeight = 17.sp,
+                )
+            }
+            dpStatus?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Maroon) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(enabled = !dpBusy, onClick = { saveDraftAndMaybePublish(false) }) {
+                    Text("Save draft", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                }
+                TextButton(enabled = !dpBusy, onClick = { saveDraftAndMaybePublish(true) }) {
+                    Text("Publish pricing", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                }
+            }
+            if (dpHistory.isNotEmpty()) {
+                Text(
+                    "Version history & rollback (published v$dpCurrentVersion)",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF24152A),
+                )
+                dpHistory.take(8).forEach { (version, status, note) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "v$version · $status${if (note.isNotBlank()) " · $note" else ""}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF756B78),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                        )
+                        if (status != "draft" && version != dpCurrentVersion) {
+                            if (dpPendingRollback == version) {
+                                TextButton(
+                                    enabled = !dpBusy,
+                                    onClick = { dpPendingRollback = null },
+                                ) { Text("Cancel", fontSize = 12.sp, color = Color(0xFF756B78)) }
+                                TextButton(
+                                    enabled = !dpBusy,
+                                    onClick = { rollbackTo(version) },
+                                ) { Text("Confirm rollback", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E)) }
+                            } else {
+                                TextButton(
+                                    enabled = !dpBusy,
+                                    onClick = { dpPendingRollback = version },
+                                ) { Text("Roll back", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Maroon) }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Rollback publishes the chosen version as a new version (same as Web Admin).",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF9A909D),
+                )
+            }
+        }
+    }
+}
