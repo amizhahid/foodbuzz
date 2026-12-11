@@ -19,6 +19,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import android.content.Context
+import android.view.MotionEvent
+import android.widget.FrameLayout
 import com.foodbuzz.BuildConfig
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.Marker
@@ -27,6 +30,26 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
+
+/**
+ * Touch-claiming wrapper for the map: a gesture that starts inside the map
+ * belongs to the map (pan/zoom), so the surrounding scroll container must
+ * not intercept it. Claims the sequence on ACTION_DOWN via
+ * requestDisallowInterceptTouchEvent(true) and releases it on UP/CANCEL,
+ * restoring normal page scrolling for touches outside the map.
+ */
+private class MapTouchFrame(context: Context) : FrameLayout(context) {
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = false
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> parent?.requestDisallowInterceptTouchEvent(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+}
 
 /**
  * Shared MapLibre host: creates the MapView, forwards lifecycle events (RN-style
@@ -72,7 +95,13 @@ private fun MapHost(
         }
     }
 
-    AndroidView(factory = { mapView }, modifier = modifier)
+    val touchFrame = remember(mapView) {
+        MapTouchFrame(context).apply {
+            addView(mapView, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+    AndroidView(factory = { touchFrame }, modifier = modifier)
 }
 
 /**
