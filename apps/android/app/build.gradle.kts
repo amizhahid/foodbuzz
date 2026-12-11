@@ -63,8 +63,8 @@ android {
         create("next") {
             dimension = "env"
             applicationId = "com.foodbuzz.next"
-            versionCode = 6
-            versionName = "0.6.0-next"
+            versionCode = 7
+            versionName = "0.7.0-next"
             // Staging ONLY: unconditional (a -Papi.base.url production value can never leak in).
             buildConfigField("String", "API_BASE_URL", "\"https://foodbuzz-api-staging.amiz.workers.dev/\"")
             buildConfigField("Boolean", "IS_NEXT", "true")
