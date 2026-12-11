@@ -998,21 +998,14 @@ private fun RestaurantCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (restaurant.ratingCount > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFFE7F6EE))
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                "★ ${restaurant.ratingAvg} (${restaurant.ratingCount})",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF23845D),
-                            )
-                        }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFE7F6EE))
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        RatingRow(ratingAvg = restaurant.ratingAvg, ratingCount = restaurant.ratingCount)
                     }
                 }
                 restaurant.description?.let {

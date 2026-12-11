@@ -106,6 +106,10 @@ fun RestaurantScreen(
     var selectedItem by remember { mutableStateOf<MenuItem?>(null) }
     var pendingAdd by remember { mutableStateOf<PendingAdd?>(null) }
     var selectedTab by remember { mutableStateOf(RestaurantTab.Menu) }
+    var reviewSort by remember { mutableStateOf("newest") }
+    var showWriteReview by remember { mutableStateOf(false) }
+    var editingReview by remember { mutableStateOf<com.foodbuzz.data.RestaurantReview?>(null) }
+    var deletingReview by remember { mutableStateOf<com.foodbuzz.data.RestaurantReview?>(null) }
     var menuLayoutGrid by rememberSaveable { mutableStateOf(true) }
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
@@ -217,6 +221,23 @@ fun RestaurantScreen(
 
     val headerCollapse = rememberHeaderCollapseProgress(listState)
 
+    LaunchedEffect(selectedTab, reviewSort) {
+        if (selectedTab == RestaurantTab.Reviews) {
+            runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId, reviewSort) }
+        }
+    }
+
+    fun reviewErrorText(code: String): String = when (code) {
+        "no_completed_order" -> "You can review after a delivered order from this restaurant"
+        "already_reviewed" -> "You already reviewed this restaurant for that order"
+        "order_not_delivered" -> "You can review once your order is delivered"
+        else -> friendlyError(code)
+    }
+
+    fun refreshReviews() {
+        scope.launch { runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId, reviewSort) } }
+    }
+
     val restaurant = menu?.restaurant
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
@@ -309,18 +330,11 @@ fun RestaurantScreen(
                         }
                         Spacer(Modifier.height(3.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (restaurant != null && restaurant.ratingCount > 0) {
-                                FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 12.dp)
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    "${restaurant.ratingAvg} (${restaurant.ratingCount})",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF24132F),
-                                    maxLines = 1,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                            }
+                            RatingRow(
+                                ratingAvg = restaurant?.ratingAvg ?: 0.0,
+                                ratingCount = restaurant?.ratingCount ?: 0,
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 if (restaurant == null) "—" else "Min ${formatTaka(restaurant.minOrderPoisha)}",
                                 fontSize = 12.sp,
@@ -385,7 +399,8 @@ fun RestaurantScreen(
                                         val count = reviewsData?.ratingCount ?: 0
                                         if (count > 0) "Reviews ($count)" else "Reviews"
                                     }
-                                    RestaurantTab.Info -> "Info"
+
+                        RestaurantTab.Info -> "Info"
                                 },
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -677,37 +692,15 @@ fun RestaurantScreen(
                         }
 
                         RestaurantTab.Reviews -> {
-                            val revData = reviewsData
-                            if (revData == null || revData.ratingCount == 0) {
-                                Text("No reviews yet for this restaurant.", color = Color(0xFF756B78))
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    item {
-                                        Text(
-                                            "★ ${revData.ratingAvg} average • ${revData.ratingCount} reviews",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp,
-                                        )
-                                    }
-                                    items(revData.items.take(20), key = { it.id }) { review ->
-                                        Card(modifier = Modifier.fillMaxWidth()) {
-                                            Column(modifier = Modifier.padding(14.dp)) {
-                                                Row {
-                                                    Text("★${review.rating}", fontWeight = FontWeight.Bold, color = Color(0xFF23845D))
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text(review.customerName, fontSize = 13.sp, color = Color(0xFF756B78))
-                                                    Spacer(Modifier.weight(1f))
-                                                    Text(formatTime(review.createdAt), fontSize = 11.5.sp, color = Color(0xFF9A909D))
-                                                }
-                                                review.comment?.let { Text(it, fontSize = 13.5.sp) }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            ReviewsTabContent(
+                                data = reviewsData,
+                                sort = reviewSort,
+                                onSortChange = { reviewSort = it },
+                                onWriteReview = { showWriteReview = true },
+                                onEditReview = { editingReview = it },
+                                onDeleteReview = { deletingReview = it },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
 
                         RestaurantTab.Info -> LazyColumn(modifier = Modifier.weight(1f)) {
@@ -719,9 +712,7 @@ fun RestaurantScreen(
                                         data.restaurant.description?.let { Text(it, fontSize = 14.sp) }
                                         Text("Delivery: ${deliveryModeLabel(data.restaurant.deliveryMode)}", fontSize = 13.5.sp, color = Color(0xFF756B78))
                                         Text("Minimum order: ${formatTaka(data.restaurant.minOrderPoisha)}", fontSize = 13.5.sp, color = Color(0xFF756B78))
-                                        if (data.restaurant.ratingCount > 0) {
-                                            Text("Rating: ★ ${data.restaurant.ratingAvg} (${data.restaurant.ratingCount} reviews)", fontSize = 13.5.sp, color = Color(0xFF756B78))
-                                        }
+                                        RatingRow(ratingAvg = data.restaurant.ratingAvg, ratingCount = data.restaurant.ratingCount)
                                         data.restaurant.addressText?.let { Text("Address: $it", fontSize = 13.5.sp, color = Color(0xFF756B78)) }
                                         if (data.categories.isNotEmpty()) {
                                             Text(
@@ -773,6 +764,77 @@ fun RestaurantScreen(
             onConfirm = { qty, note, optionIds ->
                 selectedItem = null
                 addItem(item, qty, note, optionIds)
+            },
+        )
+    }
+
+    if (showWriteReview) {
+        ReviewEditorDialog(
+            title = "Write a review",
+            initialRating = 0,
+            initialComment = "",
+            onDismiss = { showWriteReview = false },
+            onSubmit = { rating, comment ->
+                showWriteReview = false
+                scope.launch {
+                    try {
+                        ApiClient.submitRestaurantReview(restaurantId, rating, comment)
+                        status = "Review submitted"
+                        refreshReviews()
+                    } catch (e: ApiException) {
+                        error = reviewErrorText(e.code)
+                    } catch (e: Exception) {
+                        error = e.message ?: "Couldn't submit review"
+                    }
+                }
+            },
+        )
+    }
+
+    editingReview?.let { review ->
+        ReviewEditorDialog(
+            title = "Edit your review",
+            initialRating = review.rating,
+            initialComment = review.comment.orEmpty(),
+            onDismiss = { editingReview = null },
+            onSubmit = { rating, comment ->
+                editingReview = null
+                scope.launch {
+                    try {
+                        ApiClient.patchOwnReview(review.id, rating, comment)
+                        status = "Review updated"
+                        refreshReviews()
+                    } catch (e: ApiException) {
+                        error = reviewErrorText(e.code)
+                    } catch (e: Exception) {
+                        error = e.message ?: "Couldn't update review"
+                    }
+                }
+            },
+        )
+    }
+
+    deletingReview?.let { review ->
+        AlertDialog(
+            onDismissRequest = { deletingReview = null },
+            title = { Text("Delete your review?") },
+            text = { Text("Your rating will be removed from this restaurant's average. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingReview = null
+                    scope.launch {
+                        try {
+                            ApiClient.deleteOwnReview(review.id)
+                            status = "Review deleted"
+                            refreshReviews()
+                        } catch (e: Exception) {
+                            error = e.message ?: "Couldn't delete review"
+                        }
+                    }
+                }) { Text("Delete", color = Color(0xFFB4232E), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingReview = null }) { Text("Cancel") }
             },
         )
     }

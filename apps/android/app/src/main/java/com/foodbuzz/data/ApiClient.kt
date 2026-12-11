@@ -175,12 +175,32 @@ data class RestaurantReview(
     val comment: String?,
     val customerName: String,
     val createdAt: Long,
+    val userId: String? = null,
+    val orderId: String? = null,
+    val isVerified: Boolean = false,
+    val ownerReply: String? = null,
+    val ownerReplyAt: Long? = null,
+    val mine: Boolean = false,
 )
 
 data class ReviewsData(
     val ratingAvg: Double,
     val ratingCount: Int,
     val items: List<RestaurantReview>,
+    val distribution: Map<Int, Int> = emptyMap(),
+)
+
+data class AdminReview(
+    val id: String,
+    val restaurantId: String,
+    val restaurantName: String,
+    val customerName: String,
+    val rating: Int,
+    val comment: String?,
+    val createdAt: Long,
+    val orderId: String?,
+    val isHidden: Boolean,
+    val moderationReason: String?,
 )
 
 data class PartnerRestaurant(
@@ -2193,19 +2213,97 @@ object ApiClient {
     private fun parseReview(json: JSONObject): RestaurantReview = RestaurantReview(
         id = json.optString("id"),
         rating = json.optInt("rating"),
-        comment = json.optString("comment").ifBlank { null },
-        customerName = json.optString("customerName").ifBlank { "Customer" },
+        comment = json.optStr("comment"),
+        customerName = json.optStr("customerName") ?: "Customer",
         createdAt = json.optLong("createdAt"),
+        userId = json.optStr("userId"),
+        orderId = json.optStr("orderId"),
+        isVerified = json.optBoolean("isVerified"),
+        ownerReply = json.optStr("ownerReply"),
+        ownerReplyAt = if (json.isNull("ownerReplyAt")) null else json.optLong("ownerReplyAt"),
+        mine = json.optBoolean("mine"),
     )
 
-    suspend fun fetchRestaurantReviews(restaurantId: String): ReviewsData {
-        val json = request("/v1/restaurants/$restaurantId/reviews")
+    private fun parseDistribution(json: JSONObject): Map<Int, Int> {
+        val dist = json.optJSONObject("distribution") ?: return emptyMap()
+        return (5 downTo 1).associateWith { star -> dist.optInt(star.toString()) }
+    }
+
+    suspend fun fetchRestaurantReviews(restaurantId: String, sort: String = "newest"): ReviewsData {
+        val json = request("/v1/restaurants/$restaurantId/reviews?sort=$sort")
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         return ReviewsData(
             ratingAvg = json.optDouble("ratingAvg"),
             ratingCount = json.optInt("ratingCount"),
             items = List(itemsJson.length()) { i -> parseReview(itemsJson.optJSONObject(i) ?: JSONObject()) },
+            distribution = parseDistribution(json),
         )
+    }
+
+    /** Submits a verified review (server auto-attaches the latest delivered order). */
+    suspend fun submitRestaurantReview(restaurantId: String, rating: Int, comment: String?) {
+        val body = JSONObject().put("rating", rating)
+        if (!comment.isNullOrBlank()) body.put("comment", comment)
+        request("/v1/restaurants/$restaurantId/reviews", "POST", body, auth = true)
+    }
+
+    suspend fun patchOwnReview(reviewId: String, rating: Int, comment: String?) {
+        val body = JSONObject().put("rating", rating).put("comment", comment ?: JSONObject.NULL)
+        request("/v1/reviews/$reviewId", "PATCH", body, auth = true)
+    }
+
+    suspend fun deleteOwnReview(reviewId: String) {
+        request("/v1/reviews/$reviewId", "DELETE", null, auth = true)
+    }
+
+    suspend fun fetchPartnerReviews(): ReviewsData {
+        val json = request("/v1/partner/reviews", auth = true)
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        return ReviewsData(
+            ratingAvg = json.optDouble("ratingAvg"),
+            ratingCount = json.optInt("ratingCount"),
+            items = List(itemsJson.length()) { i -> parseReview(itemsJson.optJSONObject(i) ?: JSONObject()) },
+            distribution = parseDistribution(json),
+        )
+    }
+
+    suspend fun replyPartnerReview(reviewId: String, reply: String?) {
+        val body = JSONObject().put("reply", reply ?: JSONObject.NULL)
+        request("/v1/partner/reviews/$reviewId/reply", "PATCH", body, auth = true)
+    }
+
+    suspend fun patchPartnerRestaurantImage(imageUrl: String?): PartnerRestaurant {
+        val body = JSONObject().put("imageUrl", imageUrl ?: JSONObject.NULL)
+        return parsePartnerRestaurant(
+            request("/v1/partner/restaurant", "PATCH", body, auth = true).optJSONObject("restaurant") ?: JSONObject(),
+        )
+    }
+
+    suspend fun fetchAdminReviews(restaurantId: String = ""): List<AdminReview> {
+        val path = if (restaurantId.isBlank()) "/v1/admin/reviews" else "/v1/admin/reviews?restaurantId=$restaurantId"
+        val items = request(path, auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            AdminReview(
+                id = r.optString("id"),
+                restaurantId = r.optString("restaurantId"),
+                restaurantName = r.optStr("restaurantName").orEmpty(),
+                customerName = r.optStr("customerName") ?: "Customer",
+                rating = r.optInt("rating"),
+                comment = r.optStr("comment"),
+                createdAt = r.optLong("createdAt"),
+                orderId = r.optStr("orderId"),
+                isHidden = r.optBoolean("isHidden"),
+                moderationReason = r.optStr("moderationReason"),
+            )
+        }
+    }
+
+    suspend fun patchAdminReview(reviewId: String, isHidden: Boolean, reason: String?) {
+        val body = JSONObject()
+            .put("isHidden", isHidden)
+            .put("moderationReason", reason ?: JSONObject.NULL)
+        request("/v1/admin/reviews/$reviewId", "PATCH", body, auth = true)
     }
 
     suspend fun fetchOwnReview(orderId: String): RestaurantReview? {

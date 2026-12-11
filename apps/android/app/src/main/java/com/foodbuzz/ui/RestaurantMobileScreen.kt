@@ -637,7 +637,11 @@ fun RestaurantMobileScreen(
     val headerListState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(headerListState)
     var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
-    LaunchedEffect(Unit) { runCatching { unifiedProfile = ProfileRepository.load(email) } }
+    var partnerReviews by remember { mutableStateOf<com.foodbuzz.data.ReviewsData?>(null) }
+    LaunchedEffect(Unit) {
+        runCatching { unifiedProfile = ProfileRepository.load(email) }
+        runCatching { partnerReviews = ApiClient.fetchPartnerReviews() }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         MaroonHeader(subtitle = "Restaurant Partner", collapseProgress = headerCollapse)
@@ -812,7 +816,7 @@ fun RestaurantMobileScreen(
                                             FoodBuzzIcon(FoodBuzzIcons.Food, tint = Color.White, size = 44.dp)
                                             if (!rest.imageUrl.isNullOrBlank()) {
                                                 AsyncImage(
-                                                    model = rest.imageUrl,
+                                                    model = com.foodbuzz.data.ApiClient.absoluteImageUrl(rest.imageUrl),
                                                     contentDescription = rest.name,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
@@ -1415,6 +1419,75 @@ fun RestaurantMobileScreen(
                                 }
                             }
                             item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        SectionHeading(FoodBuzzIcons.Star, "Customer reviews")
+                                        val prev = partnerReviews
+                                        if (prev == null) {
+                                            Text("Loading reviews…", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                        } else if (prev.ratingCount == 0) {
+                                            Text("No reviews yet. Ratings appear here after delivered orders.", fontSize = 13.sp, color = Color(0xFF756B78))
+                                        } else {
+                                            RatingRow(ratingAvg = prev.ratingAvg, ratingCount = prev.ratingCount)
+                                            Text(
+                                                (5 downTo 1).joinToString("  ") { star -> "$star★ ${prev.distribution[star] ?: 0}" },
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF756B78),
+                                            )
+                                            prev.items.take(10).forEach { review ->
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        ReviewStars(review.rating, size = 13.dp)
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(review.customerName, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F), maxLines = 1, modifier = Modifier.weight(1f))
+                                                        Text(formatTime(review.createdAt), fontSize = 11.sp, color = Color(0xFF9A909D))
+                                                    }
+                                                    review.comment?.takeIf { it.isNotBlank() }?.let {
+                                                        Text(it, fontSize = 12.5.sp, color = Color(0xFF4A4450), lineHeight = 17.sp)
+                                                    }
+                                                    if (!review.ownerReply.isNullOrBlank()) {
+                                                        Spacer(Modifier.height(4.dp))
+                                                        Text("Your reply: ${review.ownerReply}", fontSize = 12.sp, color = Maroon)
+                                                    }
+                                                    var replyDraft by remember(review.id) { mutableStateOf(review.ownerReply.orEmpty()) }
+                                                    var replyOpen by remember(review.id) { mutableStateOf(review.ownerReply.isNullOrBlank()) }
+                                                    if (replyOpen) {
+                                                        Spacer(Modifier.height(6.dp))
+                                                        OutlinedTextField(
+                                                            value = replyDraft,
+                                                            onValueChange = { replyDraft = it },
+                                                            label = { Text("Reply to customer") },
+                                                            singleLine = true,
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                        )
+                                                        TextButton(
+                                                            enabled = replyDraft.isNotBlank(),
+                                                            onClick = {
+                                                                scope.launch {
+                                                                    runCatching {
+                                                                        ApiClient.replyPartnerReview(review.id, replyDraft.trim())
+                                                                        partnerReviews = ApiClient.fetchPartnerReviews()
+                                                                    }
+                                                                }
+                                                            },
+                                                        ) { Text("Post reply", fontWeight = FontWeight.Bold, color = Maroon) }
+                                                    } else {
+                                                        TextButton(onClick = { replyOpen = true }) {
+                                                            Text("Edit reply", fontSize = 12.5.sp, color = Maroon)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1459,6 +1532,35 @@ fun RestaurantMobileScreen(
                                                 Text(rest.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                                 Text(partnerModeLabel(rest.deliveryMode), fontSize = 13.sp, color = Color(0xFF756B78))
                                                 Text("Commission ${rest.commissionPercent}%", fontSize = 13.sp, color = Color(0xFF756B78))
+                                                if (BuildConfig.IS_NEXT) {
+                                                    Spacer(Modifier.height(8.dp))
+                                                    Text("Restaurant photo", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                                                    com.foodbuzz.ui.profile.FoodBuzzImagePicker(
+                                                        onImage = { bytes, mime ->
+                                                            scope.launch {
+                                                                runCatching {
+                                                                    val url = ApiClient.uploadMenuImage(bytes, mime)
+                                                                    restaurant = ApiClient.patchPartnerRestaurantImage(url)
+                                                                }
+                                                            }
+                                                        },
+                                                        galleryLabel = "Change photo",
+                                                        cameraLabel = "Camera",
+                                                    )
+                                                    if (!rest.imageUrl.isNullOrBlank()) {
+                                                        Text(
+                                                            "Remove photo",
+                                                            fontSize = 12.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFFB91C1C),
+                                                            modifier = Modifier.clickable {
+                                                                scope.launch {
+                                                                    runCatching { restaurant = ApiClient.patchPartnerRestaurantImage(null) }
+                                                                }
+                                                            },
+                                                        )
+                                                    }
+                                                }
                                             }
                                             Switch(
                                                 checked = rest.isOpen,

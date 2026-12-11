@@ -362,18 +362,9 @@ internal fun DiscoveryRestaurantCard(
                 )
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (restaurant.ratingCount > 0) {
-                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 12.dp)
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            "${restaurant.ratingAvg} (${restaurant.ratingCount})",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF24132F),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
+                    RatingRow(ratingAvg = restaurant.ratingAvg, ratingCount = restaurant.ratingCount)
                     restaurant.cuisine?.let { cuisine ->
+                        Spacer(Modifier.width(6.dp))
                         Text(cuisine, fontSize = 12.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

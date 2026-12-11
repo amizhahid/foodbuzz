@@ -77,7 +77,7 @@ import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.Order
 import kotlinx.coroutines.launch
 
-private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising, Categories }
+private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising, Categories, Reviews }
 
 /**
  * Admin mobile app: payment verification, dispatch, rider verification.
@@ -138,6 +138,9 @@ fun AdminMobileScreen(
     var merchSelectedItemName by remember { mutableStateOf("") }
     var merchSort by remember { mutableStateOf("0") }
     var adminCategories by remember { mutableStateOf<List<com.foodbuzz.data.GlobalCategory>>(emptyList()) }
+    var adminReviews by remember { mutableStateOf<List<com.foodbuzz.data.AdminReview>>(emptyList()) }
+    var moderationForId by remember { mutableStateOf<String?>(null) }
+    var moderationReason by remember { mutableStateOf("") }
     var catName by remember { mutableStateOf("") }
     var catDesc by remember { mutableStateOf("") }
     var catSort by remember { mutableStateOf("0") }
@@ -206,6 +209,7 @@ fun AdminMobileScreen(
             runCatching { merchPlacements = ApiClient.fetchMerchPlacements() }
             runCatching { merchCollections = ApiClient.fetchMerchCollections() }
             runCatching { adminCategories = ApiClient.fetchAdminCategories() }
+            runCatching { adminReviews = ApiClient.fetchAdminReviews() }
             runCatching { restaurantImages = ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
@@ -1451,6 +1455,84 @@ fun AdminMobileScreen(
                                         uncheckedThumbColor = Color.White,
                                     ),
                                 )
+                            }
+                        }
+                    }
+                }
+                AdminTab.Reviews -> {
+                    if (adminReviews.isEmpty()) {
+                        item { Text("No reviews to moderate.", color = Color(0xFF756B78)) }
+                    }
+                    items(adminReviews, key = { it.id }) { review ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(review.restaurantName, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                                    if (review.isHidden) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xFFFDECEC))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        ) {
+                                            Text("Hidden", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ReviewStars(review.rating, size = 13.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("${review.customerName} • ${formatTime(review.createdAt)}", fontSize = 12.sp, color = Color(0xFF756B78))
+                                }
+                                review.comment?.takeIf { it.isNotBlank() }?.let {
+                                    Text(it, fontSize = 13.sp, color = Color(0xFF24132F), lineHeight = 18.sp)
+                                }
+                                review.moderationReason?.takeIf { it.isNotBlank() }?.let {
+                                    Text("Reason: $it", fontSize = 12.sp, color = Color(0xFFB4232E))
+                                }
+                                if (moderationForId == review.id) {
+                                    OutlinedTextField(
+                                        value = moderationReason,
+                                        onValueChange = { moderationReason = it },
+                                        label = { Text("Moderation reason *") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(onClick = { moderationForId = null; moderationReason = "" }) {
+                                            Text("Cancel", color = Color(0xFF756B78))
+                                        }
+                                        TextButton(
+                                            enabled = busyId == null && moderationReason.isNotBlank(),
+                                            onClick = {
+                                                val rid = review.id
+                                                val reason = moderationReason.trim()
+                                                moderationForId = null
+                                                moderationReason = ""
+                                                act(rid) { ApiClient.patchAdminReview(rid, isHidden = true, reason = reason) }
+                                            },
+                                        ) { Text("Confirm hide", fontWeight = FontWeight.Bold, color = Color(0xFFB4232E)) }
+                                    }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (review.isHidden) {
+                                            TextButton(
+                                                enabled = busyId == null,
+                                                onClick = { act(review.id) { ApiClient.patchAdminReview(review.id, isHidden = false, reason = null) } },
+                                            ) { Text("Restore", fontWeight = FontWeight.Bold, color = Color(0xFF15803D)) }
+                                        } else {
+                                            TextButton(
+                                                enabled = busyId == null,
+                                                onClick = { moderationForId = review.id; moderationReason = "" },
+                                            ) { Text("Hide", fontWeight = FontWeight.Bold, color = Color(0xFFB4232E)) }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

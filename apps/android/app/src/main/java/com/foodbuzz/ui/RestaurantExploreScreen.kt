@@ -486,16 +486,7 @@ internal fun RestaurantListCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (restaurant.ratingCount > 0) {
-                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 14.dp)
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            "${restaurant.ratingAvg} (${restaurant.ratingCount})",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF15803D),
-                        )
-                    }
+                    RatingRow(ratingAvg = restaurant.ratingAvg, ratingCount = restaurant.ratingCount)
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {

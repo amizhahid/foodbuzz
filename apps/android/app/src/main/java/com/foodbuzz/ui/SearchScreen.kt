@@ -346,13 +346,17 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(restaurant.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                "★ ${restaurant.ratingAvg} • Min ${formatTaka(restaurant.minOrderPoisha)} • ${deliveryModeLabel(restaurant.deliveryMode)}",
-                fontSize = 12.5.sp,
-                color = Color(0xFF756B78),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RatingRow(ratingAvg = restaurant.ratingAvg, ratingCount = restaurant.ratingCount)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "• Min ${formatTaka(restaurant.minOrderPoisha)} • ${deliveryModeLabel(restaurant.deliveryMode)}",
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF756B78),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Text("›", fontSize = 24.sp, color = Color(0xFF9A909D))
     }

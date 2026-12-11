@@ -366,7 +366,11 @@ fun GroceryScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(shop.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("★ ${shop.ratingAvg} • Min ${formatTaka(shop.minOrderPoisha)}", fontSize = 12.5.sp, color = Color(0xFF6B6159))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RatingRow(ratingAvg = shop.ratingAvg, ratingCount = shop.ratingCount)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("• Min ${formatTaka(shop.minOrderPoisha)}", fontSize = 12.5.sp, color = Color(0xFF6B6159), maxLines = 1)
+                                }
                             }
                             Text("›", fontSize = 24.sp, color = Color(0xFF9A8B84))
                         }
