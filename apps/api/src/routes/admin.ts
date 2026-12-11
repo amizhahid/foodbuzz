@@ -420,6 +420,8 @@ app.patch("/restaurants/:id", async (c) => {
   if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
   updates.push("updated_at = ?");
   values.push(Date.now(), c.req.param("id"));
+  // Diagnostics (public restaurant fields only - safe for Worker logs):
+  console.log(`[admin] PATCH restaurant ${c.req.param("id")} fields=${updates.join(",")}`);
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
   await purgePublicCaches(c);
   return c.json({ ok: true });
