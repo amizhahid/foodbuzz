@@ -146,6 +146,7 @@ fun HomeScreen(
     var banners by remember { mutableStateOf<List<HomeBanner>>(emptyList()) }
     var coupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var discoverySections by remember { mutableStateOf<List<com.foodbuzz.data.DiscoverySection>>(emptyList()) }
+    var discoveryError by remember { mutableStateOf<String?>(null) }
     // Remote configuration (FoodBuzz Next only): the repository never fetches
     // in the standard build, so its state stays at bundled defaults there.
     val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
@@ -221,7 +222,8 @@ fun HomeScreen(
                         lng = deliveryLng,
                         area = deliveryArea,
                     )
-                }
+                    discoveryError = null
+                }.onFailure { discoveryError = it.message ?: "discovery_failed" }
                 runCatching { favIds = ApiClient.fetchFavourites().map { it.id }.toSet() }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
@@ -279,7 +281,12 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch { runCatching { discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea) } }
+                scope.launch {
+                    runCatching {
+                        discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea)
+                        discoveryError = null
+                    }.onFailure { discoveryError = it.message ?: "discovery_failed" }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -288,7 +295,10 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000)
-            runCatching { discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea) }
+            runCatching {
+                discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea)
+                discoveryError = null
+            }.onFailure { discoveryError = it.message ?: "discovery_failed" }
             // Both variants: keep the browse list fresh on the same cadence
             // as discovery so renames/ETA/open changes appear without reopening.
             runCatching { restaurants = ApiClient.fetchRestaurants(query.trim()) }
@@ -564,6 +574,44 @@ fun HomeScreen(
                         announcement = remoteConfig.announcement,
                         colorHex = remoteConfig.announcementColorHex,
                     )
+                }
+            }
+
+            // ── Discovery failure state (Next only): never silently omit ──
+            if (BuildConfig.IS_NEXT && discoveryError != null && displaySections.isEmpty()) {
+                item(key = "discovery-error") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = Maroon, size = 26.dp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Couldn't load featured sections",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF390014),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Check your connection and try again.",
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF756B78),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            FoodBuzzPrimaryButton(
+                                text = "Retry",
+                                onClick = { load() },
+                                modifier = Modifier.width(160.dp),
+                            )
+                        }
+                    }
                 }
             }
 

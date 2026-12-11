@@ -241,7 +241,9 @@ export function validateRemoteConfig(input: unknown):
       type: typeof type === "string" ? type : "",
       visible: raw.visible !== false,
       layout,
-      see_all: raw.see_all !== false,
+      // Time collections never carry a See All action (cards/banner navigate);
+      // forced server-side so no published config can reintroduce it.
+      see_all: type === "time_collection" ? false : raw.see_all !== false,
       empty_behavior: emptyBehavior,
       ...(typeof raw.title === "string" && raw.title ? { title: raw.title } : {}),
       ...(typeof raw.description === "string" && raw.description ? { description: raw.description } : {}),

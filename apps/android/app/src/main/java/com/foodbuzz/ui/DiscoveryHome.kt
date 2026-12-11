@@ -174,7 +174,10 @@ fun DiscoverySectionBlock(
                 "fast_delivery" -> "fastest"
                 else -> "recommended"
             }
-            if (section.seeAll && (section.type == "restaurant_carousel" || section.type == "banner" || section.type == "collection")) {
+            // Next only: time collections never show See All — the banner/cards
+            // themselves are the clickable navigation into the collection
+            // listing, at any remote-config value. Standard app unchanged.
+            if (section.seeAll && (section.type == "restaurant_carousel" || section.type == "banner" || (section.type == "collection" && !BuildConfig.IS_NEXT))) {
                 Text(
                     "See All",
                     fontSize = 13.sp,

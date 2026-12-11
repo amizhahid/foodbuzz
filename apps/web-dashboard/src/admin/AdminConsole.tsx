@@ -864,7 +864,7 @@ export default function AdminConsole() {
                   <div key={ei} style={{ marginBottom: Number(theme.section_spacing_dp ?? 12) }}>
                     <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
                       <div style={{ fontWeight: 800, fontSize: Number(theme.section_title_sp ?? 17), color: "#24132F" }}>{title}</div>
-                      {!entry.categories && csec?.see_all !== false && disc?.type !== "promo_carousel" && disc?.type !== "product_carousel" && (
+                      {!entry.categories && disc?.type !== "collection" && csec?.see_all !== false && disc?.type !== "promo_carousel" && disc?.type !== "product_carousel" && (
                         <span style={{ color: String(theme.primary_color ?? "#780020"), fontSize: 13, fontWeight: 700 }}>See All</span>
                       )}
                     </div>
