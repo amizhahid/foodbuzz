@@ -132,3 +132,33 @@ Post-preparation update: backend cuisine filter + admin-list
 Pages workflow and bundle-verified to contain Business Management +
 Home Announcement + Remote Configuration. Android admin parity and
 typed grocery UI remain branch-only pending an authorized v11 build.
+
+## Post-merge audit (2026-12-11, after prep phase)
+
+- **Merge:** PR #16 merged 2026-12-11T12:18:34Z as `14f3d59`
+  (parents `a590124` main + `305787d` branch). Diff verified: all
+  approved prep content present (AGENTS/guide, migration 0014, grocery
+  routes, announcement manager, business management, perf package).
+- **Workflows triggered by the merge:** API staging deploy ✅, Web
+  Dashboard Pages ✅, Web landing ✅, Android CI ✅ (see below).
+- **CI artifact finding:** the pre-existing `android.yml` ran
+  `assembleDebug` in the runner (ephemeral) and attempted artifact
+  upload — **0 artifacts stored** (account quota; verified via API
+  `total_count: 0`), nothing published to any Release.und Policy
+  correction applied same day: `android.yml` now runs compile +
+  unit-test tasks only (commit `d4c54be`, fast-forwarded to main in
+  `fa946a1`); verification run `48782356113` succeeded with
+  **total_count: 0 artifacts**. Future ordinary main pushes/PRs generate
+  no APK/AAB.
+- **Hosted dashboard:** bundle verified live containing Business
+  Management + Home Announcement + Remote Configuration.
+- **Staging APIs:** health/config/discovery 200; food list
+  restaurant-only; grocery shops/cuisine 200; admin businesses 401
+  unauthenticated. Disposable staging deletion test PASS: wrong-name
+  422 → correct-name 200 (productsDeleted=1, cartItemsCleared present),
+  public shop 404 after, admin status `deleted`. (Test business remains
+  as a soft-deleted auditable record, by design.)
+- **Release assets:** v10/v9/v8/v7/v6-rollback + Current v18 digests all
+  unchanged (re-verified post-merge).
+- **Branch state:** design branch preserved (not deleted), now merged
+  with main (`fa946a1`); further branch work continues from there.
