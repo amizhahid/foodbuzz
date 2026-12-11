@@ -16,7 +16,16 @@ import { purgePublicCaches } from "../lib/cache";
 
 const app = new Hono<{ Bindings: Env }>();
 
-const FEATURES = ["featured_restaurants", "customer_reviews", "time_collections", "new_homepage", "announcements"] as const;
+const FEATURES = [
+  "featured_restaurants",
+  "featured_products",
+  "promotions",
+  "customer_reviews",
+  "time_collections",
+  "explore_filters",
+  "new_homepage",
+  "announcements",
+] as const;
 const SECTION_TYPES = new Set([
   "restaurant_carousel",
   "restaurant_list",
@@ -29,7 +38,35 @@ const SECTION_TYPES = new Set([
   "category_shortcuts",
 ]);
 const SECTION_VARIANTS = new Set(["default", "compact", "wide"]);
-const SECTION_FIELDS = new Set(["id", "type", "visible", "title", "description", "limit", "variant", "imageUrl"]);
+const SECTION_FIELDS = new Set([
+  "id", "type", "visible", "title", "description", "limit", "variant", "imageUrl",
+  "layout", "see_all", "empty_behavior", "card", "show_more", "icon_style", "order",
+]);
+const SECTION_LAYOUTS = new Set(["carousel", "grid"]);
+const GRID_ALLOWED_TYPES = new Set(["restaurant_carousel", "restaurant_list", "product_carousel", "promo_carousel", "promotion_carousel"]);
+const EMPTY_BEHAVIORS = new Set(["hide", "placeholder"]);
+const ICON_STYLES = new Set(["tile", "circle", "plain"]);
+const CARD_FIELDS = new Set([
+  "variant", "density", "image_aspect", "image_height_dp", "radius_dp",
+  "show_rating", "show_review_count", "show_delivery_time", "show_min_order", "show_offer",
+]);
+const CARD_VARIANTS = new Set(["standard", "compact", "wide"]);
+const CARD_DENSITIES = new Set(["comfortable", "compact"]);
+const IMAGE_ASPECTS = new Set(["standard", "wide", "square", "portrait"]);
+const THEME_COLOR_TOKENS = ["primary_color", "secondary_color", "orange_color", "gold_color", "cream_color", "announcement_color", "accent_color"] as const;
+const THEME_NUMBER_TOKENS: Record<string, { min: number; max: number; def: number }> = {
+  card_radius_dp: { min: 4, max: 32, def: 18 },
+  section_spacing_dp: { min: 4, max: 40, def: 12 },
+  card_spacing_dp: { min: 4, max: 24, def: 12 },
+};
+const THEME_DEFAULTS: Record<string, string> = {
+  primary_color: "#780020",
+  secondary_color: "#390014",
+  orange_color: "#FF7100",
+  gold_color: "#FFB629",
+  cream_color: "#FFF9F2",
+  announcement_color: "#780020",
+};
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -47,8 +84,11 @@ export const DEFAULT_REMOTE_CONFIG: Record<string, unknown> = {
   minimum_app_version: 1,
   features: {
     featured_restaurants: true,
+    featured_products: true,
+    promotions: true,
     customer_reviews: true,
     time_collections: true,
+    explore_filters: true,
     new_homepage: true,
     announcements: true,
   },
@@ -65,7 +105,13 @@ export const DEFAULT_REMOTE_CONFIG: Record<string, unknown> = {
     ],
     announcement: { visible: false, message: "", imageUrl: null },
   },
-  theme: { announcement_color: "#780020" },
+  theme: {
+    ...THEME_DEFAULTS,
+    card_radius_dp: 18,
+    section_spacing_dp: 12,
+    card_spacing_dp: 12,
+    typography: { section_title_sp: 17, card_title_sp: 15 },
+  },
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -124,6 +170,37 @@ export function validateRemoteConfig(input: unknown):
   }
   if (sections.length > 24) errors.push("homepage.sections limited to 24 entries");
 
+  function normCard(rawCard: unknown, at: string): Record<string, unknown> | null {
+    if (rawCard === undefined) return null;
+    if (!isRecord(rawCard)) { errors.push(`${at}.card must be an object`); return null; }
+    for (const k of Object.keys(rawCard)) if (!CARD_FIELDS.has(k)) errors.push(`${at}.card: unknown field ${k}`);
+    const variant = typeof rawCard.variant === "string" && CARD_VARIANTS.has(rawCard.variant) ? rawCard.variant : "standard";
+    if (rawCard.variant !== undefined && !CARD_VARIANTS.has(String(rawCard.variant))) errors.push(`${at}.card.variant not supported`);
+    const density = typeof rawCard.density === "string" && CARD_DENSITIES.has(rawCard.density) ? rawCard.density : "comfortable";
+    if (rawCard.density !== undefined && !CARD_DENSITIES.has(String(rawCard.density))) errors.push(`${at}.card.density not supported`);
+    const imageAspect = typeof rawCard.image_aspect === "string" && IMAGE_ASPECTS.has(rawCard.image_aspect) ? rawCard.image_aspect : "standard";
+    if (rawCard.image_aspect !== undefined && !IMAGE_ASPECTS.has(String(rawCard.image_aspect))) errors.push(`${at}.card.image_aspect not supported`);
+    if (rawCard.image_height_dp !== undefined && (!Number.isInteger(rawCard.image_height_dp) || (rawCard.image_height_dp as number) < 72 || (rawCard.image_height_dp as number) > 240)) errors.push(`${at}.card.image_height_dp must be an integer 72..240`);
+    if (rawCard.radius_dp !== undefined && (!Number.isInteger(rawCard.radius_dp) || (rawCard.radius_dp as number) < 4 || (rawCard.radius_dp as number) > 32)) errors.push(`${at}.card.radius_dp must be an integer 4..32`);
+    for (const bk of ["show_rating", "show_review_count", "show_delivery_time", "show_min_order", "show_offer"]) {
+      if (rawCard[bk] !== undefined && typeof rawCard[bk] !== "boolean") errors.push(`${at}.card.${bk} must be boolean`);
+    }
+    return {
+      variant,
+      density,
+      image_aspect: imageAspect,
+      ...(rawCard.image_height_dp !== undefined ? { image_height_dp: rawCard.image_height_dp } : {}),
+      ...(rawCard.radius_dp !== undefined ? { radius_dp: rawCard.radius_dp } : {}),
+      // The rating row is ALWAYS shown (product rule): show_rating is accepted
+      // for schema compatibility but normalized to true, never honored as false.
+      show_rating: true,
+      show_review_count: rawCard.show_review_count !== false,
+      show_delivery_time: rawCard.show_delivery_time !== false,
+      show_min_order: rawCard.show_min_order !== false,
+      show_offer: rawCard.show_offer !== false,
+    };
+  }
+
   const seenIds = new Set<string>();
   const normSections: Record<string, unknown>[] = [];
   sections.forEach((raw, i) => {
@@ -142,15 +219,39 @@ export function validateRemoteConfig(input: unknown):
     if (raw.limit !== undefined && (!Number.isInteger(raw.limit) || (raw.limit as number) < 1 || (raw.limit as number) > 50)) errors.push(`${at}.limit must be an integer 1..50`);
     if (raw.variant !== undefined && (typeof raw.variant !== "string" || !SECTION_VARIANTS.has(raw.variant))) errors.push(`${at}.variant not supported`);
     if (raw.imageUrl !== undefined && !validImageUrl(raw.imageUrl)) errors.push(`${at}.imageUrl invalid`);
+    const layout = typeof raw.layout === "string" && SECTION_LAYOUTS.has(raw.layout) ? raw.layout : "carousel";
+    if (raw.layout !== undefined && !SECTION_LAYOUTS.has(String(raw.layout))) errors.push(`${at}.layout not supported`);
+    if (layout === "grid" && typeof type === "string" && !GRID_ALLOWED_TYPES.has(type)) errors.push(`${at}.layout grid not supported for type ${type}`);
+    if (raw.see_all !== undefined && typeof raw.see_all !== "boolean") errors.push(`${at}.see_all must be boolean`);
+    const emptyBehavior = typeof raw.empty_behavior === "string" && EMPTY_BEHAVIORS.has(raw.empty_behavior) ? raw.empty_behavior : "hide";
+    if (raw.empty_behavior !== undefined && !EMPTY_BEHAVIORS.has(String(raw.empty_behavior))) errors.push(`${at}.empty_behavior not supported`);
+    if (raw.show_more !== undefined && typeof raw.show_more !== "boolean") errors.push(`${at}.show_more must be boolean`);
+    if (raw.icon_style !== undefined && (typeof raw.icon_style !== "string" || !ICON_STYLES.has(raw.icon_style))) errors.push(`${at}.icon_style not supported`);
+    let order: string[] | null = null;
+    if (raw.order !== undefined) {
+      if (!Array.isArray(raw.order) || raw.order.length > 24 || raw.order.some((v) => typeof v !== "string" || !SLUG.test(v))) {
+        errors.push(`${at}.order must be up to 24 slug strings`);
+      } else if (new Set(raw.order).size !== raw.order.length) {
+        errors.push(`${at}.order must not contain duplicates`);
+      } else order = raw.order as string[];
+    }
+    const card = normCard(raw.card, at);
     normSections.push({
       id: typeof id === "string" ? id : "",
       type: typeof type === "string" ? type : "",
       visible: raw.visible !== false,
+      layout,
+      see_all: raw.see_all !== false,
+      empty_behavior: emptyBehavior,
       ...(typeof raw.title === "string" && raw.title ? { title: raw.title } : {}),
       ...(typeof raw.description === "string" && raw.description ? { description: raw.description } : {}),
       ...(raw.limit !== undefined ? { limit: raw.limit } : {}),
       ...(typeof raw.variant === "string" ? { variant: raw.variant } : {}),
       ...(raw.imageUrl ? { imageUrl: raw.imageUrl } : {}),
+      ...(card ? { card } : {}),
+      ...(raw.show_more !== undefined ? { show_more: raw.show_more === true } : {}),
+      ...(typeof raw.icon_style === "string" && ICON_STYLES.has(raw.icon_style) ? { icon_style: raw.icon_style } : {}),
+      ...(order ? { order } : {}),
     });
   });
 
@@ -166,17 +267,39 @@ export function validateRemoteConfig(input: unknown):
     imageUrl: validImageUrl(announcement.imageUrl) && announcement.imageUrl ? announcement.imageUrl : null,
   };
 
-  const theme: Record<string, string> = { announcement_color: "#780020" };
+  const theme: Record<string, unknown> = { ...THEME_DEFAULTS };
+  for (const [k, spec] of Object.entries(THEME_NUMBER_TOKENS)) theme[k] = spec.def;
+  const typography: Record<string, number> = { section_title_sp: 17, card_title_sp: 15 };
   if (input.theme !== undefined) {
     if (!isRecord(input.theme)) errors.push("theme must be an object");
     else {
       for (const [k, v] of Object.entries(input.theme)) {
-        if (!["announcement_color", "accent_color"].includes(k)) errors.push(`unknown theme token: ${k}`);
-        else if (typeof v !== "string" || !HEX_COLOR.test(v)) errors.push(`theme.${k} must be #RRGGBB`);
-        else theme[k] = v;
+        if ((THEME_COLOR_TOKENS as readonly string[]).includes(k)) {
+          if (typeof v !== "string" || !HEX_COLOR.test(v)) errors.push(`theme.${k} must be #RRGGBB`);
+          else theme[k] = v;
+        } else if (k in THEME_NUMBER_TOKENS) {
+          const spec = THEME_NUMBER_TOKENS[k];
+          if (!Number.isInteger(v) || (v as number) < spec.min || (v as number) > spec.max) errors.push(`theme.${k} must be an integer ${spec.min}..${spec.max}`);
+          else theme[k] = v;
+        } else if (k === "typography") {
+          if (!isRecord(v)) errors.push("theme.typography must be an object");
+          else {
+            const ranges: Record<string, { min: number; max: number }> = {
+              section_title_sp: { min: 12, max: 24 },
+              card_title_sp: { min: 12, max: 20 },
+            };
+            for (const [tk, tv] of Object.entries(v)) {
+              const range = ranges[tk];
+              if (!range) errors.push(`theme.typography: unknown token ${tk}`);
+              else if (!Number.isInteger(tv) || (tv as number) < range.min || (tv as number) > range.max) errors.push(`theme.typography.${tk} must be an integer ${range.min}..${range.max}`);
+              else typography[tk] = tv as number;
+            }
+          }
+        } else errors.push(`unknown theme token: ${k}`);
       }
     }
   }
+  theme.typography = typography;
 
   if (errors.length > 0) return { ok: false, errors };
   return {
