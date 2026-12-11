@@ -190,6 +190,7 @@ export const api = {
   post: <T = Json>(path: string, body?: unknown) =>
     apiFetch<T>(path, { method: "POST", body: body ?? {} }),
   patch: <T = Json>(path: string, body: unknown) => apiFetch<T>(path, { method: "PATCH", body }),
+  put: <T = Json>(path: string, body: unknown) => apiFetch<T>(path, { method: "PUT", body }),
 };
 
 export function friendlyError(code: string): string {

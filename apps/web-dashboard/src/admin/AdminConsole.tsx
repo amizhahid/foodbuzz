@@ -18,6 +18,9 @@ export default function AdminConsole() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [rcData, setRcData] = useState<AnyRow>(null);
+  const [draftText, setDraftText] = useState("");
+  const [rcNote, setRcNote] = useState("");
 
   const loadOrders = useCallback(async () => {
     const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
@@ -54,6 +57,21 @@ export default function AdminConsole() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const loadRemoteConfig = useCallback(async () => {
+    try {
+      const d = await api.get("/v1/admin/config");
+      setRcData(d);
+      const cfg = d.draft?.config ?? d.current?.config;
+      if (cfg) setDraftText(JSON.stringify(cfg, null, 2));
+    } catch {
+      setRcData(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRemoteConfig();
+  }, [loadRemoteConfig]);
 
   useEffect(() => {
     void loadOrders().catch(() => undefined);
@@ -95,6 +113,22 @@ export default function AdminConsole() {
       return acc;
     }, {}),
   );
+
+  const draftObj: AnyRow = (() => {
+    try { return draftText ? JSON.parse(draftText) : null; } catch { return null; }
+  })();
+
+  function updateDraft(mutator: (cfg: AnyRow) => void) {
+    if (!draftObj) { setError("Draft JSON is not valid yet."); return; }
+    const next = JSON.parse(JSON.stringify(draftObj));
+    mutator(next);
+    setDraftText(JSON.stringify(next, null, 2));
+  }
+
+  function parseDraftOrFail(): AnyRow | null {
+    try { return JSON.parse(draftText); }
+    catch { setError("Draft is not valid JSON — fix it before saving."); return null; }
+  }
 
   return (
     <div>
@@ -491,6 +525,173 @@ export default function AdminConsole() {
           </tbody>
         </table></div>
       </div>
+      <div className="card">
+        <h3>Remote Configuration (FoodBuzz Next)</h3>
+        <p className="muted">
+          Server-published configuration for the Next app: feature toggles, homepage section
+          order/titles/limits and announcements apply on next app launch — no APK needed.
+          New native component types still require an app release.
+        </p>
+        {!rcData && <p className="muted">Loading configuration…</p>}
+        {rcData && (
+          <>
+            <p className="muted">
+              Environment: <strong>{rcData.environment}</strong> · Published:{" "}
+              <strong>v{rcData.current?.version ?? "—"}</strong>
+              {rcData.current?.etag ? " · ETag " + rcData.current.etag : ""}
+              {rcData.current?.publishedAt ? " · " + formatTime(rcData.current.publishedAt) : ""}
+              {rcData.draft ? " · Draft v" + rcData.draft.version + " waiting" : ""}
+            </p>
+
+            <h4 style={{ marginTop: 16 }}>Features</h4>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
+              {["featured_restaurants", "customer_reviews", "time_collections", "new_homepage", "announcements"].map((f) => (
+                <label key={f} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={draftObj?.features?.[f] !== false}
+                    onChange={(e) => updateDraft((cfg) => { cfg.features = cfg.features ?? {}; cfg.features[f] = e.target.checked; })}
+                  />
+                  {f}
+                </label>
+              ))}
+            </div>
+
+            <h4 style={{ marginTop: 16 }}>Announcement</h4>
+            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input
+                type="checkbox"
+                checked={draftObj?.homepage?.announcement?.visible === true}
+                onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), visible: e.target.checked }; })}
+              />
+              Visible
+            </label>
+            <input
+              type="text"
+              placeholder="Announcement message (max 200 chars)"
+              value={draftObj?.homepage?.announcement?.message ?? ""}
+              onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), message: e.target.value }; })}
+              style={{ display: "block", width: "100%", maxWidth: 560, marginTop: 8 }}
+            />
+
+            <h4 style={{ marginTop: 16 }}>Homepage sections (order, visibility, title, limit)</h4>
+            {(draftObj?.homepage?.sections ?? []).map((sec: AnyRow, idx: number) => (
+              <div key={sec.id ?? idx} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 220 }}>
+                  <input
+                    type="checkbox"
+                    checked={sec.visible !== false}
+                    onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].visible = e.target.checked; })}
+                  />
+                  <strong>{sec.id}</strong> <span className="muted">({sec.type})</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Title override"
+                  value={sec.title ?? ""}
+                  onChange={(e) => updateDraft((cfg) => { if (e.target.value) cfg.homepage.sections[idx].title = e.target.value; else delete cfg.homepage.sections[idx].title; })}
+                  style={{ width: 200 }}
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  placeholder="Limit"
+                  value={sec.limit ?? ""}
+                  onChange={(e) => updateDraft((cfg) => { const v = Number(e.target.value); if (Number.isInteger(v) && v >= 1 && v <= 50) cfg.homepage.sections[idx].limit = v; else delete cfg.homepage.sections[idx].limit; })}
+                  style={{ width: 80 }}
+                />
+                <button
+                  className="secondary small"
+                  disabled={idx === 0}
+                  onClick={() => updateDraft((cfg) => { const a = cfg.homepage.sections; const t = a[idx - 1]; a[idx - 1] = a[idx]; a[idx] = t; })}
+                >
+                  ↑
+                </button>
+                <button
+                  className="secondary small"
+                  disabled={idx === (draftObj.homepage.sections.length - 1)}
+                  onClick={() => updateDraft((cfg) => { const a = cfg.homepage.sections; const t = a[idx + 1]; a[idx + 1] = a[idx]; a[idx] = t; })}
+                >
+                  ↓
+                </button>
+              </div>
+            ))}
+
+            <div style={{ marginTop: 16 }}>
+              <label className="muted">Draft JSON (full preview — edits above update this)</label>
+              <textarea
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                rows={14}
+                spellCheck={false}
+                style={{ display: "block", width: "100%", fontFamily: "monospace", fontSize: 12, marginTop: 6 }}
+              />
+              {!draftObj && <p className="error">Draft JSON invalid — publishing is blocked until it parses and validates.</p>}
+              <input
+                type="text"
+                placeholder="Note for this draft (optional)"
+                value={rcNote}
+                onChange={(e) => setRcNote(e.target.value)}
+                style={{ display: "block", width: "100%", maxWidth: 420, marginTop: 8 }}
+              />
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                <button
+                  className="secondary small"
+                  disabled={busyId === "config" || !draftObj}
+                  onClick={() => { const cfg = parseDraftOrFail(); if (cfg) void act("config", async () => { await api.put("/v1/admin/config/draft", { config: cfg, note: rcNote || null }); await loadRemoteConfig(); }, "Draft saved"); }}
+                >
+                  Save draft
+                </button>
+                <button
+                  className="small"
+                  disabled={busyId === "config" || !rcData.draft}
+                  onClick={() => void act("config", async () => { await api.post("/v1/admin/config/publish", {}); await loadRemoteConfig(); }, "Configuration published — Next apps pick it up on next launch")}
+                >
+                  Publish draft (v{rcData.draft?.version ?? "—"})
+                </button>
+              </div>
+              <p className="muted" style={{ marginTop: 6 }}>
+                Validation is enforced by the API (whitelisted features/types, limits 1–50, hex theme tokens). Invalid drafts are rejected with reasons.
+              </p>
+            </div>
+
+            <h4 style={{ marginTop: 20 }}>Version history & rollback</h4>
+            <div className="table-scroll"><table>
+              <thead><tr><th>Version</th><th>Status</th><th>Note</th><th>Created</th><th></th></tr></thead>
+              <tbody>
+                {(rcData.history ?? []).map((hrow: AnyRow) => (
+                  <tr key={hrow.id ?? hrow.version}>
+                    <td>v{hrow.version}</td>
+                    <td>{hrow.status}</td>
+                    <td>{hrow.note ?? "—"}</td>
+                    <td>{hrow.created_at ? formatTime(hrow.created_at) : "—"}</td>
+                    <td>
+                      {hrow.status !== "draft" && hrow.version !== rcData.current?.version && (
+                        <button
+                          className="secondary small"
+                          disabled={busyId === "config"}
+                          onClick={() => { if (window.confirm("Roll back to v" + hrow.version + "? This publishes it as a new version.")) void act("config", async () => { await api.post("/v1/admin/config/rollback", { version: hrow.version }); await loadRemoteConfig(); }, "Rolled back"); }}
+                        >
+                          Roll back
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+
+            <h4 style={{ marginTop: 16 }}>Recent changes (audit)</h4>
+            {(rcData.audit ?? []).map((arow: AnyRow) => (
+              <p key={arow.id} className="muted" style={{ margin: "2px 0" }}>
+                {formatTime(arow.created_at)} · {arow.action} · v{arow.version ?? "—"}{arow.detail ? " · " + arow.detail : ""}
+              </p>
+            ))}
+          </>
+        )}
+      </div>
+
     </div>
   );
 }

@@ -611,10 +611,10 @@ object ApiClient {
         return if (path.startsWith("http")) path else url(path)
     }
 
-    private data class Raw(val status: Int, val body: String)
+    private data class Raw(val status: Int, val body: String, val etag: String? = null)
 
     private fun execute(request: Request): Raw =
-        client.newCall(request).execute().use { Raw(it.code, it.body?.string().orEmpty()) }
+        client.newCall(request).execute().use { Raw(it.code, it.body?.string().orEmpty(), it.header("ETag")) }
 
     /**
      * JSON-null-safe string read. Android's org.json coerces JSONObject.NULL
@@ -692,6 +692,22 @@ object ApiClient {
     fun applySession(session: Session) {
         accessToken = session.accessToken
         refreshToken = session.refreshToken
+    }
+
+    /**
+     * Conditional remote-config fetch (FoodBuzz Next only; the standard
+     * build returns null without touching the network — the two variants
+     * are configured independently). Returns HTTP status so callers can
+     * keep last-known-good on 304/errors/invalid payloads.
+     */
+    suspend fun fetchRemoteConfigRaw(ifNoneMatch: String?): ConfigFetchResult? {
+        if (!BuildConfig.IS_NEXT) return null
+        return withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url(url("/v1/config")).get()
+            if (!ifNoneMatch.isNullOrBlank()) builder.header("If-None-Match", ifNoneMatch)
+            val raw = execute(builder.build())
+            ConfigFetchResult(raw.status, raw.etag, raw.body.takeIf { raw.status == 200 })
+        }
     }
 
     suspend fun logout() {

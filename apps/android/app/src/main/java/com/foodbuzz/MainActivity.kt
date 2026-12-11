@@ -72,6 +72,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -125,6 +126,9 @@ import com.foodbuzz.ui.RestaurantMobileScreen
 import com.foodbuzz.ui.RestaurantScreen
 import com.foodbuzz.ui.RiderScreen
 import kotlinx.coroutines.launch
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 private sealed interface CustomerScreen {
     object Home : CustomerScreen
@@ -225,6 +229,25 @@ class MainActivity : ComponentActivity() {
                             ProfileRepository.clear()
                             session = null
                         }
+                    }
+
+                    // Remote configuration (FoodBuzz Next only): restore the
+                    // last-known-good config synchronously, then refresh on
+                    // start/foreground with conditional (ETag) requests.
+                    // Standard build: init/refresh are no-ops.
+                    remember {
+                        com.foodbuzz.data.RemoteConfigRepository.init(this@MainActivity.applicationContext)
+                        true
+                    }
+                    val remoteConfigLifecycleOwner = LocalLifecycleOwner.current
+                    DisposableEffect(remoteConfigLifecycleOwner) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_START) {
+                                scope.launch { com.foodbuzz.data.RemoteConfigRepository.refresh() }
+                            }
+                        }
+                        remoteConfigLifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { remoteConfigLifecycleOwner.lifecycle.removeObserver(observer) }
                     }
 
                     // Register the FCM token once signed in (no-op unless Firebase is configured).

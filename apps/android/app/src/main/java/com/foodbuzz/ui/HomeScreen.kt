@@ -48,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -145,6 +146,19 @@ fun HomeScreen(
     var banners by remember { mutableStateOf<List<HomeBanner>>(emptyList()) }
     var coupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var discoverySections by remember { mutableStateOf<List<com.foodbuzz.data.DiscoverySection>>(emptyList()) }
+    // Remote configuration (FoodBuzz Next only): the repository never fetches
+    // in the standard build, so its state stays at bundled defaults there.
+    val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
+    val displaySections = remember(discoverySections, remoteConfig) {
+        if (BuildConfig.IS_NEXT) com.foodbuzz.data.applyRemoteConfig(discoverySections, remoteConfig)
+        else discoverySections
+    }
+    val announcementVisible = BuildConfig.IS_NEXT &&
+        remoteConfig.feature("announcements") &&
+        remoteConfig.announcement.visible &&
+        remoteConfig.announcement.message.isNotBlank()
+    val showCategories = !BuildConfig.IS_NEXT ||
+        (remoteConfig.section("categories")?.visible ?: true)
     var copiedCode by remember { mutableStateOf<String?>(null) }
     var expandedCategories by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -248,7 +262,7 @@ fun HomeScreen(
     val headerCollapse = rememberHeaderCollapseProgress(listState)
 
     // Index of the filter-pills row in the LazyColumn (for the search filter button).
-    val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + 1 + (if (coupons.isNotEmpty()) 1 else 0) + discoverySections.size
+    val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + (if (showCategories) 1 else 0) + (if (coupons.isNotEmpty()) 1 else 0) + (if (announcementVisible) 1 else 0) + displaySections.size
 
     // Time-based collections flip at schedule boundaries: refresh discovery
     // on foreground and every minute while Home is composed (the endpoint
@@ -371,6 +385,7 @@ fun HomeScreen(
             }
 
             // ── Categories ───────────────────────────────────────────
+            if (showCategories) {
             item {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -466,6 +481,7 @@ fun HomeScreen(
                     }
                 }
             }
+            }
 
             // ── Deals (admin-created coupons, shown on homepage) ─────
             if (coupons.isNotEmpty()) {
@@ -524,8 +540,18 @@ fun HomeScreen(
                 }
             }
 
+            // ── Remote announcement (Next only, config-driven) ───────
+            if (announcementVisible) {
+                item(key = "remote-announcement") {
+                    AnnouncementBanner(
+                        announcement = remoteConfig.announcement,
+                        colorHex = remoteConfig.announcementColorHex,
+                    )
+                }
+            }
+
             // ── Discovery sections (one payload, data-driven) ────────
-            discoverySections.forEach { section ->
+            displaySections.forEach { section ->
                 item(key = "disc-" + section.key) {
                     DiscoverySectionBlock(
                         section = section,

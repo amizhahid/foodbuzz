@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,6 +108,11 @@ fun RestaurantScreen(
     var pendingAdd by remember { mutableStateOf<PendingAdd?>(null) }
     var selectedTab by remember { mutableStateOf(RestaurantTab.Menu) }
     var reviewSort by remember { mutableStateOf("newest") }
+    val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
+    val reviewsEnabled = !com.foodbuzz.BuildConfig.IS_NEXT || remoteConfig.feature("customer_reviews")
+    LaunchedEffect(reviewsEnabled) {
+        if (!reviewsEnabled && selectedTab == RestaurantTab.Reviews) selectedTab = RestaurantTab.Menu
+    }
     var showWriteReview by remember { mutableStateOf(false) }
     var editingReview by remember { mutableStateOf<com.foodbuzz.data.RestaurantReview?>(null) }
     var deletingReview by remember { mutableStateOf<com.foodbuzz.data.RestaurantReview?>(null) }
@@ -375,7 +381,7 @@ fun RestaurantScreen(
                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    for (tab in RestaurantTab.entries) {
+                    for (tab in RestaurantTab.entries.filter { it != RestaurantTab.Reviews || reviewsEnabled }) {
                         val selected = selectedTab == tab
                         Box(
                             contentAlignment = Alignment.Center,
