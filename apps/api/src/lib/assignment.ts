@@ -130,7 +130,8 @@ async function loadTarget(db: D1Database, id: string): Promise<DeliveryTarget | 
       .prepare(
         `SELECT o.id AS sub_id, r.name AS r_name, r.lat AS r_lat, r.lng AS r_lng
          FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
-         WHERE o.parent_order_id = ? ORDER BY o.pickup_sequence ASC, o.placed_at ASC LIMIT 1`,
+         WHERE o.parent_order_id = ?
+         ORDER BY CASE WHEN o.status IN ('rejected','cancelled') THEN 1 ELSE 0 END, o.pickup_sequence ASC, o.placed_at ASC LIMIT 1`,
       )
       .bind(id)
       .first<{ sub_id: string; r_name: string; r_lat: number | null; r_lng: number | null }>();
@@ -254,6 +255,23 @@ export async function createNextOffer(
     .bind(orderId)
     .first<OfferRow>();
   if (existing) return { status: "offered", offer: existing };
+
+  // Parent gate: offer only once EVERY active vendor sub-order is
+  // accepted+ (a single vendor accepting must not dispatch the rider
+  // while others may still reject). Parent status alone is too weak:
+  // it reads 'accepted' after any one vendor accepts.
+  if (target.kind === "parent") {
+    const subRows = await db
+      .prepare(
+        "SELECT status FROM orders WHERE parent_order_id = ? AND status NOT IN ('rejected','cancelled')",
+      )
+      .bind(orderId)
+      .all<{ status: string }>();
+    const activeSubs = subRows.results ?? [];
+    const allAcceptedPlus = activeSubs.length > 0 && activeSubs.every((r) =>
+      ["accepted", "preparing", "ready", "picked_up", "on_the_way", "delivered"].includes(r.status));
+    if (!allAcceptedPlus) return { status: "not_ready" };
+  }
 
   const retryRow = await db
     .prepare("SELECT MAX(created_at) AS m FROM order_events WHERE order_id = ? AND note LIKE 'assignment_retry%'")

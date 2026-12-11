@@ -736,9 +736,12 @@ async function handleMultiVendorCheckout(
       .bind(now, state.cart!.id),
   );
   if (idempotencyKey) {
+    // FK: idempotency_keys.order_id references orders(id) — a parent id is
+    // NOT in orders and would fail the whole batch. Store the anchor sub.
+    const anchorSubId = subIdByBiz.get(stops[0]?.businessId ?? state.businesses[0].restaurantId)!;
     statements.push(
       c.env.DB.prepare("INSERT INTO idempotency_keys (key, user_id, order_id, created_at) VALUES (?, ?, ?, ?)")
-        .bind(idempotencyKey, user.id, parentId, now),
+        .bind(idempotencyKey, user.id, anchorSubId, now),
     );
   }
 
@@ -748,6 +751,23 @@ async function handleMultiVendorCheckout(
     if (promoIncrementedId) {
       await c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?")
         .bind(promoIncrementedId).run().catch(() => undefined);
+    }
+    // Lost a concurrent same-key race: the winner's batch committed; return
+    // its bundle instead of surfacing the PK violation as a 500.
+    if (idempotencyKey) {
+      const raced = await c.env.DB.prepare(
+        "SELECT order_id FROM idempotency_keys WHERE user_id = ? AND key = ?",
+      ).bind(user.id, idempotencyKey).first<{ order_id: string }>().catch(() => null);
+      const racedSub = raced
+        ? await c.env.DB.prepare("SELECT parent_order_id FROM orders WHERE id = ?").bind(raced.order_id).first<{ parent_order_id: string | null }>().catch(() => null)
+        : null;
+      if (racedSub?.parent_order_id) {
+        const racedParent = await loadParentOrder(c.env.DB, racedSub.parent_order_id);
+        if (racedParent) {
+          const bundle = await serializeParentBundle(c.env.DB, racedParent);
+          return c.json({ order: bundle.order, parent: bundle.parent, subOrders: bundle.subOrders, reused: true }, 200);
+        }
+      }
     }
     throw err;
   }
@@ -819,6 +839,18 @@ app.post("/", async (c) => {
       if (existingParent) {
         const bundle = await serializeParentBundle(c.env.DB, existingParent);
         return c.json({ order: bundle.order, parent: bundle.parent, subOrders: bundle.subOrders, reused: true });
+      }
+      // Multi-vendor keys store the anchor SUB-order id (FK to orders);
+      // resolve sub → parent so a retry returns the parent bundle.
+      const existingSub = await c.env.DB.prepare("SELECT parent_order_id FROM orders WHERE id = ?")
+        .bind(existing.order_id)
+        .first<{ parent_order_id: string | null }>();
+      if (existingSub?.parent_order_id) {
+        const parentBySub = await loadParentOrder(c.env.DB, existingSub.parent_order_id);
+        if (parentBySub) {
+          const bundle = await serializeParentBundle(c.env.DB, parentBySub);
+          return c.json({ order: bundle.order, parent: bundle.parent, subOrders: bundle.subOrders, reused: true });
+        }
       }
       const order = await serializeOrder(c.env.DB, existing.order_id);
       if (order) return c.json({ order, reused: true });
@@ -1031,6 +1063,16 @@ app.post("/", async (c) => {
         .run()
         .catch(() => undefined);
     }
+    // Concurrent same-key race: return the winner's order instead of a 500.
+    if (idempotencyKey) {
+      const raced = await c.env.DB.prepare(
+        "SELECT order_id FROM idempotency_keys WHERE user_id = ? AND key = ?",
+      ).bind(user.id, idempotencyKey).first<{ order_id: string }>().catch(() => null);
+      if (raced) {
+        const racedOrder = await serializeOrder(c.env.DB, raced.order_id).catch(() => null);
+        if (racedOrder) return c.json({ order: racedOrder, reused: true }, 200);
+      }
+    }
     throw err;
   }
 
@@ -1201,6 +1243,34 @@ app.post("/:id/payment/claim", async (c) => {
       ]);
     } catch (e) {
       if (e instanceof Error && e.message.includes("UNIQUE")) {
+        // Same TrxID resubmitted after an admin rejection (e.g. wrong sender
+        // number first time): resurrect THAT claim for re-verification
+        // instead of burning the TrxID forever. A TrxID tied to another
+        // order/customer stays rejected.
+        const existing = await c.env.DB.prepare(
+          "SELECT id, status FROM payment_claims WHERE method = ? AND trx_id = ?",
+        ).bind(pmethod, ptrxId).first<{ id: string; status: string }>().catch(() => null);
+        if (existing && existing.status === "rejected") {
+          const belongs = await c.env.DB.prepare(
+            "SELECT id FROM payment_claims WHERE id = ? AND parent_order_id = ?",
+          ).bind(existing.id, parentClaim.id).first<{ id: string }>().catch(() => null);
+          if (belongs) {
+            await c.env.DB.batch([
+              c.env.DB.prepare(
+                "UPDATE payment_claims SET status = 'pending', sender_number = ?, amount_poisha = ?, verified_by = NULL, verified_at = NULL, reject_reason = NULL, created_at = ? WHERE id = ?",
+              ).bind(psender, parentClaim.total_poisha, pNow, existing.id),
+              c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'pending_verification', updated_at = ? WHERE id = ?")
+                .bind(pNow, parentClaim.id),
+              c.env.DB.prepare(
+                "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'payment_claimed', ?, 'customer', ?, ?)",
+              ).bind(randomId(), firstSub.id, `${pmethod.toUpperCase()} TrxID resubmitted for verification`, user.id, pNow),
+            ]);
+            return c.json({
+              claim: { id: existing.id, method: pmethod, trxId: ptrxId, senderNumber: psender, amountPoisha: parentClaim.total_poisha, status: "pending" },
+              paymentStatus: "pending_verification",
+            }, 201);
+          }
+        }
         return c.json({ error: "trx_already_used" }, 409);
       }
       throw e;
@@ -1248,6 +1318,26 @@ app.post("/:id/payment/claim", async (c) => {
     ]);
   } catch (e) {
     if (e instanceof Error && e.message.includes("UNIQUE")) {
+      // Resubmit-after-rejection for the SAME order (see parent claim path).
+      const existing = await c.env.DB.prepare(
+        "SELECT id, status FROM payment_claims WHERE method = ? AND trx_id = ? AND order_id = ?",
+      ).bind(method, trxId, orderId).first<{ id: string; status: string }>().catch(() => null);
+      if (existing && existing.status === "rejected") {
+        await c.env.DB.batch([
+          c.env.DB.prepare(
+            "UPDATE payment_claims SET status = 'pending', sender_number = ?, amount_poisha = ?, verified_by = NULL, verified_at = NULL, reject_reason = NULL, created_at = ? WHERE id = ?",
+          ).bind(senderNumber, order.total_poisha, now, existing.id),
+          c.env.DB.prepare("UPDATE orders SET payment_status = 'pending_verification', updated_at = ? WHERE id = ?")
+            .bind(now, orderId),
+          c.env.DB.prepare(
+            "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'payment_claimed', ?, 'customer', ?, ?)",
+          ).bind(randomId(), orderId, `${method} TrxID resubmitted for verification`, user.id, now),
+        ]);
+        return c.json({
+          claim: { id: existing.id, method, trxId, senderNumber, amountPoisha: order.total_poisha, status: "pending" },
+          paymentStatus: "pending_verification",
+        }, 201);
+      }
       return c.json({ error: "trx_already_used" }, 409);
     }
     throw e;
@@ -1342,50 +1432,165 @@ export async function recomputeParentStatus(db: D1Database, parentId: string): P
 
 /**
  * Recomputes parent totals from remaining (non-rejected/cancelled)
- * sub-orders after a vendor rejection. Delivery fee stays on the parent;
- * free-delivery waiver is re-derived from the parent promo.
+ * sub-orders after a vendor rejection or admin sub-cancel. Delivery fee
+ * stays locked on the parent at its checkout value; the free-delivery
+ * waiver and promo minimum-order eligibility are re-derived from the
+ * REMAINING subtotal — a global promo whose minimum is no longer met is
+ * dropped (remaining subs' discounts zeroed, usage released). When no
+ * active sub remains the parent total is 0 (never a bare delivery fee).
+ * A prepaid parent already verified paid whose total drops below the
+ * verified claim amount is flagged payment_status='refund_due' (manual
+ * bKash/Nagad send-back stays off-platform; admin clears via
+ * refund-complete). Idempotent: safe to call repeatedly.
  */
 export async function recomputeParentTotals(db: D1Database, parentId: string): Promise<void> {
   const parent = await loadParentOrder(db, parentId);
   if (!parent) return;
   const rows = await db
     .prepare(
-      "SELECT subtotal_poisha, discount_poisha, status FROM orders WHERE parent_order_id = ?",
+      "SELECT id, restaurant_id, subtotal_poisha, discount_poisha, status FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC",
     )
     .bind(parentId)
-    .all<{ subtotal_poisha: number; discount_poisha: number; status: string }>();
-  const active = (rows.results ?? []).filter((r) => r.status !== "rejected" && r.status !== "cancelled");
+    .all<{ id: string; restaurant_id: string; subtotal_poisha: number; discount_poisha: number; status: string }>();
+  const subs = rows.results ?? [];
+  const active = subs.filter((r) => r.status !== "rejected" && r.status !== "cancelled");
+  const now = Date.now();
+
+  const releasePromoUsage = async () => {
+    if (!parent.promo_id) return;
+    const del = await db
+      .prepare(
+        "DELETE FROM promo_redemptions WHERE promo_id = ? AND order_id IN (SELECT id FROM orders WHERE parent_order_id = ?)",
+      )
+      .bind(parent.promo_id, parentId)
+      .run();
+    if ((del.meta?.changes ?? 0) > 0) {
+      await db
+        .prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?")
+        .bind(parent.promo_id)
+        .run();
+    }
+  };
+
+  if (active.length === 0) {
+    await releasePromoUsage();
+    await db
+      .prepare(
+        "UPDATE parent_orders SET subtotal_poisha = 0, discount_poisha = 0, total_poisha = 0, updated_at = ? WHERE id = ?",
+      )
+      .bind(now, parentId)
+      .run();
+    await flagPrepaidRefundDue(db, parent, 0);
+    return;
+  }
+
   const subtotal = active.reduce((sum, r) => sum + r.subtotal_poisha, 0);
-  const itemDiscount = active.reduce((sum, r) => sum + r.discount_poisha, 0);
+  let itemDiscount = active.reduce((sum, r) => sum + r.discount_poisha, 0);
   let feeWaived = 0;
   if (parent.promo_id) {
     const promo = await db
-      .prepare("SELECT type FROM promos WHERE id = ?")
+      .prepare("SELECT type, min_order_poisha, restaurant_id FROM promos WHERE id = ?")
       .bind(parent.promo_id)
-      .first<{ type: string }>();
-    if (promo?.type === "free_delivery") feeWaived = parent.delivery_fee_poisha;
+      .first<{ type: string; min_order_poisha: number; restaurant_id: string | null }>();
+    if (promo) {
+      // Promo base mirrors checkout: vendor-scoped → that vendor's subtotal
+      // (unchanged while it stays active); global → remaining subtotal.
+      const base = promo.restaurant_id != null
+        ? (active.find((r) => r.restaurant_id === promo.restaurant_id)?.subtotal_poisha ?? 0)
+        : subtotal;
+      if (base < promo.min_order_poisha) {
+        // Minimum no longer met after rejection: drop the promo entirely.
+        itemDiscount = 0;
+        feeWaived = 0;
+        await db
+          .prepare(
+            "UPDATE orders SET discount_poisha = 0, updated_at = ? WHERE parent_order_id = ? AND status NOT IN ('rejected','cancelled')",
+          )
+          .bind(now, parentId)
+          .run();
+        await releasePromoUsage();
+      } else {
+        if (promo.type === "free_delivery") feeWaived = parent.delivery_fee_poisha;
+        // Keep the redemption record consistent with the surviving discount.
+        await db
+          .prepare(
+            "UPDATE promo_redemptions SET discount_poisha = ? WHERE promo_id = ? AND order_id IN (SELECT id FROM orders WHERE parent_order_id = ?)",
+          )
+          .bind(itemDiscount + feeWaived, parent.promo_id, parentId)
+          .run();
+      }
+    }
   }
   const total = subtotal - itemDiscount + (parent.delivery_fee_poisha - feeWaived);
   await db
     .prepare(
       "UPDATE parent_orders SET subtotal_poisha = ?, discount_poisha = ?, total_poisha = ?, updated_at = ? WHERE id = ?",
     )
-    .bind(subtotal, itemDiscount + feeWaived, total, Date.now(), parentId)
+    .bind(subtotal, itemDiscount + feeWaived, total, now, parentId)
     .run();
+  await flagPrepaidRefundDue(db, parent, total);
+}
+
+/**
+ * If this prepaid parent was verified paid but its total has since dropped
+ * below the verified claim amount (vendor rejection after payment), flag
+ * payment_status='refund_due' so the delta is reconciled manually instead
+ * of silently over-collecting. Transition paid → refund_due happens once.
+ */
+async function flagPrepaidRefundDue(
+  db: D1Database,
+  parent: ParentOrderRow,
+  newTotalPoisha: number,
+): Promise<void> {
+  if (parent.payment_method === "cod" || parent.payment_status !== "paid") return;
+  const claim = await db
+    .prepare(
+      "SELECT amount_poisha FROM payment_claims WHERE parent_order_id = ? AND status = 'verified' ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(parent.id)
+    .first<{ amount_poisha: number }>();
+  if (!claim || claim.amount_poisha <= newTotalPoisha) return;
+  const res = await db
+    .prepare(
+      "UPDATE parent_orders SET payment_status = 'refund_due', updated_at = ? WHERE id = ? AND payment_status = 'paid'",
+    )
+    .bind(Date.now(), parent.id)
+    .run();
+  if ((res.meta?.changes ?? 0) > 0) {
+    const anchor = await db
+      .prepare("SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC LIMIT 1")
+      .bind(parent.id)
+      .first<{ id: string }>();
+    if (anchor) {
+      await db
+        .prepare(
+          "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, ?, ?, 'system', NULL, ?)",
+        )
+        .bind(
+          randomId(), anchor.id, parent.status,
+          `Refund due: customer paid ${claim.amount_poisha} but adjusted total is ${newTotalPoisha} (delta ${claim.amount_poisha - newTotalPoisha} to return manually)`,
+          Date.now(),
+        )
+        .run();
+    }
+  }
 }
 
 /** Serializes a parent delivery in the legacy order shape (old clients stay safe). */
 export async function serializeParentAsOrder(
   db: D1Database,
   parent: ParentOrderRow,
+  prefetchedSubs?: Awaited<ReturnType<typeof serializeOrders>>,
 ): Promise<Record<string, unknown>> {
-  const subRows = await db
-    .prepare(
-      "SELECT id, restaurant_id, order_code, status, subtotal_poisha, discount_poisha, total_poisha, pickup_sequence FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC",
-    )
-    .bind(parent.id)
-    .all<{ id: string; restaurant_id: string; order_code: string; status: string; subtotal_poisha: number; discount_poisha: number; total_poisha: number; pickup_sequence: number | null }>();
-  const subs = await serializeOrders(db, (subRows.results ?? []).map((r) => r.id));
+  const subs = prefetchedSubs ?? (await (async () => {
+    const subRows = await db
+      .prepare(
+        "SELECT id, restaurant_id, order_code, status, subtotal_poisha, discount_poisha, total_poisha, pickup_sequence FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC",
+      )
+      .bind(parent.id)
+      .all<{ id: string; restaurant_id: string; order_code: string; status: string; subtotal_poisha: number; discount_poisha: number; total_poisha: number; pickup_sequence: number | null }>();
+    return serializeOrders(db, (subRows.results ?? []).map((r) => r.id));
+  })());
   const bizRows = subs.length
     ? await db
         .prepare(
@@ -1498,7 +1703,7 @@ export async function serializeParentBundle(db: D1Database, parent: ParentOrderR
     .all<Record<string, unknown>>();
   const subs = await serializeOrders(db, (subRows.results ?? []).map((r) => String(r.id)));
   const subById = new Map(subs.map((s) => [s.id, s]));
-  const asOrder = await serializeParentAsOrder(db, parent);
+  const asOrder = await serializeParentAsOrder(db, parent, subs);
   return {
     order: asOrder,
     parent: {
@@ -1576,14 +1781,22 @@ app.post("/:id/cancel", async (c) => {
     if (parentCancel.status !== "placed") return c.json({ error: "order_cannot_be_cancelled" }, 409);
     if (parentCancel.payment_status === "paid") return c.json({ error: "paid_order_needs_support" }, 409);
     const subRows = await c.env.DB.prepare(
-      "SELECT id FROM orders WHERE parent_order_id = ?",
-    ).bind(parentCancel.id).all<{ id: string }>();
+      "SELECT id, status FROM orders WHERE parent_order_id = ?",
+    ).bind(parentCancel.id).all<{ id: string; status: string }>();
+    // Only subs still 'placed' transition (a previously rejected sub keeps
+    // its status/payment trail and must NOT be restocked a second time).
+    const transitionable = (subRows.results ?? []).filter((r) => r.status === "placed");
     const nowC = Date.now();
     const stmts: D1PreparedStatement[] = [
       c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', payment_status = 'unpaid', updated_at = ? WHERE id = ?")
         .bind(nowC, parentCancel.id),
+      // A pending claim on a cancelled parent must never become verifiable:
+      // reject it like the single-order cancel path does.
+      c.env.DB.prepare(
+        "UPDATE payment_claims SET status = 'rejected', reject_reason = 'cancelled_by_customer' WHERE parent_order_id = ? AND status = 'pending'",
+      ).bind(parentCancel.id),
     ];
-    for (const sub of subRows.results ?? []) {
+    for (const sub of transitionable) {
       stmts.push(
         c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'unpaid', updated_at = ? WHERE id = ? AND status = 'placed'")
           .bind(nowC, sub.id),
@@ -1592,9 +1805,14 @@ app.post("/:id/cancel", async (c) => {
         ).bind(randomId(), sub.id, user.id, nowC),
       );
     }
-    await c.env.DB.batch(stmts);
-    for (const sub of subRows.results ?? []) {
-      await restockOrderStock(c.env.DB, sub.id).catch(() => undefined);
+    const batchResults = await c.env.DB.batch(stmts);
+    for (let i = 0; i < transitionable.length; i++) {
+      // Batch results align with statement order (2 header stmts, then pairs).
+      const meta = (batchResults?.[2 + i * 2] as { meta?: { changes?: number } } | undefined)?.meta;
+      const changed = meta?.changes == null ? true : meta.changes > 0;
+      if (changed) {
+        await restockOrderStock(c.env.DB, transitionable[i].id).catch(() => undefined);
+      }
     }
     const ownerRows = await c.env.DB.prepare(
       "SELECT DISTINCT r.owner_user_id AS owner_id FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.parent_order_id = ? AND r.owner_user_id IS NOT NULL",

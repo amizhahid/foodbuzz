@@ -327,6 +327,16 @@ app.post("/orders/:id/transition", async (c) => {
     : "";
   const toStatus = ACTION_TO_STATUS[action];
   if (!toStatus) return c.json({ error: "invalid_action" }, 400);
+  // Parent sub-orders: only per-vendor PICKUP happens here. Departure and
+  // delivery completion are parent-level actions (one rider, one delivery);
+  // marking a sub delivered/on_the_way directly would corrupt the parent
+  // lifecycle, vendor sales timing, and COD collection.
+  if (parentForSub && (action === "deliver" || action === "on-the-way")) {
+    return c.json(
+      { error: "use_parent_transition", detail: "Depart/deliver via the parent order id; confirm pickups per sub-order id", parentOrderId: parentForSub.id },
+      409,
+    );
+  }
   if (!canTransition(String(order.status), toStatus)) {
     return c.json({ error: "invalid_status_transition", from: order.status, to: toStatus }, 409);
   }

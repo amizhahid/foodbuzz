@@ -3,7 +3,7 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
-import { serializeOrder, serializeOrders, loadParentOrder, serializeParentAsOrder } from "./orders";
+import { serializeOrder, serializeOrders, loadParentOrder, serializeParentAsOrder, recomputeParentStatus, recomputeParentTotals, restockOrderStock } from "./orders";
 import { cancelActiveOffer, createNextOffer, expireAndAdvance, getAssignmentView } from "../lib/assignment";
 import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
@@ -36,21 +36,29 @@ app.get("/stats", async (c) => {
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const db = c.env.DB;
   const since = Date.now() - 24 * 60 * 60 * 1000;
-  const [ordersToday, pendingClaims, activeOrders, ridersOnline, revenue, codDue] = await Promise.all([
-    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE placed_at >= ?").bind(since).first<{ n: number }>(),
+  // Parent deliveries count ONCE (not per sub-order), and money sums use
+  // parent totals (which include the single delivery fee) for parents
+  // instead of summing subs (which carry fee=0). Legacy orders are the
+  // parent_order_id IS NULL rows.
+  const [ordersTodayL, ordersTodayP, pendingClaims, activeL, activeP, ridersOnline, revenueL, revenueP, codL, codP] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE placed_at >= ? AND parent_order_id IS NULL").bind(since).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM parent_orders WHERE placed_at >= ?").bind(since).first<{ n: number }>(),
     db.prepare("SELECT COUNT(*) AS n FROM payment_claims WHERE status = 'pending'").first<{ n: number }>(),
-    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status NOT IN ('delivered','cancelled','rejected')").first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE parent_order_id IS NULL AND status NOT IN ('delivered','cancelled','rejected')").first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM parent_orders WHERE status NOT IN ('delivered','cancelled','rejected')").first<{ n: number }>(),
     db.prepare("SELECT COUNT(*) AS n FROM riders WHERE is_online = 1 AND is_verified = 1").first<{ n: number }>(),
-    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM orders WHERE payment_status = 'paid'").first<{ s: number }>(),
-    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM orders WHERE payment_status = 'cod_due'").first<{ s: number }>(),
+    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM orders WHERE parent_order_id IS NULL AND payment_status = 'paid'").first<{ s: number }>(),
+    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM parent_orders WHERE payment_status IN ('paid','refund_due')").first<{ s: number }>(),
+    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM orders WHERE parent_order_id IS NULL AND payment_status = 'cod_due'").first<{ s: number }>(),
+    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM parent_orders WHERE payment_status = 'cod_due'").first<{ s: number }>(),
   ]);
   return c.json({
-    ordersToday: ordersToday?.n ?? 0,
+    ordersToday: (ordersTodayL?.n ?? 0) + (ordersTodayP?.n ?? 0),
     pendingClaims: pendingClaims?.n ?? 0,
-    activeOrders: activeOrders?.n ?? 0,
+    activeOrders: (activeL?.n ?? 0) + (activeP?.n ?? 0),
     ridersOnline: ridersOnline?.n ?? 0,
-    paidRevenuePoisha: revenue?.s ?? 0,
-    codDuePoisha: codDue?.s ?? 0,
+    paidRevenuePoisha: (revenueL?.s ?? 0) + (revenueP?.s ?? 0),
+    codDuePoisha: (codL?.s ?? 0) + (codP?.s ?? 0),
   });
 });
 
@@ -63,9 +71,11 @@ app.get("/payment-claims", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT pc.id, pc.order_id, pc.parent_order_id, pc.method, pc.trx_id, pc.sender_number, pc.amount_poisha, pc.status, pc.created_at,
             o.order_code, o.total_poisha, o.status AS order_status, o.payment_status,
+            po.total_poisha AS parent_total_poisha, po.payment_status AS parent_payment_status,
             r.name AS restaurant_name, u.email AS customer_email
      FROM payment_claims pc
      JOIN orders o ON o.id = pc.order_id
+     LEFT JOIN parent_orders po ON po.id = pc.parent_order_id
      JOIN restaurants r ON r.id = o.restaurant_id
      JOIN users u ON u.id = o.user_id
      WHERE pc.status = ?
@@ -75,6 +85,8 @@ app.get("/payment-claims", async (c) => {
     id: r.id,
     orderId: r.order_id,
     parentOrderId: r.parent_order_id ?? null,
+    parentTotalPoisha: r.parent_total_poisha ?? null,
+    parentPaymentStatus: r.parent_payment_status ?? null,
     orderCode: r.order_code,
     method: r.method,
     trxId: r.trx_id,
@@ -97,6 +109,20 @@ app.post("/payment-claims/:id/verify", async (c) => {
   const claimId = c.req.param("id");
   const claim = await c.env.DB.prepare("SELECT * FROM payment_claims WHERE id = ?").bind(claimId).first<Record<string, unknown>>();
   if (!claim || claim.status !== "pending") return c.json({ error: "claim_not_pending" }, 409);
+  const verifyParentId = (claim as { parent_order_id?: string | null }).parent_order_id;
+  let parentOverpaid = false;
+  if (verifyParentId) {
+    const parentNow = await loadParentOrder(c.env.DB, verifyParentId);
+    if (!parentNow) return c.json({ error: "parent_not_found" }, 404);
+    const claimAmount = Number(claim.amount_poisha ?? 0);
+    if (claimAmount < parentNow.total_poisha) {
+      // Underpayment must never mark the parent paid. (Overpayment — total
+      // dropped after the customer sent money — verifies but flags
+      // refund_due below for manual send-back.)
+      return c.json({ error: "claim_amount_mismatch", expectedPoisha: parentNow.total_poisha, claimAmountPoisha: claimAmount }, 409);
+    }
+    parentOverpaid = claimAmount > parentNow.total_poisha;
+  }
   const now = Date.now();
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE payment_claims SET status = 'verified', verified_by = ?, verified_at = ? WHERE id = ?")
@@ -105,12 +131,14 @@ app.post("/payment-claims/:id/verify", async (c) => {
       .bind(now, String(claim.order_id)),
     eventStatement(c.env.DB, String(claim.order_id), "payment_verified", `${String(claim.method).toUpperCase()} payment verified (TrxID ${String(claim.trx_id)})`, "admin", user.id, now),
   ]);
-  const verifyParentId = (claim as { parent_order_id?: string | null }).parent_order_id;
   if (verifyParentId) {
     await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, verifyParentId),
+      c.env.DB.prepare("UPDATE parent_orders SET payment_status = ?, updated_at = ? WHERE id = ?").bind(parentOverpaid ? "refund_due" : "paid", now, verifyParentId),
       c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE parent_order_id = ?").bind(now, verifyParentId),
     ]);
+    if (parentOverpaid) {
+      await eventStatement(c.env.DB, String(claim.order_id), "refund_due", `Verified amount exceeds adjusted parent total — refund due (manual send-back)`, "admin", user.id, now).run();
+    }
   }
   const verifiedOrder = await c.env.DB.prepare("SELECT user_id FROM orders WHERE id = ?")
     .bind(String(claim.order_id))
@@ -400,18 +428,111 @@ app.post("/orders/:id/assign-rider", async (c) => {
 });
 
 // Admin cancel (any non-terminal order) — refunds for paid orders stay manual (bKash send-back) in Phase 2.
+// Parent-aware: cancelling a parent cancels all active subs (+restock, claims
+// rejected, active offer cancelled); cancelling one sub recomputes the parent.
 app.post("/orders/:id/cancel", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
-  const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  const targetId = c.req.param("id");
+  const now = Date.now();
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 200) : "Cancelled by admin";
+
+  const parent = await loadParentOrder(c.env.DB, targetId);
+  if (parent) {
+    if (["delivered", "cancelled"].includes(parent.status)) {
+      return c.json({ error: "order_cannot_be_cancelled", status: parent.status }, 409);
+    }
+    const subs = await c.env.DB.prepare(
+      "SELECT id, status FROM orders WHERE parent_order_id = ?",
+    ).bind(parent.id).all<{ id: string; status: string }>();
+    const transitionable = (subs.results ?? []).filter((r) => canTransition(r.status, "cancelled"));
+    const blocked = (subs.results ?? []).filter((r) => !canTransition(r.status, "cancelled") && r.status !== "rejected" && r.status !== "cancelled");
+    if (blocked.length > 0) {
+      return c.json({ error: "order_cannot_be_cancelled", detail: "A sub-order is already picked up/on the way", status: parent.status }, 409);
+    }
+    const stmts: D1PreparedStatement[] = [
+      c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, parent.id),
+      c.env.DB.prepare(
+        "UPDATE payment_claims SET status = 'rejected', reject_reason = 'cancelled_by_admin' WHERE parent_order_id = ? AND status = 'pending'",
+      ).bind(parent.id),
+    ];
+    // Unpaid/pending parents reset to unpaid; PAID money stays marked paid
+    // (manual send-back) — refund-complete clears a refund_due flag only.
+    if (!["paid", "refund_due"].includes(parent.payment_status)) {
+      stmts.push(c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'unpaid', updated_at = ? WHERE id = ?").bind(now, parent.id));
+    }
+    for (const sub of transitionable) {
+      stmts.push(
+        c.env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, sub.id),
+        eventStatement(c.env.DB, sub.id, "cancelled", reason, "admin", user.id, now),
+      );
+      if (!["paid", "refund_due"].includes(parent.payment_status)) {
+        stmts.push(c.env.DB.prepare("UPDATE orders SET payment_status = 'unpaid', updated_at = ? WHERE id = ?").bind(now, sub.id));
+      }
+    }
+    await c.env.DB.batch(stmts);
+    for (const sub of transitionable) {
+      await restockOrderStock(c.env.DB, sub.id).catch(() => undefined);
+    }
+    await cancelActiveOffer(c.env.DB, c.env, c, parent.id).catch(() => undefined);
+    pushInBackground(c, sendPushToUser(c.env.DB, c.env, parent.user_id, `Order ${parent.order_code} cancelled`, reason, { orderId: parent.id, type: "order_cancelled" }));
+    const updated = await loadParentOrder(c.env.DB, parent.id);
+    return c.json({ order: updated ? await serializeParentAsOrder(c.env.DB, updated) : null });
+  }
+
+  const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(targetId).first<Record<string, unknown>>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (!canTransition(String(order.status), "cancelled")) return c.json({ error: "order_cannot_be_cancelled" }, 409);
-  const now = Date.now();
+  const parentOrderId = (order.parent_order_id as string | null) ?? null;
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, c.req.param("id")),
-    eventStatement(c.env.DB, c.req.param("id"), "cancelled", "Cancelled by admin", "admin", user.id, now),
+    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, targetId),
+    eventStatement(c.env.DB, targetId, "cancelled", reason, "admin", user.id, now),
   ]);
-  return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
+  await restockOrderStock(c.env.DB, targetId).catch(() => undefined);
+  if (parentOrderId) {
+    await recomputeParentStatus(c.env.DB, parentOrderId).catch(() => undefined);
+    await recomputeParentTotals(c.env.DB, parentOrderId).catch(() => undefined);
+    await cancelActiveOffer(c.env.DB, c.env, c, parentOrderId).catch(() => undefined);
+    pushInBackground(c, sendPushToUser(c.env.DB, c.env, String(order.user_id), `Order ${String(order.order_code)} update`, reason, { orderId: parentOrderId, type: "order_status", status: "cancelled" }));
+  }
+  return c.json({ order: await serializeOrder(c.env.DB, targetId) });
+});
+
+// Manual-refund completion for a prepaid parent flagged refund_due (a vendor
+// rejection after verified payment dropped the total below the amount paid).
+// The bKash/Nagad send-back itself happens off-platform; this records it.
+app.post("/orders/:id/refund-complete", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const parent = await loadParentOrder(c.env.DB, c.req.param("id"));
+  if (!parent) {
+    const legacy = await c.env.DB.prepare("SELECT id FROM orders WHERE id = ?").bind(c.req.param("id")).first<{ id: string }>();
+    return c.json({ error: legacy ? "not_parent_order" : "order_not_found" }, legacy ? 409 : 404);
+  }
+  if (parent.payment_status !== "refund_due") {
+    return c.json({ error: "payment_not_refund_due", paymentStatus: parent.payment_status }, 409);
+  }
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 200) : "Manual refund completed";
+  const now = Date.now();
+  const claim = await c.env.DB.prepare(
+    "SELECT amount_poisha FROM payment_claims WHERE parent_order_id = ? AND status = 'verified' ORDER BY created_at DESC LIMIT 1",
+  ).bind(parent.id).first<{ amount_poisha: number }>();
+  const delta = claim ? claim.amount_poisha - parent.total_poisha : 0;
+  const res = await c.env.DB.prepare(
+    "UPDATE parent_orders SET payment_status = 'paid', updated_at = ? WHERE id = ? AND payment_status = 'refund_due'",
+  ).bind(now, parent.id).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "payment_not_refund_due" }, 409);
+  const anchor = await c.env.DB.prepare(
+    "SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC LIMIT 1",
+  ).bind(parent.id).first<{ id: string }>();
+  if (anchor) {
+    await eventStatement(c.env.DB, anchor.id, parent.status, `Refund completed by admin: ${note}${delta > 0 ? ` (returned ${delta} poisha)` : ""}`, "admin", user.id, now).run();
+  }
+  pushInBackground(c, sendPushToUser(c.env.DB, c.env, parent.user_id, "Refund completed", "The overpaid amount for your multi-store order has been returned", { orderId: parent.id, type: "refund_completed" }));
+  const updated = await loadParentOrder(c.env.DB, parent.id);
+  return c.json({ order: updated ? await serializeParentAsOrder(c.env.DB, updated) : null, refundDeltaPoisha: delta });
 });
 
 // ── Customers / users ───────────────────────────────────────────────────────
@@ -1364,7 +1485,8 @@ app.get("/riders/available-for-order/:orderId", async (c) => {
   const now = Date.now();
   const rows = await c.env.DB.prepare(
     `SELECT rd.id, rd.user_id, u.display_name, rd.is_online, rd.current_lat, rd.current_lng, rd.last_seen_at,
-            (SELECT COUNT(*) FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
+            (SELECT COUNT(*) FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('accepted','preparing','ready','picked_up','on_the_way'))
+            + (SELECT COUNT(*) FROM parent_orders p2 WHERE p2.rider_id = rd.id AND p2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
      FROM riders rd JOIN users u ON u.id = rd.user_id
      WHERE rd.is_verified = 1 AND rd.is_active = 1
      ORDER BY rd.is_online DESC, rd.last_seen_at DESC`,

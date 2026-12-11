@@ -749,7 +749,8 @@ app.post("/orders/:id/transition", async (c) => {
       String(order.user_id),
       `Order ${String(order.order_code)} update`,
       notes[action] ?? toStatus,
-      { orderId, type: "order_status", status: toStatus },
+      // Parent subs: deep-link the customer to the PARENT bundle, not the sub.
+      { orderId: order.parent_order_id ? String(order.parent_order_id) : orderId, type: "order_status", status: toStatus },
     ),
   );
   // Hybrid assignment: accepting a platform order kicks the offer chain.
