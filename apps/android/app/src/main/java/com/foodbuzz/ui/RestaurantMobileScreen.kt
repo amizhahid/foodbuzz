@@ -148,7 +148,9 @@ fun RestaurantMobileScreen(
     email: String,
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
+    isActive: Boolean = true,
 ) {
+    val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
     var restaurant by remember { mutableStateOf<PartnerRestaurant?>(null) }
     var notPartner by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -261,11 +263,12 @@ fun RestaurantMobileScreen(
     LaunchedEffect(showHistory) {
         if (restaurant != null) loadOrders()
     }
-    // Gentle polling for new orders while the board is open.
+    // Gentle polling for new orders while the board is open (paused while
+    // this workspace is hidden behind another preserved workspace).
     LaunchedEffect(Unit) {
         while (true) {
             delay(20_000)
-            if (restaurant != null) loadOrders()
+            if (restaurant != null && isActiveNow.value) loadOrders()
         }
     }
 

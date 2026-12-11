@@ -143,7 +143,9 @@ fun HomeScreen(
     initialFavouritesOnly: Boolean = false,
     onOpenExplore: (String) -> Unit = {},
     onCartChanged: () -> Unit = {},
+    isActive: Boolean = true,
 ) {
+    val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
     var restaurants by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var banners by remember { mutableStateOf<List<HomeBanner>>(emptyList()) }
     var coupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
@@ -292,7 +294,7 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
+            if (event == Lifecycle.Event.ON_RESUME && isActiveNow.value) {
                 scope.launch {
                     runCatching {
                         discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea)
@@ -307,6 +309,7 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000)
+            if (!isActiveNow.value) continue
             runCatching {
                 discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea)
                 discoveryError = null
@@ -397,6 +400,7 @@ fun HomeScreen(
                             else -> onOpenCart()
                         }
                     },
+                    isActive = isActive,
                 )
             }
             copiedCode?.let { code ->
@@ -751,7 +755,8 @@ private fun FilterPill(label: String, selected: Boolean, gold: Boolean = false, 
 
 /** Auto-advancing homepage slider driven by admin-managed banners. */
 @Composable
-private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) -> Unit) {
+private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) -> Unit, isActive: Boolean = true) {
+    val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
     if (banners.isEmpty()) {
         // Offline / pre-seed fallback keeps the homepage looking complete.
         Box(
@@ -796,6 +801,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
         if (banners.size > 1) {
             while (true) {
                 delay(4500)
+                if (!isActiveNow.value) continue
                 val next = (pagerState.currentPage + 1) % banners.size
                 runCatching { pagerState.animateScrollToPage(next) }
             }

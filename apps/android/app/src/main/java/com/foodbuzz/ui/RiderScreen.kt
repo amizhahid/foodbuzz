@@ -97,7 +97,9 @@ fun RiderScreen(
     email: String,
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
+    isActive: Boolean = true,
 ) {
+    val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
     val context = LocalContext.current
     var rider by remember { mutableStateOf<RiderInfo?>(null) }
     var notRegistered by remember { mutableStateOf(false) }
@@ -185,6 +187,7 @@ fun RiderScreen(
     if (selectedId != null) {
         RiderOrderDetail(
             orderId = selectedId,
+            isActive = isActive,
             onBack = {
                 selectedOrderId = null
                 scope.launch { loadAll() }
@@ -595,7 +598,8 @@ private fun ProfileRow(label: String, value: String) {
 }
 
 @Composable
-private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
+private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Boolean = true) {
+    val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
     val context = LocalContext.current
     var order by remember { mutableStateOf<Order?>(null) }
     var lastLoc by remember { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -631,7 +635,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit) {
     LaunchedEffect(orderId, status) {
         if (status == "ready" || status == "picked_up" || status == "on_the_way") {
             while (true) {
-                if (hasPermission) {
+                if (hasPermission && isActiveNow.value) {
                     val loc = deviceLastLocation(context)
                     if (loc != null) {
                         lastLoc = loc

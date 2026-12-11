@@ -89,6 +89,9 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.foodbuzz.data.HomeCoupon
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -309,6 +312,49 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
 
     val backToPicker: () -> Unit = { workspace = Workspace.Picker }
 
+    // Preserved workspaces: once visited, a workspace stays composed (hidden
+    // with alpha 0 + invisibleToUser) so its loaded data, scroll position and
+    // UI state survive switching away and back instead of reloading. The
+    // active workspace is drawn last (on top) and receives all touches.
+    // Polling loops inside child screens gate on their isActive flag.
+    var visitedWorkspaces by remember { mutableStateOf(setOf(Workspace.Customer)) }
+    LaunchedEffect(workspace) {
+        if (workspace != Workspace.Picker && workspace !in visitedWorkspaces) {
+            visitedWorkspaces = visitedWorkspaces + workspace
+        }
+    }
+
+    @Composable
+    fun WorkspaceContent(ws: Workspace, active: Boolean) {
+        when (ws) {
+            Workspace.Customer -> CustomerShell(
+                email = session.email,
+                onLogout = onLogout,
+                // Pure customer accounts never see the picker or a Workspaces button.
+                onSwitchWorkspace = if (hasRider || hasPartner || isAdmin) backToPicker else null,
+                isActive = active,
+            )
+            Workspace.Rider -> RiderScreen(
+                email = session.email,
+                onLogout = onLogout,
+                onSwitchWorkspace = backToPicker,
+                isActive = active,
+            )
+            Workspace.Partner -> RestaurantMobileScreen(
+                email = session.email,
+                onLogout = onLogout,
+                onSwitchWorkspace = backToPicker,
+                isActive = active,
+            )
+            Workspace.Admin -> AdminMobileScreen(
+                email = session.email,
+                onLogout = onLogout,
+                onSwitchWorkspace = backToPicker,
+            )
+            Workspace.Picker -> Unit
+        }
+    }
+
     // Lightweight switch-latency instrumentation (Next only, logcat tag FBPerf):
     // measures tap -> destination first composition. No user data logged.
     var switchStartNs by remember { mutableStateOf(0L) }
@@ -352,27 +398,20 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
             },
             onLogout = onLogout,
         )
-        workspace == Workspace.Customer -> CustomerShell(
-            email = session.email,
-            onLogout = onLogout,
-            // Pure customer accounts never see the picker or a Workspaces button.
-            onSwitchWorkspace = if (hasRider || hasPartner || isAdmin) backToPicker else null,
-        )
-        workspace == Workspace.Rider -> RiderScreen(
-            email = session.email,
-            onLogout = onLogout,
-            onSwitchWorkspace = backToPicker,
-        )
-        workspace == Workspace.Partner -> RestaurantMobileScreen(
-            email = session.email,
-            onLogout = onLogout,
-            onSwitchWorkspace = backToPicker,
-        )
-        workspace == Workspace.Admin -> AdminMobileScreen(
-            email = session.email,
-            onLogout = onLogout,
-            onSwitchWorkspace = backToPicker,
-        )
+        else -> {
+            Box(modifier = Modifier.fillMaxSize()) {
+                for (ws in listOf(Workspace.Customer, Workspace.Rider, Workspace.Partner, Workspace.Admin).filter { it in visitedWorkspaces }) {
+                    val wsActive = workspace == ws
+                    Box(
+                        Modifier.fillMaxSize().then(
+                            if (wsActive) Modifier else Modifier.alpha(0f).semantics { invisibleToUser() },
+                        ),
+                    ) {
+                        WorkspaceContent(ws, active = wsActive)
+                    }
+                }
+            }
+        }
     }
     }
 }
@@ -653,8 +692,12 @@ private fun CustomerShell(
     email: String,
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
+    isActive: Boolean = true,
 ) {
     var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
+    // Tab-level screens stay composed once visited (see ScreenContent stack
+    // below) so loaded data, scroll positions and filters survive navigation.
+    var visitedScreens by remember { mutableStateOf(setOf<CustomerScreen>(CustomerScreen.Home)) }
     var cartCount by remember { mutableStateOf(0) }
     var cartRefreshTick by remember { mutableStateOf(0) }
     val exploreState = remember { ExploreFilterState() }
@@ -745,7 +788,24 @@ private fun CustomerShell(
                 }
             },
         )
-    } else when (val s = screen) {
+    } else {
+        val preservedScreens = listOf<CustomerScreen>(
+            CustomerScreen.Home,
+            CustomerScreen.Grocery,
+            CustomerScreen.Search,
+            CustomerScreen.Account,
+            CustomerScreen.Orders,
+            CustomerScreen.Favourites,
+        )
+        LaunchedEffect(screen) {
+            if (screen in preservedScreens && screen !in visitedScreens) {
+                visitedScreens = visitedScreens + screen
+            }
+        }
+
+        @Composable
+        fun ScreenContent(s: CustomerScreen, active: Boolean) {
+            when (s) {
         is CustomerScreen.Home -> HomeScreen(
             email = email,
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
@@ -757,6 +817,7 @@ private fun CustomerShell(
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             onCartChanged = { cartRefreshTick++ },
+            isActive = active,
         )
         is CustomerScreen.Restaurant -> RestaurantScreen(
             restaurantId = s.id,
@@ -815,6 +876,7 @@ private fun CustomerShell(
             initialFavouritesOnly = true,
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             onCartChanged = { cartRefreshTick++ },
+            isActive = active,
         )
         is CustomerScreen.Explore -> RestaurantExploreScreen(
             state = exploreState,
@@ -828,6 +890,24 @@ private fun CustomerShell(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             onOpenAccount = { screen = CustomerScreen.Account },
         )
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            for (ps in preservedScreens.filter { it in visitedScreens }) {
+                val isActiveScreen = screen == ps
+                Box(
+                    Modifier.fillMaxSize().then(
+                        if (isActiveScreen) Modifier else Modifier.alpha(0f).semantics { invisibleToUser() },
+                    ),
+                ) {
+                    ScreenContent(ps, active = isActiveScreen && isActive)
+                }
+            }
+            if (screen !in preservedScreens) {
+                ScreenContent(screen, active = isActive)
+            }
+        }
     }
 
     val activePromo = promoCoupon
