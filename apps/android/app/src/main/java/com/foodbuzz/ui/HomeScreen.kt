@@ -158,8 +158,17 @@ fun HomeScreen(
     // in the standard build, so its state stays at bundled defaults there.
     val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
     val displaySections = remember(discoverySections, remoteConfig) {
-        if (BuildConfig.IS_NEXT) com.foodbuzz.data.applyRemoteConfig(discoverySections, remoteConfig)
+        val base = if (BuildConfig.IS_NEXT) com.foodbuzz.data.applyRemoteConfig(discoverySections, remoteConfig)
         else discoverySections
+        // Home discovery is restaurant-only (backend enforces too): never
+        // render a grocery business inside restaurant sections.
+        base.map { section ->
+            if (section.restaurants.any { it.businessType == "grocery" }) {
+                section.copy(restaurants = section.restaurants.filter { it.businessType != "grocery" })
+            } else {
+                section
+            }
+        }
     }
     val announcementVisible = BuildConfig.IS_NEXT &&
         remoteConfig.feature("announcements") &&

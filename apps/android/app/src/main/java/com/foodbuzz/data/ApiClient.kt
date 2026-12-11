@@ -1084,7 +1084,10 @@ object ApiClient {
     suspend fun fetchRestaurants(query: String = ""): List<RestaurantSummary> {
         val path = if (query.isBlank()) "/v1/restaurants" else "/v1/restaurants?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
         val items = request(path).optJSONArray("items") ?: JSONArray()
+        // Defense in depth: restaurant surfaces never render grocery shops
+        // (backend already enforces business_type server-side).
         return List(items.length()) { i -> parseRestaurant(items.optJSONObject(i) ?: JSONObject()) }
+            .filter { it.businessType != "grocery" }
     }
 
     // ── Homepage slider + coupons (public) ──────────────────────────────────
@@ -1386,6 +1389,7 @@ object ApiClient {
         val json = request("/v1/restaurants?" + params.joinToString("&"))
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         val items = List(itemsJson.length()) { i -> parseRestaurant(itemsJson.optJSONObject(i) ?: JSONObject()) }
+            .filter { it.businessType != "grocery" }
         val cuisinesJson = json.optJSONArray("cuisines") ?: JSONArray()
         val cuisines = List(cuisinesJson.length()) { i ->
             val entry = cuisinesJson.optJSONObject(i)
@@ -2727,6 +2731,7 @@ object ApiClient {
     suspend fun fetchFavourites(): List<RestaurantSummary> {
         val items = request("/v1/favourites", auth = true).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i -> parseRestaurant(items.optJSONObject(i) ?: JSONObject()) }
+            .filter { it.businessType != "grocery" }
     }
 
     suspend fun addFavourite(restaurantId: String) {

@@ -405,7 +405,7 @@ app.get("/home", async (c) => {
       const res = await db
         .prepare(
           `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-           WHERE is_active = 1 AND is_open = 1 AND lat IS NOT NULL AND lng IS NOT NULL
+           WHERE is_active = 1 AND is_open = 1 AND lat IS NOT NULL AND lng IS NOT NULL AND IFNULL(business_type, 'restaurant') = 'restaurant'
            ORDER BY rating_avg DESC, rating_count DESC LIMIT 200`,
         )
         .all<DiscoveryRestaurantRow & { lat: number | null; lng: number | null }>();
@@ -420,7 +420,7 @@ app.get("/home", async (c) => {
       const res = await db
         .prepare(
           `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-           WHERE is_active = 1 AND is_open = 1 AND address_text LIKE ?
+           WHERE is_active = 1 AND is_open = 1 AND address_text LIKE ? AND IFNULL(business_type, 'restaurant') = 'restaurant'
            ORDER BY rating_avg DESC, rating_count DESC LIMIT 10`,
         )
         .bind(`%${area}%`)
@@ -509,7 +509,7 @@ app.get("/home", async (c) => {
         const pinRows = await db
           .prepare(
             `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-             WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1`,
+             WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant'`,
           )
           .bind(...restaurantPinIds)
           .all<DiscoveryRestaurantRow>();
@@ -531,7 +531,7 @@ app.get("/home", async (c) => {
         const auto = await db
           .prepare(
             `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-             WHERE is_active = 1 AND is_open = 1${cuisineFilter} ORDER BY rating_avg DESC, rating_count DESC LIMIT 32`,
+             WHERE is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant' ${cuisineFilter} ORDER BY rating_avg DESC, rating_count DESC LIMIT 32`,
           )
           .bind(...cuisineIds)
           .all<DiscoveryRestaurantRow>();
@@ -579,7 +579,7 @@ app.get("/home", async (c) => {
     if (pinnedIds.length > 0) {
       const placeholders = pinnedIds.map(() => "?").join(", ");
       const pinned = await db
-        .prepare(`SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1`)
+        .prepare(`SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant'`)
         .bind(...pinnedIds)
         .all<DiscoveryRestaurantRow>();
       const byId = new Map((pinned.results ?? []).map((r) => [r.id, r]));
@@ -592,7 +592,7 @@ app.get("/home", async (c) => {
       const auto = await db
         .prepare(
           `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-           WHERE is_active = 1 AND is_open = 1 ORDER BY rating_avg DESC, rating_count DESC LIMIT 16`,
+           WHERE is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant' ORDER BY rating_avg DESC, rating_count DESC LIMIT 16`,
         )
         .all<DiscoveryRestaurantRow>();
       const pool = auto.results ?? [];
@@ -627,7 +627,7 @@ app.get("/home", async (c) => {
     const rows = await db
       .prepare(
         `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-         WHERE is_active = 1 AND is_open = 1 ORDER BY rating_count ASC, rating_avg DESC LIMIT 24`,
+         WHERE is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant' ORDER BY rating_count ASC, rating_avg DESC LIMIT 24`,
       )
       .all<DiscoveryRestaurantRow>();
     const fresh = (rows.results ?? []).filter((r) => !usedRestaurantIds.has(r.id)).slice(0, 8);
@@ -649,7 +649,7 @@ app.get("/home", async (c) => {
     const rows = await db
       .prepare(
         `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-         WHERE is_active = 1 AND is_open = 1 AND eta_minutes IS NOT NULL ORDER BY eta_minutes ASC LIMIT 24`,
+         WHERE is_active = 1 AND is_open = 1 AND eta_minutes IS NOT NULL AND IFNULL(business_type, 'restaurant') = 'restaurant' ORDER BY eta_minutes ASC LIMIT 24`,
       )
       .all<DiscoveryRestaurantRow>();
     const all = rows.results ?? [];

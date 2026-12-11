@@ -256,9 +256,9 @@ app.get("/favourites", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const rows = await c.env.DB.prepare(
-    `SELECT r.id, r.name, r.slug, r.description, r.image_url, r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha
+    `SELECT r.id, r.name, r.slug, r.description, r.image_url, r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.business_type
      FROM favourites f JOIN restaurants r ON r.id = f.restaurant_id
-     WHERE f.user_id = ? AND r.is_active = 1
+     WHERE f.user_id = ? AND r.is_active = 1 AND IFNULL(r.business_type, 'restaurant') = 'restaurant'
      ORDER BY f.created_at DESC`,
   )
     .bind(user.id)
@@ -273,6 +273,7 @@ app.get("/favourites", async (c) => {
     ratingAvg: r.rating_avg,
     ratingCount: r.rating_count,
     minOrderPoisha: r.min_order_poisha,
+    businessType: (r as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
   }));
   return c.json({ items });
 });
