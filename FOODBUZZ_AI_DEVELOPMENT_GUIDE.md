@@ -1,8 +1,16 @@
 # FoodBuzz AI Development Guide — permanent rules & operating manual
 
 Companion to root `AGENTS.md` (read both at the start of **every** task).
-If anything here conflicts with a later task’s apparent implication,
-**this guide wins** until the owner explicitly changes the policy.
+
+> **⛔ START HERE — MANDATORY BEFORE ANY WORK:** Every AI coding session must
+> read **both** root files completely (`AGENTS.md` and this guide) before
+> doing anything else, then check Git branch + working tree and inspect
+> project state. If either file is missing, incomplete, or contradictory,
+> repair the documentation before normal development.
+> **Precedence:** the no-APK rule (§1) and production-safety rules (§8) are
+> the highest priority. If anything here conflicts with a later task’s
+> apparent implication, **the stricter/no-APK rule wins** until the owner
+> explicitly changes the policy.
 
 Repository: `https://github.com/amizhahid/foodbuzz` · Branch:
 `design/full-foodbuzz-reference-ui` (PR #16) · Main working app: FoodBuzz
@@ -57,8 +65,9 @@ and never silently build.
 1. Read `AGENTS.md`. 2. Read this guide. 3. Check branch + working tree.
 4. Inspect affected source/APIs/schemas and current remote config.
 5. Determine remote-deliverability before writing code.
-Repair these files first if missing/incomplete/contradictory. Never weaken
-the no-APK restriction without explicit owner authorization.
+Follow these instructions even if a later task appears to suggest building
+an APK. Repair these files first if missing/incomplete/contradictory.
+Never weaken the no-APK restriction without explicit owner authorization.
 
 ## 4. Remote-first strategy
 

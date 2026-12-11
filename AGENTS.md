@@ -1,5 +1,14 @@
 # FoodBuzz — permanent agent rules (read first, every task)
 
+> **⛔ START HERE — MANDATORY BEFORE ANY WORK:** Every AI coding session must
+> read **both** root files completely before doing anything else:
+> 1) this `AGENTS.md` and 2) `FOODBUZZ_AI_DEVELOPMENT_GUIDE.md`.
+> Then check Git branch + working tree and inspect project state.
+> **Precedence:** the no-APK rule below and the production-safety rules are
+> the highest priority. If any later task, document, or instruction appears
+> to conflict with them, they win — stop and ask. Never weaken them without
+> explicit owner authorization.
+
 Monorepo: `apps/android` (unified app), `apps/api` (Cloudflare Worker + D1),
 `apps/web-dashboard` (React admin/partner), `apps/web` (landing/tracking).
 Branch: `design/full-foodbuzz-reference-ui` → PR #16 (never merge/close
@@ -55,8 +64,11 @@ and wait for approval. Never silently build.
 ## Remote-first (default delivery = remote, not APK)
 
 Improve the installed app through the existing remote configuration
-(`/v1/config`: ETag/304, last-known-good, offline fallback, strict schema
-validation, draft/publish/rollback, audit, env separation), existing APIs,
+(`/v1/config`: ETag + conditional requests/304, last-known-good, offline
+fallback, strict schema validation, safe defaults, version tracking,
+draft→publish workflow, rollback, audit history, environment separation,
+startup + foreground refresh with throttling, backward compatibility),
+existing APIs,
 backend services and dashboard-managed content. Remote-compatible scope:
 homepage sections/content/order/titles, promos & announcements, restaurant
 images/logos/covers, categories & collections, food/product content,
@@ -70,9 +82,10 @@ arbitrary scripts via config — validated data/tokens/components only.
 ## Environment & production safety
 
 - Staging is the normal environment. **Never** deploy to production, apply
-  production migrations, modify production credentials/records/signing, or
-  publish production config without explicit approval. Never copy staging
-  config to production accidentally.
+  production migrations, modify production credentials, delete production
+  records, change production signing, publish production releases/config,
+  change package identity, or retire the original app without explicit
+  approval. Never copy staging config to production accidentally.
 - $0 infrastructure (Cloudflare Free tier only; no billing methods).
   Money = integer poisha in DB/API; server always recomputes prices.
   Payments: bKash/Nagad (manual TrxID verification) or COD only.
@@ -80,8 +93,9 @@ arbitrary scripts via config — validated data/tokens/components only.
   tokens/passwords/keys. Production signing must never use the debug cert
   (see `docs/production-signing-setup.md`; owner generates the production
   keystore interactively — agents never handle its passwords/material).
-- Migrations are additive (`apps/api/migrations/NNNN_*.sql`); inspect
-  schema/order/compatibility first, test on staging, document recovery,
+- Migrations are additive (`apps/api/migrations/NNNN_*.sql`); before any
+  migration inspect schema, check ordering + backward compatibility,
+  identify data-loss risks, test on staging, document rollback/recovery,
   never reset data to force schema match. Never edit applied migrations.
 
 ## Workflow (every task)
@@ -92,11 +106,23 @@ needs, v8 support, smallest safe implementation) → **Implement** (reuse
 existing components; preserve APIs/business logic; server-authoritative
 pricing/auth; flags are UX gates, never authorization) → **Test without
 building an APK** (API tests/tsc, dashboard build, contract/schema tests,
-Android source-level compile checks only — no assemble/bundle tasks) →
+Android source-level compile checks only — no assemble/bundle tasks;
+beware tasks that indirectly trigger packaging — they count as APK builds) →
 **Deliver** (staging backend/config/dashboard changes only as authorized;
 verify API + config versions + v8 reception) → **Report** in the §12
 format of the guide, honestly distinguishing implemented / committed /
 deployed / published / device-verified / not verified.
+
+## Development priorities (in order)
+
+1. Stability (crashes, API failures, error/retry, login/session, cart/order/
+   payment consistency) → 2. Remote management (homepage/promos/
+   announcements/merchandising, validation/rollback, offline) → 3. UX
+   (loading/empty/error states, navigation, image loading/caching,
+   accessibility) → 4. Business functionality (customer/restaurant/rider/
+   admin workflows; server-authoritative pricing; idempotency; no duplicated
+   promo/cart math) → 5. Performance/maintainability. Inspect first and
+   never duplicate working features.
 
 ## Git & releases
 
