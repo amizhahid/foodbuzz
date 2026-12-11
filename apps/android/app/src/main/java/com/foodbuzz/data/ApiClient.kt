@@ -62,7 +62,12 @@ data class RestaurantSummary(
     val minOrderPoisha: Int,
 )
 
-data class MenuCategory(val id: String, val name: String)
+data class MenuCategory(
+    val id: String,
+    val name: String,
+    val imageUrl: String? = null,
+    val isHidden: Boolean = false,
+)
 
 data class ModifierOption(val id: String, val name: String, val priceDeltaPoisha: Int)
 
@@ -234,6 +239,33 @@ data class PartnerRestaurant(
     val isOpen: Boolean,
     val isActive: Boolean,
     val minOrderPoisha: Int,
+    val description: String? = null,
+    val addressText: String? = null,
+    val opensAt: String? = null,
+    val closesAt: String? = null,
+)
+
+data class DailySales(
+    val day: String,
+    val salesPoisha: Int,
+    val orders: Int,
+)
+
+data class TopProduct(
+    val name: String,
+    val qtySold: Double,
+    val unit: String?,
+)
+
+data class PartnerReports(
+    val days: Int,
+    val totalSalesPoisha: Int,
+    val completedOrders: Int,
+    val earningsPoisha: Int,
+    val commissionPercent: Double,
+    val totalProducts: Int,
+    val daily: List<DailySales>,
+    val topProducts: List<TopProduct>,
 )
 
 data class PartnerMenuItem(
@@ -254,6 +286,8 @@ data class PartnerMenuItem(
     val isFeatured: Boolean = false,
     val modifiers: List<ModifierGroup> = emptyList(),
     val globalCategoryId: String? = null,
+    val unit: String? = null,
+    val stockQuantity: Double? = null,
 ) {
     val derivedStatus: String get() = when {
         isHidden -> "hidden"
@@ -1828,6 +1862,10 @@ object ApiClient {
         isOpen = json.optBoolean("isOpen"),
         isActive = json.optBoolean("isActive"),
         minOrderPoisha = json.optInt("minOrderPoisha"),
+        description = json.optStr("description"),
+        addressText = json.optStr("addressText"),
+        opensAt = json.optStr("opensAt"),
+        closesAt = json.optStr("closesAt"),
     )
 
     suspend fun fetchPartnerRestaurant(): PartnerRestaurant =
@@ -1872,7 +1910,12 @@ object ApiClient {
         val catsJson = json.optJSONArray("categories") ?: JSONArray()
         val categories = List(catsJson.length()) { i ->
             val c = catsJson.optJSONObject(i) ?: JSONObject()
-            MenuCategory(c.optString("id"), c.optString("name"))
+            MenuCategory(
+                id = c.optString("id"),
+                name = c.optString("name"),
+                imageUrl = c.optString("image_url", c.optString("imageUrl")).ifBlank { null },
+                isHidden = c.optInt("is_hidden") == 1 || c.optBoolean("isHidden"),
+            )
         }
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         val items = List(itemsJson.length()) { i ->
@@ -1914,6 +1957,8 @@ object ApiClient {
                 dietaryInfo = item.optString("dietary_info").ifBlank { null },
                 isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
                 globalCategoryId = item.optString("global_category_id").ifBlank { null },
+                unit = item.optStr("unit"),
+                stockQuantity = if (item.isNull("stock_quantity")) null else item.optDouble("stock_quantity"),
                 modifiers = groups,
             )
         }
@@ -1933,10 +1978,48 @@ object ApiClient {
     suspend fun duplicatePartnerMenuItem(itemId: String): JSONObject =
         request("/v1/partner/menu-items/$itemId/duplicate", "POST", JSONObject(), auth = true)
 
-    suspend fun createPartnerCategory(name: String): MenuCategory {
-        val cat = request("/v1/partner/categories", "POST", JSONObject().put("name", name), auth = true)
+    suspend fun createPartnerCategory(name: String, imageUrl: String? = null): MenuCategory {
+        val body = JSONObject().put("name", name)
+        if (!imageUrl.isNullOrBlank()) body.put("imageUrl", imageUrl)
+        val cat = request("/v1/partner/categories", "POST", body, auth = true)
             .optJSONObject("category") ?: JSONObject()
-        return MenuCategory(cat.optString("id"), cat.optString("name"))
+        return MenuCategory(
+            id = cat.optString("id"),
+            name = cat.optString("name"),
+            imageUrl = cat.optStr("imageUrl"),
+            isHidden = cat.optBoolean("isHidden"),
+        )
+    }
+
+    suspend fun patchPartnerCategory(categoryId: String, fields: JSONObject) {
+        request("/v1/partner/categories/$categoryId", "PATCH", fields, auth = true)
+    }
+
+    suspend fun patchPartnerRestaurantFields(fields: JSONObject): PartnerRestaurant =
+        parsePartnerRestaurant(
+            request("/v1/partner/restaurant", "PATCH", fields, auth = true).optJSONObject("restaurant") ?: JSONObject(),
+        )
+
+    suspend fun fetchPartnerReports(days: Int): PartnerReports {
+        val json = request("/v1/partner/reports?days=$days", auth = true)
+        val dailyJson = json.optJSONArray("daily") ?: JSONArray()
+        val topJson = json.optJSONArray("topProducts") ?: JSONArray()
+        return PartnerReports(
+            days = json.optInt("days", days),
+            totalSalesPoisha = json.optInt("totalSalesPoisha"),
+            completedOrders = json.optInt("completedOrders"),
+            earningsPoisha = json.optInt("earningsPoisha"),
+            commissionPercent = json.optDouble("commissionPercent"),
+            totalProducts = json.optInt("totalProducts"),
+            daily = List(dailyJson.length()) { i ->
+                val d = dailyJson.optJSONObject(i) ?: JSONObject()
+                DailySales(day = d.optString("day"), salesPoisha = d.optInt("salesPoisha"), orders = d.optInt("orders"))
+            },
+            topProducts = List(topJson.length()) { i ->
+                val t = topJson.optJSONObject(i) ?: JSONObject()
+                TopProduct(name = t.optString("name"), qtySold = t.optDouble("qtySold"), unit = t.optStr("unit"))
+            },
+        )
     }
 
     suspend fun deletePartnerCategory(categoryId: String) {

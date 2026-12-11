@@ -76,6 +76,7 @@ import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Order
 import com.foodbuzz.data.PartnerMenuItem
+import com.foodbuzz.data.PartnerReports
 import com.foodbuzz.data.PartnerRestaurant
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -107,7 +108,7 @@ private class AddonGroupDraft(name: String = "", min: String = "0", max: String 
 }
 
 /** Downscales a picked/camera photo to a JPEG byte array for upload. */
-private fun compressImage(context: android.content.Context, uri: Uri): ByteArray? {
+internal fun compressImage(context: android.content.Context, uri: Uri): ByteArray? {
     val bmp = runCatching {
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
     }.getOrNull() ?: return null
@@ -175,6 +176,17 @@ fun RestaurantMobileScreen(
     var menuFilter by remember { mutableStateOf("all") }
     var couponFilter by remember { mutableStateOf("all") }
     var showItemForm by remember { mutableStateOf(false) }
+    // Grocery panel state (only used when business_type == grocery).
+    var groceryOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var groceryReports by remember { mutableStateOf<PartnerReports?>(null) }
+    var groceryToday by remember { mutableStateOf<PartnerReports?>(null) }
+    var groceryReportDays by remember { mutableStateOf(30) }
+    var showGroceryForm by remember { mutableStateOf(false) }
+    var groceryEditingItem by remember { mutableStateOf<PartnerMenuItem?>(null) }
+    var groceryFormSaving by remember { mutableStateOf(false) }
+    var groceryFormError by remember { mutableStateOf<String?>(null) }
+    var showGroceryCategories by remember { mutableStateOf(false) }
+    var groceryCatsSeeded by remember { mutableStateOf(false) }
     var editingItemId by remember { mutableStateOf<String?>(null) }
     var confirmDeleteItem by remember { mutableStateOf<PartnerMenuItem?>(null) }
     var confirmDeleteCoupon by remember { mutableStateOf<PartnerCoupon?>(null) }
@@ -236,6 +248,11 @@ fun RestaurantMobileScreen(
                 val menuD = async { runCatching { ApiClient.fetchPartnerMenu() } }
                 val couponsD = async { runCatching { ApiClient.fetchPartnerCoupons() } }
                 restaurant = restD.await()
+                if (restaurant?.businessType == "grocery") {
+                    runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+                    runCatching { groceryToday = ApiClient.fetchPartnerReports(1) }
+                    runCatching { groceryReports = ApiClient.fetchPartnerReports(groceryReportDays) }
+                }
                 notPartner = false
                 loading = false
                 ordersD.await().onSuccess {
@@ -268,7 +285,12 @@ fun RestaurantMobileScreen(
     LaunchedEffect(Unit) {
         while (true) {
             delay(20_000)
-            if (restaurant != null && isActiveNow.value) loadOrders()
+            if (restaurant != null && isActiveNow.value) {
+                loadOrders()
+                if (restaurant?.businessType == "grocery") {
+                    runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+                }
+            }
         }
     }
 
@@ -285,6 +307,9 @@ fun RestaurantMobileScreen(
                     riderPhone = riderPhone,
                 )
                 loadOrders()
+                if (restaurant?.businessType == "grocery") {
+                    runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+                }
             } catch (e: ApiException) {
                 error = when (e.code) {
                     "payment_not_verified" -> "Waiting for the customer's bKash/Nagad payment to be verified by admin."
@@ -388,6 +413,102 @@ fun RestaurantMobileScreen(
     fun takaToPoisha(text: String): Int? {
         val v = text.trim().toDoubleOrNull() ?: return null
         return Math.round(v * 100).toInt()
+    }
+
+    fun saveGroceryForm(draft: GroceryProductDraft) {
+        groceryFormSaving = true
+        groceryFormError = null
+        scope.launch {
+            try {
+                val fields = JSONObject()
+                    .put("name", draft.name)
+                    .put("description", draft.description)
+                    .put("pricePoisha", draft.pricePoisha)
+                    .put("unit", draft.unit)
+                    .put("isAvailable", draft.isAvailable)
+                    .put("isHidden", draft.isHidden)
+                if (draft.categoryId != null) fields.put("categoryId", draft.categoryId)
+                else fields.put("categoryId", JSONObject.NULL)
+                draft.stockQuantity?.let { fields.put("stockQuantity", it) }
+                val editing = groceryEditingItem
+                if (draft.imageBytes != null) {
+                    fields.put("imageUrl", ApiClient.uploadMenuImage(draft.imageBytes, draft.imageMime))
+                } else if (draft.removeImage) {
+                    fields.put("imageUrl", JSONObject.NULL)
+                }
+                if (editing == null) ApiClient.createPartnerMenuItem(fields)
+                else ApiClient.patchPartnerMenuItemFull(editing.id, fields)
+                showGroceryForm = false
+                groceryEditingItem = null
+                refreshMenu()
+            } catch (e: ApiException) {
+                groceryFormError = when (e.code) {
+                    "invalid_stock_quantity" -> "Please enter a valid stock quantity (0 or more)."
+                    "valid_name_and_price_required" -> "Please enter a product name and a valid price."
+                    else -> friendlyError(e.code)
+                }
+            } catch (e: Exception) {
+                groceryFormError = e.message ?: "Couldn't save the product"
+            } finally {
+                groceryFormSaving = false
+            }
+        }
+    }
+
+    fun groceryCategoryError(e: Throwable) {
+        error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message
+    }
+
+    fun groceryAddCategory(name: String, imageBytes: ByteArray?) {
+        scope.launch {
+            runCatching {
+                val url = imageBytes?.let { ApiClient.uploadMenuImage(it, "image/jpeg") }
+                ApiClient.createPartnerCategory(name, url)
+                refreshMenu()
+            }.onFailure { groceryCategoryError(it) }
+        }
+    }
+
+    fun groceryEditCategory(cat: MenuCategory, name: String, imageBytes: ByteArray?) {
+        scope.launch {
+            runCatching {
+                val fields = JSONObject().put("name", name)
+                if (imageBytes != null) fields.put("imageUrl", ApiClient.uploadMenuImage(imageBytes, "image/jpeg"))
+                ApiClient.patchPartnerCategory(cat.id, fields)
+                refreshMenu()
+            }.onFailure { groceryCategoryError(it) }
+        }
+    }
+
+    fun groceryToggleCategoryHidden(cat: MenuCategory) {
+        scope.launch {
+            runCatching {
+                ApiClient.patchPartnerCategory(cat.id, JSONObject().put("isHidden", !cat.isHidden))
+                refreshMenu()
+            }.onFailure { groceryCategoryError(it) }
+        }
+    }
+
+    fun groceryDeleteCategory(cat: MenuCategory) {
+        scope.launch {
+            runCatching {
+                ApiClient.deletePartnerCategory(cat.id)
+                refreshMenu()
+            }.onFailure { groceryCategoryError(it) }
+        }
+    }
+
+    // Seed suggested grocery categories once for shops that have none yet.
+    LaunchedEffect(showGroceryCategories, categories.isEmpty(), restaurant?.businessType) {
+        if (showGroceryCategories && restaurant?.businessType == "grocery" && categories.isEmpty() && !groceryCatsSeeded) {
+            groceryCatsSeeded = true
+            val defaults = listOf(
+                "Vegetables", "Fruits", "Rice & Grains", "Dairy & Eggs", "Cooking",
+                "Snacks", "Beverages", "Household", "Personal Care",
+            )
+            for (n in defaults) runCatching { ApiClient.createPartnerCategory(n) }
+            refreshMenu()
+        }
     }
 
     fun saveItemForm() {
@@ -595,6 +716,30 @@ fun RestaurantMobileScreen(
             .onFailure { formError = "Camera is unavailable on this device — use Gallery instead" }
     }
 
+    if (showGroceryCategories) {
+        GroceryCategoriesScreen(
+            categories = categories,
+            itemCounts = menuItems.groupingBy { it.categoryId ?: "" }.eachCount(),
+            onBack = { showGroceryCategories = false },
+            onAddCategory = { name, bytes -> groceryAddCategory(name, bytes) },
+            onEditCategory = { cat, name, bytes -> groceryEditCategory(cat, name, bytes) },
+            onToggleHidden = { cat -> groceryToggleCategoryHidden(cat) },
+            onDeleteCategory = { cat -> groceryDeleteCategory(cat) },
+        )
+        return
+    }
+    if (showGroceryForm) {
+        GroceryProductFormScreen(
+            isEditing = groceryEditingItem != null,
+            initial = groceryEditingItem,
+            categories = categories,
+            saving = groceryFormSaving,
+            error = groceryFormError,
+            onBack = { showGroceryForm = false; groceryEditingItem = null; groceryFormError = null },
+            onSave = { draft -> saveGroceryForm(draft) },
+        )
+        return
+    }
     if (showItemForm) {
         MenuItemFormScreen(
             isEditing = editingItemId != null,
@@ -705,6 +850,7 @@ fun RestaurantMobileScreen(
             }
             restaurant != null -> {
                 val rest = restaurant!!
+                val isGroceryShop = rest.businessType == "grocery"
 
                 @Composable
                 fun OrdersTabsRow() {
@@ -815,7 +961,75 @@ fun RestaurantMobileScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    when (tab) {
+                    when {
+                        isGroceryShop && tab == 0 -> item {
+                            GroceryDashboardScreen(
+                                shopName = rest.name,
+                                accountLabel = "Grocery shop partner",
+                                totalProducts = menuItems.size,
+                                availableCount = menuItems.count { groceryStockStatus(it) == "available" },
+                                lowStockCount = menuItems.count { groceryStockStatus(it) == "low_stock" },
+                                outOfStockCount = menuItems.count { groceryStockStatus(it) == "out_of_stock" },
+                                todayOrders = groceryToday?.completedOrders ?: 0,
+                                todaySalesPoisha = groceryToday?.totalSalesPoisha ?: 0,
+                                todayEarningsPoisha = groceryToday?.earningsPoisha ?: 0,
+                                onSwitchWorkspace = onSwitchWorkspace,
+                                onViewReports = { tab = 3 },
+                            )
+                        }
+                        isGroceryShop && tab == 1 -> item {
+                            GroceryOrdersScreen(
+                                orders = groceryOrders,
+                                busyId = busyId,
+                                onAction = { orderId, action -> transition(orderId, action) },
+                                onAssignRider = { orderId, name, phone -> transition(orderId, "assign-rider", name, phone) },
+                                onRefresh = {
+                                    scope.launch {
+                                        runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+                                    }
+                                },
+                            )
+                        }
+                        isGroceryShop && tab == 2 -> item {
+                            GroceryProductsScreen(
+                                items = menuItems,
+                                categories = categories,
+                                onAddProduct = { groceryEditingItem = null; groceryFormError = null; showGroceryForm = true },
+                                onOpenCategories = { showGroceryCategories = true },
+                                onEditItem = { item -> groceryEditingItem = item; groceryFormError = null; showGroceryForm = true },
+                                onToggleHidden = { item ->
+                                    scope.launch {
+                                        runCatching {
+                                            ApiClient.patchPartnerMenuItemFull(item.id, JSONObject().put("isHidden", !item.isHidden))
+                                            refreshMenu()
+                                        }.onFailure { e -> groceryCategoryError(e) }
+                                    }
+                                },
+                                onDeleteItem = { item -> confirmDeleteItem = item },
+                                onUpdateStock = { item, qty ->
+                                    scope.launch {
+                                        runCatching {
+                                            ApiClient.patchPartnerMenuItemFull(item.id, JSONObject().put("stockQuantity", qty))
+                                            refreshMenu()
+                                        }.onFailure { e -> groceryCategoryError(e) }
+                                    }
+                                },
+                            )
+                        }
+                        isGroceryShop && tab == 3 -> item {
+                            GroceryReportsScreen(
+                                reports = groceryReports,
+                                selectedDays = groceryReportDays,
+                                onRangeChange = { days ->
+                                    groceryReportDays = days
+                                    scope.launch {
+                                        runCatching { groceryReports = ApiClient.fetchPartnerReports(days) }
+                                    }
+                                },
+                                loading = groceryReports == null,
+                            )
+                        }
+                        else -> when (tab) {
                         0 -> {
                             item {
                                 // ── Maroon restaurant card ───────────────────
@@ -1611,13 +1825,28 @@ fun RestaurantMobileScreen(
                                                 ),
                                             )
                                         }
-                                        Text(
-                                            if (rest.isOpen) "Your restaurant is open — customers can place orders."
-                                            else "Your restaurant is closed — it won't appear as orderable.",
-                                            fontSize = 13.sp,
-                                            color = Color(0xFF756B78),
-                                        )
+                                                Text(
+                                                    if (isGroceryShop) {
+                                                        if (rest.isOpen) "Your shop is open — customers can place orders." else "Your shop is closed — it won't appear as orderable."
+                                                    } else if (rest.isOpen) "Your restaurant is open — customers can place orders."
+                                                    else "Your restaurant is closed — it won't appear as orderable.",
+                                                    fontSize = 13.sp,
+                                                    color = Color(0xFF756B78),
+                                                )
                                     }
+                                }
+                            }
+                            if (isGroceryShop) {
+                                item {
+                                    GroceryStoreSettingsCard(
+                                        rest = rest,
+                                        onSaveFields = { fields ->
+                                            scope.launch {
+                                                runCatching { restaurant = ApiClient.patchPartnerRestaurantFields(fields) }
+                                                    .onFailure { e -> groceryCategoryError(e) }
+                                            }
+                                        },
+                                    )
                                 }
                             }
                             if (onSwitchWorkspace != null) {
@@ -1648,6 +1877,7 @@ fun RestaurantMobileScreen(
                                     Text("Logout", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1784,7 +2014,7 @@ private fun ReportRow(label: String, value: String) {
 }
 
 @Composable
-private fun PartnerOrderCard(
+internal fun PartnerOrderCard(
     order: Order,
     busy: Boolean,
     riderName: String,
@@ -1794,6 +2024,7 @@ private fun PartnerOrderCard(
     onAction: (String) -> Unit,
     onAssignRider: (String, String) -> Unit,
     onTrackingLink: () -> Unit,
+    showItemThumbs: Boolean = false,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1823,6 +2054,32 @@ private fun PartnerOrderCard(
             Text(formatTime(order.placedAt), fontSize = 12.sp, color = Color(0xFF9A909D))
             for (item in order.items) {
                 Text("${item.qty} × ${item.name} — ${formatTaka(item.lineTotalPoisha)}", fontSize = 14.sp)
+            }
+            if (showItemThumbs) {
+                val withImages = order.items.filter { !it.imageUrl.isNullOrBlank() }
+                if (withImages.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(withImages.take(4)) { item ->
+                            AsyncImage(
+                                model = ApiClient.absoluteImageUrl(item.imageUrl),
+                                contentDescription = item.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+                            )
+                        }
+                        if (withImages.size > 4) {
+                            item {
+                                Box(
+                                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFF8EFD9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("+${withImages.size - 4}", fontWeight = FontWeight.Bold, color = Maroon)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             order.addressText?.let { Text(it, fontSize = 13.sp) }
 
@@ -1901,7 +2158,7 @@ private fun couponSummaryText(coupon: PartnerCoupon): String {
 }
 
 @Composable
-private fun FormTextField(
+internal fun FormTextField(
     label: String,
     value: String,
     onValue: (String) -> Unit,
@@ -1926,7 +2183,7 @@ private fun FormTextField(
 }
 
 @Composable
-private fun FormHeader(title: String, subtitle: String, onBack: () -> Unit) {
+internal fun FormHeader(title: String, subtitle: String, onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
