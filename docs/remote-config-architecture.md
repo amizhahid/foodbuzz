@@ -220,3 +220,34 @@ all defaults equal current design and every consumption path is IS_NEXT-gated.
 - On-device staging tests (order/card/promo/category/theme/feature changes on the
   installed app, restart persistence, offline) remain **unverified** until the v7
   native build is approved, staged, and installed on a device/emulator.
+
+## Missing-section-content investigation + collection See All removal (post-v7 device report)
+
+Device report: headings/See All visible, section content underneath missing.
+Reproduction with the REAL staging payload through the app's own parser
+(`fetchDiscoveryHome`, incl. lat/lng variant) and renderer in Paparazzi —
+plain Column, LazyColumn replica, and manual product/banner sections — renders
+content for every populated section (promos, lunch collection, featured,
+try-something-new, nearby, featured products, banner). Live API verification
+shows all sections populated under no-coords/coords/area fetches; parser keys
+match slim payloads; no duplicate LazyRow keys; config v5 (old shape) parses
+with safe defaults and gates nothing populated. The device symptom was NOT
+reproduced in JVM; the remaining variable is device-side fetch state at test
+time, which the previous code swallowed silently (`runCatching` around the
+discovery fetch). Hardening added: HomeScreen (Next) records discoveryError
+on load/ON_RESUME/60s refresh and shows a retry card when no sections loaded.
+
+Time-collection See All removal (commit 5638b99, Next only): renderer hard
+rule (collections excluded from See All in Next regardless of config),
+applyRemoteConfig forces seeAll=false for collections, backend validator
+normalizes see_all=false for time_collection, web preview mirrors it.
+Banners/cards/taps, titles, descriptions, time badges and scheduling
+untouched; standard flavor's collection See All unchanged. NOT deployed and
+no v8 APK staged yet (approval pending at time of writing).
+
+Cafe FoodBuzz image: separate data root cause — `restaurants.image_url` was
+NULL in staging DB (logo_url/cover_url present), so primary-only Next cards
+correctly showed the placeholder. Fixed remotely via admin PATCH setting
+image_url to the restaurant's own cover asset URL (logo not used; cover/logo
+unchanged; reversible). Verified live in menu + all discovery payloads;
+existing v7 installs pick it up on refresh with no new APK.
