@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -252,7 +251,11 @@ fun SearchScreen(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+            // No imePadding here: the activity window is adjustResize, so the
+            // window already shrinks for the keyboard and weight(1f) fills
+            // exactly the space above it. Padding again for IME insets would
+            // double-count the keyboard height and leave a blank block.
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -271,7 +274,7 @@ fun SearchScreen(
                     }
                 }
                 when {
-                    loading -> item { Box(modifier = Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
+                    loading -> item { Box(modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
                     error != null -> item { ErrorText(error) }
                     groceryMode -> {
                         if (groceryShopResults.isEmpty() && groceryProductResults.isEmpty()) {
