@@ -41,6 +41,7 @@ data class RestaurantSummary(
     val etaMinutes: Int? = null,
     val cuisine: String? = null,
     val cuisineId: String? = null,
+    val distanceKm: Double? = null,
     val offer: DiscoveryOffer? = null,
     val addressText: String?,
     val deliveryMode: String,
@@ -586,6 +587,21 @@ object ApiClient {
     private fun execute(request: Request): Raw =
         client.newCall(request).execute().use { Raw(it.code, it.body?.string().orEmpty()) }
 
+    /**
+     * JSON-null-safe string read. Android's org.json coerces JSONObject.NULL
+     * to the literal string "null" via optString, which previously leaked
+     * into UI text (promo cards showing "null"). Treat null/blank/"null"
+     * uniformly as absent.
+     */
+    private fun JSONObject.optStr(key: String): String? {
+        if (isNull(key)) return null
+        val v = optString(key)
+        return if (v.isBlank() || v == "null") null else v
+    }
+
+    private fun JSONObject.optStr(key: String, fallbackKey: String): String? =
+        optStr(key) ?: optStr(fallbackKey)
+
     private fun parse(raw: Raw): JSONObject {
         val json = runCatching { JSONObject(raw.body) }.getOrElse { JSONObject() }
         if (raw.status !in 200..299) {
@@ -765,8 +781,8 @@ object ApiClient {
         val user = request("/v1/me", auth = true).optJSONObject("user") ?: JSONObject()
         return Me(
             email = user.optString("email"),
-            displayName = user.optString("displayName").ifBlank { null },
-            phone = user.optString("phone").ifBlank { null },
+            displayName = user.optStr("displayName"),
+            phone = user.optStr("phone"),
             role = user.optString("role"),
             emailVerified = user.optBoolean("emailVerified"),
         )
@@ -781,14 +797,15 @@ object ApiClient {
     private fun parseRestaurant(json: JSONObject): RestaurantSummary = RestaurantSummary(
         id = json.optString("id"),
         name = json.optString("name"),
-        description = json.optString("description").ifBlank { null },
+        description = json.optStr("description"),
         imageUrl = json.optString("image_url", json.optString("imageUrl")).ifBlank { null },
-        logoUrl = json.optString("logoUrl").ifBlank { null },
-        coverUrl = json.optString("coverUrl").ifBlank { null },
+        logoUrl = json.optStr("logoUrl"),
+        coverUrl = json.optStr("coverUrl"),
         etaMinutes = if (json.isNull("etaMinutes") && json.isNull("eta_minutes")) null
             else json.optInt("etaMinutes", json.optInt("eta_minutes")),
-        cuisine = json.optString("cuisine").ifBlank { null },
-        cuisineId = json.optString("cuisineId").ifBlank { null },
+        cuisine = json.optStr("cuisine"),
+        cuisineId = json.optStr("cuisineId"),
+        distanceKm = if (json.isNull("distanceKm")) null else json.optDouble("distanceKm"),
         offer = json.optJSONObject("offer")?.let { parseDiscoveryOffer(it) },
         addressText = json.optString("address_text", json.optString("addressText")).ifBlank { null },
         deliveryMode = json.optString("delivery_mode", json.optString("deliveryMode", "both")),
@@ -810,7 +827,7 @@ object ApiClient {
         title = json.optString("title"),
         subtitle = json.optString("subtitle").ifBlank { null },
         imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
-        ctaLabel = json.optString("ctaLabel").ifBlank { null },
+        ctaLabel = json.optStr("ctaLabel"),
         targetType = json.optString("targetType", "none"),
         targetValue = json.optString("targetValue").ifBlank { null },
         sortOrder = json.optInt("sortOrder"),
@@ -820,7 +837,7 @@ object ApiClient {
     private fun parseGlobalCategory(json: JSONObject): GlobalCategory = GlobalCategory(
         id = json.optString("id"),
         name = json.optString("name"),
-        description = json.optString("description").ifBlank { null },
+        description = json.optStr("description"),
         imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
         sortOrder = json.optInt("sortOrder", json.optInt("sort_order")),
         isActive = json.optBoolean("isActive", true),
@@ -838,8 +855,8 @@ object ApiClient {
         value = json.optInt("value"),
         maxDiscountPoisha = if (json.isNull("maxDiscountPoisha")) null else json.optInt("maxDiscountPoisha"),
         minOrderPoisha = json.optInt("minOrderPoisha"),
-        description = json.optString("description").ifBlank { null },
-        campaignName = json.optString("campaignName").ifBlank { null },
+        description = json.optStr("description"),
+        campaignName = json.optStr("campaignName"),
         endsAt = if (json.isNull("endsAt")) null else json.optLong("endsAt"),
     )
 
@@ -865,7 +882,7 @@ object ApiClient {
     private fun parseDiscoveryProduct(json: JSONObject): DiscoveryProduct = DiscoveryProduct(
         id = json.optString("id"),
         name = json.optString("name"),
-        imageUrl = json.optString("imageUrl").ifBlank { null },
+        imageUrl = json.optStr("imageUrl"),
         pricePoisha = json.optInt("pricePoisha"),
         compareAtPoisha = if (json.isNull("compareAtPoisha")) null else json.optInt("compareAtPoisha"),
         isVeg = json.optBoolean("isVeg"),
@@ -890,14 +907,22 @@ object ApiClient {
             campaignName = offer.campaignName,
             endsAt = offer.endsAt,
             restaurantId = json.optString("restaurantId").ifBlank { null },
-            restaurantName = json.optString("restaurantName").ifBlank { null },
-            restaurantImageUrl = json.optString("restaurantImageUrl").ifBlank { null },
+            restaurantName = json.optStr("restaurantName"),
+            restaurantImageUrl = json.optStr("restaurantImageUrl"),
         )
     }
 
     /** One homepage discovery request for every merchandising section. */
-    suspend fun fetchDiscoveryHome(): List<DiscoverySection> {
-        val sectionsJson = request("/v1/discovery/home").optJSONArray("sections") ?: JSONArray()
+    suspend fun fetchDiscoveryHome(lat: Double? = null, lng: Double? = null, area: String? = null): List<DiscoverySection> {
+        val params = mutableListOf<String>()
+        if (lat != null && lng != null) {
+            params.add("lat=$lat")
+            params.add("lng=$lng")
+        } else if (!area.isNullOrBlank()) {
+            params.add("area=${java.net.URLEncoder.encode(area, "UTF-8")}")
+        }
+        val path = if (params.isEmpty()) "/v1/discovery/home" else "/v1/discovery/home?" + params.joinToString("&")
+        val sectionsJson = request(path).optJSONArray("sections") ?: JSONArray()
         return List(sectionsJson.length()) { i ->
             val sec = sectionsJson.optJSONObject(i) ?: JSONObject()
             val itemsJson = sec.optJSONArray("items") ?: JSONArray()
@@ -907,7 +932,7 @@ object ApiClient {
                 title = sec.optString("title"),
                 type = type,
                 order = sec.optInt("order"),
-                description = sec.optString("description").ifBlank { null },
+                description = sec.optStr("description"),
                 bannerImageUrl = sec.optString("bannerImageUrl").ifBlank { null },
                 restaurants = when (type) {
                     "restaurant_carousel", "banner" ->
@@ -981,12 +1006,12 @@ object ApiClient {
             val c = items.optJSONObject(i) ?: JSONObject()
             HomeCoupon(
                 code = c.optString("code"),
-                description = c.optString("description").ifBlank { null },
+                description = c.optStr("description"),
                 type = c.optString("type"),
                 value = c.optInt("value"),
                 maxDiscountPoisha = if (c.isNull("maxDiscountPoisha")) null else c.optInt("maxDiscountPoisha"),
                 minOrderPoisha = c.optInt("minOrderPoisha"),
-                campaignName = c.optString("campaignName").ifBlank { null },
+                campaignName = c.optStr("campaignName"),
                 endsAt = if (c.isNull("endsAt")) null else c.optLong("endsAt"),
             )
         }
@@ -1027,9 +1052,9 @@ object ApiClient {
                 id = item.optString("id"),
                 categoryId = item.optString("category_id").ifBlank { null },
                 name = item.optString("name"),
-                description = item.optString("description").ifBlank { null },
+                description = item.optStr("description"),
                 pricePoisha = item.optInt("price_poisha"),
-                imageUrl = item.optString("image_url").ifBlank { null },
+                imageUrl = item.optStr("image_url"),
                 isVeg = item.optInt("is_veg") == 1,
                 isAvailable = item.optInt("is_available") == 1,
                 modifiers = groups,
@@ -1041,7 +1066,7 @@ object ApiClient {
                 dietaryInfo = item.optString("dietary_info").ifBlank { null },
                 isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
                 globalCategoryId = item.optString("global_category_id").ifBlank { null },
-                globalCategoryName = item.optString("global_category_name").ifBlank { null },
+                globalCategoryName = item.optStr("global_category_name"),
             )
         }
         return MenuData(restaurant, categories, items, parseGlobalCategories(json))
@@ -1072,7 +1097,7 @@ object ApiClient {
                 id = item.optString("id"),
                 menuItemId = item.optString("menuItemId"),
                 name = item.optString("name"),
-                imageUrl = item.optString("imageUrl").ifBlank { null },
+                imageUrl = item.optStr("imageUrl"),
                 unitPricePoisha = item.optInt("unitPricePoisha"),
                 qty = item.optInt("qty"),
                 note = item.optString("note").ifBlank { null },
@@ -1125,7 +1150,7 @@ object ApiClient {
         id = json.optString("id"),
         label = json.optString("label").ifBlank { null },
         addressText = json.optString("addressText"),
-        area = json.optString("area").ifBlank { null },
+        area = json.optStr("area"),
         lat = if (json.isNull("lat")) null else json.optDouble("lat"),
         lng = if (json.isNull("lng")) null else json.optDouble("lng"),
         isDefault = json.optBoolean("isDefault"),
@@ -1216,7 +1241,7 @@ object ApiClient {
             restaurantName = json.optString("restaurantName"),
             customerName = json.optString("customerName").ifBlank { null },
             customerPhone = json.optString("customerPhone").ifBlank { null },
-            addressText = json.optString("addressText").ifBlank { null },
+            addressText = json.optStr("addressText"),
             lat = if (json.isNull("lat")) null else json.optDouble("lat"),
             lng = if (json.isNull("lng")) null else json.optDouble("lng"),
             subtotalPoisha = json.optInt("subtotalPoisha"),
@@ -1314,7 +1339,7 @@ object ApiClient {
     private fun parseRider(json: JSONObject): RiderInfo = RiderInfo(
         id = json.optString("id"),
         vehicleType = json.optString("vehicleType").ifBlank { null },
-        vehicleNumber = json.optString("vehicleNumber").ifBlank { null },
+        vehicleNumber = json.optStr("vehicleNumber"),
         isOnline = json.optBoolean("isOnline"),
         isVerified = json.optBoolean("isVerified"),
         isActive = json.optBoolean("isActive"),
@@ -1386,9 +1411,9 @@ object ApiClient {
         name = json.optString("name"),
         imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
         logoImageId = json.optString("logoImageId").ifBlank { null },
-        logoUrl = json.optString("logoUrl").ifBlank { null },
+        logoUrl = json.optStr("logoUrl"),
         coverImageId = json.optString("coverImageId").ifBlank { null },
-        coverUrl = json.optString("coverUrl").ifBlank { null },
+        coverUrl = json.optStr("coverUrl"),
         galleryImageIds = brandingGalleryIds(json),
         galleryUrls = brandingGalleryUrls(json),
         deliveryMode = json.optString("deliveryMode", "both"),
@@ -1469,7 +1494,7 @@ object ApiClient {
                 id = item.optString("id"),
                 categoryId = item.optString("category_id").ifBlank { null },
                 name = item.optString("name"),
-                description = item.optString("description").ifBlank { null },
+                description = item.optStr("description"),
                 pricePoisha = item.optInt("price_poisha"),
                 isVeg = item.optInt("is_veg") == 1 || item.optBoolean("is_veg"),
                 isAvailable = item.optInt("is_available") == 1 || item.optBoolean("is_available"),
@@ -1550,11 +1575,11 @@ object ApiClient {
         return UnifiedProfile(
             id = user.optString("id"),
             email = user.optString("email"),
-            displayName = user.optString("displayName").ifBlank { null },
-            phone = user.optString("phone").ifBlank { null },
+            displayName = user.optStr("displayName"),
+            phone = user.optStr("phone"),
             role = user.optString("role", "customer"),
             emailVerified = user.optBoolean("emailVerified"),
-            avatarUrl = user.optString("avatarUrl").ifBlank { null },
+            avatarUrl = user.optStr("avatarUrl"),
             notificationsEnabled = settings.optBoolean("notificationsEnabled", true),
             offersEnabled = settings.optBoolean("offersEnabled", false),
             canEditPhoto = caps.optBoolean("canEditPhoto", true),
@@ -1564,11 +1589,11 @@ object ApiClient {
             canManageVerification = caps.optBoolean("canManageVerification", false),
             restaurantId = restaurant?.optString("id")?.ifBlank { null },
             restaurantName = restaurant?.optString("name")?.ifBlank { null },
-            restaurantImageUrl = restaurant?.optString("imageUrl")?.ifBlank { null },
+            restaurantImageUrl = restaurant?.optStr("imageUrl"),
             logoImageId = restaurant?.optString("logoImageId")?.ifBlank { null },
-            logoUrl = restaurant?.optString("logoUrl")?.ifBlank { null },
+            logoUrl = restaurant?.optStr("logoUrl"),
             coverImageId = restaurant?.optString("coverImageId")?.ifBlank { null },
-            coverUrl = restaurant?.optString("coverUrl")?.ifBlank { null },
+            coverUrl = restaurant?.optStr("coverUrl"),
             galleryImageIds = restaurant?.let { brandingGalleryIds(it) } ?: emptyList(),
             galleryUrls = restaurant?.let { brandingGalleryUrls(it) } ?: emptyList(),
             riderVerified = rider?.optBoolean("isVerified"),
@@ -1630,12 +1655,12 @@ object ApiClient {
             val c = items.optJSONObject(i) ?: JSONObject()
             HomeCoupon(
                 code = c.optString("code"),
-                description = c.optString("description").ifBlank { null },
+                description = c.optStr("description"),
                 type = c.optString("type"),
                 value = c.optInt("value"),
                 maxDiscountPoisha = if (c.isNull("maxDiscountPoisha")) null else c.optInt("maxDiscountPoisha"),
                 minOrderPoisha = c.optInt("minOrderPoisha"),
-                campaignName = c.optString("campaignName").ifBlank { null },
+                campaignName = c.optStr("campaignName"),
                 endsAt = if (c.isNull("endsAt")) null else c.optLong("endsAt"),
             )
         }
@@ -1644,8 +1669,8 @@ object ApiClient {
     private fun parsePartnerCoupon(json: JSONObject): PartnerCoupon = PartnerCoupon(
         id = json.optString("id"),
         code = json.optString("code"),
-        campaignName = json.optString("campaignName").ifBlank { null },
-        description = json.optString("description").ifBlank { null },
+        campaignName = json.optStr("campaignName"),
+        description = json.optStr("description"),
         type = json.optString("type"),
         value = json.optInt("value"),
         maxDiscountPoisha = if (json.isNull("maxDiscountPoisha")) null else json.optInt("maxDiscountPoisha"),
@@ -1755,11 +1780,11 @@ object ApiClient {
             AdminRider(
                 id = r.optString("id"),
                 name = r.optString("name").ifBlank { null },
-                avatarUrl = r.optString("avatarUrl").ifBlank { null },
+                avatarUrl = r.optStr("avatarUrl"),
                 email = r.optString("email"),
-                phone = r.optString("phone").ifBlank { null },
+                phone = r.optStr("phone"),
                 vehicleType = r.optString("vehicleType").ifBlank { null },
-                vehicleNumber = r.optString("vehicleNumber").ifBlank { null },
+                vehicleNumber = r.optStr("vehicleNumber"),
                 isOnline = r.optBoolean("isOnline"),
                 isVerified = r.optBoolean("isVerified"),
                 isActive = r.optBoolean("isActive"),
@@ -1785,11 +1810,11 @@ object ApiClient {
                 commissionPercent = r.optDouble("commissionPercent"),
                 isOpen = r.optBoolean("isOpen"),
                 isActive = r.optBoolean("isActive"),
-                ownerEmail = r.optString("ownerEmail").ifBlank { null },
+                ownerEmail = r.optStr("ownerEmail"),
                 logoImageId = r.optString("logoImageId").ifBlank { null },
-                logoUrl = r.optString("logoUrl").ifBlank { null },
+                logoUrl = r.optStr("logoUrl"),
                 coverImageId = r.optString("coverImageId").ifBlank { null },
-                coverUrl = r.optString("coverUrl").ifBlank { null },
+                coverUrl = r.optStr("coverUrl"),
                 galleryImageIds = brandingGalleryIds(r),
                 galleryUrls = brandingGalleryUrls(r),
             )
@@ -1808,7 +1833,7 @@ object ApiClient {
                 id = r.optString("id"),
                 section = r.optString("section"),
                 restaurantId = r.optString("restaurantId").ifBlank { null },
-                restaurantName = r.optString("restaurantName").ifBlank { null },
+                restaurantName = r.optStr("restaurantName"),
                 menuItemId = r.optString("menuItemId").ifBlank { null },
                 menuItemName = r.optString("menuItemName").ifBlank { null },
                 sortOrder = r.optInt("sortOrder"),
@@ -1870,9 +1895,9 @@ object ApiClient {
             id = json.optString("id"),
             slug = json.optString("slug"),
             title = json.optString("title"),
-            description = json.optString("description").ifBlank { null },
+            description = json.optStr("description"),
             bannerImageId = json.optString("bannerImageId").ifBlank { null },
-            bannerUrl = json.optString("bannerUrl").ifBlank { null },
+            bannerUrl = json.optStr("bannerUrl"),
             startTime = json.optString("startTime"),
             endTime = json.optString("endTime"),
             daysOfWeek = List(daysJson.length()) { daysJson.optInt(it) },
@@ -1935,7 +1960,7 @@ object ApiClient {
                 id = r.optString("id"),
                 section = "collection",
                 restaurantId = r.optString("restaurantId").ifBlank { null },
-                restaurantName = r.optString("restaurantName").ifBlank { null },
+                restaurantName = r.optStr("restaurantName"),
                 menuItemId = r.optString("menuItemId").ifBlank { null },
                 menuItemName = r.optString("menuItemName").ifBlank { null },
                 sortOrder = r.optInt("sortOrder"),
@@ -1991,7 +2016,7 @@ object ApiClient {
                 id = u.optString("id"),
                 email = u.optString("email"),
                 name = u.optString("name").ifBlank { null },
-                phone = u.optString("phone").ifBlank { null },
+                phone = u.optStr("phone"),
                 role = u.optString("role"),
                 emailVerified = u.optBoolean("emailVerified"),
                 isActive = u.optBoolean("isActive"),
@@ -2056,7 +2081,7 @@ object ApiClient {
     private fun parseAdminPromo(json: JSONObject): AdminPromo = AdminPromo(
         id = json.optString("id"),
         code = json.optString("code"),
-        description = json.optString("description").ifBlank { null },
+        description = json.optStr("description"),
         type = json.optString("type"),
         value = json.optInt("value"),
         maxDiscountPoisha = if (json.isNull("maxDiscountPoisha")) null else json.optInt("maxDiscountPoisha"),

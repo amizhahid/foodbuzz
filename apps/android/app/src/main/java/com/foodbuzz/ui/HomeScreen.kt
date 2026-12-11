@@ -150,6 +150,10 @@ fun HomeScreen(
     var favIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var filterMode by remember { mutableStateOf(if (initialFavouritesOnly) "fav" else "all") }
     var locationLabel by remember { mutableStateOf("Chandpur") }
+    var deliveryLat by remember { mutableStateOf<Double?>(null) }
+    var deliveryLng by remember { mutableStateOf<Double?>(null) }
+    var deliveryArea by remember { mutableStateOf<String?>(null) }
+    var hasDeliveryAddress by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -169,15 +173,31 @@ fun HomeScreen(
                 restaurants = ApiClient.fetchRestaurants(query.trim())
                 runCatching { banners = ApiClient.fetchHomeBanners() }
                 runCatching { coupons = ApiClient.fetchHomeCoupons() }
-                runCatching { discoverySections = ApiClient.fetchDiscoveryHome() }
-                runCatching { favIds = ApiClient.fetchFavourites().map { it.id }.toSet() }
                 runCatching {
                     val first = ApiClient.fetchAddresses().firstOrNull()
                     if (first != null) {
+                        hasDeliveryAddress = true
                         locationLabel = first.area?.takeIf { it.isNotBlank() }
                             ?: first.addressText.take(28)
+                        deliveryLat = first.lat
+                        deliveryLng = first.lng
+                        deliveryArea = first.area?.takeIf { it.isNotBlank() }
+                            ?: first.addressText.substringBefore(",").trim().take(28)
+                    } else {
+                        hasDeliveryAddress = false
+                        deliveryLat = null
+                        deliveryLng = null
+                        deliveryArea = null
                     }
                 }
+                runCatching {
+                    discoverySections = ApiClient.fetchDiscoveryHome(
+                        lat = deliveryLat,
+                        lng = deliveryLng,
+                        area = deliveryArea,
+                    )
+                }
+                runCatching { favIds = ApiClient.fetchFavourites().map { it.id }.toSet() }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: Exception) {
@@ -234,7 +254,7 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch { runCatching { discoverySections = ApiClient.fetchDiscoveryHome() } }
+                scope.launch { runCatching { discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea) } }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -243,7 +263,7 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000)
-            runCatching { discoverySections = ApiClient.fetchDiscoveryHome() }
+            runCatching { discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea) }
         }
     }
 
@@ -465,6 +485,36 @@ fun HomeScreen(
                 }
             }
 
+            // ── Location prompt (no delivery address saved yet) ──────
+            if (!loading && !hasDeliveryAddress) {
+                item(key = "location-prompt") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenAccount?.invoke() },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.size(42.dp).clip(CircleShape).background(Color(0xFFFDECEC)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 21.dp)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Set your delivery location", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                Text("See restaurants that can deliver to you, with real distances.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                            }
+                            Text("Add", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                        }
+                    }
+                }
+            }
+
             // ── Discovery sections (one payload, data-driven) ────────
             discoverySections.forEach { section ->
                 item(key = "disc-" + section.key) {
@@ -525,7 +575,7 @@ fun HomeScreen(
             // ── Restaurant list ──────────────────────────────────────
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Popular Restaurants", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("All Restaurants", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.weight(1f))
                     if (!loading) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF756B78))
                 }

@@ -367,6 +367,17 @@ internal fun DiscoveryRestaurantCard(
                 }
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    restaurant.distanceKm?.let { dist ->
+                        FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 12.dp)
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            if (dist < 1.0) "${(dist * 1000).toInt()} m" else "${"%.1f".format(dist)} km",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF780020),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                     restaurant.etaMinutes?.let { eta ->
                         FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF756B78), size = 12.dp)
                         Spacer(Modifier.width(3.dp))
@@ -518,6 +529,14 @@ internal fun DiscoveryPromoCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            promo.endsAt?.let { ends ->
+                Text(
+                    "Ends ${formatTime(ends)}",
+                    color = Color.White.copy(alpha = 0.8f),
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -580,7 +599,10 @@ internal fun CollectionBanner(
     modifier: Modifier = Modifier,
 ) {
     val subtitle = section.description ?: "Available now"
-    if (!section.bannerImageUrl.isNullOrBlank()) {
+    // Configured banner first; otherwise the first pinned product photo;
+    // otherwise the branded gradient below.
+    val bgImage = section.bannerImageUrl ?: section.products.firstOrNull { !it.imageUrl.isNullOrBlank() }?.imageUrl
+    if (!bgImage.isNullOrBlank()) {
         Box(
             modifier = modifier
                 .fillMaxWidth()
@@ -589,7 +611,7 @@ internal fun CollectionBanner(
                 .clickable { onClick() },
         ) {
             AsyncImage(
-                model = ApiClient.absoluteImageUrl(section.bannerImageUrl),
+                model = ApiClient.absoluteImageUrl(bgImage),
                 contentDescription = section.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
