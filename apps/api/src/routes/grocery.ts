@@ -68,4 +68,40 @@ app.get("/shops/:id", async (c) => {
   return c.json({ shop: shops[0] ?? null, businessType: "grocery", items });
 });
 
+app.get("/search", async (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  const origin = new URL(c.req.url).origin;
+  if (!q) return c.json({ shops: [], products: [] });
+  const like = `%${q}%`;
+  const [shopRows, productRows] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT ${RESTAURANT_SELECT} FROM restaurants
+       WHERE business_type = 'grocery' AND is_active = 1
+         AND (name LIKE ? OR description LIKE ? OR address_text LIKE ?)
+       ORDER BY rating_avg DESC, rating_count DESC LIMIT 20`,
+    ).bind(like, like, like).all<DiscoveryRestaurantRow>(),
+    c.env.DB.prepare(
+      `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.image_url,
+              r.id AS shop_id, r.name AS shop_name, r.image_url AS shop_image_url
+       FROM menu_items mi JOIN restaurants r ON r.id = mi.restaurant_id
+       WHERE r.business_type = 'grocery' AND r.is_active = 1
+         AND IFNULL(mi.is_hidden, 0) = 0 AND mi.is_available = 1
+         AND (mi.name LIKE ? OR mi.description LIKE ?)
+       ORDER BY mi.name LIMIT 20`,
+    ).bind(like, like).all<Record<string, unknown>>(),
+  ]);
+  const shops = await slimRestaurants(c.env.DB, origin, shopRows.results ?? [], Date.now(), undefined, { includeGrocery: true });
+  const products = (productRows.results ?? []).map((i) => ({
+    id: i.id,
+    name: i.name,
+    description: i.description ?? null,
+    pricePoisha: i.price_poisha,
+    imageUrl: typeof i.image_url === "string" && i.image_url.startsWith("/") ? `${origin}${i.image_url}` : (i.image_url ?? null),
+    shopId: i.shop_id,
+    shopName: i.shop_name,
+    shopImageUrl: typeof i.shop_image_url === "string" && i.shop_image_url.startsWith("/") ? `${origin}${i.shop_image_url}` : (i.shop_image_url ?? null),
+  }));
+  return c.json({ shops, products });
+});
+
 export default app;

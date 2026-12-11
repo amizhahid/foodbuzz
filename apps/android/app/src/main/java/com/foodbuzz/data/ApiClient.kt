@@ -1145,10 +1145,51 @@ object ApiClient {
     }
 
     /** Grocery shops only (backend-enforced business_type=grocery). */
-    suspend fun fetchGroceryShops(cuisineId: String? = null): List<RestaurantSummary> {
-        val path = if (cuisineId.isNullOrBlank()) "/v1/grocery/shops?limit=50" else "/v1/grocery/shops?limit=50&cuisine=$cuisineId"
-        val items = request(path).optJSONArray("items") ?: JSONArray()
+    suspend fun fetchGroceryShops(cuisineId: String? = null, query: String? = null): List<RestaurantSummary> {
+        val params = mutableListOf("limit=50")
+        if (!cuisineId.isNullOrBlank()) params.add("cuisine=" + java.net.URLEncoder.encode(cuisineId, "UTF-8"))
+        if (!query.isNullOrBlank()) params.add("q=" + java.net.URLEncoder.encode(query.trim(), "UTF-8"))
+        val items = request("/v1/grocery/shops?" + params.joinToString("&")).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { parseRestaurant(items.optJSONObject(it) ?: JSONObject()) }
+    }
+
+    data class GrocerySearchProduct(
+        val id: String,
+        val name: String,
+        val description: String?,
+        val pricePoisha: Int,
+        val imageUrl: String?,
+        val shopId: String,
+        val shopName: String,
+        val shopImageUrl: String?,
+    )
+
+    data class GrocerySearchResults(
+        val shops: List<RestaurantSummary>,
+        val products: List<GrocerySearchProduct>,
+    )
+
+    /** Typed grocery search: shops + products from grocery businesses only. */
+    suspend fun fetchGrocerySearch(query: String): GrocerySearchResults {
+        val json = request("/v1/grocery/search?q=" + java.net.URLEncoder.encode(query.trim(), "UTF-8"))
+        val shopsJson = json.optJSONArray("shops") ?: JSONArray()
+        val productsJson = json.optJSONArray("products") ?: JSONArray()
+        return GrocerySearchResults(
+            shops = List(shopsJson.length()) { parseRestaurant(shopsJson.optJSONObject(it) ?: JSONObject()) },
+            products = List(productsJson.length()) { i ->
+                val it = productsJson.optJSONObject(i) ?: JSONObject()
+                GrocerySearchProduct(
+                    id = it.optString("id"),
+                    name = it.optString("name"),
+                    description = it.optStr("description"),
+                    pricePoisha = it.optInt("pricePoisha"),
+                    imageUrl = it.optStr("imageUrl"),
+                    shopId = it.optString("shopId"),
+                    shopName = it.optString("shopName"),
+                    shopImageUrl = it.optStr("shopImageUrl"),
+                )
+            },
+        )
     }
 
     data class GroceryShopDetail(

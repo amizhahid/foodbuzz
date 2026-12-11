@@ -67,7 +67,13 @@ fun SearchScreen(
     onOpenAccount: (() -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
+    // Restaurants/Grocery are filters INSIDE Search (never navigate away):
+    // toggling preserves the query and keeps the Search tab selected.
+    var groceryMode by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
+    var groceryShopResults by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
+    var groceryProductResults by remember { mutableStateOf<List<ApiClient.GrocerySearchProduct>>(emptyList()) }
+    var groceryFeatured by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var featured by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var searched by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
@@ -80,7 +86,13 @@ fun SearchScreen(
         error = null
         scope.launch {
             try {
-                results = ApiClient.fetchRestaurants(term.trim())
+                if (groceryMode) {
+                    val res = ApiClient.fetchGrocerySearch(term.trim())
+                    groceryShopResults = res.shops
+                    groceryProductResults = res.products
+                } else {
+                    results = ApiClient.fetchRestaurants(term.trim())
+                }
                 searched = true
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
@@ -94,6 +106,12 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         runCatching { featured = ApiClient.fetchRestaurants("") }
+    }
+
+    LaunchedEffect(groceryMode) {
+        if (groceryMode && groceryFeatured.isEmpty()) {
+            runCatching { groceryFeatured = ApiClient.fetchGroceryShops() }
+        }
     }
 
     val listState = rememberLazyListState()
@@ -140,26 +158,51 @@ fun SearchScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Maroon)
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                    .background(if (!groceryMode) Maroon else Color.White)
+                    .border(1.dp, if (!groceryMode) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                    .clickable {
+                        if (groceryMode) {
+                            groceryMode = false
+                            if (searched) doSearch(query)
+                        }
+                    }
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FoodBuzzIcon(FoodBuzzIcons.Fork, tint = Color.White, size = 16.dp)
+                    FoodBuzzIcon(FoodBuzzIcons.Fork, tint = if (!groceryMode) Color.White else Maroon, size = 16.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("Restaurants", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.5.sp)
+                    Text(
+                        "Restaurants",
+                        fontWeight = FontWeight.Bold,
+                        color = if (!groceryMode) Color.White else Color(0xFF4A4450),
+                        fontSize = 13.5.sp,
+                    )
                 }
             }
             Box(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Color.White)
-                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
-                    .clickable { onOpenGrocery() }.padding(vertical = 12.dp),
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                    .background(if (groceryMode) Maroon else Color.White)
+                    .border(1.dp, if (groceryMode) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                    .clickable {
+                        if (!groceryMode) {
+                            groceryMode = true
+                            if (searched) doSearch(query)
+                        }
+                    }
+                    .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Maroon, size = 16.dp)
+                    FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = if (groceryMode) Color.White else Maroon, size = 16.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("Grocery", fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450), fontSize = 13.5.sp)
+                    Text(
+                        "Grocery",
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (groceryMode) Color.White else Color(0xFF4A4450),
+                        fontSize = 13.5.sp,
+                    )
                 }
             }
         }
@@ -174,15 +217,85 @@ fun SearchScreen(
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Results for “${query}”", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { searched = false; results = emptyList() }) { Text("Clear") }
+                        TextButton(onClick = {
+                            searched = false
+                            results = emptyList()
+                            groceryShopResults = emptyList()
+                            groceryProductResults = emptyList()
+                        }) { Text("Clear") }
                     }
                 }
                 when {
                     loading -> item { Box(modifier = Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
                     error != null -> item { ErrorText(error) }
+                    groceryMode -> {
+                        if (groceryShopResults.isEmpty() && groceryProductResults.isEmpty()) {
+                            item { Text("No grocery results for “${query}”. Try rice, snacks or drinks.", color = Color(0xFF756B78)) }
+                        } else {
+                            if (groceryShopResults.isNotEmpty()) {
+                                item { Text("Shops", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014)) }
+                                items(groceryShopResults, key = { "gshop-" + it.id }) { shop ->
+                                    SearchRestaurantRow(restaurant = shop, onClick = { onOpenRestaurant(shop) })
+                                }
+                            }
+                            if (groceryProductResults.isNotEmpty()) {
+                                item { Text("Products", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014)) }
+                                items(groceryProductResults, key = { "gprod-" + it.id }) { product ->
+                                    SearchGroceryProductRow(product = product, onClick = {
+                                        onOpenRestaurant(
+                                            RestaurantSummary(
+                                                id = product.shopId,
+                                                name = product.shopName,
+                                                description = null,
+                                                imageUrl = product.shopImageUrl,
+                                                addressText = null,
+                                                deliveryMode = "both",
+                                                ratingAvg = 0.0,
+                                                ratingCount = 0,
+                                                minOrderPoisha = 0,
+                                                businessType = "grocery",
+                                            ),
+                                        )
+                                    })
+                                }
+                            }
+                        }
+                    }
                     results.isEmpty() -> item { Text("No restaurants match “${query}”. Try biryani, burger or coffee.", color = Color(0xFF756B78)) }
                     else -> items(results, key = { it.id }) { restaurant ->
                         SearchRestaurantRow(restaurant = restaurant, onClick = { onOpenRestaurant(restaurant) })
+                    }
+                }
+            } else if (groceryMode) {
+                item {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Maroon, size = 18.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Grocery shops", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (groceryFeatured.isEmpty()) {
+                            Text("No grocery shops yet — check back soon.", color = Color(0xFF756B78))
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                groceryFeatured.take(6).forEach { shop ->
+                                    SearchRestaurantRow(restaurant = shop, onClick = { onOpenRestaurant(shop) })
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Flame, tint = BrandOrange, size = 18.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Text("Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(POPULAR_SHOP_SEARCHES) { term ->
+                                SearchChip(term) { doSearch(term) }
+                            }
+                        }
                     }
                 }
             } else {
@@ -292,13 +405,53 @@ fun SearchScreen(
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(POPULAR_SHOP_SEARCHES) { term ->
-                                SearchChip(term) { doSearch(term) }
+                                SearchChip(term) {
+                                    groceryMode = true
+                                    doSearch(term)
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SearchGroceryProductRow(product: ApiClient.GrocerySearchProduct, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFFF8EFD9)),
+            contentAlignment = Alignment.Center,
+        ) {
+            FoodBuzzIcon(FoodBuzzIcons.Grocery, contentDescription = null, tint = Maroon, size = 28.dp)
+            if (!product.imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = ApiClient.absoluteImageUrl(product.imageUrl),
+                    contentDescription = product.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(product.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(product.shopName, fontSize = 12.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(formatTaka(product.pricePoisha), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF390014))
+        }
+        Text("›", fontSize = 24.sp, color = Color(0xFF9A909D))
     }
 }
 
