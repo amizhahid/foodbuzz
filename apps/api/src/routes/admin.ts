@@ -61,7 +61,7 @@ app.get("/payment-claims", async (c) => {
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const claimStatus = c.req.query("status") ?? "pending";
   const rows = await c.env.DB.prepare(
-    `SELECT pc.id, pc.order_id, pc.method, pc.trx_id, pc.sender_number, pc.amount_poisha, pc.status, pc.created_at,
+    `SELECT pc.id, pc.order_id, pc.parent_order_id, pc.method, pc.trx_id, pc.sender_number, pc.amount_poisha, pc.status, pc.created_at,
             o.order_code, o.total_poisha, o.status AS order_status, o.payment_status,
             r.name AS restaurant_name, u.email AS customer_email
      FROM payment_claims pc
@@ -74,6 +74,7 @@ app.get("/payment-claims", async (c) => {
   const items = (rows.results ?? []).map((r) => ({
     id: r.id,
     orderId: r.order_id,
+    parentOrderId: r.parent_order_id ?? null,
     orderCode: r.order_code,
     method: r.method,
     trxId: r.trx_id,

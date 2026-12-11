@@ -210,16 +210,26 @@ app.get("/earnings", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const rider = await riderForUser(c.env.DB, user.id);
   if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
-  const row = await c.env.DB.prepare(
-    `SELECT COUNT(*) AS delivered_count,
-            IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
-            IFNULL(SUM(CASE WHEN payment_method = 'cod' THEN total_poisha ELSE 0 END),0) AS cod_collected
-     FROM orders WHERE rider_id = ? AND status = 'delivered'`,
-  ).bind(rider.id).first<{ delivered_count: number; fee_total: number; cod_collected: number }>();
+  const [row, parentRowAgg] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS delivered_count,
+              IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
+              IFNULL(SUM(CASE WHEN payment_method = 'cod' THEN total_poisha ELSE 0 END),0) AS cod_collected
+       FROM orders WHERE rider_id = ? AND status = 'delivered' AND parent_order_id IS NULL`,
+    ).bind(rider.id).first<{ delivered_count: number; fee_total: number; cod_collected: number }>(),
+    // Multi-vendor parents: the single rider earns the one parent delivery
+    // fee (stored on parent_orders); subs carry delivery_fee 0 / no rider.
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS delivered_count,
+              IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
+              IFNULL(SUM(CASE WHEN payment_method = 'cod' THEN total_poisha ELSE 0 END),0) AS cod_collected
+       FROM parent_orders WHERE rider_id = ? AND status = 'delivered'`,
+    ).bind(rider.id).first<{ delivered_count: number; fee_total: number; cod_collected: number }>(),
+  ]);
   return c.json({
-    deliveredCount: row?.delivered_count ?? 0,
-    deliveryFeePoisha: row?.fee_total ?? 0,
-    codCollectedPoisha: row?.cod_collected ?? 0,
+    deliveredCount: (row?.delivered_count ?? 0) + (parentRowAgg?.delivered_count ?? 0),
+    deliveryFeePoisha: (row?.fee_total ?? 0) + (parentRowAgg?.fee_total ?? 0),
+    codCollectedPoisha: (row?.cod_collected ?? 0) + (parentRowAgg?.cod_collected ?? 0),
   });
 });
 
