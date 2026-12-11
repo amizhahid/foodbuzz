@@ -298,6 +298,7 @@ export interface CollectionRow {
   cuisine_ids: string | null;
   display_order: number;
   is_active: number;
+  updated_at: number;
 }
 
 export function parseCuisineIds(raw: unknown): string[] {
@@ -549,7 +550,9 @@ app.get("/home", async (c) => {
         key: `collection:${coll.slug}`,
         title: coll.title,
         description: coll.description,
-        bannerImageUrl: imageUrl(origin, coll.banner_image_id),
+        bannerImageUrl: coll.banner_image_id
+          ? `${imageUrl(origin, coll.banner_image_id)}?v=${coll.updated_at}`
+          : null,
         startTime: coll.start_time,
         endTime: coll.end_time,
         type: "collection",

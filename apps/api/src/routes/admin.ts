@@ -386,6 +386,14 @@ app.patch("/restaurants/:id", async (c) => {
   const b = body as Record<string, unknown>;
   const updates: string[] = [];
   const values: Array<string | number | null> = [];
+  if (b.name !== undefined) {
+    if (typeof b.name !== "string" || !b.name.trim()) return c.json({ error: "valid_name_required" }, 422);
+    updates.push("name = ?"); values.push(b.name.trim().slice(0, 120));
+  }
+  if (b.description !== undefined) {
+    updates.push("description = ?");
+    values.push(typeof b.description === "string" ? b.description.slice(0, 500) : null);
+  }
   if (typeof b.commissionPercent === "number" && b.commissionPercent >= 0 && b.commissionPercent <= 50) {
     updates.push("commission_percent = ?"); values.push(b.commissionPercent);
   }

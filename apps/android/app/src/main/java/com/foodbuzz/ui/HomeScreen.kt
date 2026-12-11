@@ -1,5 +1,8 @@
 package com.foodbuzz.ui
 
+import android.util.Log
+import com.foodbuzz.BuildConfig
+
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -264,6 +267,12 @@ fun HomeScreen(
         while (true) {
             kotlinx.coroutines.delay(60_000)
             runCatching { discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea) }
+            if (BuildConfig.IS_NEXT) {
+                // Next keeps its browse list fresh too (renames/ETA changes
+                // appear without reopening the app); standard is unchanged.
+                runCatching { restaurants = ApiClient.fetchRestaurants(query.trim()) }
+                Log.d("FBNextHome", "discovery refreshed sections=${discoverySections.map { it.key }}")
+            }
         }
     }
 

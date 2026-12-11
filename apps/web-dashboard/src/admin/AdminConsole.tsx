@@ -464,6 +464,16 @@ export default function AdminConsole() {
                     </button>
                     <button
                       className="secondary small"
+                      onClick={() => {
+                        const entered = window.prompt("Restaurant name", r.name);
+                        if (entered == null || !entered.trim()) return;
+                        void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}`, { name: entered.trim() }));
+                      }}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      className="secondary small"
                       onClick={() => void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}`, { deliveryMode: r.deliveryMode === "platform" ? "restaurant" : r.deliveryMode === "restaurant" ? "both" : "platform" }))}
                     >
                       Delivery: {r.deliveryMode}

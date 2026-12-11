@@ -2159,6 +2159,13 @@ object ApiClient {
         )
     }
 
+    suspend fun patchAdminRestaurantName(restaurantId: String, name: String) {
+        request(
+            "/v1/admin/restaurants/$restaurantId", "PATCH",
+            JSONObject().put("name", name), auth = true,
+        )
+    }
+
     suspend fun patchAdminRestaurant(restaurantId: String, isOpen: Boolean) {
         request(
             "/v1/admin/restaurants/$restaurantId", "PATCH",

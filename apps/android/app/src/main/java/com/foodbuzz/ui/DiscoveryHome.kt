@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import android.util.Log
+
 import androidx.compose.ui.res.painterResource
 import com.foodbuzz.BuildConfig
 
@@ -631,6 +633,14 @@ internal fun CollectionBanner(
     // product photo > branded gradient.
     val remoteBg = section.bannerImageUrl
     val productBg = section.products.firstOrNull { !it.imageUrl.isNullOrBlank() }?.imageUrl
+    if (BuildConfig.IS_NEXT) {
+        LaunchedEffect(section.key, nextArtworkId, remoteBg != null) {
+            Log.d(
+                "FBNextBanner",
+                "collection=${section.key} artworkId=$nextArtworkId remoteBanner=${!remoteBg.isNullOrBlank()} productFallback=${!productBg.isNullOrBlank()}",
+            )
+        }
+    }
     val timeLabel = collectionTimeLabel(section.startTime, section.endTime)
 
     Box(
