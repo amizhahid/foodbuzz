@@ -270,6 +270,7 @@ export function validateRemoteConfig(input: unknown):
   const theme: Record<string, unknown> = { ...THEME_DEFAULTS };
   for (const [k, spec] of Object.entries(THEME_NUMBER_TOKENS)) theme[k] = spec.def;
   const typography: Record<string, number> = { section_title_sp: 17, card_title_sp: 15 };
+  theme.brand_name = "FoodBuzz";
   if (input.theme !== undefined) {
     if (!isRecord(input.theme)) errors.push("theme must be an object");
     else {
@@ -281,6 +282,9 @@ export function validateRemoteConfig(input: unknown):
           const spec = THEME_NUMBER_TOKENS[k];
           if (!Number.isInteger(v) || (v as number) < spec.min || (v as number) > spec.max) errors.push(`theme.${k} must be an integer ${spec.min}..${spec.max}`);
           else theme[k] = v;
+        } else if (k === "brand_name") {
+          if (typeof v !== "string" || !/^[A-Za-z0-9 .&'-]{1,24}$/.test(v.trim())) errors.push("theme.brand_name must be 1..24 letters/numbers/spaces");
+          else theme[k] = v.trim();
         } else if (k === "typography") {
           if (!isRecord(v)) errors.push("theme.typography must be an object");
           else {

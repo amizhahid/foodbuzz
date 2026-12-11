@@ -69,7 +69,9 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"https://foodbuzz-api-staging.amiz.workers.dev/\"")
             buildConfigField("Boolean", "IS_NEXT", "true")
             buildConfigField("String", "ENVIRONMENT", "\"staging\"")
-            resValue("string", "app_name", "FoodBuzz Next")
+            // Owner direction (2026-12-11): Next presents as the main FoodBuzz app.
+            // Label change itself is native-fixed in installed builds and needs an approved APK.
+            resValue("string", "app_name", "FoodBuzz")
         }
     }
 

@@ -287,3 +287,36 @@ published config fetched via the app's conditional-request path (stale ETag
 200, fresh ETag 304) and rendered through the v7 parser/renderer — Lunch
 Specials banner+cards with no See All, Nearby/Featured/Try unchanged.
 Branch code for a future native build remains unbuilt and undeployed.
+
+## Branding audit: installed v7 presents as FoodBuzz (no new APK)
+
+Owner direction: installed `com.foodbuzz.next` v7 should present as
+"FoodBuzz" everywhere possible, package unchanged, no new APK.
+Audit of visible surfaces in v7:
+
+| Surface | v7 state | Remote-deliverable? | Action |
+|---|---|---|---|
+| In-app header wordmark | "Food"+"Buzz" (no "Next") | n/a (already correct) | None needed; branch adds remote `brand_name` for future |
+| Login title | "FoodBuzz" | n/a (already correct) | None |
+| Announcement banner | config-driven | **Yes** | Published staging config v7: "Welcome to FoodBuzz" (verified through v7 component) |
+| Theme colors / tokens | FoodBuzz palette defaults | Yes (already) | No change needed |
+| Section/promo/collection titles & banners | content-driven | Yes (already) | No "Next" text present |
+| Restaurant imagery | API fields | Yes (already) | Cafe primary image fixed via data |
+| Launcher label | "FoodBuzz Next" (`@string/app_name` resValue) | **No — native-fixed in APK** | Branch prep renames to "FoodBuzz"; needs approved APK |
+| Launcher icon background | Orange `#FF7100` (next flavor) vs burgundy | **No — native resource** | Branch prep sets `#780020`; needs approved APK |
+| Splash screen | System splash from APK icon/theme (no text) | **No — native resources** | Left unchanged; no "Next" text involved |
+| Log tags (`FBNext*`) | logcat only, not user-visible | No (irrelevant) | Left as-is |
+
+Branch prep (compiled, NOT built into any APK, NOT deployed):
+next flavor label → "FoodBuzz", launcher background → burgundy,
+remote `theme.brand_name` token (validator branch + parser + header
+wordmark in Next; default "FoodBuzz"; staging validator does not yet
+accept the token — publishing it requires a later approved backend
+deploy, after which branding text becomes fully remote-editable).
+
+Net effect on the currently installed v7: header/login already say
+FoodBuzz; the published "Welcome to FoodBuzz" announcement now appears
+on next foreground/start refresh. Launcher name/icon remain "FoodBuzz
+Next"/orange until an approved rebuild — by Android platform design,
+launcher identity is baked into the installed package and no server
+response can change it.

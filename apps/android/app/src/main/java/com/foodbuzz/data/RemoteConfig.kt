@@ -30,6 +30,7 @@ data class RemoteCardConfig(
 
 /** Validated design tokens. Defaults equal current FoodBuzz branding exactly. */
 data class RemoteTheme(
+    val brandName: String = "FoodBuzz",
     val primaryColor: String = "#780020",
     val secondaryColor: String = "#390014",
     val orangeColor: String = "#FF7100",
@@ -107,6 +108,7 @@ private val KNOWN_SECTION_TYPES = setOf(
 )
 private val SLUG_REGEX = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
 private val HEX_REGEX = Regex("^#[0-9a-fA-F]{6}$")
+private val BRAND_NAME_REGEX = Regex("^[A-Za-z0-9 .&'-]{1,24}$")
 
 private const val DEFAULT_CONFIG_JSON = """
 {"version":1,"minimum_app_version":1,
@@ -210,7 +212,9 @@ fun parseRemoteConfig(raw: String): RemoteConfig? {
         return themeJson.optInt(key, fallback).takeIf { it in range } ?: fallback
     }
     val typoJson = themeJson?.optJSONObject("typography")
+    val brandNameRaw = themeJson?.optString("brand_name") ?: ""
     val remoteTheme = RemoteTheme(
+        brandName = if (BRAND_NAME_REGEX.matches(brandNameRaw)) brandNameRaw.trim() else "FoodBuzz",
         primaryColor = themeColorToken("primary_color", "#780020"),
         secondaryColor = themeColorToken("secondary_color", "#390014"),
         orangeColor = themeColorToken("orange_color", "#FF7100"),

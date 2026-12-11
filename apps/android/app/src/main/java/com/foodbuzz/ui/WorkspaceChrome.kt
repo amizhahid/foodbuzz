@@ -406,18 +406,36 @@ fun FoodBuzzAppHeader(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = androidx.compose.ui.text.buildAnnotatedString {
-                            withStyle(
-                                androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
-                            ) { append("Food") }
-                            withStyle(
-                                androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
-                            ) { append("Buzz") }
-                        },
-                        fontSize = headerLerp(if (compact) 20f else 24f, 18f, p).sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
+                    // Remote branding (Next): published theme.brand_name wins;
+                    // default/current rendering is the Food/Buzz wordmark.
+                    val brandDisplay = if (com.foodbuzz.BuildConfig.IS_NEXT) {
+                        com.foodbuzz.data.RemoteConfigRepository.current().theme.brandName
+                    } else {
+                        "FoodBuzz"
+                    }
+                    if (brandDisplay == "FoodBuzz") {
+                        Text(
+                            text = androidx.compose.ui.text.buildAnnotatedString {
+                                withStyle(
+                                    androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                                ) { append("Food") }
+                                withStyle(
+                                    androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                                ) { append("Buzz") }
+                            },
+                            fontSize = headerLerp(if (compact) 20f else 24f, 18f, p).sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    } else {
+                        Text(
+                            text = brandDisplay,
+                            color = Color.White,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                            fontSize = headerLerp(if (compact) 20f else 24f, 18f, p).sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                        )
+                    }
                     if (p < 0.98f && !compact) {
                         Box(
                             modifier = Modifier
