@@ -32,6 +32,8 @@ interface RestaurantRow {
   rating_avg: number;
   rating_count: number;
   min_order_poisha: number;
+  opens_at?: string | null;
+  closes_at?: string | null;
   logo_image_id?: string | null;
   cover_image_id?: string | null;
   gallery_image_ids?: string | null;
@@ -57,6 +59,8 @@ const serializeRestaurant = (r: RestaurantRow, origin: string) => ({
   ratingAvg: r.rating_avg,
   ratingCount: r.rating_count,
   minOrderPoisha: r.min_order_poisha,
+  opensAt: r.opens_at ?? null,
+  closesAt: r.closes_at ?? null,
 });
 
 interface MenuItemRow {
