@@ -375,6 +375,7 @@ fun FoodBuzzAppHeader(
     onWorkspacesClick: (() -> Unit)? = null,
     bellBadgeCount: Int = 0,
     collapseProgress: Float = 0f,
+    compact: Boolean = false,
     bottomContent: (@Composable () -> Unit)? = null,
 ) {
     val p = collapseProgress.coerceIn(0f, 1f)
@@ -392,7 +393,7 @@ fun FoodBuzzAppHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = headerLerp(11f, 7f, p).dp),
+                    .padding(horizontal = 16.dp, vertical = headerLerp(if (compact) 7f else 11f, if (compact) 5f else 7f, p).dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
@@ -400,8 +401,8 @@ fun FoodBuzzAppHeader(
                     contentDescription = "FoodBuzz logo",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .height(headerLerp(40f, 32f, p).dp)
-                        .width(headerLerp(58f, 46f, p).dp),
+                        .height(headerLerp(if (compact) 34f else 40f, 29f, p).dp)
+                        .width(headerLerp(if (compact) 48f else 58f, 40f, p).dp),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -414,10 +415,10 @@ fun FoodBuzzAppHeader(
                                 androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
                             ) { append("Buzz") }
                         },
-                        fontSize = headerLerp(24f, 19f, p).sp,
+                        fontSize = headerLerp(if (compact) 20f else 24f, 18f, p).sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
-                    if (p < 0.98f) {
+                    if (p < 0.98f && !compact) {
                         Box(
                             modifier = Modifier
                                 .height(headerLerp(16f, 0f, p).dp)
@@ -467,7 +468,7 @@ fun FoodBuzzAppHeader(
                     FoodBuzzAvatar(
                         avatarUrl = avatarUrl ?: shellProfile?.avatarUrl,
                         name = avatarName ?: shellProfile?.displayLabel,
-                        size = headerLerp(42f, 38f, p).dp,
+                        size = headerLerp(if (compact) 38f else 42f, 34f, p).dp,
                         background = Color.White.copy(alpha = 0.16f),
                         foreground = Color.White,
                         modifier = Modifier
@@ -530,14 +531,14 @@ fun FoodBuzzAppHeader(
                             start = 20.dp,
                             end = 20.dp,
                             top = headerLerp(2f, 0f, p).dp,
-                            bottom = headerLerp(16f, 8f, p).dp,
+                            bottom = headerLerp(if (compact) 8f else 16f, 6f, p).dp,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
                         Box(
                             modifier = Modifier
-                                .size(headerLerp(38f, 34f, p).dp)
+                                .size(headerLerp(if (compact) 34f else 38f, 32f, p).dp)
                                 .clip(CircleShape)
                                 .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                                 .clickable { onBack() },
@@ -548,14 +549,14 @@ fun FoodBuzzAppHeader(
                         Spacer(Modifier.width(12.dp))
                     }
                     if (titleIcon != null) {
-                        FoodBuzzIcon(titleIcon, tint = Color.White, size = headerLerp(24f, 20f, p).dp)
+                        FoodBuzzIcon(titleIcon, tint = Color.White, size = headerLerp(if (compact) 20f else 24f, 18f, p).dp)
                         Spacer(Modifier.width(9.dp))
                     }
                     Column {
                         if (title != null) {
                             Text(
                                 title,
-                                fontSize = headerLerp(24f, 18f, p).sp,
+                                fontSize = headerLerp(if (compact) 18f else 24f, 17f, p).sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
                                 maxLines = 1,
@@ -583,7 +584,7 @@ fun FoodBuzzAppHeader(
             bottomContent?.invoke()
 
             // Reserved space for the wave drawn over the header bottom edge
-            Spacer(Modifier.height(headerLerp(14f, 8f, p).dp))
+            Spacer(Modifier.height(headerLerp(if (compact) 8f else 14f, 6f, p).dp))
         }
         // Curved wave along the header bottom edge
         Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(24.dp)) {
@@ -617,6 +618,7 @@ fun FoodBuzzHeader(
     onWorkspacesClick: (() -> Unit)? = null,
     bellBadgeCount: Int = 0,
     collapseProgress: Float = 0f,
+    compact: Boolean = false,
     bottomContent: (@Composable () -> Unit)? = null,
 ) = FoodBuzzAppHeader(
     title = title,
@@ -633,6 +635,7 @@ fun FoodBuzzHeader(
     onWorkspacesClick = onWorkspacesClick,
     bellBadgeCount = bellBadgeCount,
     collapseProgress = collapseProgress,
+    compact = compact,
     bottomContent = bottomContent,
 )
 

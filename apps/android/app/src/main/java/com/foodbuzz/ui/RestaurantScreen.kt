@@ -226,18 +226,19 @@ fun RestaurantScreen(
             onBellClick = onOpenOrders,
             onAvatarClick = onOpenAccount,
             collapseProgress = if (selectedTab == RestaurantTab.Menu) headerCollapse else 0f,
+            compact = true,
         )
         // ── Cover ────────────────────────────────────────────────────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(112.dp)
+                .height(100.dp)
                 .background(Brush.horizontalGradient(listOf(PandaPinkDark, Color(0xFF3B2548)))),
             contentAlignment = Alignment.Center,
         ) {
             if (restaurant != null) {
                 // Illustration fallback stays behind the photo (slow/failed loads never go blank).
-                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 38.dp)
+                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 32.dp)
             }
             if (!restaurant?.imageUrl.isNullOrBlank()) {
                 AsyncImage(
@@ -270,75 +271,79 @@ fun RestaurantScreen(
             }
         }
 
-        // ── Overlapping info card ────────────────────────────────────
+        // ── Overlapping info card (compact: identity + one meta line) ───
         Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .offset(y = (-24).dp),
-            shape = RoundedCornerShape(24.dp),
+                .offset(y = (-22).dp),
+            shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        modifier = Modifier.size(44.dp).clip(CircleShape).background(Color(0xFFF8EFD9)),
+                        modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFF8EFD9)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             restaurant?.name?.take(1)?.uppercase() ?: "F",
-                            fontSize = 17.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = PandaPinkDark,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             restaurant?.name ?: "Restaurant",
-                            fontSize = 18.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF24132F),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (restaurant != null && restaurant.ratingCount > 0) {
+                        restaurant?.description?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, fontSize = 11.5.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (restaurant != null && restaurant.ratingCount > 0) {
+                                FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 12.dp)
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    "${restaurant.ratingAvg} (${restaurant.ratingCount})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF24132F),
+                                    maxLines = 1,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
                             Text(
-                                "★ ${restaurant.ratingAvg} (${restaurant.ratingCount} reviews)",
-                                fontSize = 12.5.sp,
-                                color = Color(0xFF23845D),
+                                if (restaurant == null) "—" else "Min ${formatTaka(restaurant.minOrderPoisha)}",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF4A4450),
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when (restaurant?.deliveryMode) {
+                                    null -> "—"
+                                    "platform" -> "FoodBuzz delivery"
+                                    "restaurant" -> "Restaurant delivery"
+                                    else -> "Both delivery"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF4A4450),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        restaurant?.description?.let {
-                            Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF0E8DD)))
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    InfoStat(
-                        modifier = Modifier.weight(1f),
-                        value = if (restaurant != null && restaurant.ratingCount > 0) "★ ${restaurant.ratingAvg}" else "—",
-                        label = "Rating",
-                    )
-                    InfoStat(
-                        modifier = Modifier.weight(1f),
-                        value = if (restaurant == null) "—" else formatTaka(restaurant.minOrderPoisha),
-                        label = "Min order",
-                    )
-                    InfoStat(
-                        modifier = Modifier.weight(1f),
-                        value = when (restaurant?.deliveryMode) {
-                            null -> "—"
-                            "platform" -> "FoodBuzz"
-                            "restaurant" -> "Restaurant"
-                            else -> "Both"
-                        },
-                        label = "Delivery",
-                    )
                 }
             }
         }
@@ -359,6 +364,7 @@ fun RestaurantScreen(
                     for (tab in RestaurantTab.entries) {
                         val selected = selectedTab == tab
                         Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (selected) PandaPinkDark else Color.White)
@@ -367,8 +373,9 @@ fun RestaurantScreen(
                                     if (selected) PandaPinkDark else Color(0xFFE9E0D4),
                                     RoundedCornerShape(999.dp),
                                 )
+                                .height(44.dp)
                                 .clickable { selectedTab = tab }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .padding(horizontal = 14.dp),
                         ) {
                             Text(
                                 when (tab) {
@@ -392,9 +399,11 @@ fun RestaurantScreen(
                     Spacer(Modifier.width(8.dp))
                     Row(
                         modifier = Modifier
+                            .height(44.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0xFFF6EFE9))
                             .padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Box(
@@ -432,7 +441,7 @@ fun RestaurantScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             ErrorText(error)
             status?.let { Text(it, fontSize = 13.sp, color = Color(0xFF23845D), fontWeight = FontWeight.SemiBold) }
             Spacer(Modifier.height(8.dp))
@@ -447,17 +456,19 @@ fun RestaurantScreen(
                         // items with a global assignment group there even if the
                         // global was later deactivated (name comes from the payload).
                         val assignedGlobalIds = mutableSetOf<String>()
+                        fun cleanTitle(raw: String?): String? =
+                            raw?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
                         for (global in data.globalCategories) {
                             val items = data.items.filter { it.globalCategoryId == global.id }
                             if (items.isNotEmpty()) {
-                                add(global.name to items)
+                                add((cleanTitle(global.name) ?: "Other") to items)
                                 assignedGlobalIds += items.map { it.id }
                             }
                         }
                         val leftoverGlobal = data.items.filter {
                             it.globalCategoryId != null && it.id !in assignedGlobalIds
                         }
-                        for ((gName, items) in leftoverGlobal.groupBy { it.globalCategoryName ?: "Other" }) {
+                        for ((gName, items) in leftoverGlobal.groupBy { cleanTitle(it.globalCategoryName) ?: "Other" }) {
                             add(gName to items)
                         }
                         // Restaurant-specific custom categories (no global equivalent).
@@ -465,7 +476,7 @@ fun RestaurantScreen(
                             val items = data.items.filter {
                                 it.globalCategoryId == null && it.categoryId == category.id
                             }
-                            if (items.isNotEmpty()) add(category.name to items)
+                            if (items.isNotEmpty()) add((cleanTitle(category.name) ?: "Other") to items)
                         }
                         val knownIds = data.categories.map { it.id }.toSet()
                         val other = data.items.filter {
@@ -522,6 +533,7 @@ fun RestaurantScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.weight(1f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 if (recommended.isNotEmpty()) {
@@ -900,7 +912,7 @@ private fun CategoryPill(label: String, selected: Boolean, onClick: () -> Unit) 
             .background(if (selected) Maroon else Color.White)
             .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 13.dp, vertical = 11.dp),
     ) {
         Text(
             label,
@@ -993,7 +1005,7 @@ private fun MenuItemGridCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 10f)
+                    .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
@@ -1036,7 +1048,7 @@ private fun MenuItemGridCard(
                     lineHeight = 17.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.height(36.dp),
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
