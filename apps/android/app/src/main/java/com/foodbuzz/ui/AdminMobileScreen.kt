@@ -1153,6 +1153,15 @@ fun AdminMobileScreen(
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!coll.bannerUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = ApiClient.absoluteImageUrl(coll.bannerUrl),
+                                            contentDescription = "Banner preview",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(64.dp, 40.dp).clip(RoundedCornerShape(10.dp)),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(coll.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = if (isPinTarget) Maroon else Color(0xFF24132F))
                                         Text(

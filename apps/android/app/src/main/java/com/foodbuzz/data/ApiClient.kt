@@ -466,6 +466,8 @@ data class DiscoverySection(
     val order: Int,
     val description: String? = null,
     val bannerImageUrl: String? = null,
+    val startTime: String? = null,
+    val endTime: String? = null,
     val restaurants: List<RestaurantSummary> = emptyList(),
     val products: List<DiscoveryProduct> = emptyList(),
     val promos: List<DiscoveryPromo> = emptyList(),
@@ -940,7 +942,9 @@ object ApiClient {
                 type = type,
                 order = sec.optInt("order"),
                 description = sec.optStr("description"),
-                bannerImageUrl = sec.optString("bannerImageUrl").ifBlank { null },
+                bannerImageUrl = sec.optStr("bannerImageUrl"),
+                startTime = sec.optStr("startTime"),
+                endTime = sec.optStr("endTime"),
                 restaurants = when (type) {
                     "restaurant_carousel", "banner" ->
                         List(itemsJson.length()) { j -> parseRestaurant(itemsJson.optJSONObject(j) ?: JSONObject()) }

@@ -1,6 +1,10 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.painterResource
+import com.foodbuzz.BuildConfig
+
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -150,14 +154,18 @@ fun DiscoverySectionBlock(
 
     Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                section.title,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color(0xFF24132F),
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-            )
+            if (section.type != "collection") {
+                Text(
+                    section.title,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF24132F),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             val seeAllPreset = when (section.key) {
                 "fast_delivery" -> "fastest"
                 else -> "recommended"
@@ -598,63 +606,152 @@ internal fun CollectionBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val subtitle = section.description ?: "Available now"
-    // Configured banner first; otherwise the first pinned product photo;
-    // otherwise the branded gradient below.
-    val bgImage = section.bannerImageUrl ?: section.products.firstOrNull { !it.imageUrl.isNullOrBlank() }?.imageUrl
-    if (!bgImage.isNullOrBlank()) {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(104.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .clickable { onClick() },
-        ) {
-            AsyncImage(
-                model = ApiClient.absoluteImageUrl(bgImage),
-                contentDescription = section.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xFF390014).copy(alpha = 0.72f)),
-                        ),
-                    ),
-            )
-            Text(
-                subtitle,
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
-                maxLines = 2,
-            )
-        }
-    } else {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(Brush.horizontalGradient(listOf(Maroon, Color(0xFF4A0015))))
-                .clickable { onClick() }
-                .padding(16.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FoodBuzzIcon(FoodBuzzIcons.Clock, tint = BrandGold, size = 28.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(subtitle, color = Color.White, fontSize = 13.5.sp, lineHeight = 18.sp, maxLines = 2)
-                    val count = section.restaurants.size + section.products.size
-                    if (count > 0) {
-                        Text("$count available now", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
-                    }
-                }
-                Text("→", color = BrandGold, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+    // Priority: admin-uploaded banner > FoodBuzz Next artwork (next flavor
+    // resources only; lookup returns 0 in the standard app) > first pinned
+    // product photo > branded gradient. All text stays dynamic (backend).
+    val nextArtworkId = remember(section.key) {
+        if (!BuildConfig.IS_NEXT) {
+            0
+        } else {
+            val slug = section.key.substringAfter("collection:")
+            val drawableName = when (slug) {
+                "morning-deals" -> "banner_morning"
+                "lunch-specials" -> "banner_lunch"
+                "afternoon-treats" -> "banner_afternoon"
+                "evening-cravings" -> "banner_evening"
+                "late-night" -> "banner_late_night"
+                else -> null
             }
+            drawableName?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
         }
     }
+    // Priority: admin-uploaded banner > Next flavor artwork > first pinned
+    // product photo > branded gradient.
+    val remoteBg = section.bannerImageUrl
+    val productBg = section.products.firstOrNull { !it.imageUrl.isNullOrBlank() }?.imageUrl
+    val timeLabel = collectionTimeLabel(section.startTime, section.endTime)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(112.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable { onClick() },
+    ) {
+        when {
+            !remoteBg.isNullOrBlank() -> {
+                AsyncImage(
+                    model = ApiClient.absoluteImageUrl(remoteBg),
+                    contentDescription = section.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            nextArtworkId != 0 -> {
+                Image(
+                    painter = painterResource(nextArtworkId),
+                    contentDescription = section.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            !productBg.isNullOrBlank() -> {
+                AsyncImage(
+                    model = ApiClient.absoluteImageUrl(productBg),
+                    contentDescription = section.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.horizontalGradient(listOf(Maroon, Color(0xFF4A0015)))),
+                )
+            }
+        }
+        // Readability scrim (left-weighted so artwork stays visible right).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFF390014).copy(alpha = 0.82f),
+                            Color(0xFF390014).copy(alpha = 0.45f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .width(230.dp),
+        ) {
+            Text(
+                section.title,
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontStyle = FontStyle.Italic,
+                maxLines = 1,
+            )
+            if (timeLabel != null) {
+                Spacer(Modifier.height(5.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(BrandGold)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
+                    FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF390014), size = 12.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(timeLabel, color = Color(0xFF390014), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+            Text(
+                subtitle,
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            "→",
+            color = BrandGold,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 14.dp),
+        )
+    }
+}
+
+/** "06:00" -> "6:00 AM"; returns null for missing/malformed values. */
+internal fun formatHm(hhmm: String?): String? {
+    if (hhmm == null) return null
+    val parts = hhmm.split(":")
+    if (parts.size != 2) return null
+    val h = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    val suffix = if (h < 12) "AM" else "PM"
+    val hour12 = when (val rem = h % 12) {
+        0 -> 12
+        else -> rem
+    }
+    return "$hour12:${m.toString().padStart(2, '0')} $suffix"
+}
+
+internal fun collectionTimeLabel(startTime: String?, endTime: String?): String? {
+    val start = formatHm(startTime) ?: return null
+    val end = formatHm(endTime) ?: return null
+    return "$start – $end"
 }
