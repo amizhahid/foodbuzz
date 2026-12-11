@@ -135,3 +135,36 @@ without a deploy, and the app cannot disable a section type without a release.
 - Remote config cannot add new native components, permissions, or screens — only configure
   already-shipped component types, content, ordering, visibility, and whitelisted theme tokens.
 - `minimum_app_version` can *block* a too-new config, not force an upgrade flow (future work).
+## Implementation record (Phases 1–6)
+
+- Backend `39fb52a`: migration 0013 + `routes/remoteConfig.ts` (`GET /v1/config` ETag/304;
+  admin draft/publish/rollback/history/audit; strict whitelist validator;
+  env-keyed by Worker `ENVIRONMENT`).
+- Android+web `406c26a`: `RemoteConfigRepository` (SharedPreferences last-known-good,
+  ON_START refresh, min-version gate), `applyRemoteConfig` discovery mapping,
+  announcement banner, reviews/categories gates — all `IS_NEXT`-guarded including
+  inside `ApiClient.fetchRemoteConfigRaw`; web AdminConsole manager card.
+- Next bumped to v6/0.6.0-next; standard remains v18/0.9.0 behaviourally unchanged.
+
+### Phase 6 verification mapping
+
+1. Banner/content without APK — announcement + section titles publish via API and are
+   rendered by the already-installed Next build (Paparazzi render + API suite).
+2. Section order without APK — publish reorder verified in API suite and render.
+3. Feature disable without APK — `featured_restaurants:false` verified API-side and
+   gated in-app; `customer_reviews` gates the Reviews tab.
+4. Restaurant images without APK — `image_url` write paths (partner/admin) + discovery
+   payloads were already remote; unchanged by this work.
+5. Survives restarts — validated config persisted to SharedPreferences and restored
+   synchronously in `RemoteConfigRepository.init` (code-verified).
+6. Offline — fetch failure/304/invalid payload keeps last-known-good; bundled v1
+   defaults before first fetch (code-verified + parser tests).
+7. Rollback — API suite: rollback to v1 published as v3 and served live.
+8. Unknown components — parser drops unknown types; render test asserts drop + no crash.
+9. Current/Next independent — standard never calls `/v1/config` (IS_NEXT guards in
+   repository, fetch, and all UI call sites); standard release asset digest unchanged.
+10. Existing functionality — both variants build; reviews suite (previous turn) and
+    config suite (26 checks) green locally; dashboard builds.
+
+Backend (migration 0013 + Worker) is **not deployed**; staging deploy needs separate
+approval. Until then Next falls back to bundled defaults/last-known-good by design.
