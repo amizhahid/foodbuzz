@@ -6,7 +6,7 @@ import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
 import { getOrderLocation, putOrderLocation } from "../lib/tracking";
 import { isValidLatLng } from "../lib/validate";
-import { serializeOrder } from "./orders";
+import { serializeOrder, serializeOrders } from "./orders";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 
 interface RiderRow {
@@ -136,11 +136,7 @@ app.get("/orders", async (c) => {
       ? "SELECT id FROM orders WHERE rider_id = ? AND status = 'delivered' ORDER BY placed_at DESC LIMIT 50"
       : "SELECT id FROM orders WHERE rider_id = ? AND status NOT IN ('delivered','cancelled','rejected') ORDER BY placed_at ASC LIMIT 50",
   ).bind(rider.id).all<{ id: string }>();
-  const orders = [];
-  for (const r of rows.results ?? []) {
-    const o = await serializeOrder(c.env.DB, r.id);
-    if (o) orders.push(o);
-  }
+  const orders = await serializeOrders(c.env.DB, (rows.results ?? []).map((r) => r.id));
   return c.json({ items: orders });
 });
 

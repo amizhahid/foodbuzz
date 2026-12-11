@@ -55,37 +55,16 @@ const ORDER_SELECT = `
   FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
   WHERE o.id = ?`;
 
-export async function serializeOrder(db: D1Database, orderId: string) {
-  const order = await db.prepare(ORDER_SELECT).bind(orderId).first<OrderRow>();
-  if (!order) return null;
-  const items = await db
-    .prepare(
-      "SELECT name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id = ? ORDER BY rowid",
-    )
-    .bind(orderId)
-    .all<{ name: string; unit_price_poisha: number; qty: number; modifiers_json: string | null; note: string | null }>();
-  const events = await db
-    .prepare(
-      "SELECT status, note, actor_type, created_at FROM order_events WHERE order_id = ? ORDER BY created_at, rowid",
-    )
-    .bind(orderId)
-    .all<{ status: string; note: string | null; actor_type: string; created_at: number }>();
-  const claim = await db
-    .prepare(
-      "SELECT id, method, trx_id, sender_number, amount_poisha, status, created_at FROM payment_claims WHERE order_id = ? ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(orderId)
-    .first<Record<string, unknown>>();
+type OrderItemRow = { name: string; unit_price_poisha: number; qty: number; modifiers_json: string | null; note: string | null };
+type OrderEventRow = { status: string; note: string | null; actor_type: string; created_at: number };
 
-  let riderAvatarUrl: string | null = null;
-  if (order.rider_id) {
-    const riderRow = await db
-      .prepare("SELECT u.avatar_url AS avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?")
-      .bind(order.rider_id)
-      .first<{ avatar_url: string | null }>();
-    riderAvatarUrl = riderRow?.avatar_url ?? null;
-  }
-
+function composeOrder(
+  order: OrderRow,
+  items: OrderItemRow[],
+  events: OrderEventRow[],
+  claim: Record<string, unknown> | null,
+  riderAvatarUrl: string | null,
+) {
   return {
     id: order.id,
     orderCode: order.order_code,
@@ -114,7 +93,7 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     scheduledAt: order.scheduled_at,
     placedAt: order.placed_at,
     updatedAt: order.updated_at,
-    items: (items.results ?? []).map((i) => ({
+    items: items.map((i) => ({
       name: i.name,
       unitPricePoisha: i.unit_price_poisha,
       qty: i.qty,
@@ -122,7 +101,7 @@ export async function serializeOrder(db: D1Database, orderId: string) {
       note: i.note,
       lineTotalPoisha: i.unit_price_poisha * i.qty,
     })),
-    events: (events.results ?? []).map((e) => ({
+    events: events.map((e) => ({
       status: e.status,
       note: e.note,
       actorType: e.actor_type,
@@ -140,6 +119,123 @@ export async function serializeOrder(db: D1Database, orderId: string) {
         }
       : null,
   };
+}
+
+export async function serializeOrder(db: D1Database, orderId: string) {
+  const order = await db.prepare(ORDER_SELECT).bind(orderId).first<OrderRow>();
+  if (!order) return null;
+  const [itemsRes, eventsRes] = await Promise.all([
+    db
+      .prepare(
+        "SELECT name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id = ? ORDER BY rowid",
+      )
+      .bind(orderId)
+      .all<OrderItemRow>(),
+    db
+      .prepare(
+        "SELECT status, note, actor_type, created_at FROM order_events WHERE order_id = ? ORDER BY created_at, rowid",
+      )
+      .bind(orderId)
+      .all<OrderEventRow>(),
+  ]);
+  const claim = await db
+    .prepare(
+      "SELECT id, method, trx_id, sender_number, amount_poisha, status, created_at FROM payment_claims WHERE order_id = ? ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(orderId)
+    .first<Record<string, unknown>>();
+
+  let riderAvatarUrl: string | null = null;
+  if (order.rider_id) {
+    const riderRow = await db
+      .prepare("SELECT u.avatar_url AS avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?")
+      .bind(order.rider_id)
+      .first<{ avatar_url: string | null }>();
+    riderAvatarUrl = riderRow?.avatar_url ?? null;
+  }
+
+  return composeOrder(order, itemsRes.results ?? [], eventsRes.results ?? [], claim ?? null, riderAvatarUrl);
+}
+
+/**
+ * Batch serializer for order lists: a constant number of queries total
+ * (orders, items, events, latest claims, rider avatars) instead of ~5 per
+ * order. Preserves the input ID order and skips missing orders, matching
+ * serializeOrder output exactly.
+ */
+export async function serializeOrders(db: D1Database, orderIds: string[]) {
+  if (orderIds.length === 0) return [];
+  const ph = orderIds.map(() => "?").join(",");
+  const orderRows = await db
+    .prepare(
+      `SELECT o.*, r.name AS restaurant_name FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id IN (${ph})`,
+    )
+    .bind(...orderIds)
+    .all<OrderRow>();
+  const byId = new Map<string, OrderRow>();
+  for (const o of orderRows.results ?? []) byId.set(o.id, o);
+  const uniqueIds = [...new Set(orderIds.filter((id) => byId.has(id)))];
+  if (uniqueIds.length === 0) return [];
+  const ph2 = uniqueIds.map(() => "?").join(",");
+  const [itemsRes, eventsRes, claimsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT order_id, name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id IN (${ph2}) ORDER BY order_id, rowid`,
+      )
+      .bind(...uniqueIds)
+      .all<OrderItemRow & { order_id: string }>(),
+    db
+      .prepare(
+        `SELECT order_id, status, note, actor_type, created_at FROM order_events WHERE order_id IN (${ph2}) ORDER BY order_id, created_at, rowid`,
+      )
+      .bind(...uniqueIds)
+      .all<OrderEventRow & { order_id: string }>(),
+    db
+      .prepare(
+        `SELECT order_id, id, method, trx_id, sender_number, amount_poisha, status, created_at FROM payment_claims WHERE order_id IN (${ph2}) ORDER BY order_id, created_at DESC`,
+      )
+      .bind(...uniqueIds)
+      .all<Record<string, unknown> & { order_id: string }>(),
+  ]);
+  const itemsBy = new Map<string, OrderItemRow[]>();
+  for (const i of itemsRes.results ?? []) {
+    const list = itemsBy.get(i.order_id) ?? [];
+    list.push(i);
+    itemsBy.set(i.order_id, list);
+  }
+  const eventsBy = new Map<string, OrderEventRow[]>();
+  for (const e of eventsRes.results ?? []) {
+    const list = eventsBy.get(e.order_id) ?? [];
+    list.push(e);
+    eventsBy.set(e.order_id, list);
+  }
+  const claimBy = new Map<string, Record<string, unknown> & { order_id: string }>();
+  for (const cl of claimsRes.results ?? []) {
+    if (!claimBy.has(cl.order_id)) claimBy.set(cl.order_id, cl);
+  }
+  const riderIds = [...new Set(uniqueIds.map((id) => byId.get(id)?.rider_id).filter((v): v is string => !!v))];
+  const avatarBy = new Map<string, string | null>();
+  if (riderIds.length > 0) {
+    const ph3 = riderIds.map(() => "?").join(",");
+    const avatars = await db
+      .prepare(`SELECT rd.id AS rider_id, u.avatar_url AS avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id IN (${ph3})`)
+      .bind(...riderIds)
+      .all<{ rider_id: string; avatar_url: string | null }>();
+    for (const a of avatars.results ?? []) avatarBy.set(a.rider_id, a.avatar_url);
+  }
+  const out: Array<ReturnType<typeof composeOrder>> = [];
+  for (const id of orderIds) {
+    const o = byId.get(id);
+    if (!o) continue;
+    out.push(composeOrder(
+      o,
+      itemsBy.get(id) ?? [],
+      eventsBy.get(id) ?? [],
+      claimBy.get(id) ?? null,
+      o.rider_id ? (avatarBy.get(o.rider_id) ?? null) : null,
+    ));
+  }
+  return out;
 }
 
 function genOrderCode(): string {
@@ -506,11 +602,7 @@ app.get("/", async (c) => {
   )
     .bind(user.id, limit, offset)
     .all<{ id: string }>();
-  const orders = [];
-  for (const r of rows.results ?? []) {
-    const o = await serializeOrder(c.env.DB, r.id);
-    if (o) orders.push(o);
-  }
+  const orders = await serializeOrders(c.env.DB, (rows.results ?? []).map((r) => r.id));
   return c.json({ items: orders });
 });
 

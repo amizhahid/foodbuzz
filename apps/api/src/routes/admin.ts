@@ -3,7 +3,7 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
-import { serializeOrder } from "./orders";
+import { serializeOrder, serializeOrders } from "./orders";
 import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { serializeGlobalCategory, slugifyCategory } from "./categories";
@@ -160,11 +160,7 @@ app.get("/orders", async (c) => {
   const rows = await c.env.DB.prepare(`SELECT id FROM orders ${where} ORDER BY placed_at DESC LIMIT 100`)
     .bind(...binds)
     .all<{ id: string }>();
-  const orders = [];
-  for (const r of rows.results ?? []) {
-    const o = await serializeOrder(c.env.DB, r.id);
-    if (o) orders.push(o);
-  }
+  const orders = await serializeOrders(c.env.DB, (rows.results ?? []).map((r) => r.id));
   return c.json({ items: orders });
 });
 
