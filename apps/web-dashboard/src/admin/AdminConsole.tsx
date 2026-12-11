@@ -9,6 +9,7 @@ type AnyRow = any;
 export default function AdminConsole() {
   const [stats, setStats] = useState<AnyRow>(null);
   const [claims, setClaims] = useState<AnyRow[]>([]);
+  const [refundClaims, setRefundClaims] = useState<AnyRow[]>([]);
   const [orders, setOrders] = useState<AnyRow[]>([]);
   const [riders, setRiders] = useState<AnyRow[]>([]);
   const [restaurants, setRestaurants] = useState<AnyRow[]>([]);
@@ -39,15 +40,17 @@ export default function AdminConsole() {
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [s, c, o, r, rest] = await Promise.all([
+      const [s, c, vc, o, r, rest] = await Promise.all([
         api.get("/v1/admin/stats"),
         api.get("/v1/admin/payment-claims?status=pending"),
+        api.get("/v1/admin/payment-claims?status=verified").catch(() => ({ items: [] })),
         api.get("/v1/admin/orders"),
         api.get("/v1/admin/riders"),
         api.get("/v1/admin/restaurants"),
       ]);
       setStats(s);
       setClaims(c.items ?? []);
+      setRefundClaims((vc.items ?? []).filter((x: AnyRow) => x.parentPaymentStatus === "refund_due"));
       setOrders(o.items ?? []);
       setRiders(r.items ?? []);
       setRestaurants(rest.items ?? []);
@@ -339,6 +342,32 @@ export default function AdminConsole() {
             </div>
           </div>
         ))}
+        {refundClaims.length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <h4 style={{ margin: "8px 0 4px" }}>Refunds due (multi-store overpayment)</h4>
+            <p className="muted">
+              A vendor left a prepaid multi-store order after payment was verified, so the customer paid more than the adjusted total. Return the delta via bKash/Nagad send-back, then mark it refunded.
+            </p>
+            {refundClaims.map((claim) => (
+              <div key={claim.id} style={{ borderTop: "1px solid var(--border)", padding: "10px 0" }}>
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <strong>
+                    {claim.orderCode} • paid {formatTaka(claim.amountPoisha)} • adjusted total {formatTaka(claim.parentTotalPoisha ?? 0)} • refund {formatTaka(Math.max(0, (claim.amountPoisha ?? 0) - (claim.parentTotalPoisha ?? 0)))}
+                  </strong>
+                </div>
+                <div className="row">
+                  <button
+                    className="secondary small"
+                    disabled={busyId === claim.id}
+                    onClick={() => { if (window.confirm("Confirm the manual refund was sent?")) void act(claim.id, async () => { await api.post(`/v1/admin/orders/${claim.parentOrderId}/refund-complete`, { note: "manual send-back done" }); await loadAll(); }, "Refund marked complete."); }}
+                  >
+                    Mark refunded
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="card">
@@ -878,7 +907,7 @@ export default function AdminConsole() {
                 <button
                   className="secondary small"
                   disabled={busyId === "pricing" || !draftObj}
-                  onClick={() => { const cfg = parseDraftOrFail(); if (cfg) void act("pricing", async () => { await api.put("/v1/admin/config/draft", { config: cfg, note: "delivery pricing draft" }); await loadRemoteConfig(); }, "Pricing draft saved"); }}
+                  onClick={() => void act("pricing", async () => { const fresh = await api.get("/v1/admin/config"); const base: AnyRow = JSON.parse(JSON.stringify(fresh.draft?.config ?? fresh.current?.config ?? {})); base.deliveryPricing = JSON.parse(JSON.stringify(dp)); await api.put("/v1/admin/config/draft", { config: base, note: "delivery pricing draft" }); await loadRemoteConfig(); }, "Pricing draft saved")}
                 >
                   Save draft
                 </button>

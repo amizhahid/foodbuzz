@@ -222,7 +222,9 @@ fun RiderParentDetailContent(
                                         Text(if (busyAction == "pickup-${sub.id}") "Confirming…" else "Confirm pickup", fontWeight = FontWeight.Bold)
                                     }
                                 }
-                                if (sub.pickupLat != null && sub.pickupLng != null) {
+                                if (sub.pickupLat != null && sub.pickupLng != null &&
+                                    sub.status !in listOf("rejected", "cancelled")
+                                ) {
                                     OutlinedButtonCompat(
                                         label = "Navigate",
                                         onClick = { onNavigateStop(sub) },

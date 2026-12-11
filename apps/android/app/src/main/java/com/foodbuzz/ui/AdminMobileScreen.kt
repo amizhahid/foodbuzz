@@ -2397,7 +2397,15 @@ internal fun DeliveryPricingCard() {
         dpStatus = null
         dpScope.launch {
             try {
-                val cfg = baseConfig?.let { org.json.JSONObject(it.toString()) } ?: org.json.JSONObject()
+                // Refetch the freshest config and merge ONLY deliveryPricing
+                // into it, so a stale screen can't silently revert other
+                // sections changed meanwhile in Web Admin (shared draft).
+                val fresh = ApiClient.fetchAdminRemoteConfig()
+                val freshCfg = fresh.optJSONObject("draft")?.optJSONObject("config")
+                    ?: fresh.optJSONObject("current")?.optJSONObject("config")
+                val cfg = freshCfg?.let { org.json.JSONObject(it.toString()) }
+                    ?: baseConfig?.let { org.json.JSONObject(it.toString()) }
+                    ?: org.json.JSONObject()
                 cfg.put("deliveryPricing", pricing)
                 ApiClient.saveAdminConfigDraft(cfg, "delivery pricing (android admin)")
                 baseConfig = cfg
