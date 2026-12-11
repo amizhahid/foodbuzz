@@ -1,0 +1,137 @@
+# FoodBuzz Next — Remote Configuration & Server-Driven UI: Architecture Audit (Phase 0)
+
+Date: 2026-12-11 · Scope: audit before any implementation. Package in scope: `com.foodbuzz.next` only.
+Standard app (`com.foodbuzz`) must remain behaviourally unchanged.
+
+## 1. Android architecture (as-is)
+
+- Single-module Kotlin/Compose app (`apps/android`), two product flavors on one codebase:
+  - `standard` → `com.foodbuzz`, v18/0.9.0, prop-driven `API_BASE_URL` (default emulator).
+  - `next` → `com.foodbuzz.next`, v5/0.5.0-next, staging-pinned at build time **and** runtime
+    (`ApiClient.baseUrl()` returns staging when `BuildConfig.IS_NEXT`), `ENVIRONMENT="staging"`.
+- Entry: `MainActivity` → `setContent` → session restore (`SessionStore`, SharedPreferences) →
+  `UnifiedShell(session)` → workspace routing by probed capabilities (customer/rider/partner/admin);
+  plain customers never see the workspace picker.
+- Customer navigation: hand-rolled sealed `CustomerScreen` state in `CustomerShell`
+  (Home, Restaurant, Cart, Checkout, Orders, OrderDetail, Search, Grocery, Account, Addresses,
+  Favourites, Explore) — no Jetpack Navigation graph. Adding a remote-config refresh hook in
+  `MainActivity`/`UnifiedShell` therefore touches no navigation code.
+- Networking: singleton `object ApiClient` over OkHttp (15s connect / 30s read), no HTTP disk cache,
+  manual 401→refresh→retry, `ApiException(code)` errors. Images via Coil (disk cache on);
+  custom `ImageLoader` in `FoodBuzzApp` sends a descriptive UA (Wikimedia 403 fix).
+- Persistence today: SharedPreferences only (`SessionStore`, `PushRegistrar`, onboarding flag).
+  No DataStore, no Room. A last-known-good config store can reuse SharedPreferences (JSON string),
+  consistent with existing patterns; no new dependency required.
+- Lifecycle refresh precedent: Home already refreshes discovery on `ON_RESUME` + every 60s.
+  A global config refresh can hook the same `LifecycleEventObserver` pattern at app level.
+- Feature differentiation today: `BuildConfig.IS_NEXT` (9 call sites) + `ENVIRONMENT` BuildConfig
+  field. No remote feature-flag system exists — this is the gap Phase 1 fills.
+  **Constraint:** any new fetch path must be gated `IS_NEXT` (and self-guard inside `ApiClient`)
+  so the standard build never calls it.
+
+## 2. API / networking (as-is)
+
+- Cloudflare Worker (Hono) `apps/api/src/index.ts` mounts feature routers:
+  `/v1/cart`, `/v1/orders`, `/v1/addresses`, `/v1/payments`, `/v1/partner`, `/v1/admin`,
+  `/v1/rider`, `/v1`, `/v1/devices`, `/v1/auth`, `/v1/home`, `/v1/profile`, `/v1/users`,
+  `/v1/discovery`, `/v1/categories`.
+- Auth: `requireUser` (Bearer access token) in `lib/auth.ts`; `requireAdmin` (role check) exists
+  per-router in `routes/admin.ts` (401 unauthenticated / 403 non-admin). Reuse the same pattern.
+- Environment: `c.env.ENVIRONMENT` — `staging` ([env.staging], D1 `foodbuzz-db-staging`),
+  `production` ([env.production]), unset locally (→ treat as `local`). Environment-specific
+  config rows keyed by this value give staging/production separation for free.
+- Caching: discovery/list edge TTLs (20–60s) + `purgePublicCaches()` (Cache-API deletes, free).
+  No ETag/conditional-request usage exists yet — config endpoint will introduce it.
+- Money/pricing: integer poisha server-side; config must never carry prices (content/layout only).
+
+## 3. Discovery API (as-is) — the SDUI substrate already exists
+
+`GET /v1/discovery/home` returns one ordered payload; sections carry server `order`:
+`restaurants_nearby` (10, restaurant_carousel), `promotional_collections` (20, promo_carousel),
+`collection:<slug>` (34+, collection), `featured_restaurants` (38), `try_something_new` (40),
+`featured_products` (45, product_carousel), `fast_delivery` (50).
+Android `DiscoverySectionBlock` renders types: restaurant_carousel, banner, product_carousel,
+collection, promo_carousel — unknown types render nothing (safe-ignore precedent).
+**Gap:** ordering/titles/visibility are baked into the Worker; an admin cannot reorder or rename
+without a deploy, and the app cannot disable a section type without a release.
+
+## 4. Admin surfaces (as-is)
+
+- Web dashboard (`apps/web-dashboard`, React): `AdminConsole.tsx` — single scrolling console
+  (stats, payment claims, orders, riders, restaurants incl. rename/commission, users).
+  No tabs; new sections are appended cards. This is the Phase 4 management surface.
+- Android admin workspace: tabbed (Payments…Categories, Reviews). Merchandising (placements,
+  collections, banners, coupons) is already admin-editable server-side — remote config extends,
+  not duplicates, that system.
+- Banners/coupons/collections already publish without APK via `home_banners`, `promos`,
+  `discovery_collections`, `home_placements` (migrations 0006/0009/0010).
+
+## 5. Database & migrations (as-is)
+
+- D1 (SQLite), migrations 0001–0012 applied pattern: additive files, `wrangler d1 migrations apply`.
+  Latest: 0012 (reviews moderation). Next free number: **0013**.
+- Conventions: TEXT ids (`randomId()`), epoch-ms INTEGER timestamps, `is_hidden`-style flags,
+  audit columns (`moderated_by/at`). Config tables should follow: versions + audit rows.
+
+## 6. Image delivery (as-is)
+
+- No R2. Uploads are D1 BLOBs in `menu_images`, served immutable at `/v1/partner/images/:id`
+  (`Cache-Control: public, max-age=86400, immutable`); restaurant `image_url` is a stored URL/path;
+  discovery absolutizes URLs server-side. Banner URLs elsewhere are versioned (`?v=`).
+  Remote-config banner/announcement images reuse the same URL rules (http(s) or `/v1/partner/images/…`).
+
+## 7. Offline & caching (as-is)
+
+- No HTTP disk cache in OkHttp; Coil caches images; discovery is edge-cached 20–60s;
+  sessions persist in SharedPreferences. App degrades: lists error → retry UI.
+- **Gap for config:** no last-known-good persisted UI config. Phase 1 adds SharedPreferences
+  persistence (validated JSON + ETag + version), bundled compiled-in defaults as final fallback,
+  and keep-last-good on any fetch/parse failure.
+
+## 8. Target design (Phases 1–5, implemented after this report)
+
+1. **Config service (backend):** `remote_config_versions` (environment, version, status
+   draft/published/superseded, config_json, etag), `remote_config_current` pointer,
+   `remote_config_audit`. Public `GET /v1/config` with ETag + `If-None-Match` → 304,
+   `Cache-Control: public, max-age=60, must-revalidate`. Admin: get (current+draft+history+audit),
+   save draft, publish, rollback (rollback = new published version copying an old config;
+   history never rewritten).
+2. **Validated schema (server is authority):** strict whitelist — feature keys, section types
+   (`restaurant_carousel`, `restaurant_list`, `product_carousel`, `promo_carousel`/
+   `promotion_carousel`, `time_collection`, `time_banner`, `announcement_banner`,
+   `category_shortcuts`), limits (1–50), title/description lengths, hex theme tokens,
+   image URL rules, slug ids unique. Unknown keys/types rejected at publish with error list.
+   The app *additionally* ignores unknown section types/features safely (forward compatibility).
+3. **Android (Next only):** `RemoteConfigRepository` — SharedPreferences last-known-good store,
+   conditional fetch on cold start + foreground (`ON_START`, throttled), strict parse
+   (invalid → keep last-good), `minimum_app_version` gate vs Next versionCode.
+   Consumption: homepage section visibility/order/title/limit mapping onto discovery keys,
+   announcement banner, `customer_reviews` gate on the Reviews tab,
+   `featured_restaurants`/`time_collections` gates, category-shortcut visibility.
+   Standard flavor: repository never invoked; `ApiClient` fetch self-guards on `IS_NEXT`.
+4. **Admin UI (web):** Remote Configuration card in `AdminConsole` — current/eTag/version,
+   feature toggles, draft JSON editor, save/publish, history + rollback, validation errors.
+5. **Security:** no code/scripts from server — data-only JSON, whitelist rendering in native
+   components, admin auth on every mutation, audit actor+timestamp, secrets never in config
+   (validated key whitelist rejects any secret-shaped extras), env-keyed rows.
+
+## 9. Migration plan
+
+1. `0013_remote_config.sql`: tables + indexes + seeded v1 published config for
+   `staging`, `production`, `local` (identical safe default; rows independent thereafter) +
+   seed audit rows. Additive only; rollback = drop tables (no data deps).
+2. Local: apply migration to local D1, run config API suite (ETag/304, validation,
+   draft→publish visibility, rollback, 403 non-admin, env isolation).
+3. Android: repository + Home/Reviews gating (Next), Paparazzi renders (reordered/renamed
+   sections, announcement, unknown type ignored, zero/offline defaults).
+4. Web admin card; build dashboard (typecheck via build).
+5. Bump Next to v6; build both variants; stage **Next asset only**.
+   **Backend deploy (migration 0013 + Worker) requires separate approval** — until then the
+   Next app falls back to bundled defaults/last-known-good (by design, test 6).
+
+## 10. Non-goals / honesty
+
+- No arbitrary server code, no script loading, no dynamic native code delivery.
+- Remote config cannot add new native components, permissions, or screens — only configure
+  already-shipped component types, content, ordering, visibility, and whitelisted theme tokens.
+- `minimum_app_version` can *block* a too-new config, not force an upgrade flow (future work).
