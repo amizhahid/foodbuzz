@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -478,15 +480,15 @@ fun OrderDetailScreen(
                         }
                     }
 
-                    // ── Payment + delivery twin cards ──────────────────────
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    // ── Payment + delivery twin cards (equal height) ───────
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)) {
                         Card(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                             shape = RoundedCornerShape(18.dp),
                             colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
                             elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(modifier = Modifier.fillMaxHeight().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFE3F7EC)),
                                     contentAlignment = Alignment.Center,
@@ -512,14 +514,15 @@ fun OrderDetailScreen(
                             }
                         }
                         Card(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                             shape = RoundedCornerShape(18.dp),
                             colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
                             elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (!current.riderAvatarUrl.isNullOrBlank()) {
-                                    FoodBuzzAvatar(avatarUrl = current.riderAvatarUrl, name = current.restaurantRiderName, size = 40.dp, fallbackIcon = FoodBuzzIcons.Scooter)
+                            Row(modifier = Modifier.fillMaxHeight().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val riderDisplayName = current.restaurantRiderName ?: current.riderName
+                                if (!current.riderAvatarUrl.isNullOrBlank() || !riderDisplayName.isNullOrBlank()) {
+                                    FoodBuzzAvatar(avatarUrl = current.riderAvatarUrl, name = riderDisplayName, size = 40.dp, fallbackIcon = FoodBuzzIcons.Scooter)
                                 } else {
                                     Box(
                                         modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
@@ -609,6 +612,14 @@ fun OrderDetailScreen(
                                             contentDescription = null,
                                             modifier = Modifier.size(38.dp),
                                         )
+                                        if (!item.imageUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
+                                                contentDescription = item.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                                            )
+                                        }
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -623,7 +634,7 @@ fun OrderDetailScreen(
                                                 color = Color(0xFF756B78),
                                             )
                                         }
-                                        item.note?.let { Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF9A909D)) }
+                                        item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }?.let { Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF9A909D)) }
                                     }
                                     Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF24132F))
                                 }
@@ -676,10 +687,10 @@ fun OrderDetailScreen(
 
                     // ── Deliver to + phone ─────────────────────────────────
                     if (current.addressText != null || current.customerPhone != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)) {
                             current.addressText?.let { address ->
                                 Card(
-                                    modifier = Modifier.weight(1.2f),
+                                    modifier = Modifier.weight(1.2f).fillMaxHeight(),
                                     shape = RoundedCornerShape(18.dp),
                                     colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
                                     elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -703,6 +714,7 @@ fun OrderDetailScreen(
                                 Card(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .fillMaxHeight()
                                         .clickable {
                                             runCatching {
                                                 context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))

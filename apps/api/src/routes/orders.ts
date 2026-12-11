@@ -56,7 +56,7 @@ const ORDER_SELECT = `
   FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
   WHERE o.id = ?`;
 
-type OrderItemRow = { name: string; unit_price_poisha: number; qty: number; modifiers_json: string | null; note: string | null };
+type OrderItemRow = { name: string; unit_price_poisha: number; qty: number; modifiers_json: string | null; note: string | null; image_url?: string | null };
 type OrderEventRow = { status: string; note: string | null; actor_type: string; created_at: number };
 
 function composeOrder(
@@ -65,6 +65,7 @@ function composeOrder(
   events: OrderEventRow[],
   claim: Record<string, unknown> | null,
   riderAvatarUrl: string | null,
+  riderName: string | null = null,
 ) {
   return {
     id: order.id,
@@ -89,6 +90,7 @@ function composeOrder(
     promoCode: order.promo_code,
     distanceKm: order.distance_km,
     riderId: order.rider_id,
+    riderName,
     riderAvatarUrl,
     restaurantRiderName: order.restaurant_rider_name,
     restaurantRiderPhone: order.restaurant_rider_phone,
@@ -97,6 +99,7 @@ function composeOrder(
     updatedAt: order.updated_at,
     items: items.map((i) => ({
       name: i.name,
+      imageUrl: i.image_url ?? null,
       unitPricePoisha: i.unit_price_poisha,
       qty: i.qty,
       modifiers: parseModifiers(i.modifiers_json),
@@ -129,7 +132,7 @@ export async function serializeOrder(db: D1Database, orderId: string) {
   const [itemsRes, eventsRes] = await Promise.all([
     db
       .prepare(
-        "SELECT name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id = ? ORDER BY rowid",
+        "SELECT oi.name, oi.unit_price_poisha, oi.qty, oi.modifiers_json, oi.note, mi.image_url FROM order_items oi LEFT JOIN menu_items mi ON mi.id = oi.menu_item_id WHERE oi.order_id = ? ORDER BY oi.rowid",
       )
       .bind(orderId)
       .all<OrderItemRow>(),
@@ -148,15 +151,17 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     .first<Record<string, unknown>>();
 
   let riderAvatarUrl: string | null = null;
+  let riderName: string | null = null;
   if (order.rider_id) {
     const riderRow = await db
-      .prepare("SELECT u.avatar_url AS avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?")
+      .prepare("SELECT u.avatar_url AS avatar_url, u.display_name AS display_name FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?")
       .bind(order.rider_id)
-      .first<{ avatar_url: string | null }>();
+      .first<{ avatar_url: string | null; display_name: string | null }>();
     riderAvatarUrl = riderRow?.avatar_url ?? null;
+    riderName = riderRow?.display_name ?? null;
   }
 
-  return composeOrder(order, itemsRes.results ?? [], eventsRes.results ?? [], claim ?? null, riderAvatarUrl);
+  return composeOrder(order, itemsRes.results ?? [], eventsRes.results ?? [], claim ?? null, riderAvatarUrl, riderName);
 }
 
 /**
@@ -182,7 +187,7 @@ export async function serializeOrders(db: D1Database, orderIds: string[]) {
   const [itemsRes, eventsRes, claimsRes] = await Promise.all([
     db
       .prepare(
-        `SELECT order_id, name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id IN (${ph2}) ORDER BY order_id, rowid`,
+        `SELECT oi.order_id, oi.name, oi.unit_price_poisha, oi.qty, oi.modifiers_json, oi.note, mi.image_url FROM order_items oi LEFT JOIN menu_items mi ON mi.id = oi.menu_item_id WHERE oi.order_id IN (${ph2}) ORDER BY oi.order_id, oi.rowid`,
       )
       .bind(...uniqueIds)
       .all<OrderItemRow & { order_id: string }>(),
@@ -217,13 +222,17 @@ export async function serializeOrders(db: D1Database, orderIds: string[]) {
   }
   const riderIds = [...new Set(uniqueIds.map((id) => byId.get(id)?.rider_id).filter((v): v is string => !!v))];
   const avatarBy = new Map<string, string | null>();
+  const riderNameBy = new Map<string, string | null>();
   if (riderIds.length > 0) {
     const ph3 = riderIds.map(() => "?").join(",");
     const avatars = await db
-      .prepare(`SELECT rd.id AS rider_id, u.avatar_url AS avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id IN (${ph3})`)
+      .prepare(`SELECT rd.id AS rider_id, u.avatar_url AS avatar_url, u.display_name AS display_name FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id IN (${ph3})`)
       .bind(...riderIds)
-      .all<{ rider_id: string; avatar_url: string | null }>();
-    for (const a of avatars.results ?? []) avatarBy.set(a.rider_id, a.avatar_url);
+      .all<{ rider_id: string; avatar_url: string | null; display_name: string | null }>();
+    for (const a of avatars.results ?? []) {
+      avatarBy.set(a.rider_id, a.avatar_url);
+      riderNameBy.set(a.rider_id, a.display_name);
+    }
   }
   const out: Array<ReturnType<typeof composeOrder>> = [];
   for (const id of orderIds) {
@@ -235,6 +244,7 @@ export async function serializeOrders(db: D1Database, orderIds: string[]) {
       eventsBy.get(id) ?? [],
       claimBy.get(id) ?? null,
       o.rider_id ? (avatarBy.get(o.rider_id) ?? null) : null,
+      o.rider_id ? (riderNameBy.get(o.rider_id) ?? null) : null,
     ));
   }
   return out;

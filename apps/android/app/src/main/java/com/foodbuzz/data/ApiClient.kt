@@ -167,6 +167,7 @@ data class Quote(
 
 data class OrderItem(
     val name: String,
+    val imageUrl: String? = null,
     val unitPricePoisha: Int,
     val qty: Int,
     val modifiers: List<ModifierSnapshot>,
@@ -595,6 +596,7 @@ data class Order(
     val events: List<OrderEvent>,
     val paymentClaim: PaymentClaim?,
     val placedAt: Long,
+    val riderName: String? = null,
     val riderAvatarUrl: String? = null,
 )
 
@@ -1485,6 +1487,7 @@ object ApiClient {
             val item = itemsJson.optJSONObject(i) ?: JSONObject()
             OrderItem(
                 name = item.optString("name"),
+                imageUrl = item.optStr("imageUrl"),
                 unitPricePoisha = item.optInt("unitPricePoisha"),
                 qty = item.optInt("qty"),
                 modifiers = parseModifiers(item.optJSONArray("modifiers")),
@@ -1522,6 +1525,7 @@ object ApiClient {
             scheduledAt = if (json.isNull("scheduledAt")) null else json.optLong("scheduledAt"),
             riderId = json.optString("riderId").ifBlank { null },
             riderAvatarUrl = json.optString("riderAvatarUrl").ifBlank { null },
+            riderName = json.optStr("riderName"),
             restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
             restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
             items = items,
