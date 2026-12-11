@@ -276,8 +276,17 @@ app.get("/v1/restaurants", async (c) => {
     const where: string[] = ["r.is_active = 1", "IFNULL(r.business_type, 'restaurant') = ?"];
     const binds: unknown[] = [bizType];
     if (q) {
-      where.push("(r.name LIKE ? OR r.description LIKE ?)");
-      binds.push(`%${q}%`, `%${q}%`);
+      // Match businesses by name/description OR by any visible, available
+      // menu item (name/description/category) they sell.
+      where.push(`(r.name LIKE ? OR r.description LIKE ? OR EXISTS (
+        SELECT 1 FROM menu_items mi
+        LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+        LEFT JOIN categories cat ON cat.id = mi.category_id
+        WHERE mi.restaurant_id = r.id AND IFNULL(mi.is_hidden, 0) = 0 AND mi.is_available = 1
+          AND IFNULL(mi.stock_status, 'in_stock') <> 'out_of_stock'
+          AND (mi.name LIKE ? OR mi.description LIKE ? OR gc.name LIKE ? OR cat.name LIKE ?)
+      ))`);
+      binds.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
     }
     if (mode === "platform" || mode === "restaurant" || mode === "both") {
       where.push("(r.delivery_mode = ? OR r.delivery_mode = 'both')");
@@ -347,6 +356,46 @@ app.get("/v1/restaurants", async (c) => {
       min_order_poisha: r.min_order_poisha,
     }));
 
+    // Food-item results for the same query (additive field; older clients
+    // ignore it). Scoped to the requested business type, visible+available
+    // items only, best name matches first, paginated via foodLimit/foodOffset.
+    let foods: Array<Record<string, unknown>> = [];
+    if (q) {
+      const foodLimit = Math.min(50, Math.max(1, Number(c.req.query("foodLimit") ?? 20) || 20));
+      const foodOffset = Math.max(0, Number(c.req.query("foodOffset") ?? 0) || 0);
+      const like = `%${q}%`;
+      const foodRows = await c.env.DB.prepare(
+        `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.image_url, mi.is_veg, mi.stock_status, mi.prep_time_min,
+                gc.name AS global_category_name, cat.name AS category_name,
+                r.id AS shop_id, r.name AS shop_name, r.image_url AS shop_image_url, r.logo_image_id AS shop_logo_image_id
+         FROM menu_items mi
+         JOIN restaurants r ON r.id = mi.restaurant_id
+         LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+         LEFT JOIN categories cat ON cat.id = mi.category_id
+         WHERE r.is_active = 1 AND IFNULL(r.business_type, 'restaurant') = ?
+           AND IFNULL(mi.is_hidden, 0) = 0 AND mi.is_available = 1
+           AND IFNULL(mi.stock_status, 'in_stock') <> 'out_of_stock'
+           AND (mi.name LIKE ? OR mi.description LIKE ? OR gc.name LIKE ? OR cat.name LIKE ?)
+         ORDER BY (mi.name LIKE ?) DESC, r.rating_avg DESC, mi.name ASC
+         LIMIT ? OFFSET ?`,
+      ).bind(bizType, like, like, like, like, like, foodLimit, foodOffset).all<Record<string, unknown>>();
+      foods = (foodRows.results ?? []).map((i) => ({
+        id: i.id,
+        name: i.name,
+        description: i.description ?? null,
+        pricePoisha: i.price_poisha,
+        imageUrl: typeof i.image_url === "string" && i.image_url.startsWith("/") ? `${origin}${i.image_url}` : (i.image_url ?? null),
+        isVeg: i.is_veg === 1,
+        stockStatus: i.stock_status ?? "in_stock",
+        prepTimeMin: i.prep_time_min ?? null,
+        categoryName: i.global_category_name ?? i.category_name ?? null,
+        shopId: i.shop_id,
+        shopName: i.shop_name,
+        shopImageUrl: typeof i.shop_image_url === "string" && i.shop_image_url.startsWith("/") ? `${origin}${i.shop_image_url}` : (i.shop_image_url ?? null),
+        shopLogoUrl: i.shop_logo_image_id ? `${origin}/v1/partner/images/${i.shop_logo_image_id}` : null,
+      }));
+    }
+
     const cuisineRows = await c.env.DB.prepare(
       `SELECT gc.id AS id, gc.name AS name FROM global_categories gc
        WHERE gc.is_active = 1 AND EXISTS (
@@ -356,7 +405,7 @@ app.get("/v1/restaurants", async (c) => {
     ).bind(bizType).all<{ id: string; name: string }>();
     const cuisinesList = (cuisineRows.results ?? []).map((r) => ({ id: r.id, name: r.name }));
 
-    return c.json({ items, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
+    return c.json({ items, foods, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
   }, 20);
 });
 

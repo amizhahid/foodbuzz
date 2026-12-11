@@ -1148,6 +1148,60 @@ object ApiClient {
         }
     }
 
+    data class FoodSearchItem(
+        val id: String,
+        val name: String,
+        val description: String?,
+        val pricePoisha: Int,
+        val imageUrl: String?,
+        val isVeg: Boolean,
+        val stockStatus: String,
+        val prepTimeMin: Int?,
+        val categoryName: String?,
+        val shopId: String,
+        val shopName: String,
+        val shopImageUrl: String?,
+        val shopLogoUrl: String?,
+    )
+
+    data class RestaurantSearchResults(
+        val restaurants: List<RestaurantSummary>,
+        val foods: List<FoodSearchItem>,
+    )
+
+    /**
+     * Unified restaurant-scope search: businesses matching the term (name/
+     * description or any available menu item/category) plus matching food
+     * items. Uses the existing /v1/restaurants endpoint (additive `foods`).
+     */
+    suspend fun fetchRestaurantSearch(query: String, foodOffset: Int = 0): RestaurantSearchResults {
+        val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val json = request("/v1/restaurants?q=$q&limit=50&foodLimit=20&foodOffset=$foodOffset")
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val foodsJson = json.optJSONArray("foods") ?: JSONArray()
+        return RestaurantSearchResults(
+            restaurants = List(itemsJson.length()) { parseRestaurant(itemsJson.optJSONObject(it) ?: JSONObject()) },
+            foods = List(foodsJson.length()) { i ->
+                val f = foodsJson.optJSONObject(i) ?: JSONObject()
+                FoodSearchItem(
+                    id = f.optString("id"),
+                    name = f.optString("name"),
+                    description = f.optStr("description"),
+                    pricePoisha = f.optInt("pricePoisha"),
+                    imageUrl = f.optStr("imageUrl"),
+                    isVeg = f.optBoolean("isVeg"),
+                    stockStatus = f.optString("stockStatus", "in_stock"),
+                    prepTimeMin = if (f.isNull("prepTimeMin")) null else f.optInt("prepTimeMin"),
+                    categoryName = f.optStr("categoryName"),
+                    shopId = f.optString("shopId"),
+                    shopName = f.optString("shopName"),
+                    shopImageUrl = f.optStr("shopImageUrl"),
+                    shopLogoUrl = f.optStr("shopLogoUrl"),
+                )
+            },
+        )
+    }
+
     /** Grocery shops only (backend-enforced business_type=grocery). */
     suspend fun fetchGroceryShops(cuisineId: String? = null, query: String? = null): List<RestaurantSummary> {
         val params = mutableListOf("limit=50")

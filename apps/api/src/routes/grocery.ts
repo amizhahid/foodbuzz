@@ -77,18 +77,29 @@ app.get("/search", async (c) => {
     c.env.DB.prepare(
       `SELECT ${RESTAURANT_SELECT} FROM restaurants
        WHERE business_type = 'grocery' AND is_active = 1
-         AND (name LIKE ? OR description LIKE ? OR address_text LIKE ?)
+         AND (name LIKE ? OR description LIKE ? OR address_text LIKE ?
+           OR EXISTS (
+             SELECT 1 FROM menu_items mi2
+             LEFT JOIN global_categories gc2 ON gc2.id = mi2.global_category_id
+             LEFT JOIN categories cat2 ON cat2.id = mi2.category_id
+             WHERE mi2.restaurant_id = restaurants.id AND IFNULL(mi2.is_hidden, 0) = 0 AND mi2.is_available = 1
+               AND IFNULL(mi2.stock_status, 'in_stock') <> 'out_of_stock'
+               AND (mi2.name LIKE ? OR mi2.description LIKE ? OR gc2.name LIKE ? OR cat2.name LIKE ?)
+           ))
        ORDER BY rating_avg DESC, rating_count DESC LIMIT 20`,
-    ).bind(like, like, like).all<DiscoveryRestaurantRow>(),
+    ).bind(like, like, like, like, like, like, like).all<DiscoveryRestaurantRow>(),
     c.env.DB.prepare(
       `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.image_url,
               r.id AS shop_id, r.name AS shop_name, r.image_url AS shop_image_url
        FROM menu_items mi JOIN restaurants r ON r.id = mi.restaurant_id
+       LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+       LEFT JOIN categories cat ON cat.id = mi.category_id
        WHERE r.business_type = 'grocery' AND r.is_active = 1
          AND IFNULL(mi.is_hidden, 0) = 0 AND mi.is_available = 1
-         AND (mi.name LIKE ? OR mi.description LIKE ?)
-       ORDER BY mi.name LIMIT 20`,
-    ).bind(like, like).all<Record<string, unknown>>(),
+         AND IFNULL(mi.stock_status, 'in_stock') <> 'out_of_stock'
+         AND (mi.name LIKE ? OR mi.description LIKE ? OR gc.name LIKE ? OR cat.name LIKE ?)
+       ORDER BY (mi.name LIKE ?) DESC, mi.name LIMIT 20`,
+    ).bind(like, like, like, like, like).all<Record<string, unknown>>(),
   ]);
   const shops = await slimRestaurants(c.env.DB, origin, shopRows.results ?? [], Date.now(), undefined, { includeGrocery: true });
   const products = (productRows.results ?? []).map((i) => ({

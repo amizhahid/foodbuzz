@@ -79,6 +79,9 @@ fun SearchScreen(
     var featured by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var searched by remember { mutableStateOf(false) }
     var lastSearchKey by remember { mutableStateOf<String?>(null) }
+    var foodResults by remember { mutableStateOf<List<ApiClient.FoodSearchItem>>(emptyList()) }
+    var foodLoadingMore by remember { mutableStateOf(false) }
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val searchFocusRequester = androidx.compose.ui.focus.FocusRequester()
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -90,14 +93,17 @@ fun SearchScreen(
         query = term
         loading = true
         error = null
-        scope.launch {
+        searchJob?.cancel()
+        searchJob = scope.launch {
             try {
                 if (groceryMode) {
                     val res = ApiClient.fetchGrocerySearch(term.trim())
                     groceryShopResults = res.shops
                     groceryProductResults = res.products
                 } else {
-                    results = ApiClient.fetchRestaurants(term.trim())
+                    val res = ApiClient.fetchRestaurantSearch(term.trim())
+                    results = res.restaurants
+                    foodResults = res.foods
                 }
                 searched = true
                 lastSearchKey = key
@@ -118,6 +124,25 @@ fun SearchScreen(
     // Home search-bar handoff: populate + auto-execute, then focus the input
     // so the keyboard opens on Search. Keyed by tick so re-tapping Home's
     // pill with the same text re-runs (dedupe inside doSearch still applies).
+    // Debounced search-as-you-type: waits 450ms after the last keystroke,
+    // cancels the pending timer on each new character; doSearch dedupes
+    // identical (mode, query) executions and cancels the previous job.
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            if (searched) {
+                searched = false
+                results = emptyList()
+                foodResults = emptyList()
+                groceryShopResults = emptyList()
+                groceryProductResults = emptyList()
+                lastSearchKey = null
+            }
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(450)
+        doSearch(query)
+    }
+
     LaunchedEffect(pendingSearch) {
         val handoff = pendingSearch ?: return@LaunchedEffect
         if (handoff.first.isNotBlank()) {
@@ -238,8 +263,10 @@ fun SearchScreen(
                         TextButton(onClick = {
                             searched = false
                             results = emptyList()
+                            foodResults = emptyList()
                             groceryShopResults = emptyList()
                             groceryProductResults = emptyList()
+                            lastSearchKey = null
                         }) { Text("Clear") }
                     }
                 }
@@ -279,9 +306,54 @@ fun SearchScreen(
                             }
                         }
                     }
-                    results.isEmpty() -> item { Text("No restaurants match “${query}”. Try biryani, burger or coffee.", color = Color(0xFF756B78)) }
-                    else -> items(results, key = { it.id }) { restaurant ->
-                        SearchRestaurantRow(restaurant = restaurant, onClick = { onOpenRestaurant(restaurant) })
+                    results.isEmpty() && foodResults.isEmpty() -> item { Text("No restaurants or food match “${query}”. Try biryani, burger or coffee.", color = Color(0xFF756B78)) }
+                    else -> {
+                        if (results.isNotEmpty()) {
+                            item { Text("Restaurants", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014)) }
+                            items(results, key = { it.id }) { restaurant ->
+                                SearchRestaurantRow(restaurant = restaurant, onClick = { onOpenRestaurant(restaurant) })
+                            }
+                        }
+                        if (foodResults.isNotEmpty()) {
+                            item { Text("Food", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014)) }
+                            items(foodResults, key = { "food-" + it.id }) { food ->
+                                SearchFoodRow(food = food, onClick = {
+                                    onOpenRestaurant(
+                                        RestaurantSummary(
+                                            id = food.shopId,
+                                            name = food.shopName,
+                                            description = null,
+                                            imageUrl = food.shopImageUrl,
+                                            logoUrl = food.shopLogoUrl,
+                                            addressText = null,
+                                            deliveryMode = "both",
+                                            ratingAvg = 0.0,
+                                            ratingCount = 0,
+                                            minOrderPoisha = 0,
+                                            businessType = "restaurant",
+                                        ),
+                                    )
+                                })
+                            }
+                            if (foodResults.size % 20 == 0) {
+                                item {
+                                    TextButton(
+                                        enabled = !foodLoadingMore,
+                                        onClick = {
+                                            foodLoadingMore = true
+                                            scope.launch {
+                                                runCatching {
+                                                    val more = ApiClient.fetchRestaurantSearch(query, foodOffset = foodResults.size)
+                                                    val seen = foodResults.map { it.id }.toSet()
+                                                    foodResults = foodResults + more.foods.filter { it.id !in seen }
+                                                }
+                                                foodLoadingMore = false
+                                            }
+                                        },
+                                    ) { Text(if (foodLoadingMore) "Loading…" else "Load more food results", fontWeight = FontWeight.Bold, color = Maroon) }
+                                }
+                            }
+                        }
                     }
                 }
             } else if (groceryMode) {
@@ -527,6 +599,53 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+        Text("›", fontSize = 24.sp, color = Color(0xFF9A909D))
+    }
+}
+
+@Composable
+private fun SearchFoodRow(food: ApiClient.FoodSearchItem, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFFF8EFD9)),
+            contentAlignment = Alignment.Center,
+        ) {
+            FoodBuzzIcon(dishIconRes(food.name), contentDescription = null, tint = Maroon, size = 30.dp)
+            if (!food.imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = ApiClient.absoluteImageUrl(food.imageUrl),
+                    contentDescription = food.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(food.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(0xFF24132F))
+            Text(food.shopName, fontSize = 12.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(formatTaka(food.pricePoisha), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                if (food.stockStatus != "in_stock") {
+                    Spacer(Modifier.width(6.dp))
+                    Text(food.stockStatus.replace('_', ' ').uppercase(), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                }
+                food.categoryName?.let { cat ->
+                    Spacer(Modifier.width(6.dp))
+                    Text("• $cat", fontSize = 11.5.sp, color = Color(0xFF9A909D), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Text("›", fontSize = 24.sp, color = Color(0xFF9A909D))
