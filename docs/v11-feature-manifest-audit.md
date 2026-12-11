@@ -125,3 +125,10 @@ assets are preserved.
 - Remaining before v11 authorization: device verification of the branch
   Android changes (grocery experience, admin parity, perf package) —
   requires the authorized build itself.
+
+Post-preparation update: backend cuisine filter + admin-list
+`businessType` deployed to staging via the main-push API workflow
+(merge `14f3d59`); hosted web dashboard deployed via the main-push
+Pages workflow and bundle-verified to contain Business Management +
+Home Announcement + Remote Configuration. Android admin parity and
+typed grocery UI remain branch-only pending an authorized v11 build.
