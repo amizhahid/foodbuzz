@@ -90,6 +90,7 @@ import coil.compose.AsyncImage
 import com.foodbuzz.data.HomeCoupon
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -282,6 +283,20 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Preserved-but-inactive layer: measured at 0x0 so it has NO hit area and
+ * cannot intercept touches meant for the active screen, while its
+ * composition (state, scroll positions, loaded data) stays alive. Alpha 0
+ * alone is NOT enough — alpha/semantics do not affect hit testing, which
+ * was the cause of frozen scrolling on return visits (invisible layers
+ * drawn after the active one swallowed every gesture).
+ */
+private val Modifier.hiddenPreserved: Modifier
+    get() = layout { measurable, _ ->
+        val placeable = measurable.measure(androidx.compose.ui.unit.Constraints(maxWidth = 0, maxHeight = 0))
+        layout(0, 0) { placeable.place(0, 0) }
+    }.alpha(0f).semantics { invisibleToUser() }
+
 @Composable
 private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
     var workspace by remember { mutableStateOf(Workspace.Picker) }
@@ -403,9 +418,7 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
                 for (ws in listOf(Workspace.Customer, Workspace.Rider, Workspace.Partner, Workspace.Admin).filter { it in visitedWorkspaces }) {
                     val wsActive = workspace == ws
                     Box(
-                        Modifier.fillMaxSize().then(
-                            if (wsActive) Modifier else Modifier.alpha(0f).semantics { invisibleToUser() },
-                        ),
+                        Modifier.then(if (wsActive) Modifier.fillMaxSize() else Modifier.hiddenPreserved),
                     ) {
                         WorkspaceContent(ws, active = wsActive)
                     }
@@ -897,9 +910,7 @@ private fun CustomerShell(
             for (ps in preservedScreens.filter { it in visitedScreens }) {
                 val isActiveScreen = screen == ps
                 Box(
-                    Modifier.fillMaxSize().then(
-                        if (isActiveScreen) Modifier else Modifier.alpha(0f).semantics { invisibleToUser() },
-                    ),
+                    Modifier.then(if (isActiveScreen) Modifier.fillMaxSize() else Modifier.hiddenPreserved),
                 ) {
                     ScreenContent(ps, active = isActiveScreen && isActive)
                 }
