@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +71,8 @@ import com.foodbuzz.data.Order
 import com.foodbuzz.data.RiderEarnings
 import com.foodbuzz.data.RiderInfo
 import com.foodbuzz.data.RiderOffer
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -712,6 +715,70 @@ private fun ProfileRow(label: String, value: String) {
     }
 }
 
+/** Gold-circle icon chip used by the rider detail card headings. */
+@Composable
+private fun RiderDetailIconChip(iconRes: Int) {
+    Box(
+        modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFFFF3D9)),
+        contentAlignment = Alignment.Center,
+    ) {
+        FoodBuzzIcon(iconRes, tint = Maroon, size = 20.dp)
+    }
+}
+
+/** Cream status badge with scooter icon (reference treatment; label follows the real order status). */
+@Composable
+private fun RiderStatusBadge(status: String) {
+    val label = when (status) {
+        "placed" -> "Order Placed"
+        "accepted" -> "Accepted"
+        "preparing" -> "Preparing"
+        "ready" -> "Ready for Pickup"
+        "picked_up" -> "Picked Up"
+        "on_the_way" -> "On the Way"
+        "delivered" -> "Delivered"
+        "cancelled" -> "Cancelled"
+        "rejected" -> "Rejected"
+        else -> orderStatusLabel(status)
+    }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xFFFFF3D9))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = BrandOrangeSolid, size = 18.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Maroon, maxLines = 1)
+    }
+}
+
+/** Vertical icon-over-label action button (Call / Navigate reference treatment). */
+@Composable
+private fun RiderDetailActionButton(
+    iconRes: Int,
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(width = 84.dp, height = 80.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(containerColor)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            FoodBuzzIcon(iconRes, tint = contentColor, size = 24.dp)
+            Spacer(Modifier.height(5.dp))
+            Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = contentColor)
+        }
+    }
+}
+
 @Composable
 private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Boolean = true) {
     val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
@@ -782,317 +849,462 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaroonGradient)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .background(CreamBg)
+            .navigationBarsPadding(),
     ) {
-        // Back — explicit white pill so it stays readable on burgundy.
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color.White)
-                .clickable(onClick = onBack)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-        ) {
-            Text("←  Back", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
-        }
-        Spacer(Modifier.height(16.dp))
+        // Shared brand header (logo, wordmark, slogan, bell, avatar, circular
+        // back + title, wave bottom edge) — same component as every other page.
+        FoodBuzzAppHeader(title = "Order Details", onBack = onBack)
         val current = order
-        when {
-            loading -> Box(modifier = Modifier.fillMaxWidth().height(380.dp), contentAlignment = Alignment.Center) {
-                BrandLoader(darkBackground = true)
-            }
-            current == null -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White)
-                        .padding(16.dp),
-                ) {
-                    Column {
-                        ErrorText(error)
-                        Text(
-                            "Order not found.",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF24152A),
-                        )
-                    }
-                }
-            }
-            else -> {
-                // ── Header on burgundy: white/cream text + light status pill ──
-                Text(current.orderCode, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                Spacer(Modifier.height(2.dp))
-                Text(current.restaurantName, fontSize = 15.sp, color = CreamBg)
-                Spacer(Modifier.height(10.dp))
-                StatusPill(orderStatusLabel(current.status), current.status)
-                if (!error.isNullOrBlank()) {
-                    Spacer(Modifier.height(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                    ) { ErrorText(error) }
-                }
-                Spacer(Modifier.height(16.dp))
-
-                // ── Customer card (light surface, dark readable text) ──
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Customer", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            current.customerName ?: "Customer",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF24152A),
-                        )
-                        current.customerPhone?.let { phone ->
-                            Spacer(Modifier.height(2.dp))
-                            Text(phone, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
-                        }
-                        current.addressText?.let { address ->
-                            Spacer(Modifier.height(2.dp))
-                            Text(address, fontSize = 13.5.sp, color = Color(0xFF77717A), lineHeight = 18.sp)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            current.customerPhone?.let { phone ->
-                                Button(
-                                    onClick = {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f).height(48.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Maroon,
-                                        contentColor = Color.White,
-                                    ),
-                                ) { Text("Call", fontWeight = FontWeight.Bold) }
-                            }
-                            if (current.lat != null && current.lng != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val navUri = Uri.parse("google.navigation:q=${current.lat},${current.lng}&mode=driving")
-                                        val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${current.lat},${current.lng}")
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, navUri))
-                                        }.onFailure {
-                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f).height(48.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.5.dp, Maroon),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Maroon),
-                                ) { Text("Navigate", fontWeight = FontWeight.Bold) }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        if (!hasPermission) {
-                            Text(
-                                "Live tracking is off — location permission needed so the customer can follow you.",
-                                fontSize = 12.5.sp,
-                                color = Color(0xFF77717A),
-                                lineHeight = 17.sp,
-                            )
-                            TextButton(onClick = {
-                                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                            }) { Text("Allow location sharing", fontWeight = FontWeight.Bold, color = Maroon) }
-                        } else {
-                            Text(
-                                "Sharing your location with the customer every 20s while this delivery is active.",
-                                fontSize = 12.5.sp,
-                                color = Color(0xFF77717A),
-                                lineHeight = 17.sp,
-                            )
-                        }
-                    }
-                }
-
-                // ── Map (white frame card; MapLibre view + markers unchanged) ──
-                lastLoc?.let { loc ->
-                    val custLat = current.lat
-                    val custLng = current.lng
-                    if (custLat != null && custLng != null) {
-                        Spacer(Modifier.height(16.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color.White)
-                                .padding(8.dp),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                when {
+                    loading -> Box(
+                        modifier = Modifier.fillMaxWidth().height(380.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { BrandLoader() }
+                    current == null -> {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
-                            TrackingMapView(
-                                riderLat = loc.first,
-                                riderLng = loc.second,
-                                customerLat = custLat,
-                                customerLng = custLng,
-                                modifier = Modifier.clip(RoundedCornerShape(14.dp)),
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Customer location — tap Navigate for turn-by-turn directions.",
-                            fontSize = 12.5.sp,
-                            color = CreamBg.copy(alpha = 0.85f),
-                        )
-                    }
-                }
-
-                // ── Order summary card (server-provided totals only) ──
-                Spacer(Modifier.height(16.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Items", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
-                        Spacer(Modifier.height(10.dp))
-                        if (current.items.isEmpty()) {
-                            Text("No items on this order.", fontSize = 14.sp, color = Color(0xFF77717A))
-                        }
-                        current.items.forEachIndexed { index, item ->
-                            if (index > 0) Spacer(Modifier.height(6.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                ErrorText(error)
                                 Text(
-                                    "${item.qty} × ${item.name}",
-                                    fontSize = 14.5.sp,
-                                    color = Color(0xFF24152A),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    formatTaka(item.lineTotalPoisha),
-                                    fontSize = 14.5.sp,
+                                    "Order not found.",
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFF24152A),
                                 )
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFEDE6DA)))
-                        Spacer(Modifier.height(12.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Subtotal", fontSize = 14.sp, color = Color(0xFF77717A))
-                            Text(formatTaka(current.subtotalPoisha), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Delivery fee", fontSize = 14.sp, color = Color(0xFF77717A))
-                            Text(formatTaka(current.deliveryFeePoisha), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
-                        }
-                        if (current.discountPoisha > 0) {
-                            Spacer(Modifier.height(6.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Discount", fontSize = 14.sp, color = Color(0xFF77717A))
-                                Text("−${formatTaka(current.discountPoisha)}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
+                    }
+                    else -> {
+                        // ── Order information card ──
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            current.orderCode,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF24152A),
+                                            maxLines = 1,
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 18.dp)
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 16.dp)
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            current.restaurantName,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF24152A),
+                                            maxLines = 2,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                RiderStatusBadge(current.status)
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Total", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
-                            Text(formatTaka(current.totalPoisha), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        if (current.paymentMethod == "cod") {
+                        if (!error.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFFFFF3D9))
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    .background(Color.White)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) { ErrorText(error) }
+                        }
+
+                        // ── Customer card ──
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RiderDetailIconChip(FoodBuzzIcons.Person)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Customer", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            current.customerName ?: "Customer",
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF24152A),
+                                            maxLines = 2,
+                                        )
+                                        current.customerPhone?.let { phone ->
+                                            Spacer(Modifier.height(8.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 17.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    phone,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF24152A),
+                                                    maxLines = 1,
+                                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        current.addressText?.let { address ->
+                                            Spacer(Modifier.height(6.dp))
+                                            Row(verticalAlignment = Alignment.Top) {
+                                                FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 17.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    address,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF24152A),
+                                                    lineHeight = 19.sp,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (current.customerPhone != null || (current.lat != null && current.lng != null)) {
+                                        Spacer(Modifier.width(12.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            current.customerPhone?.let { phone ->
+                                                RiderDetailActionButton(
+                                                    iconRes = FoodBuzzIcons.Phone,
+                                                    label = "Call",
+                                                    containerColor = Color(0xFFFDECEC),
+                                                    contentColor = Maroon,
+                                                    onClick = {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                            if (current.lat != null && current.lng != null) {
+                                                RiderDetailActionButton(
+                                                    iconRes = FoodBuzzIcons.Pin,
+                                                    label = "Navigate",
+                                                    containerColor = Maroon,
+                                                    contentColor = Color.White,
+                                                    onClick = {
+                                                        val navUri = Uri.parse("google.navigation:q=${current.lat},${current.lng}&mode=driving")
+                                                        val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${current.lat},${current.lng}")
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, navUri))
+                                                        }.onFailure {
+                                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                // Live-tracking panel (real GPS sharing unchanged).
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFFFDECEC))
+                                        .padding(12.dp),
                                 ) {
-                                    Text("Cash to collect", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4A0015))
-                                    Text(formatTaka(current.totalPoisha), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4A0015))
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 22.dp)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                if (hasPermission) {
+                                                    "Sharing your location with the customer every 20s while this delivery is active."
+                                                } else {
+                                                    "Live tracking is off — location permission needed so the customer can follow you."
+                                                },
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFF24152A),
+                                                lineHeight = 18.sp,
+                                            )
+                                            if (!hasPermission) {
+                                                TextButton(onClick = {
+                                                    permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                                }) { Text("Allow location sharing", fontWeight = FontWeight.Bold, color = Maroon) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        } else {
-                            Text(
-                                "Paid online (${current.paymentMethod.uppercase()}) — no cash to collect.",
-                                fontSize = 13.5.sp,
+                        }
+
+                        // ── Map card (existing MapLibre view + real coordinates) ──
+                        lastLoc?.let { loc ->
+                            val custLat = current.lat
+                            val custLng = current.lng
+                            if (custLat != null && custLng != null) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                ) {
+                                    Column {
+                                        Box(modifier = Modifier.padding(8.dp)) {
+                                            TrackingMapView(
+                                                riderLat = loc.first,
+                                                riderLng = loc.second,
+                                                customerLat = custLat,
+                                                customerLng = custLng,
+                                                modifier = Modifier.clip(RoundedCornerShape(14.dp)),
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).padding(bottom = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 16.dp)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                "Customer location — tap Navigate for turn-by-turn directions.",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFF24152A),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── Items card ──
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RiderDetailIconChip(FoodBuzzIcons.Bag)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        "Items (${current.items.size})",
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF24152A),
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                if (current.items.isEmpty()) {
+                                    Text("No items on this order.", fontSize = 14.sp, color = Color(0xFF77717A))
+                                }
+                                current.items.forEachIndexed { index, item ->
+                                    if (index > 0) {
+                                        Spacer(Modifier.height(12.dp))
+                                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF3E9DC)))
+                                        Spacer(Modifier.height(12.dp))
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                        val itemImage = item.imageUrl?.takeIf { it.isNotBlank() }
+                                        if (itemImage != null) {
+                                            AsyncImage(
+                                                model = ApiClient.absoluteImageUrl(itemImage),
+                                                contentDescription = item.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(60.dp).clip(RoundedCornerShape(14.dp)),
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(60.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(Color(0xFFF8EFD9)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                FoodBuzzIcon(FoodBuzzIcons.Bag, tint = Color(0xFFC79A45), size = 26.dp)
+                                            }
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                item.name,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF24152A),
+                                                lineHeight = 20.sp,
+                                            )
+                                            Spacer(Modifier.height(3.dp))
+                                            Text("Qty: ${item.qty}", fontSize = 13.5.sp, color = Color(0xFF77717A))
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            formatTaka(item.lineTotalPoisha),
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF24152A),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── Bill summary card (server-provided total only) ──
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RiderDetailIconChip(FoodBuzzIcons.Receipt)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Bill Summary", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Total", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
+                                    Text(
+                                        formatTaka(current.totalPoisha),
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF24152A),
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                if (current.paymentMethod == "cod") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0xFFFFF3D9))
+                                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 22.dp)
+                                                Spacer(Modifier.width(10.dp))
+                                                Text("Cash to Collect", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                                            }
+                                            Text(
+                                                formatTaka(current.totalPoisha),
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Maroon,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        "Paid online (${current.paymentMethod.uppercase()}) — no cash to collect.",
+                                        fontSize = 13.5.sp,
+                                        color = Color(0xFF77717A),
+                                    )
+                                }
+                            }
+                        }
+
+                        when (current.status) {
+                            "delivered" -> Text(
+                                "Delivered ✓",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Maroon,
+                            )
+                            "ready", "picked_up", "on_the_way" -> {
+                                // Primary action is pinned below the scroll content.
+                            }
+                            else -> Text(
+                                "Waiting for status: ${current.status}",
+                                fontSize = 14.sp,
                                 color = Color(0xFF77717A),
                             )
                         }
                     }
                 }
+            }
+        }
 
-                // ── Primary lifecycle action (unchanged transitions) ──
-                Spacer(Modifier.height(20.dp))
-                when (current.status) {
-                    "ready", "picked_up", "on_the_way" -> {
-                        val action = when (current.status) {
-                            "ready" -> "pickup"
-                            "picked_up" -> "on-the-way"
-                            else -> "deliver"
+        // ── Pinned orange primary action (same lifecycle transitions) ──
+        if (current != null && !loading && current.status in listOf("ready", "picked_up", "on_the_way")) {
+            val action = when (current.status) {
+                "ready" -> "pickup"
+                "picked_up" -> "on-the-way"
+                else -> "deliver"
+            }
+            val label = when (current.status) {
+                "ready" -> "Picked up from restaurant"
+                "picked_up" -> "Start delivery (on the way)"
+                else -> if (current.paymentMethod == "cod") {
+                    "Mark delivered — collected ${formatTaka(current.totalPoisha)}"
+                } else {
+                    "Mark delivered"
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CreamBg)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFFFF9A1F), BrandOrangeSolid)))
+                        .clickable(enabled = !busy) { transition(action) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (busy) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Color.White,
+                                strokeWidth = 2.5.dp,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Updating…", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
-                        val label = when (current.status) {
-                            "ready" -> "Picked up from restaurant"
-                            "picked_up" -> "Start delivery (on the way)"
-                            else -> if (current.paymentMethod == "cod") {
-                                "Mark delivered — collected ${formatTaka(current.totalPoisha)}"
-                            } else {
-                                "Mark delivered"
-                            }
-                        }
-                        Button(
-                            onClick = { transition(action) },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth().height(54.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Maroon,
-                                disabledContainerColor = Color.White.copy(alpha = 0.65f),
-                                disabledContentColor = Maroon.copy(alpha = 0.75f),
-                            ),
-                        ) {
-                            if (busy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = Maroon,
-                                    strokeWidth = 2.5.dp,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("Updating…", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            } else {
-                                Text(label, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color.White, size = 28.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(label, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
                         }
                     }
-                    "delivered" -> Text(
-                        "Delivered ✓",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BrandGold,
-                    )
-                    else -> Text(
-                        "Waiting for status: ${current.status}",
-                        fontSize = 14.sp,
-                        color = CreamBg.copy(alpha = 0.85f),
-                    )
                 }
-                Spacer(Modifier.height(24.dp))
             }
         }
     }
