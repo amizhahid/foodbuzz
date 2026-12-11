@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- FoodBuzz app theme: stock Material shell with burgundy system bars.
+         Runtime edge-to-edge (MainActivity) refines these per API level;
+         these values are the consistent fallback (light icons on burgundy). -->
+    <style name="Theme.FoodBuzz" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#390014</item>
+        <item name="android:navigationBarColor">#390014</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#390014</item>
+    </style>
+</resources>

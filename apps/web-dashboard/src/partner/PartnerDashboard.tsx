@@ -424,7 +424,7 @@ export default function PartnerDashboard() {
           </button>
         </div>
 
-        <table style={{ marginTop: 12 }}>
+        <div className="table-scroll"><table style={{ marginTop: 12 }}>
           <thead>
             <tr>
               <th>Item</th>
@@ -458,7 +458,7 @@ export default function PartnerDashboard() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         {menuItems.length === 0 && <p className="muted">No menu items yet — add your first above.</p>}
       </div>
     </div>

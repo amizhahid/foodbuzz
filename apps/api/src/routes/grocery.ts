@@ -1,0 +1,71 @@
+import { Hono } from "hono";
+import type { Env } from "../env";
+import { RESTAURANT_SELECT, slimRestaurants, type DiscoveryRestaurantRow } from "./discovery";
+
+/**
+ * Grocery storefront API (business_type='grocery' only). Food surfaces stay
+ * restaurant-only server-side; grocery products reuse menu_items so partner
+ * management, cart, checkout, promos and orders keep one implementation.
+ */
+const app = new Hono<{ Bindings: Env }>();
+
+app.get("/shops", async (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  const limit = Math.min(50, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
+  const offset = Math.max(0, Number(c.req.query("offset") ?? 0) || 0);
+  const where: string[] = ["business_type = 'grocery'", "is_active = 1"];
+  const binds: Array<string | number> = [];
+  if (q) { where.push("(name LIKE ? OR description LIKE ? OR address_text LIKE ?)"); binds.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  const cuisine = (c.req.query("cuisine") ?? "").trim();
+  if (cuisine) {
+    where.push("EXISTS (SELECT 1 FROM menu_items mi WHERE mi.restaurant_id = restaurants.id AND mi.global_category_id = ? AND IFNULL(mi.is_hidden, 0) = 0)");
+    binds.push(cuisine);
+  }
+  const whereSql = where.join(" AND ");
+  const [rows, totalRow] = await Promise.all([
+    c.env.DB.prepare(`SELECT ${RESTAURANT_SELECT} FROM restaurants WHERE ${whereSql} ORDER BY rating_avg DESC, rating_count DESC LIMIT ? OFFSET ?`)
+      .bind(...binds, limit, offset)
+      .all<DiscoveryRestaurantRow>(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM restaurants WHERE ${whereSql}`).bind(...binds).first<{ n: number }>(),
+  ]);
+  const origin = new URL(c.req.url).origin;
+  const items = await slimRestaurants(c.env.DB, origin, rows.results ?? [], Date.now(), undefined, { includeGrocery: true });
+  return c.json({ items, total: totalRow?.n ?? items.length, limit, offset });
+});
+
+app.get("/shops/:id", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const row = await c.env.DB.prepare(
+    `SELECT ${RESTAURANT_SELECT} FROM restaurants WHERE id = ? AND business_type = 'grocery' AND is_active = 1`,
+  ).bind(c.req.param("id")).first<DiscoveryRestaurantRow>();
+  if (!row) return c.json({ error: "shop_not_found" }, 404);
+  const shops = await slimRestaurants(c.env.DB, origin, [row], Date.now(), undefined, { includeGrocery: true });
+  const itemRows = await c.env.DB.prepare(
+    `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.compare_at_poisha, mi.image_url,
+            mi.is_veg, mi.is_available, mi.stock_status, mi.prep_time_min, mi.category_id,
+            cat.name AS category_name, mi.global_category_id, gc.name AS global_category_name
+     FROM menu_items mi
+     LEFT JOIN categories cat ON cat.id = mi.category_id
+     LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+     WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0
+     ORDER BY mi.sort_order, mi.name`,
+  ).bind(row.id).all<Record<string, unknown>>();
+  const items = (itemRows.results ?? []).map((i) => ({
+    id: i.id,
+    name: i.name,
+    description: i.description ?? null,
+    pricePoisha: i.price_poisha,
+    compareAtPoisha: i.compare_at_poisha ?? null,
+    imageUrl: typeof i.image_url === "string" && i.image_url.startsWith("/") ? `${origin}${i.image_url}` : (i.image_url ?? null),
+    isVeg: i.is_veg === 1,
+    isAvailable: i.is_available === 1,
+    stockStatus: i.stock_status,
+    prepTimeMin: i.prep_time_min ?? null,
+    categoryId: i.category_id ?? null,
+    categoryName: i.category_name ?? i.global_category_name ?? null,
+    globalCategoryId: i.global_category_id ?? null,
+  }));
+  return c.json({ shop: shops[0] ?? null, businessType: "grocery", items });
+});
+
+export default app;

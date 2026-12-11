@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FoodBuzz unified outline icon: ic_fb_flame. Black strokes/fills, tinted at runtime. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M24,5 C28,12 35,17.5 35,27.5 a11,11 0 1,1 -22,0 C13,20.5 18,16.5 20,10.5 C21,14.5 23,15.5 24,15.5 C23,11.5 23,8 24,5 Z" />
+</vector>

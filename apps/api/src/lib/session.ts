@@ -13,6 +13,7 @@ export function publicUser(user: UserRow) {
     phone: user.phone,
     role: user.role,
     emailVerified: user.email_verified_at != null,
+    avatarUrl: user.avatar_url ?? null,
   };
 }
 

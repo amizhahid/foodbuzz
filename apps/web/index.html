@@ -3,53 +3,134 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FoodBuzz — What's Buzzing in Food</title>
-  <meta name="description" content="FoodBuzz: discover trending foods, recipes, and restaurants near you." />
-  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>FoodBuzz — Food delivery in Bangladesh, with heart</title>
+  <meta name="description" content="FoodBuzz: order from local restaurants, pay with bKash, Nagad or cash, and track your rider live. Restaurants and riders — join the platform." />
+  <link rel="icon" type="image/png" href="favicon.png" />
   <meta name="theme-color" content="#24132F" />
   <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body>
-  <header>
-    <nav>
-      <a class="logo" href="#"><img src="brand/foodbuzz-logo.svg" alt="FoodBuzz" style="height:42px;width:auto;vertical-align:middle" /></a>
-      <ul>
-        <li><a href="#trending">Trending</a></li>
-        <li><a href="#recipes">Recipes</a></li>
-        <li><a href="#about">About</a></li>
+  <header class="site-header">
+    <nav class="nav wrap">
+      <a class="logo" href="#top" aria-label="FoodBuzz home">
+        <img src="brand/foodbuzz-logo.png" alt="FoodBuzz" height="44" />
+      </a>
+      <ul class="nav-links">
+        <li><a href="#restaurants">Restaurants</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#partners">For restaurants</a></li>
+        <li><a href="#riders">For riders</a></li>
       </ul>
+      <a class="btn btn-gold nav-cta" href="#download">Get the app</a>
     </nav>
   </header>
 
-  <main>
+  <main id="top">
     <section class="hero">
-      <h1>What's buzzing in food today?</h1>
-      <p>Discover trending dishes, viral recipes, and local gems — all in one place.</p>
-      <a class="cta" href="#trending">Start Exploring</a>
-    </section>
-
-    <section id="trending">
-      <h2>Trending Now</h2>
-      <div class="grid" id="trending-grid">
-        <!-- Populated by src/main.js -->
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow">Now delivering across Bangladesh</p>
+          <h1>Hungry? Your favourites, delivered <span class="gold">fast</span>.</h1>
+          <p class="lede">Order from local restaurants with bKash, Nagad or cash on delivery — then follow your rider live to your door.</p>
+          <form class="hero-search" id="hero-search">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#756B78" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+            <input id="hero-search-input" type="search" placeholder="Search biryani, burgers, healthy…" aria-label="Search restaurants" />
+            <button class="btn btn-gold" type="submit">Search</button>
+          </form>
+          <p class="hero-note">First order? Use code <strong>WELCOME10</strong> in the app for 10% off up to Tk 100.</p>
+          <div class="hero-feats">
+            <span>Order Food &amp; Grocery</span>
+            <span>Live Tracking</span>
+            <span>bKash &amp; COD</span>
+            <span>Dhaka &amp; All Bangladesh</span>
+          </div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="hero-card main-dish"><svg width="110" height="110" viewBox="0 0 24 24" fill="none" stroke="#F4D58D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12h17a8.5 8.5 0 0 1-17 0Z"/><path d="M9 8.5c0-2 2-2.2 2-4.5M13.5 8.5c0-2 2-2.2 2-4.5"/></svg></div>
+          <div class="hero-card mini one"><svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#C79A45" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.2C4 6.9 7.6 4.5 12 4.5S20 6.9 20 10.2H4Z" fill="#C79A45" stroke="none"/><rect x="3" y="12" width="18" height="2.6" rx="1.3" fill="#C79A45" stroke="none"/><path d="M4 16.6h16c0 3.1-3.6 4.9-8 4.9s-8-1.8-8-4.9Z" fill="#C79A45" stroke="none"/></svg></div>
+          <div class="hero-card mini two"><svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#23845D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 13h17a8.5 8.5 0 0 1-17 0Z" stroke="#23845D"/><path d="M12 13c0-4.5 2.5-7.5 7-8-1 4.8-3.2 7.3-7 8Z" fill="#22C55E" stroke="none"/></svg></div>
+          <div class="hero-pill">★ 4.8 &nbsp;·&nbsp; Live tracking</div>
+        </div>
       </div>
     </section>
 
-    <section id="recipes">
-      <h2>Quick Recipes</h2>
-      <div class="grid" id="recipes-grid">
-        <!-- Populated by src/main.js -->
+    <section class="wrap" id="restaurants">
+      <div class="section-head">
+        <h2>Popular near you</h2>
+        <p>Live from the FoodBuzz kitchen network.</p>
+      </div>
+      <div class="chip-row" id="category-chips">
+        <button class="chip is-active" data-q="">All</button>
+        <button class="chip" data-q="biryani">Biryani</button>
+        <button class="chip" data-q="burger">Burgers</button>
+        <button class="chip" data-q="pizza">Pizza</button>
+        <button class="chip" data-q="salad">Healthy</button>
+        <button class="chip" data-q="coffee">Coffee</button>
+      </div>
+      <div class="grid" id="live-restaurants">
+        <p class="muted">Loading restaurants…</p>
       </div>
     </section>
 
-    <section id="about">
-      <h2>About FoodBuzz</h2>
-      <p>FoodBuzz is a fresh new project to track what's hot, delicious, and worth trying — from street food to fine dining.</p>
+    <section class="wrap" id="how">
+      <div class="section-head">
+        <h2>How FoodBuzz works</h2>
+        <p>From craving to doorstep in three steps.</p>
+      </div>
+      <div class="steps">
+        <article class="step">
+          <div class="step-icon"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#C79A45" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.5-5.3-6.5-10.2A6.5 6.5 0 0 1 12 4.2a6.5 6.5 0 0 1 6.5 6.6C18.5 15.7 12 21 12 21Z"/><circle cx="12" cy="10.8" r="2.3"/></svg></div>
+          <h3>1. Find &amp; order</h3>
+          <p>Pin your location, browse nearby restaurants, and build your cart with add-ons exactly how you like it.</p>
+        </article>
+        <article class="step">
+          <div class="step-icon"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#C79A45" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/><path d="M2.5 10h19"/></svg></div>
+          <h3>2. Pay your way</h3>
+          <p>bKash, Nagad, or cash on delivery. Apply vouchers like <strong>WELCOME10</strong> right in the cart — the server checks every total.</p>
+        </article>
+        <article class="step">
+          <div class="step-icon"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#C79A45" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.2"/><circle cx="18.5" cy="17.5" r="3.2"/><path d="m5.5 17.5 3.5-7h4.2l2.3 7"/><path d="m13.2 10.5 1.1-4H17"/><path d="M15.5 17.5 13 10.5"/></svg></div>
+          <h3>3. Track it live</h3>
+          <p>Follow your order step by step — confirmed, preparing, on the way — with your rider moving on the map in real time.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap duo" id="partners">
+      <article class="duo-card" id="riders">
+        <div class="duo-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#C79A45" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l1.2-3.2h13.6L20 7"/><path d="M4 7h16v2.2a2.6 2.6 0 0 1-5.2 0 2.6 2.6 0 0 1-5.1 0 2.6 2.6 0 0 1-5.2 0A2.6 2.6 0 0 1 4 9.2Z"/><path d="M5.5 13v7h13v-7"/><path d="M9.8 20v-4.5h4.4V20"/></svg></div>
+        <h3>For restaurants</h3>
+        <p>Run your kitchen from the partner dashboard or the mobile app: live order board, menu management, your own riders or FoodBuzz dispatch, and payouts.</p>
+        <a class="btn btn-plum" href="https://foodbuzz-web-dashboard.pages.dev">Partner sign in</a>
+      </article>
+      <article class="duo-card gold">
+        <div class="duo-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#C79A45" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.2"/><circle cx="18.5" cy="17.5" r="3.2"/><path d="m5.5 17.5 3.5-7h4.2l2.3 7"/><path d="m13.2 10.5 1.1-4H17"/><path d="M15.5 17.5 13 10.5"/></svg></div>
+        <h3>For riders</h3>
+        <p>Register your vehicle in the app, go online when it suits you, and earn on every delivery — with GPS sharing built in for live customer tracking.</p>
+        <a class="btn btn-plum" href="#download">Become a rider</a>
+      </article>
+    </section>
+
+    <section class="download-band" id="download">
+      <div class="wrap download-inner">
+        <div>
+          <h2>One app for everyone</h2>
+          <p>Customers, riders, restaurant partners and admins — the same FoodBuzz app adapts to your role after sign-in.</p>
+        </div>
+        <div class="download-actions">
+          <a class="btn btn-gold" href="https://github.com/amizhahid/foodbuzz/releases">Download Android app</a>
+          <a class="btn btn-ghost" href="https://foodbuzz-web-dashboard.pages.dev">Open web console</a>
+        </div>
+      </div>
     </section>
   </main>
 
-  <footer>
-    <p>&copy; 2026 FoodBuzz. Built with appetite.</p>
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <img src="brand/foodbuzz-logo.png" alt="FoodBuzz" height="38" />
+      <p>FoodBuzz · Made with appetite in Dhaka · bKash · Nagad · Cash on Delivery</p>
+      <p class="fine">© 2026 FoodBuzz contributors. Demo/staging build — menus and offers shown are live from the staging API.</p>
+    </div>
   </footer>
 
   <script src="src/main.js"></script>

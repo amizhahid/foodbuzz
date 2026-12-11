@@ -1,5 +1,25 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.ui.profile.FoodBuzzAvatar
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
+import com.foodbuzz.R
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
@@ -7,15 +27,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -29,8 +52,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Path
+import com.foodbuzz.data.RestaurantSummary
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
@@ -46,12 +74,17 @@ fun OrdersScreen(
     onOpenOrder: (orderId: String) -> Unit,
 ) {
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var filterMode by remember { mutableStateOf("All") }
 
     LaunchedEffect(Unit) {
         try {
             orders = ApiClient.fetchOrders()
+            runCatching {
+                restaurantImages = ApiClient.fetchRestaurants("").associate { it.name to it.imageUrl }
+            }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
         } catch (e: Exception) {
@@ -61,40 +94,222 @@ fun OrdersScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        TextButton(onClick = onBack) { Text("← Back") }
-        LogoWordmark(subtitle = "Your orders", markSize = 38.dp)
-        Spacer(Modifier.height(8.dp))
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        // ── Unified global header ──────────────────────────────────────
+        FoodBuzzAppHeader(
+            title = "Your Orders",
+            titleIcon = FoodBuzzIcons.Receipt,
+            onBack = onBack,
+            onBellClick = null,
+            onAvatarClick = null,
+            collapseProgress = headerCollapse,
+        )
+        Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
         ErrorText(error)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (filter in listOf("All", "Ongoing", "Completed", "Cancelled")) {
+                val selected = filterMode == filter
+                Box(
+                    modifier = Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                        .background(if (selected) Maroon else androidx.compose.ui.graphics.Color.White)
+                        .border(
+                            1.dp,
+                            if (selected) Maroon else androidx.compose.ui.graphics.Color(0xFFF0E2D6),
+                            androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                        )
+                        .clickable { filterMode = filter }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        filter,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF24132F),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val visibleOrders = orders.filter { order ->
+            when (filterMode) {
+                "Ongoing" -> order.status in listOf("placed", "accepted", "preparing", "ready", "picked_up", "on_the_way")
+                "Completed" -> order.status == "delivered"
+                "Cancelled" -> order.status in listOf("cancelled", "rejected")
+                else -> true
+            }
+        }
         when {
-            loading -> CircularProgressIndicator()
-            orders.isEmpty() -> Text("No orders yet. Hungry? Browse restaurants from Home.")
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(orders, key = { it.id }) { order ->
+            loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
+            visibleOrders.isEmpty() -> Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 56.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                    Box(
+                        modifier = Modifier.size(124.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 62.dp)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        if (orders.isEmpty()) "No orders yet" else "No more orders",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF390014),
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Your past and current orders will appear here.",
+                        fontSize = 13.5.sp,
+                        color = Color(0xFF756B78),
+                    )
+            }
+            else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(visibleOrders, key = { it.id }) { order ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order.id) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(order.orderCode, fontWeight = FontWeight.Bold)
-                                Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(76.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FoodBuzzIcon(categoryIconResForText(order.restaurantName), tint = Color.White, size = 38.dp)
+                                restaurantImages[order.restaurantName]?.let { url ->
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = order.restaurantName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                                    )
+                                }
                             }
-                            Text(order.restaurantName)
-                            Text(orderStatusLabel(order.status), fontSize = 13.sp)
-                            Text(paymentStatusLabel(order.paymentStatus), fontSize = 13.sp)
-                            Text(formatTime(order.placedAt), fontSize = 12.sp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Text(
+                                        order.restaurantName,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        lineHeight = 20.sp,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF24132F))
+                                }
+                                Text(
+                                    "Order #${order.orderCode}",
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF756B78),
+                                )
+                                Spacer(Modifier.height(7.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    StatusPill(orderShortLabel(order.status), order.status)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xFFFEF3C7))
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Card, tint = Color(0xFF92400E), size = 13.dp)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                "${order.paymentMethod.uppercase()} ${paymentShortLabel(order.paymentStatus)}",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF92400E),
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(7.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Calendar, tint = Color(0xFF756B78), size = 14.dp)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(formatTime(order.placedAt), fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                }
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text("›", fontSize = 24.sp, color = Color(0xFF9A909D), modifier = Modifier.padding(top = 18.dp))
                         }
                     }
+                }
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier.size(104.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 52.dp)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text("No more orders", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                        Spacer(Modifier.height(4.dp))
+                        Text("Your past and current orders will appear here.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                    }
+                }
                 }
             }
         }
     }
 }
 
+
+private fun orderShortLabel(status: String): String {
+    val icon = when (status) {
+        "cancelled", "rejected" -> "✕ "
+        "delivered" -> "✓ "
+        else -> ""
+    }
+    val label = when (status) {
+        "placed" -> "Placed"
+        "accepted" -> "Accepted"
+        "preparing" -> "Preparing"
+        "ready" -> "Ready"
+        "picked_up" -> "Picked up"
+        "on_the_way" -> "On the way"
+        "delivered" -> "Delivered"
+        "cancelled" -> "Cancelled"
+        "rejected" -> "Rejected"
+        else -> status
+    }
+    return icon + label
+}
+
+private fun paymentShortLabel(paymentStatus: String): String = when (paymentStatus) {
+    "paid" -> "paid"
+    "cod_due" -> "due"
+    "pending_verification" -> "verifying"
+    "unpaid" -> "unpaid"
+    else -> paymentStatus
+}
+
 @Composable
 fun OrderDetailScreen(
     orderId: String,
     onBack: () -> Unit,
+    onOpenRestaurant: ((RestaurantSummary) -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     var order by remember { mutableStateOf<Order?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -109,8 +324,10 @@ fun OrderDetailScreen(
     var reviewRating by remember { mutableStateOf(5) }
     var reviewComment by remember { mutableStateOf("") }
     var reviewBusy by remember { mutableStateOf(false) }
+    var restaurantsByName by remember { mutableStateOf<Map<String, RestaurantSummary>>(emptyMap()) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
     fun reload() {
         scope.launch {
@@ -127,7 +344,12 @@ fun OrderDetailScreen(
         }
     }
 
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(Unit) {
+        reload()
+        runCatching {
+            restaurantsByName = ApiClient.fetchRestaurants("").associateBy { it.name }
+        }
+    }
 
     // Poll live rider GPS while the delivery is moving (Durable Object-backed endpoint).
     val currentStatus = order?.status
@@ -140,248 +362,781 @@ fun OrderDetailScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-    ) {
-        TextButton(onClick = onBack) { Text("← Back") }
-        val current = order
-        when {
-            loading -> CircularProgressIndicator()
-            current == null -> {
-                ErrorText(error)
-                Text("Order not found.")
-            }
-            else -> {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text(current.orderCode, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Text(current.restaurantName)
-                        Text(formatTime(current.placedAt), fontSize = 13.sp)
-                    }
-                    TextButton(onClick = { reload() }) { Text("Refresh") }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(orderStatusLabel(current.status), fontWeight = FontWeight.Bold)
-                Text(paymentStatusLabel(current.paymentStatus))
-                current.scheduledAt?.let { Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp) }
-                if (current.paymentMethod == "cod") {
-                    Text(deliveryModeLabel(current.deliveryType), fontSize = 13.sp)
-                }
-                info?.let { Text(it) }
-                ErrorText(error)
-                Spacer(Modifier.height(12.dp))
+    val detailScrollState = rememberScrollState()
+    val headerCollapse = rememberHeaderCollapseProgress(detailScrollState)
 
-                // Manual bKash/Nagad claim (Phase 1). Restaurant starts cooking after verification.
-                if ((current.paymentMethod == "bkash" || current.paymentMethod == "nagad") &&
-                    current.paymentStatus == "unpaid"
-                ) {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        // ── Unified global header ──────────────────────────────────────
+        FoodBuzzAppHeader(
+            title = "Order Details",
+            onBack = onBack,
+            onBellClick = null,
+            onAvatarClick = onOpenAccount,
+            collapseProgress = headerCollapse,
+        )
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxSize()
+                .verticalScroll(detailScrollState)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            val current = order
+            when {
+                loading -> Box(modifier = Modifier.fillMaxWidth().height(420.dp), contentAlignment = Alignment.Center) { BrandLoader() }
+                current == null -> {
+                    ErrorText(error)
+                    Text("Order not found.")
+                }
+                else -> {
+                    val isCancelled = current.status == "cancelled" || current.status == "rejected"
+                    val restaurantSummary = restaurantsByName[current.restaurantName]
+
+                    info?.let {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFDCFCE7)).padding(horizontal = 14.dp, vertical = 11.dp),
+                        ) {
+                            Text(it, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF166534))
+                        }
+                    }
+                    ErrorText(error)
+
+                    // ── Order information card ─────────────────────────────
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(current.orderCode, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(current.orderCode))
+                                                android.widget.Toast.makeText(context, "Order ID copied", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                            .padding(4.dp),
+                                    ) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Copy, tint = BrandOrange, size = 17.dp)
+                                    }
+                                }
+                                Text(formatTime(current.placedAt), fontSize = 13.5.sp, color = Color(0xFF756B78))
+                                current.scheduledAt?.let {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Calendar, tint = Color(0xFF756B78), size = 14.dp)
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp, color = Color(0xFF756B78))
+                                    }
+                                }
+                            }
+                            OrderStatusBadge(current.status)
+                        }
+                    }
+
+                    // ── Restaurant card ────────────────────────────────────
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = restaurantSummary != null && onOpenRestaurant != null) {
+                                if (restaurantSummary != null) onOpenRestaurant?.invoke(restaurantSummary)
+                            },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFF8EFD9)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(categoryIconResForText(current.restaurantName)),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                                restaurantSummary?.imageUrl?.let { url ->
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = current.restaurantName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(current.restaurantName, fontWeight = FontWeight.Bold, fontSize = 16.5.sp, color = Color(0xFF24132F), modifier = Modifier.weight(1f))
+                            if (restaurantSummary != null && onOpenRestaurant != null) {
+                                Text("›", fontSize = 26.sp, color = Color(0xFF780020))
+                            }
+                        }
+                    }
+
+                    // ── Payment + delivery twin cards ──────────────────────
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFE3F7EC)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Cash, tint = Color(0xFF16A34A), size = 21.dp)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Payment method", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                    Text(
+                                        when (current.paymentMethod) {
+                                            "cod" -> "Cash on delivery"
+                                            "bkash" -> "bKash"
+                                            "nagad" -> "Nagad"
+                                            else -> current.paymentMethod.uppercase()
+                                        },
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF24132F),
+                                    )
+                                    Text(paymentStatusLabel(current.paymentStatus), fontSize = 11.5.sp, color = Color(0xFF9A909D))
+                                }
+                            }
+                        }
+                        Card(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (!current.riderAvatarUrl.isNullOrBlank()) {
+                                    FoodBuzzAvatar(avatarUrl = current.riderAvatarUrl, name = current.restaurantRiderName, size = 40.dp, fallbackIcon = FoodBuzzIcons.Scooter)
+                                } else {
+                                    Box(
+                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 21.dp)
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Delivery by", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                    Text(
+                                        deliveryModeLabel(current.deliveryType),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF24132F),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // ── COD reminder (only while payment is genuinely due) ─
+                    if (current.paymentMethod == "cod" && current.paymentStatus == "cod_due" && !isCancelled) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFDECEC))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Cash, tint = Color(0xFF16A34A), size = 19.dp)
+                                Spacer(Modifier.width(9.dp))
+                                Text(
+                                    "Please keep ${formatTaka(current.totalPoisha)} ready — pay cash on delivery.",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFB4232E),
+                                )
+                            }
+                        }
+                    }
+                    if (current.paymentStatus == "pending_verification" && !isCancelled) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF3D9))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
                             Text(
-                                "Pay ${formatTaka(current.totalPoisha)} via ${current.paymentMethod} " +
-                                    "Send Money, then submit your TrxID.",
-                                fontWeight = FontWeight.Bold,
+                                "⏳ Payment under verification — we'll confirm once the TrxID matches. The restaurant starts preparing after that.",
+                                fontSize = 13.sp,
+                                color = Color(0xFF92400E),
                             )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = trxId,
-                                onValueChange = { trxId = it.uppercase().filter { ch -> ch.isLetterOrDigit() } },
-                                label = { Text("TrxID") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = senderNumber,
-                                onValueChange = { senderNumber = it },
-                                label = { Text("Your bKash/Nagad number") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                enabled = !busy && trxId.length >= 6 && senderNumber.isNotBlank(),
-                                onClick = {
+                        }
+                    }
+                    current.paymentClaim?.let { claim ->
+                        Text("TrxID: ${claim.trxId} • ${claim.method} • ${claim.status}", fontSize = 13.sp, color = Color(0xFF756B78))
+                    }
+
+                    // ── Items ──────────────────────────────────────────────
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Bag, tint = BrandOrange, size = 20.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Items (${current.items.sumOf { it.qty }})",
+                                    fontSize = 16.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF24132F),
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            current.items.forEachIndexed { idx, item ->
+                                if (idx > 0) {
+                                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(Color(0xFFF6EFE9)))
+                                }
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Box(
+                                        modifier = Modifier.size(60.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFF8EFD9)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Image(
+                                            painter = painterResource(dishIconRes(item.name)),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(38.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(item.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF24132F))
+                                        Text("Qty: ${item.qty}", fontSize = 13.sp, color = Color(0xFF756B78))
+                                        if (item.modifiers.isNotEmpty()) {
+                                            Text(
+                                                item.modifiers.joinToString(", ") { m ->
+                                                    m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
+                                                },
+                                                fontSize = 12.5.sp,
+                                                color = Color(0xFF756B78),
+                                            )
+                                        }
+                                        item.note?.let { Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF9A909D)) }
+                                    }
+                                    Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF24132F))
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Bill summary ───────────────────────────────────────
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = BrandOrange, size = 20.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Bill Summary", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Subtotal", fontSize = 14.sp, color = Color(0xFF4A4450))
+                                Text(formatTaka(current.subtotalPoisha), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+                            }
+                            if (current.discountPoisha > 0) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Discount${current.promoCode?.let { " ($it)" } ?: ""}", fontSize = 14.sp, color = Color(0xFF4A4450))
+                                    Text("-${formatTaka(current.discountPoisha)}", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Delivery fee", fontSize = 14.sp, color = Color(0xFF4A4450))
+                                Text(formatTaka(current.deliveryFeePoisha), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFDECEC))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Total", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF780020))
+                                Text(formatTaka(current.totalPoisha), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF780020))
+                            }
+                        }
+                    }
+
+                    // ── Deliver to + phone ─────────────────────────────────
+                    if (current.addressText != null || current.customerPhone != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            current.addressText?.let { address ->
+                                Card(
+                                    modifier = Modifier.weight(1.2f),
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                                    elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                ) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 20.dp)
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Text("Deliver to", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                            Text(address, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                            current.customerPhone?.let { phone ->
+                                Card(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                                            }
+                                        },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                                    elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                ) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 19.dp)
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Text("Phone", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                            Text(phone, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Call restaurant rider (only while delivery is live) ─
+                    val riderPhone = current.restaurantRiderPhone
+                    if (riderPhone != null && current.status in listOf("ready", "picked_up", "on_the_way")) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White)
+                                .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$riderPhone")))
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 17.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Call restaurant rider", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF780020))
+                            }
+                        }
+                    }
+
+                    // ── Cancelled state ────────────────────────────────────
+                    if (isCancelled) {
+                        val cancelEvent = current.events.lastOrNull { it.status == "cancelled" || it.status == "rejected" }
+                        Box(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFFDECEC))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Box(
+                                    modifier = Modifier.size(26.dp).clip(CircleShape).background(Color(0xFFDC2626)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color.White, size = 14.dp)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        if (current.status == "rejected") "This order was rejected by the restaurant." else "This order was cancelled.",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB4232E),
+                                    )
+                                    cancelEvent?.note?.let {
+                                        Text(it, fontSize = 12.5.sp, color = Color(0xFF9A4A4A), modifier = Modifier.padding(top = 3.dp))
+                                    }
+                                    if (current.paymentStatus == "paid" && current.paymentMethod != "cod") {
+                                        Text(
+                                            "Payment: ${formatTaka(current.totalPoisha)} paid online — refund via original method.",
+                                            fontSize = 12.5.sp,
+                                            color = Color(0xFF9A4A4A),
+                                            modifier = Modifier.padding(top = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Tracking timeline ──────────────────────────────────
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Truck, tint = BrandOrange, size = 21.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Tracking", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            OrderTrackingTimeline(current)
+                        }
+                    }
+
+                    // ── Live rider map (while moving) ──────────────────────
+                    if (current.status == "picked_up" || current.status == "on_the_way") {
+                        TrackingCard(
+                            tracking = tracking,
+                            context = context,
+                            customerLat = current.lat,
+                            customerLng = current.lng,
+                        )
+                    }
+
+                    // ── Manual bKash/Nagad claim (restaurant starts after verification) ──
+                    if ((current.paymentMethod == "bkash" || current.paymentMethod == "nagad") &&
+                        current.paymentStatus == "unpaid" && !isCancelled
+                    ) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    "Pay ${formatTaka(current.totalPoisha)} via ${current.paymentMethod} Send Money, then submit your TrxID.",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.5.sp,
+                                    color = Color(0xFF24132F),
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = trxId,
+                                    onValueChange = { trxId = it.uppercase().filter { ch -> ch.isLetterOrDigit() } },
+                                    placeholder = { Text("TrxID", color = Color(0xFF9A909D)) },
+                                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 19.dp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = senderNumber,
+                                    onValueChange = { senderNumber = it },
+                                    placeholder = { Text("Your bKash/Nagad number", color = Color(0xFF9A909D)) },
+                                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 18.dp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    enabled = !busy && trxId.length >= 6 && senderNumber.isNotBlank(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                                    shape = RoundedCornerShape(999.dp),
+                                    onClick = {
+                                        busy = true
+                                        error = null
+                                        scope.launch {
+                                            try {
+                                                ApiClient.claimPayment(
+                                                    current.id,
+                                                    current.paymentMethod,
+                                                    trxId.trim(),
+                                                    senderNumber.trim(),
+                                                )
+                                                info = "TrxID submitted — waiting for verification. The restaurant will start after it's confirmed."
+                                                trxId = ""
+                                                senderNumber = ""
+                                                reload()
+                                            } catch (e: ApiException) {
+                                                error = friendlyError(e.code)
+                                            } catch (e: Exception) {
+                                                error = e.message ?: "Couldn't submit TrxID"
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                ) { Text("Submit TrxID", fontWeight = FontWeight.ExtraBold, color = Color.White) }
+                            }
+                        }
+                    }
+
+                    // ── Review (delivered) ─────────────────────────────────
+                    if (current.status == "delivered") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("⭐", fontSize = 18.sp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Rate your order", fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, color = Color(0xFF24132F))
+                                }
+                                val existing = ownReview
+                                if (existing != null) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Your rating: ${"★".repeat(existing.rating)}${"☆".repeat(5 - existing.rating)}", color = Color(0xFFD97706), fontWeight = FontWeight.SemiBold)
+                                    existing.comment?.let { Text(it, fontSize = 13.sp, color = Color(0xFF756B78)) }
+                                } else {
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        for (star in 1..5) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable { reviewRating = star }
+                                                    .padding(6.dp),
+                                            ) {
+                                                Text(
+                                                    if (star <= reviewRating) "★" else "☆",
+                                                    fontSize = 28.sp,
+                                                    color = if (star <= reviewRating) BrandGold else Color(0xFFD8CDBB),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = reviewComment,
+                                        onValueChange = { reviewComment = it },
+                                        placeholder = { Text("Comment (optional)", color = Color(0xFF9A909D)) },
+                                        singleLine = false,
+                                        minLines = 2,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        enabled = !reviewBusy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                                        shape = RoundedCornerShape(999.dp),
+                                        onClick = {
+                                            reviewBusy = true
+                                            scope.launch {
+                                                try {
+                                                    ApiClient.submitReview(orderId, reviewRating, reviewComment.ifBlank { null })
+                                                    info = "Thanks for your review!"
+                                                    reload()
+                                                } catch (e: ApiException) {
+                                                    error = friendlyError(e.code)
+                                                } catch (e: Exception) {
+                                                    error = e.message ?: "Couldn't submit review"
+                                                } finally {
+                                                    reviewBusy = false
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    ) { Text("Submit review", fontWeight = FontWeight.ExtraBold, color = Color.White) }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Cancel order (customer, while still placed) ────────
+                    if (current.status == "placed" && current.paymentStatus != "paid") {
+                        Button(
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFDC2626)),
+                            border = BorderStroke(1.5.dp, Color(0xFFDC2626)),
+                            shape = RoundedCornerShape(999.dp),
+                            onClick = {
+                                if (!confirmingCancel) {
+                                    confirmingCancel = true
+                                } else {
                                     busy = true
-                                    error = null
                                     scope.launch {
                                         try {
-                                            ApiClient.claimPayment(
-                                                current.id,
-                                                current.paymentMethod,
-                                                trxId.trim(),
-                                                senderNumber.trim(),
-                                            )
-                                            info = "TrxID submitted — waiting for verification. The restaurant will start after it's confirmed."
-                                            trxId = ""
-                                            senderNumber = ""
+                                            ApiClient.cancelOrder(current.id)
+                                            confirmingCancel = false
                                             reload()
                                         } catch (e: ApiException) {
                                             error = friendlyError(e.code)
-                                        } catch (e: Exception) {
-                                            error = e.message ?: "Couldn't submit TrxID"
+                                            confirmingCancel = false
                                         } finally {
                                             busy = false
                                         }
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Submit TrxID") }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                }
-                if (current.paymentStatus == "pending_verification") {
-                    Text("⏳ Payment under verification — we'll confirm once the TrxID matches. The restaurant starts preparing after that.")
-                    Spacer(Modifier.height(12.dp))
-                }
-                if (current.paymentStatus == "cod_due") {
-                    Text("💵 Please keep ${formatTaka(current.totalPoisha)} ready — pay cash on delivery.")
-                    Spacer(Modifier.height(12.dp))
-                }
-                current.paymentClaim?.let { claim ->
-                    Text("TrxID: ${claim.trxId} • ${claim.method} • ${claim.status}", fontSize = 13.sp)
-                    Spacer(Modifier.height(12.dp))
-                }
-
-                if (current.status == "picked_up" || current.status == "on_the_way") {
-                    TrackingCard(
-                        tracking = tracking,
-                        context = context,
-                        customerLat = current.lat,
-                        customerLng = current.lng,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-
-                Text("Items", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                for (item in current.items) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${item.qty} × ${item.name}")
-                            if (item.modifiers.isNotEmpty()) {
-                                Text(
-                                    item.modifiers.joinToString(", ") { it.name },
-                                    fontSize = 13.sp,
-                                )
-                            }
-                            item.note?.let { Text("Note: $it", fontSize = 13.sp) }
-                        }
-                        Text(formatTaka(item.lineTotalPoisha))
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Subtotal")
-                    Text(formatTaka(current.subtotalPoisha))
-                }
-                if (current.discountPoisha > 0) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Discount${current.promoCode?.let { " ($it)" } ?: ""}")
-                        Text("-${formatTaka(current.discountPoisha)}")
-                    }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Delivery fee")
-                    Text(formatTaka(current.deliveryFeePoisha))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Total", fontWeight = FontWeight.Bold)
-                    Text(formatTaka(current.totalPoisha), fontWeight = FontWeight.Bold)
-                }
-                current.addressText?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text("Deliver to: $it", fontSize = 13.sp)
-                }
-                current.customerPhone?.let {
-                    Text("Phone: $it", fontSize = 13.sp)
-                }
-
-                if (current.status == "delivered") {
-                    Spacer(Modifier.height(16.dp))
-                    Text("Rate your order", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    val existing = ownReview
-                    if (existing != null) {
-                        Text("Your rating: ${"★".repeat(existing.rating)}${"☆".repeat(5 - existing.rating)}")
-                        existing.comment?.let { Text(it, fontSize = 13.sp) }
-                    } else {
-                        Row {
-                            for (star in 1..5) {
-                                TextButton(onClick = { reviewRating = star }) {
-                                    Text(if (star <= reviewRating) "★" else "☆", fontSize = 26.sp)
-                                }
-                            }
-                        }
-                        OutlinedTextField(
-                            value = reviewComment,
-                            onValueChange = { reviewComment = it },
-                            label = { Text("Comment (optional)") },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Button(
-                            enabled = !reviewBusy,
-                            onClick = {
-                                reviewBusy = true
-                                scope.launch {
-                                    try {
-                                        ApiClient.submitReview(orderId, reviewRating, reviewComment.ifBlank { null })
-                                        info = "Thanks for your review!"
-                                        reload()
-                                    } catch (e: ApiException) {
-                                        error = friendlyError(e.code)
-                                    } catch (e: Exception) {
-                                        error = e.message ?: "Couldn't submit review"
-                                    } finally {
-                                        reviewBusy = false
-                                    }
                                 }
                             },
-                        ) { Text("Submit review") }
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                        ) {
+                            Text(
+                                if (confirmingCancel) "Tap again to confirm cancel" else "Cancel order",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFDC2626),
+                            )
+                        }
                     }
+                    Spacer(Modifier.height(8.dp))
                 }
-
-                Spacer(Modifier.height(16.dp))
-                Text("Tracking", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                // Live rider map lands with the rider app (Phase 2); status timeline works now.
-                for (event in current.events) {
-                    Text("• ${orderStatusLabel(event.status)} — ${formatTime(event.createdAt)}", fontSize = 14.sp)
-                    event.note?.let { Text("   $it", fontSize = 13.sp) }
-                }
-
-                if (current.status == "placed" && current.paymentStatus != "paid") {
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        enabled = !busy,
-                        onClick = {
-                            if (!confirmingCancel) {
-                                confirmingCancel = true
-                            } else {
-                                busy = true
-                                scope.launch {
-                                    try {
-                                        ApiClient.cancelOrder(current.id)
-                                        confirmingCancel = false
-                                        reload()
-                                    } catch (e: ApiException) {
-                                        error = friendlyError(e.code)
-                                        confirmingCancel = false
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (confirmingCancel) "Tap again to confirm cancel" else "Cancel order")
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
             }
+        }
+    }
+}
+
+private data class BadgeStyle(val bg: Color, val fg: Color, val dot: Color, val glyph: String, val label: String)
+
+@Composable
+private fun OrderStatusBadge(status: String) {
+    val style = when (status) {
+        "placed" -> BadgeStyle(Color(0xFFFEF3C7), Color(0xFF92400E), Color(0xFFD97706), "◷", "Pending")
+        "accepted" -> BadgeStyle(Color(0xFFDBEAFE), Color(0xFF1E40AF), Color(0xFF2563EB), "✓", "Confirmed")
+        "preparing" -> BadgeStyle(Color(0xFFFFEDD5), Color(0xFF9A3412), Color(0xFFEA580C), "♨", "Preparing")
+        "ready" -> BadgeStyle(Color(0xFFE0E7FF), Color(0xFF3730A3), Color(0xFF4F46E5), "✓", "Ready for pickup")
+        "picked_up" -> BadgeStyle(Color(0xFFFFEDD5), Color(0xFF9A3412), Color(0xFFEA580C), "✓", "Picked up")
+        "on_the_way" -> BadgeStyle(Color(0xFFE0F2FE), Color(0xFF0369A1), Color(0xFF0284C7), "➤", "On the way")
+        "delivered" -> BadgeStyle(Color(0xFFDCFCE7), Color(0xFF166534), Color(0xFF16A34A), "✓", "Delivered")
+        "rejected" -> BadgeStyle(Color(0xFFFDECEC), Color(0xFFB4232E), Color(0xFFDC2626), "✕", "Rejected")
+        else -> BadgeStyle(Color(0xFFFDECEC), Color(0xFFB4232E), Color(0xFFDC2626), "✕", "Cancelled")
+    }
+    Row(
+        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(style.bg).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(20.dp).clip(CircleShape).background(style.dot),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(style.glyph, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+        }
+        Spacer(Modifier.width(7.dp))
+        Text(style.label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = style.fg)
+    }
+}
+
+@Composable
+private fun OrderTrackingTimeline(order: Order) {
+    data class Stage(val key: String, val label: String)
+    val baseStages = listOf(
+        Stage("placed", "Order placed"),
+        Stage("accepted", "Restaurant accepted"),
+        Stage("preparing", "Preparing your food"),
+        Stage("ready", "Ready for pickup"),
+        Stage("picked_up", "Picked up"),
+        Stage("on_the_way", "On the way"),
+        Stage("delivered", "Delivered"),
+    )
+    fun eventTime(statusKey: String): Long? =
+        order.events.lastOrNull { it.status == statusKey }?.createdAt
+    val riderEvent = order.events.firstOrNull {
+        it.note?.contains("rider", ignoreCase = true) == true && it.note.contains("assigned", ignoreCase = true)
+    }
+    val cancelled = order.status == "cancelled" || order.status == "rejected"
+    val currentIdx = when (order.status) {
+        "placed" -> 0
+        "accepted" -> 1
+        "preparing" -> 2
+        "ready" -> 3
+        "picked_up" -> 4
+        "on_the_way" -> 5
+        "delivered" -> 6
+        else -> baseStages.indexOfLast { eventTime(it.key) != null }
+    }
+    // Display rows: base stages (+ rider-assigned between ready and picked up),
+    // trimmed to completed stages when cancelled, plus a terminal cancelled row.
+    val rows = mutableListOf<Triple<String, Long?, String>>()
+    for ((idx, stage) in baseStages.withIndex()) {
+        val t = eventTime(stage.key)
+        if (cancelled && t == null) continue
+        val label = if (!cancelled && idx == 0 && order.status == "placed") "Order placed — waiting for restaurant" else stage.label
+        rows.add(Triple(label, t, if (idx == currentIdx && !cancelled) "current" else if (t != null) "done" else "pending"))
+        if (stage.key == "ready" && (riderEvent != null || order.status in listOf("picked_up", "on_the_way", "delivered"))) {
+            rows.add(Triple("Rider assigned", riderEvent?.createdAt, if (riderEvent != null) "done" else "pending"))
+        }
+    }
+    if (cancelled) {
+        val cancelEvent = order.events.lastOrNull { it.status == "cancelled" || it.status == "rejected" }
+        rows.add(Triple(if (order.status == "rejected") "Rejected by restaurant" else "Cancelled", cancelEvent?.createdAt, "cancelled"))
+    }
+    Column {
+        rows.forEachIndexed { index, (label, time, state) ->
+            val isLast = index == rows.lastIndex
+            Row {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    when (state) {
+                        "done" -> Box(
+                            modifier = Modifier.size(26.dp).clip(CircleShape).background(Maroon),
+                            contentAlignment = Alignment.Center,
+                        ) { FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 14.dp) }
+                        "current" -> Box(
+                            modifier = Modifier.size(26.dp).clip(CircleShape).background(BrandOrange),
+                            contentAlignment = Alignment.Center,
+                        ) { Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color.White)) }
+                        "cancelled" -> Box(
+                            modifier = Modifier.size(26.dp).clip(CircleShape).background(Color(0xFFDC2626)),
+                            contentAlignment = Alignment.Center,
+                        ) { FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color.White, size = 14.dp) }
+                        else -> Box(
+                            modifier = Modifier.size(26.dp).clip(CircleShape).background(Color.White).border(2.dp, Color(0xFFE5E0DC), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFD8CDBB))) }
+                    }
+                    if (!isLast) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(30.dp)
+                                .background(if (state == "done" || state == "current") Maroon else Color(0xFFEFE3D8)),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.padding(bottom = if (isLast) 0.dp else 14.dp)) {
+                    Text(
+                        label,
+                        fontSize = 14.5.sp,
+                        fontWeight = if (state == "done" || state == "current") FontWeight.Bold else FontWeight.Normal,
+                        color = when (state) {
+                            "cancelled" -> Color(0xFFB4232E)
+                            "pending" -> Color(0xFF9A909D)
+                            else -> Color(0xFF24132F)
+                        },
+                    )
+                    time?.let {
+                        Text(formatTime(it), fontSize = 12.5.sp, color = Color(0xFF756B78))
+                    }
+                }
+            }
+        }
+        if (!cancelled && order.paymentMethod == "cod") {
+            Spacer(Modifier.height(6.dp))
+            Text("Cash on delivery", fontSize = 13.sp, color = Color(0xFF756B78))
         }
     }
 }
@@ -393,9 +1148,14 @@ private fun TrackingCard(
     customerLat: Double?,
     customerLng: Double?,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text("Live tracking", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text("Live tracking", fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, color = Color(0xFF24132F))
             val t = tracking
             if (t != null && t.available && t.lat != null && t.lng != null) {
                 t.distanceKm?.let { Text("Rider is about $it km away") }
@@ -417,4 +1177,15 @@ private fun TrackingCard(
             }
         }
     }
+}
+
+
+private fun paymentPillLabel(status: String): String = when (status) {
+    "paid" -> "Paid"
+    "cod_due" -> "COD due"
+    "unpaid" -> "Unpaid"
+    "pending_verification" -> "Verifying"
+    "refunded" -> "Refunded"
+    "partially_refunded" -> "Partly refunded"
+    else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }

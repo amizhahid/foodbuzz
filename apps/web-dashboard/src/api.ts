@@ -1,4 +1,4 @@
-const API_BASE: string = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8787").replace(/\/+$/, "");
+export const API_BASE: string = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8787").replace(/\/+$/, "");
 
 export interface SessionUser {
   email: string;
@@ -125,7 +125,9 @@ async function rawFetch(path: string, init: RequestInit): Promise<Json> {
   });
   const json = (await res.json().catch(() => ({}))) as Json;
   if (!res.ok) {
-    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+    const code = typeof json.error === "string" ? json.error : `http_${res.status}`;
+    const errs = (json as { errors?: unknown }).errors;
+    throw new Error(Array.isArray(errs) && errs.length ? `${code}: ${errs.join("; ")}` : code);
   }
   return json;
 }
@@ -190,6 +192,9 @@ export const api = {
   post: <T = Json>(path: string, body?: unknown) =>
     apiFetch<T>(path, { method: "POST", body: body ?? {} }),
   patch: <T = Json>(path: string, body: unknown) => apiFetch<T>(path, { method: "PATCH", body }),
+  put: <T = Json>(path: string, body: unknown) => apiFetch<T>(path, { method: "PUT", body }),
+  delete: <T = Json>(path: string, body?: unknown) =>
+    apiFetch<T>(path, { method: "DELETE", body }),
 };
 
 export function friendlyError(code: string): string {
@@ -209,7 +214,7 @@ export function friendlyError(code: string): string {
 export function formatTaka(poisha: number): string {
   const taka = Math.floor(poisha / 100);
   const remainder = Math.abs(poisha % 100);
-  return remainder === 0 ? `৳${taka}` : `৳${taka}.${String(remainder).padStart(2, "0")}`;
+  return remainder === 0 ? `Tk ${taka}` : `Tk ${taka}.${String(remainder).padStart(2, "0")}`;
 }
 
 export function formatTime(epochMs: number): string {

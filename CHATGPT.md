@@ -244,3 +244,8 @@ Locally, OTP codes are returned in API responses (`devCode`) — **never** enabl
 
 **Current HEAD:** see `git log --oneline -5`. **Staging smoke test:**
 `curl https://foodbuzz-api-staging.amiz.workers.dev/health` → `{"status":"ok","env":"staging",…}`.
+
+
+## 13. Active UI redesign handoff (2026-12-10)
+
+The project owner supplied two visual reference screenshots for the target FoodBuzz app. **Read `docs/REFERENCE_UI_IMPLEMENTATION.md` before any UI work** and ask the owner to attach both reference images in a new AI session. The brief enumerates customer, rider, restaurant partner, admin, and public web screens; defines the existing Midnight Plum / Warm Gold palette; and lists strict requirements to preserve APIs, auth, payments, order logic, permissions, and Cloudflare Free constraints. Current branch for this redesign: `design/full-foodbuzz-reference-ui`. Treat the screenshots as design acceptance criteria, not proof that the implementation is complete. Inspect the code, implement real screens, run builds/tests, and open a PR; never claim visual mockups are implemented until verified.

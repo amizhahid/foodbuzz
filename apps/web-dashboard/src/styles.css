@@ -246,3 +246,51 @@ button { transition: transform .16s ease, box-shadow .16s ease, background .16s 
 button:not(:disabled):hover { box-shadow: 0 7px 18px rgba(36, 19, 47, .12); transform: translateY(-1px); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #c79a45; outline-offset: 3px; }
 ::selection { background: #f4d58d; color: #24132f; }
+
+
+/* Reference UI pass: plum-and-gold console with the same warmth as Android. */
+:root {
+  --bg: #f8f3ea;
+  --card: #fffdf9;
+  --text: #241f27;
+  --muted: #756b78;
+  --accent: #c79a45;
+  --accent-dark: #8a6526;
+  --accent-soft: #f8efd9;
+  --border: #e9e0d4;
+  --sidebar: #24132f;
+  --sidebar-hover: #392447;
+  --shadow: 0 8px 28px rgba(36, 19, 47, .055);
+}
+body { background: var(--bg); }
+.sidebar { background: linear-gradient(180deg, #24132f 0%, #301b3b 100%); }
+.brand-mark { color: #24132f; box-shadow: 0 5px 16px rgba(199,154,69,.2); }
+.side-btn { min-height: 44px; }
+.side-btn.active { background: linear-gradient(135deg, #f4d58d, #c79a45); color: #24132f; box-shadow: 0 6px 16px rgba(199,154,69,.18); }
+.side-user { border-top-color: rgba(248,243,234,.14); }
+.side-logout { border-color: rgba(248,243,234,.15); }
+.topbar { background: rgba(248,243,234,.94); }
+.content { max-width: 1320px; }
+.card, .stat-card { background: #fffdf9; }
+.stat-card { position: relative; overflow: hidden; }
+.stat-card::after { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: linear-gradient(90deg, #f4d58d, #c79a45); opacity: .9; }
+input:focus, select:focus, textarea:focus { outline-color: rgba(199,154,69,.32); }
+.login-bg {
+  background:
+    radial-gradient(800px 460px at 10% 0%, rgba(199,154,69,.18), transparent 58%),
+    radial-gradient(720px 460px at 100% 100%, rgba(199,154,69,.12), transparent 58%),
+    #24132f;
+}
+.login-card { border-color: rgba(244,213,141,.35); box-shadow: 0 28px 80px rgba(0,0,0,.28); }
+.login-card h2 { color: #24132f; }
+@media (max-width: 600px) {
+  .login-card { padding: 28px 22px; border-radius: 24px; }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stat-card { padding: 14px; }
+  .stat-value { font-size: 22px; }
+  table { min-width: 680px; }
+}
+
+/* Tables stay usable on phones via horizontal scroll inside cards. */
+.table-scroll { overflow-x: auto; }
+.table-scroll table { min-width: 640px; }

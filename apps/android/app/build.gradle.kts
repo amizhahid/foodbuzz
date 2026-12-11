@@ -12,8 +12,8 @@ android {
         applicationId = "com.foodbuzz"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 18
+        versionName = "0.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // API base URL: override with -Papi.base.url=https://your-worker.workers.dev/
@@ -43,15 +43,66 @@ android {
         buildConfigField("String", "FIREBASE_APP_ID", "\"${project.findProperty("firebase.app.id") ?: "placeholder"}\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${project.findProperty("firebase.project.id") ?: "placeholder"}\"")
         buildConfigField("String", "FIREBASE_GCM_SENDER_ID", "\"${project.findProperty("firebase.gcm.sender.id") ?: "placeholder"}\"")
+        // Variant identity fields (overridden by the "next" flavor below).
+        buildConfigField("Boolean", "IS_NEXT", "false")
+        buildConfigField("String", "ENVIRONMENT", "\"default\"")
     }
 
-    // ONE unified app: customer / rider / restaurant / admin workspaces chosen after
-    // login by account capabilities (see MainActivity.UnifiedShell). The former
-    // per-role flavours (com.foodbuzz.customer/.rider/.restaurant/.admin) were
-    // replaced by this single package id (com.foodbuzz).
+    // Two independently installable applications from one codebase:
+    //  - standard: the production FoodBuzz app (com.foodbuzz, unchanged identity/versioning).
+    //  - next:     FoodBuzz Next testing app (com.foodbuzz.next), hard-pinned to the
+    //              staging API at build time AND at runtime (see ApiClient.baseUrl()).
+    // Both share all Kotlin/Compose code; only flavor config differs.
+    flavorDimensions += "env"
+    productFlavors {
+        create("standard") {
+            dimension = "env"
+            applicationId = "com.foodbuzz"
+            // versionCode/versionName/API_BASE_URL inherited from defaultConfig.
+        }
+        create("next") {
+            dimension = "env"
+            applicationId = "com.foodbuzz.next"
+            versionCode = 10
+            versionName = "0.10.0-next"
+            // Staging ONLY: unconditional (a -Papi.base.url production value can never leak in).
+            buildConfigField("String", "API_BASE_URL", "\"https://foodbuzz-api-staging.amiz.workers.dev/\"")
+            buildConfigField("Boolean", "IS_NEXT", "true")
+            buildConfigField("String", "ENVIRONMENT", "\"staging\"")
+            // Owner direction (2026-12-11): Next presents as the main FoodBuzz app.
+            // Label change itself is native-fixed in installed builds and needs an approved APK.
+            resValue("string", "app_name", "FoodBuzz")
+        }
+    }
+
+    // ONE unified codebase: customer / rider / restaurant / admin workspaces chosen
+    // after login by account capabilities (see MainActivity.UnifiedShell). The former
+    // per-role flavours were replaced by the single com.foodbuzz app ("standard"
+    // flavor below, identity unchanged) plus the separate "next" testing flavor.
+
+    // Production signing identity (Option A, approved 2026-12-11; see
+    // docs/production-signing-setup.md). INACTIVE until the owner has created
+    // the production keystore locally (interactive keytool, never via an
+    // agent) and loaded the FOODBUZZ_PROD_* values from protected CI secrets.
+    // Staging/debug keeps the default Android debug signing untouched.
+    signingConfigs {
+        create("production") {
+            val ksFile = System.getenv("FOODBUZZ_PROD_KEYSTORE_FILE")
+            val ksPass = System.getenv("FOODBUZZ_PROD_STORE_PASSWORD")
+            val kAlias = System.getenv("FOODBUZZ_PROD_KEY_ALIAS")
+            val kPass = System.getenv("FOODBUZZ_PROD_KEY_PASSWORD")
+            if (!ksFile.isNullOrBlank()) {
+                storeFile = file(ksFile)
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = if (!kPass.isNullOrBlank()) kPass else ksPass
+            }
+        }
+    }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("production")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -82,7 +133,28 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.maplibre.android)
+    implementation(libs.coil.compose)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+// Fail closed: a production (release) assemble/bundle without the owner's
+// FOODBUZZ_PROD_* credentials must never fall back to debug or unsigned
+// signing. Debug/staging tasks are unaffected. See
+// docs/production-signing-setup.md.
+gradle.taskGraph.whenReady {
+    val releaseBuildTasks = allTasks.filter {
+        (it.name.startsWith("assemble") || it.name.startsWith("bundle")) &&
+            it.name.contains("Release", ignoreCase = true)
+    }
+    val hasProdCreds = !System.getenv("FOODBUZZ_PROD_KEYSTORE_FILE").isNullOrBlank() &&
+        !System.getenv("FOODBUZZ_PROD_STORE_PASSWORD").isNullOrBlank() &&
+        !System.getenv("FOODBUZZ_PROD_KEY_ALIAS").isNullOrBlank()
+    if (releaseBuildTasks.isNotEmpty() && !hasProdCreds) {
+        throw GradleException(
+            "Production signing credentials missing (FOODBUZZ_PROD_* env). " +
+                "Release builds fail closed by design; debug/staging builds are unaffected.",
+        )
+    }
 }

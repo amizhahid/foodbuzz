@@ -6,7 +6,7 @@ import {
   computeTotals,
   deliveryFeePoisha,
   haversineKm,
-  pointInPolygon,
+  isInBangladesh,
   type LatLng,
 } from "../lib/pricing";
 import { isValidLatLng, isValidPhone } from "../lib/validate";
@@ -14,6 +14,7 @@ import {
   isPromoCurrentlyValid,
   loadCartState,
   parseModifiers,
+  validatePromoEligibility,
   type PromoRow,
 } from "./cart";
 import { getOrderLocation } from "../lib/tracking";
@@ -47,6 +48,7 @@ interface OrderRow {
   scheduled_at: number | null;
   placed_at: number;
   updated_at: number;
+  business_type?: string | null;
 }
 
 const ORDER_SELECT = `
@@ -54,28 +56,16 @@ const ORDER_SELECT = `
   FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
   WHERE o.id = ?`;
 
-export async function serializeOrder(db: D1Database, orderId: string) {
-  const order = await db.prepare(ORDER_SELECT).bind(orderId).first<OrderRow>();
-  if (!order) return null;
-  const items = await db
-    .prepare(
-      "SELECT name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id = ? ORDER BY rowid",
-    )
-    .bind(orderId)
-    .all<{ name: string; unit_price_poisha: number; qty: number; modifiers_json: string | null; note: string | null }>();
-  const events = await db
-    .prepare(
-      "SELECT status, note, actor_type, created_at FROM order_events WHERE order_id = ? ORDER BY created_at, rowid",
-    )
-    .bind(orderId)
-    .all<{ status: string; note: string | null; actor_type: string; created_at: number }>();
-  const claim = await db
-    .prepare(
-      "SELECT id, method, trx_id, sender_number, amount_poisha, status, created_at FROM payment_claims WHERE order_id = ? ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(orderId)
-    .first<Record<string, unknown>>();
+type OrderItemRow = { name: string; unit_price_poisha: number; qty: number; modifiers_json: string | null; note: string | null };
+type OrderEventRow = { status: string; note: string | null; actor_type: string; created_at: number };
 
+function composeOrder(
+  order: OrderRow,
+  items: OrderItemRow[],
+  events: OrderEventRow[],
+  claim: Record<string, unknown> | null,
+  riderAvatarUrl: string | null,
+) {
   return {
     id: order.id,
     orderCode: order.order_code,
@@ -84,6 +74,7 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     paymentStatus: order.payment_status,
     deliveryType: order.delivery_type,
     restaurantId: order.restaurant_id,
+    businessType: order.business_type === "grocery" ? "grocery" : "restaurant",
     restaurantName: order.restaurant_name,
     customerName: order.customer_name,
     customerPhone: order.customer_phone,
@@ -98,12 +89,13 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     promoCode: order.promo_code,
     distanceKm: order.distance_km,
     riderId: order.rider_id,
+    riderAvatarUrl,
     restaurantRiderName: order.restaurant_rider_name,
     restaurantRiderPhone: order.restaurant_rider_phone,
     scheduledAt: order.scheduled_at,
     placedAt: order.placed_at,
     updatedAt: order.updated_at,
-    items: (items.results ?? []).map((i) => ({
+    items: items.map((i) => ({
       name: i.name,
       unitPricePoisha: i.unit_price_poisha,
       qty: i.qty,
@@ -111,7 +103,7 @@ export async function serializeOrder(db: D1Database, orderId: string) {
       note: i.note,
       lineTotalPoisha: i.unit_price_poisha * i.qty,
     })),
-    events: (events.results ?? []).map((e) => ({
+    events: events.map((e) => ({
       status: e.status,
       note: e.note,
       actorType: e.actor_type,
@@ -131,6 +123,123 @@ export async function serializeOrder(db: D1Database, orderId: string) {
   };
 }
 
+export async function serializeOrder(db: D1Database, orderId: string) {
+  const order = await db.prepare(ORDER_SELECT).bind(orderId).first<OrderRow>();
+  if (!order) return null;
+  const [itemsRes, eventsRes] = await Promise.all([
+    db
+      .prepare(
+        "SELECT name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id = ? ORDER BY rowid",
+      )
+      .bind(orderId)
+      .all<OrderItemRow>(),
+    db
+      .prepare(
+        "SELECT status, note, actor_type, created_at FROM order_events WHERE order_id = ? ORDER BY created_at, rowid",
+      )
+      .bind(orderId)
+      .all<OrderEventRow>(),
+  ]);
+  const claim = await db
+    .prepare(
+      "SELECT id, method, trx_id, sender_number, amount_poisha, status, created_at FROM payment_claims WHERE order_id = ? ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(orderId)
+    .first<Record<string, unknown>>();
+
+  let riderAvatarUrl: string | null = null;
+  if (order.rider_id) {
+    const riderRow = await db
+      .prepare("SELECT u.avatar_url AS avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?")
+      .bind(order.rider_id)
+      .first<{ avatar_url: string | null }>();
+    riderAvatarUrl = riderRow?.avatar_url ?? null;
+  }
+
+  return composeOrder(order, itemsRes.results ?? [], eventsRes.results ?? [], claim ?? null, riderAvatarUrl);
+}
+
+/**
+ * Batch serializer for order lists: a constant number of queries total
+ * (orders, items, events, latest claims, rider avatars) instead of ~5 per
+ * order. Preserves the input ID order and skips missing orders, matching
+ * serializeOrder output exactly.
+ */
+export async function serializeOrders(db: D1Database, orderIds: string[]) {
+  if (orderIds.length === 0) return [];
+  const ph = orderIds.map(() => "?").join(",");
+  const orderRows = await db
+    .prepare(
+      `SELECT o.*, r.name AS restaurant_name FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id IN (${ph})`,
+    )
+    .bind(...orderIds)
+    .all<OrderRow>();
+  const byId = new Map<string, OrderRow>();
+  for (const o of orderRows.results ?? []) byId.set(o.id, o);
+  const uniqueIds = [...new Set(orderIds.filter((id) => byId.has(id)))];
+  if (uniqueIds.length === 0) return [];
+  const ph2 = uniqueIds.map(() => "?").join(",");
+  const [itemsRes, eventsRes, claimsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT order_id, name, unit_price_poisha, qty, modifiers_json, note FROM order_items WHERE order_id IN (${ph2}) ORDER BY order_id, rowid`,
+      )
+      .bind(...uniqueIds)
+      .all<OrderItemRow & { order_id: string }>(),
+    db
+      .prepare(
+        `SELECT order_id, status, note, actor_type, created_at FROM order_events WHERE order_id IN (${ph2}) ORDER BY order_id, created_at, rowid`,
+      )
+      .bind(...uniqueIds)
+      .all<OrderEventRow & { order_id: string }>(),
+    db
+      .prepare(
+        `SELECT order_id, id, method, trx_id, sender_number, amount_poisha, status, created_at FROM payment_claims WHERE order_id IN (${ph2}) ORDER BY order_id, created_at DESC`,
+      )
+      .bind(...uniqueIds)
+      .all<Record<string, unknown> & { order_id: string }>(),
+  ]);
+  const itemsBy = new Map<string, OrderItemRow[]>();
+  for (const i of itemsRes.results ?? []) {
+    const list = itemsBy.get(i.order_id) ?? [];
+    list.push(i);
+    itemsBy.set(i.order_id, list);
+  }
+  const eventsBy = new Map<string, OrderEventRow[]>();
+  for (const e of eventsRes.results ?? []) {
+    const list = eventsBy.get(e.order_id) ?? [];
+    list.push(e);
+    eventsBy.set(e.order_id, list);
+  }
+  const claimBy = new Map<string, Record<string, unknown> & { order_id: string }>();
+  for (const cl of claimsRes.results ?? []) {
+    if (!claimBy.has(cl.order_id)) claimBy.set(cl.order_id, cl);
+  }
+  const riderIds = [...new Set(uniqueIds.map((id) => byId.get(id)?.rider_id).filter((v): v is string => !!v))];
+  const avatarBy = new Map<string, string | null>();
+  if (riderIds.length > 0) {
+    const ph3 = riderIds.map(() => "?").join(",");
+    const avatars = await db
+      .prepare(`SELECT rd.id AS rider_id, u.avatar_url AS avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id IN (${ph3})`)
+      .bind(...riderIds)
+      .all<{ rider_id: string; avatar_url: string | null }>();
+    for (const a of avatars.results ?? []) avatarBy.set(a.rider_id, a.avatar_url);
+  }
+  const out: Array<ReturnType<typeof composeOrder>> = [];
+  for (const id of orderIds) {
+    const o = byId.get(id);
+    if (!o) continue;
+    out.push(composeOrder(
+      o,
+      itemsBy.get(id) ?? [],
+      eventsBy.get(id) ?? [],
+      claimBy.get(id) ?? null,
+      o.rider_id ? (avatarBy.get(o.rider_id) ?? null) : null,
+    ));
+  }
+  return out;
+}
+
 function genOrderCode(): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const bytes = crypto.getRandomValues(new Uint8Array(6));
@@ -146,30 +255,38 @@ interface ZoneRow {
   fee_per_km_poisha: number;
 }
 
+type ZoneFeeResult =
+  | { feePoisha: number; distanceKm: number }
+  | { outsideBangladesh: true }
+  | null;
+
+/**
+ * Nationwide delivery: any dropoff inside Bangladesh is deliverable.
+ * The fee uses the restaurant's own zone rates (or the cheapest zone's rates
+ * when a restaurant has no zone) with the tiered distance formula.
+ */
 async function findZoneAndFee(
   db: D1Database,
-  restaurant: { lat: number | null; lng: number | null },
+  restaurant: { lat: number | null; lng: number | null; zone_id?: string | null },
   dropoff: LatLng,
-): Promise<{ feePoisha: number; distanceKm: number } | null> {
+): Promise<ZoneFeeResult> {
+  if (!isInBangladesh(dropoff)) return { outsideBangladesh: true };
   if (restaurant.lat == null || restaurant.lng == null) return null;
   const distanceKm = haversineKm({ lat: restaurant.lat, lng: restaurant.lng }, dropoff);
-  const zones = await db
-    .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1")
-    .all<ZoneRow>();
-  let best: number | null = null;
-  for (const z of zones.results ?? []) {
-    let polygon: Array<[number, number]>;
-    try {
-      polygon = JSON.parse(z.polygon_json) as Array<[number, number]>;
-    } catch {
-      continue;
-    }
-    if (pointInPolygon(dropoff, polygon)) {
-      const fee = deliveryFeePoisha(distanceKm, z.fee_base_poisha, z.fee_per_km_poisha);
-      if (best == null || fee < best) best = fee;
-    }
-  }
-  return best == null ? null : { feePoisha: best, distanceKm };
+  const zones = restaurant.zone_id
+    ? await db
+        .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1 AND id = ?")
+        .bind(restaurant.zone_id)
+        .all<ZoneRow>()
+    : await db
+        .prepare("SELECT id, polygon_json, fee_base_poisha, fee_per_km_poisha FROM delivery_zones WHERE is_active = 1 ORDER BY fee_base_poisha ASC")
+        .all<ZoneRow>();
+  const rates = (zones.results ?? [])[0];
+  if (!rates) return null;
+  return {
+    feePoisha: deliveryFeePoisha(distanceKm, rates.fee_base_poisha, rates.fee_per_km_poisha),
+    distanceKm,
+  };
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -186,10 +303,10 @@ app.post("/quote", async (c) => {
     return c.json({ error: "cart_empty" }, 422);
   }
   const restaurant = await c.env.DB.prepare(
-    "SELECT id, lat, lng, delivery_mode FROM restaurants WHERE id = ?",
+    "SELECT id, lat, lng, zone_id, delivery_mode FROM restaurants WHERE id = ?",
   )
     .bind(state.restaurant.id)
-    .first<{ id: string; lat: number | null; lng: number | null; delivery_mode: string }>();
+    .first<{ id: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string }>();
   if (!restaurant) return c.json({ error: "restaurant_unavailable" }, 404);
 
   let lat: number | null = null;
@@ -209,10 +326,13 @@ app.post("/quote", async (c) => {
 
   const zoneFee = await findZoneAndFee(c.env.DB, restaurant, { lat, lng });
   if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+  if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
 
   let promo: PromoRow | null = null;
   if (state.promo) {
-    if (!isPromoCurrentlyValid(state.promo)) return c.json({ error: "promo_no_longer_valid" }, 422);
+    const eligibilityError = await validatePromoEligibility(c.env.DB, state.promo, user.id, state.cart?.restaurant_id ?? null);
+    if (eligibilityError === "invalid_promo") return c.json({ error: "promo_no_longer_valid" }, 422);
+    if (eligibilityError) return c.json({ error: eligibilityError }, 422);
     promo = state.promo;
   }
   const totals = computeTotals({
@@ -297,10 +417,10 @@ app.post("/", async (c) => {
     return c.json({ error: "cart_empty" }, 422);
   }
   const restaurant = await c.env.DB.prepare(
-    "SELECT id, name, lat, lng, delivery_mode, is_open, is_active FROM restaurants WHERE id = ?",
+    "SELECT id, name, lat, lng, zone_id, delivery_mode, is_open, is_active, business_type FROM restaurants WHERE id = ?",
   )
     .bind(state.restaurant.id)
-    .first<{ id: string; name: string; lat: number | null; lng: number | null; delivery_mode: string; is_open: number; is_active: number }>();
+    .first<{ id: string; name: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string; is_open: number; is_active: number }>();
   if (!restaurant || restaurant.is_active !== 1) return c.json({ error: "restaurant_unavailable" }, 404);
   if (restaurant.is_open !== 1) return c.json({ error: "restaurant_closed" }, 409);
 
@@ -335,11 +455,34 @@ app.post("/", async (c) => {
 
   const zoneFee = await findZoneAndFee(c.env.DB, restaurant, { lat, lng });
   if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+  if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
+
+  // Items revalidation at checkout: every cart item must still exist, be
+  // available, in stock and not hidden (prices themselves were computed
+  // server-side at add-to-cart time and are never client-supplied).
+  {
+    const ids = [...new Set(state.items.map((i) => i.menuItemId))];
+    if (ids.length) {
+      const placeholders = ids.map(() => "?").join(",");
+      const availRows = await c.env.DB.prepare(
+        `SELECT id, is_available, stock_status, is_hidden FROM menu_items WHERE id IN (${placeholders})`,
+      ).bind(...ids).all<{ id: string; is_available: number; stock_status: string; is_hidden: number }>();
+      const availById = new Map((availRows.results ?? []).map((r) => [r.id, r]));
+      for (const item of state.items) {
+        const row = availById.get(item.menuItemId);
+        if (!row || row.is_available !== 1 || row.is_hidden === 1 || row.stock_status === "out_of_stock") {
+          return c.json({ error: "item_no_longer_available", itemName: item.name }, 422);
+        }
+      }
+    }
+  }
 
   // Promo revalidation at checkout (applicability + usage limits may have changed).
   let promo: PromoRow | null = null;
   if (state.promo) {
-    if (!isPromoCurrentlyValid(state.promo)) return c.json({ error: "promo_no_longer_valid" }, 422);
+    const eligibilityError = await validatePromoEligibility(c.env.DB, state.promo, user.id, state.cart?.restaurant_id ?? null);
+    if (eligibilityError === "invalid_promo") return c.json({ error: "promo_no_longer_valid" }, 422);
+    if (eligibilityError) return c.json({ error: eligibilityError }, 422);
     promo = state.promo;
   }
   const totals = computeTotals({
@@ -356,16 +499,19 @@ app.post("/", async (c) => {
   const orderCode = genOrderCode();
   const paymentStatus = paymentMethod === "cod" ? "cod_due" : "unpaid";
 
+  let promoIncrementedId: string | null = null;
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO orders (id, order_code, user_id, restaurant_id, address_id, address_text, lat, lng,
+      `INSERT INTO orders (id, order_code, user_id, restaurant_id, business_type, address_id, address_text, lat, lng,
          customer_name, customer_phone, delivery_instructions,
          subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
          promo_id, promo_code, distance_km,
          payment_method, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?)`,
     ).bind(
-      orderId, orderCode, user.id, restaurant.id, addressId, addressText, lat, lng,
+      orderId, orderCode, user.id, restaurant.id,
+      (restaurant as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
+      addressId, addressText, lat, lng,
       customerName, customerPhone, instructions,
       state.subtotalPoisha, totals.discountPoisha, zoneFee.feePoisha, totals.totalPoisha,
       promo?.id ?? null, promo?.code ?? null, Math.round(zoneFee.distanceKm * 100) / 100,
@@ -387,8 +533,18 @@ app.post("/", async (c) => {
     );
   }
   if (promo) {
+    // Transaction-safe usage cap: conditional increment first; the order
+    // batch below includes the redemption ledger row recording the exact
+    // discount this order consumed.
+    const incr = await c.env.DB.prepare(
+      "UPDATE promos SET used_count = used_count + 1 WHERE id = ? AND (usage_limit IS NULL OR used_count < usage_limit)",
+    ).bind(promo.id).run();
+    if ((incr.meta?.changes ?? 0) === 0) return c.json({ error: "promo_usage_limit_reached" }, 422);
+    promoIncrementedId = promo.id;
     statements.push(
-      c.env.DB.prepare("UPDATE promos SET used_count = used_count + 1 WHERE id = ?").bind(promo.id),
+      c.env.DB.prepare(
+        "INSERT INTO promo_redemptions (id, promo_id, user_id, order_id, discount_poisha, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(randomId(), promo.id, user.id, orderId, totals.discountPoisha, now),
     );
   }
   statements.push(
@@ -403,7 +559,17 @@ app.post("/", async (c) => {
     );
   }
 
-  await c.env.DB.batch(statements);
+  try {
+    await c.env.DB.batch(statements);
+  } catch (err) {
+    if (promoIncrementedId) {
+      await c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?")
+        .bind(promoIncrementedId)
+        .run()
+        .catch(() => undefined);
+    }
+    throw err;
+  }
 
   const ownerRow = await c.env.DB.prepare("SELECT owner_user_id FROM restaurants WHERE id = ?")
     .bind(restaurant.id)
@@ -440,11 +606,7 @@ app.get("/", async (c) => {
   )
     .bind(user.id, limit, offset)
     .all<{ id: string }>();
-  const orders = [];
-  for (const r of rows.results ?? []) {
-    const o = await serializeOrder(c.env.DB, r.id);
-    if (o) orders.push(o);
-  }
+  const orders = await serializeOrders(c.env.DB, (rows.results ?? []).map((r) => r.id));
   return c.json({ items: orders });
 });
 

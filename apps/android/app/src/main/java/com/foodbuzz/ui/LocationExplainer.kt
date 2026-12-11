@@ -44,7 +44,7 @@ fun LocationExplainer(onContinue: () -> Unit) {
         )
         Spacer(Modifier.height(24.dp))
         Row(verticalAlignment = Alignment.Top) {
-            Text("📍", fontSize = 24.sp)
+            FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 26.dp)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("Searching the best restaurants and shops near you", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
@@ -53,7 +53,7 @@ fun LocationExplainer(onContinue: () -> Unit) {
         }
         Spacer(Modifier.height(20.dp))
         Row(verticalAlignment = Alignment.Top) {
-            Text("🚴", fontSize = 24.sp)
+            FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 26.dp)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("Receiving more accurate and faster delivery", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)

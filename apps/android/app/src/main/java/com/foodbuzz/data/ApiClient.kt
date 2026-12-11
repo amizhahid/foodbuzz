@@ -1,15 +1,27 @@
 package com.foodbuzz.data
 
 import com.foodbuzz.BuildConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.MediaType.Companion.toMediaType
+import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** API error carrying the server's machine-readable `error` code (e.g. "cart_has_other_restaurant"). */
@@ -22,12 +34,28 @@ data class Session(
     val role: String,
 )
 
-data class Me(val email: String, val displayName: String?, val phone: String?, val role: String = "")
+data class Me(
+    val email: String,
+    val displayName: String?,
+    val phone: String?,
+    val role: String = "",
+    val emailVerified: Boolean = false,
+)
 
 data class RestaurantSummary(
     val id: String,
     val name: String,
     val description: String?,
+    val imageUrl: String?,
+    val logoUrl: String? = null,
+    val coverUrl: String? = null,
+    val etaMinutes: Int? = null,
+    val cuisine: String? = null,
+    val cuisineId: String? = null,
+    val businessType: String = "restaurant",
+    val distanceKm: Double? = null,
+    val offer: DiscoveryOffer? = null,
+    val addressText: String?,
     val deliveryMode: String,
     val ratingAvg: Double,
     val ratingCount: Int,
@@ -52,15 +80,37 @@ data class MenuItem(
     val name: String,
     val description: String?,
     val pricePoisha: Int,
+    val imageUrl: String?,
     val isVeg: Boolean,
     val isAvailable: Boolean,
     val modifiers: List<ModifierGroup>,
+    val compareAtPoisha: Int? = null,
+    val stockStatus: String = "in_stock",
+    val isHidden: Boolean = false,
+    val prepTimeMin: Int? = null,
+    val ingredients: String? = null,
+    val dietaryInfo: String? = null,
+    val isFeatured: Boolean = false,
+    val globalCategoryId: String? = null,
+    val globalCategoryName: String? = null,
+) {
+    val isSoldOut: Boolean get() = stockStatus == "out_of_stock" || !isAvailable
+}
+
+data class GlobalCategory(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val imageUrl: String? = null,
+    val sortOrder: Int = 0,
+    val isActive: Boolean = true,
 )
 
 data class MenuData(
     val restaurant: RestaurantSummary,
     val categories: List<MenuCategory>,
     val items: List<MenuItem>,
+    val globalCategories: List<GlobalCategory> = emptyList(),
 )
 
 data class ModifierSnapshot(
@@ -74,6 +124,7 @@ data class CartItem(
     val id: String,
     val menuItemId: String,
     val name: String,
+    val imageUrl: String? = null,
     val unitPricePoisha: Int,
     val qty: Int,
     val note: String?,
@@ -136,18 +187,46 @@ data class RestaurantReview(
     val comment: String?,
     val customerName: String,
     val createdAt: Long,
+    val userId: String? = null,
+    val orderId: String? = null,
+    val isVerified: Boolean = false,
+    val ownerReply: String? = null,
+    val ownerReplyAt: Long? = null,
+    val mine: Boolean = false,
 )
 
 data class ReviewsData(
     val ratingAvg: Double,
     val ratingCount: Int,
     val items: List<RestaurantReview>,
+    val distribution: Map<Int, Int> = emptyMap(),
+)
+
+data class AdminReview(
+    val id: String,
+    val restaurantId: String,
+    val restaurantName: String,
+    val customerName: String,
+    val rating: Int,
+    val comment: String?,
+    val createdAt: Long,
+    val orderId: String?,
+    val isHidden: Boolean,
+    val moderationReason: String?,
 )
 
 data class PartnerRestaurant(
     val id: String,
     val name: String,
+    val imageUrl: String? = null,
+    val logoImageId: String? = null,
+    val logoUrl: String? = null,
+    val coverImageId: String? = null,
+    val coverUrl: String? = null,
+    val galleryImageIds: List<String> = emptyList(),
+    val galleryUrls: List<String> = emptyList(),
     val deliveryMode: String,
+    val businessType: String = "restaurant",
     val commissionPercent: Double,
     val isOpen: Boolean,
     val isActive: Boolean,
@@ -162,11 +241,50 @@ data class PartnerMenuItem(
     val pricePoisha: Int,
     val isVeg: Boolean,
     val isAvailable: Boolean,
+    val imageUrl: String? = null,
+    val compareAtPoisha: Int? = null,
+    val stockStatus: String = "in_stock",
+    val isHidden: Boolean = false,
+    val prepTimeMin: Int? = null,
+    val ingredients: String? = null,
+    val dietaryInfo: String? = null,
+    val isFeatured: Boolean = false,
+    val modifiers: List<ModifierGroup> = emptyList(),
+    val globalCategoryId: String? = null,
+) {
+    val derivedStatus: String get() = when {
+        isHidden -> "hidden"
+        stockStatus == "out_of_stock" || !isAvailable -> "out_of_stock"
+        else -> "available"
+    }
+}
+
+data class PartnerCoupon(
+    val id: String,
+    val code: String,
+    val campaignName: String?,
+    val description: String?,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int?,
+    val minOrderPoisha: Int,
+    val startsAt: Long?,
+    val endsAt: Long?,
+    val usageLimit: Int?,
+    val maxPerCustomer: Int?,
+    val usedCount: Int,
+    val remainingUses: Int?,
+    val discountGivenPoisha: Int,
+    val ordersGenerated: Int,
+    val isActive: Boolean,
+    val status: String,
+    val createdAt: Long,
 )
 
 data class PartnerMenu(
     val categories: List<MenuCategory>,
     val items: List<PartnerMenuItem>,
+    val globalCategories: List<GlobalCategory> = emptyList(),
 )
 
 data class AdminStats(
@@ -194,6 +312,7 @@ data class AdminPaymentClaim(
 data class AdminRider(
     val id: String,
     val name: String?,
+    val avatarUrl: String? = null,
     val email: String,
     val phone: String?,
     val vehicleType: String?,
@@ -203,14 +322,225 @@ data class AdminRider(
     val isActive: Boolean,
 )
 
+data class AdminUser(
+    val id: String,
+    val email: String,
+    val name: String?,
+    val phone: String?,
+    val role: String,
+    val emailVerified: Boolean,
+    val isActive: Boolean,
+    val createdAt: Long,
+)
+
 data class AdminRestaurant(
     val id: String,
     val name: String,
+    val businessType: String = "restaurant",
     val deliveryMode: String,
     val commissionPercent: Double,
     val isOpen: Boolean,
     val isActive: Boolean,
     val ownerEmail: String?,
+    val logoImageId: String? = null,
+    val logoUrl: String? = null,
+    val coverImageId: String? = null,
+    val coverUrl: String? = null,
+    val galleryImageIds: List<String> = emptyList(),
+    val galleryUrls: List<String> = emptyList(),
+)
+
+/** Unified profile payload (GET /v1/profile) shared by all four workspaces. */
+data class UnifiedProfile(
+    val id: String,
+    val email: String,
+    val displayName: String?,
+    val phone: String?,
+    val role: String,
+    val emailVerified: Boolean,
+    val avatarUrl: String?,
+    val notificationsEnabled: Boolean,
+    val offersEnabled: Boolean,
+    val canEditPhoto: Boolean,
+    val canChangePassword: Boolean,
+    val canEditNotifications: Boolean,
+    val brandingAccess: String,
+    val canManageVerification: Boolean,
+    val restaurantId: String? = null,
+    val restaurantName: String? = null,
+    val restaurantImageUrl: String? = null,
+    val logoImageId: String? = null,
+    val logoUrl: String? = null,
+    val coverImageId: String? = null,
+    val coverUrl: String? = null,
+    val galleryImageIds: List<String> = emptyList(),
+    val galleryUrls: List<String> = emptyList(),
+    val riderVerified: Boolean? = null,
+    val riderVehicleType: String? = null,
+    val riderVehicleNumber: String? = null,
+)
+
+data class HomeBanner(
+    val id: String,
+    val title: String,
+    val subtitle: String?,
+    val imageUrl: String?,
+    val ctaLabel: String?,
+    val targetType: String,
+    val targetValue: String?,
+    val sortOrder: Int = 0,
+    val isActive: Boolean = true,
+)
+
+data class MerchCollection(
+    val id: String,
+    val slug: String,
+    val title: String,
+    val description: String?,
+    val bannerImageId: String?,
+    val bannerUrl: String?,
+    val startTime: String,
+    val endTime: String,
+    val daysOfWeek: List<Int>,
+    val campaignStartsAt: Long? = null,
+    val campaignEndsAt: Long? = null,
+    val displayOrder: Int,
+    val isActive: Boolean,
+    val itemCount: Int = 0,
+    val cuisineIds: List<String> = emptyList(),
+)
+
+data class MerchPlacement(
+    val id: String,
+    val section: String,
+    val restaurantId: String?,
+    val restaurantName: String?,
+    val menuItemId: String?,
+    val menuItemName: String?,
+    val sortOrder: Int,
+    val isActive: Boolean,
+    val startsAt: Long? = null,
+    val endsAt: Long? = null,
+    val collectionId: String? = null,
+    val collectionTitle: String? = null,
+)
+
+data class MerchMenuItemOption(
+    val id: String,
+    val name: String,
+    val pricePoisha: Int,
+    val isAvailable: Boolean,
+    val stockStatus: String,
+)
+
+data class DiscoveryOffer(
+    val id: String = "",
+    val code: String,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int? = null,
+    val minOrderPoisha: Int = 0,
+    val description: String? = null,
+    val campaignName: String? = null,
+    val endsAt: Long? = null,
+)
+
+data class DiscoveryProduct(
+    val id: String,
+    val name: String,
+    val imageUrl: String?,
+    val pricePoisha: Int,
+    val compareAtPoisha: Int?,
+    val isVeg: Boolean,
+    val isAvailable: Boolean,
+    val stockStatus: String,
+    val prepTimeMin: Int?,
+    val modifiers: List<ModifierGroup>,
+    val restaurantId: String,
+    val restaurantName: String,
+) {
+    val isSoldOut: Boolean get() = stockStatus == "out_of_stock" || !isAvailable
+
+    fun toMenuItem(): MenuItem = MenuItem(
+        id = id,
+        categoryId = null,
+        name = name,
+        description = null,
+        pricePoisha = pricePoisha,
+        imageUrl = imageUrl,
+        isVeg = isVeg,
+        isAvailable = isAvailable,
+        modifiers = modifiers,
+        compareAtPoisha = compareAtPoisha,
+        stockStatus = stockStatus,
+        prepTimeMin = prepTimeMin,
+        isFeatured = true,
+    )
+}
+
+data class DiscoveryPromo(
+    val id: String,
+    val code: String,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int? = null,
+    val minOrderPoisha: Int = 0,
+    val description: String? = null,
+    val campaignName: String? = null,
+    val endsAt: Long? = null,
+    val restaurantId: String? = null,
+    val restaurantName: String? = null,
+    val restaurantImageUrl: String? = null,
+)
+
+data class DiscoverySection(
+    val key: String,
+    val title: String,
+    val type: String,
+    val order: Int,
+    val layout: String = "carousel",
+    val seeAll: Boolean = true,
+    val emptyBehavior: String = "hide",
+    val card: RemoteCardConfig? = null,
+    val description: String? = null,
+    val bannerImageUrl: String? = null,
+    val startTime: String? = null,
+    val endTime: String? = null,
+    val restaurants: List<RestaurantSummary> = emptyList(),
+    val products: List<DiscoveryProduct> = emptyList(),
+    val promos: List<DiscoveryPromo> = emptyList(),
+)
+
+data class ExploredPage(
+    val items: List<RestaurantSummary>,
+    val total: Int,
+    val cuisines: List<GlobalCategory>,
+)
+
+data class HomeCoupon(
+    val code: String,
+    val description: String?,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int?,
+    val minOrderPoisha: Int,
+    val campaignName: String? = null,
+    val endsAt: Long? = null,
+)
+
+data class AdminPromo(
+    val id: String,
+    val code: String,
+    val description: String?,
+    val type: String,
+    val value: Int,
+    val maxDiscountPoisha: Int?,
+    val minOrderPoisha: Int,
+    val startsAt: Long?,
+    val endsAt: Long?,
+    val usageLimit: Int?,
+    val usedCount: Int,
+    val isActive: Boolean,
 )
 
 data class TrackingInfo(
@@ -263,6 +593,7 @@ data class Order(
     val events: List<OrderEvent>,
     val paymentClaim: PaymentClaim?,
     val placedAt: Long,
+    val riderAvatarUrl: String? = null,
 )
 
 /**
@@ -283,12 +614,69 @@ object ApiClient {
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    private fun url(path: String) = BuildConfig.API_BASE_URL.trimEnd('/') + path
+    private fun url(path: String) = baseUrl().trimEnd('/') + path
 
-    private data class Raw(val status: Int, val body: String)
+    // FoodBuzz Next (com.foodbuzz.next) is hard-pinned to staging at runtime,
+    // independent of the build-time API_BASE_URL, so the testing app can
+    // never reach production even if built with a production -Papi.base.url.
+    // The standard app keeps its configured API_BASE_URL untouched.
+    private fun baseUrl(): String =
+        if (BuildConfig.IS_NEXT) "https://foodbuzz-api-staging.amiz.workers.dev/" else BuildConfig.API_BASE_URL
 
-    private fun execute(request: Request): Raw =
-        client.newCall(request).execute().use { Raw(it.code, it.body?.string().orEmpty()) }
+    /** Resolves API-relative image paths (e.g. /v1/partner/images/:id) for Coil. */
+    fun absoluteImageUrl(path: String?): String? {
+        if (path.isNullOrBlank()) return null
+        return if (path.startsWith("http")) path else url(path)
+    }
+
+    private data class Raw(val status: Int, val body: String, val etag: String? = null)
+
+    /**
+     * Cancellable HTTP execution: uses OkHttp's async enqueue and cancels the
+     * underlying call when the awaiting coroutine is cancelled (e.g. the
+     * workspace screen is disposed during a switch), instead of blocking a
+     * dispatcher thread until the socket times out. Resume-once is guarded
+     * by the continuation's active state; the response body is fully read
+     * inside use{} before resuming.
+     */
+    private suspend fun execute(request: Request): Raw = suspendCancellableCoroutine { cont ->
+        val startedNs = System.nanoTime()
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (BuildConfig.IS_NEXT) {
+                    val ms = (System.nanoTime() - startedNs) / 1_000_000
+                    Log.d("FBPerf", "${request.method} ${request.url.encodedPath} -> FAILED ${e.javaClass.simpleName} in ${ms}ms")
+                }
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val raw = response.use { Raw(it.code, it.body?.string().orEmpty(), it.header("ETag")) }
+                if (BuildConfig.IS_NEXT) {
+                    val ms = (System.nanoTime() - startedNs) / 1_000_000
+                    Log.d("FBPerf", "${request.method} ${request.url.encodedPath} -> ${raw.status} in ${ms}ms")
+                }
+                if (cont.isActive) cont.resume(raw)
+            }
+        })
+    }
+
+    /**
+     * JSON-null-safe string read. Android's org.json coerces JSONObject.NULL
+     * to the literal string "null" via optString, which previously leaked
+     * into UI text (promo cards showing "null"). Treat null/blank/"null"
+     * uniformly as absent.
+     */
+    private fun JSONObject.optStr(key: String): String? {
+        if (isNull(key)) return null
+        val v = optString(key)
+        return if (v.isBlank() || v == "null") null else v
+    }
+
+    private fun JSONObject.optStr(key: String, fallbackKey: String): String? =
+        optStr(key) ?: optStr(fallbackKey)
 
     private fun parse(raw: Raw): JSONObject {
         val json = runCatching { JSONObject(raw.body) }.getOrElse { JSONObject() }
@@ -309,7 +697,37 @@ object ApiClient {
         return builder.build()
     }
 
+    // In-flight GET deduplication (no response caching): concurrent identical
+    // GETs (e.g. rapid workspace switching re-entering a dashboard) share one
+    // network call. Keys include the access-token hash, so data can never be
+    // shared across accounts/roles; entries are removed on completion, so
+    // nothing is ever served stale.
+    private val inFlightLock = Any()
+    private val inFlight = HashMap<String, Deferred<JSONObject>>()
+    private val dedupeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private suspend fun request(
+        path: String,
+        method: String = "GET",
+        body: JSONObject? = null,
+        auth: Boolean = false,
+    ): JSONObject {
+        if (method != "GET") return requestInternal(path, method, body, auth)
+        val key = path + "|" + if (auth) (accessToken?.hashCode() ?: 0).toString() else "-"
+        val deferred: Deferred<JSONObject> = synchronized(inFlightLock) {
+            inFlight[key] ?: dedupeScope.async { requestInternal(path, method, body, auth) }
+                .also { inFlight[key] = it }
+        }
+        try {
+            return deferred.await()
+        } finally {
+            synchronized(inFlightLock) {
+                if (inFlight[key] === deferred) inFlight.remove(key)
+            }
+        }
+    }
+
+    private suspend fun requestInternal(
         path: String,
         method: String = "GET",
         body: JSONObject? = null,
@@ -324,7 +742,7 @@ object ApiClient {
         parse(raw)
     }
 
-    private fun tryRefresh(): Boolean {
+    private suspend fun tryRefresh(): Boolean {
         val token = refreshToken ?: return false
         val body = JSONObject().put("refreshToken", token)
         val req = Request.Builder()
@@ -351,6 +769,22 @@ object ApiClient {
     fun applySession(session: Session) {
         accessToken = session.accessToken
         refreshToken = session.refreshToken
+    }
+
+    /**
+     * Conditional remote-config fetch (FoodBuzz Next only; the standard
+     * build returns null without touching the network — the two variants
+     * are configured independently). Returns HTTP status so callers can
+     * keep last-known-good on 304/errors/invalid payloads.
+     */
+    suspend fun fetchRemoteConfigRaw(ifNoneMatch: String?): ConfigFetchResult? {
+        if (!BuildConfig.IS_NEXT) return null
+        return withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url(url("/v1/config")).get()
+            if (!ifNoneMatch.isNullOrBlank()) builder.header("If-None-Match", ifNoneMatch)
+            val raw = execute(builder.build())
+            ConfigFetchResult(raw.status, raw.etag, raw.body.takeIf { raw.status == 200 })
+        }
     }
 
     suspend fun logout() {
@@ -469,9 +903,10 @@ object ApiClient {
         val user = request("/v1/me", auth = true).optJSONObject("user") ?: JSONObject()
         return Me(
             email = user.optString("email"),
-            displayName = user.optString("displayName").ifBlank { null },
-            phone = user.optString("phone").ifBlank { null },
+            displayName = user.optStr("displayName"),
+            phone = user.optStr("phone"),
             role = user.optString("role"),
+            emailVerified = user.optBoolean("emailVerified"),
         )
     }
 
@@ -484,7 +919,18 @@ object ApiClient {
     private fun parseRestaurant(json: JSONObject): RestaurantSummary = RestaurantSummary(
         id = json.optString("id"),
         name = json.optString("name"),
-        description = json.optString("description").ifBlank { null },
+        description = json.optStr("description"),
+        imageUrl = json.optString("image_url", json.optString("imageUrl")).ifBlank { null },
+        logoUrl = json.optStr("logoUrl"),
+        coverUrl = json.optStr("coverUrl"),
+        etaMinutes = if (json.isNull("etaMinutes") && json.isNull("eta_minutes")) null
+            else json.optInt("etaMinutes", json.optInt("eta_minutes")),
+        cuisine = json.optStr("cuisine"),
+        cuisineId = json.optStr("cuisineId"),
+        businessType = json.optString("businessType").takeIf { it == "grocery" } ?: "restaurant",
+        distanceKm = if (json.isNull("distanceKm")) null else json.optDouble("distanceKm"),
+        offer = json.optJSONObject("offer")?.let { parseDiscoveryOffer(it) },
+        addressText = json.optString("address_text", json.optString("addressText")).ifBlank { null },
         deliveryMode = json.optString("delivery_mode", json.optString("deliveryMode", "both")),
         ratingAvg = json.optDouble("rating_avg", json.optDouble("ratingAvg", 0.0)),
         ratingCount = json.optInt("rating_count", json.optInt("ratingCount", 0)),
@@ -495,6 +941,244 @@ object ApiClient {
         val path = if (query.isBlank()) "/v1/restaurants" else "/v1/restaurants?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
         val items = request(path).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i -> parseRestaurant(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    // ── Homepage slider + coupons (public) ──────────────────────────────────
+
+    private fun parseBanner(json: JSONObject): HomeBanner = HomeBanner(
+        id = json.optString("id"),
+        title = json.optString("title"),
+        subtitle = json.optString("subtitle").ifBlank { null },
+        imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
+        ctaLabel = json.optStr("ctaLabel"),
+        targetType = json.optString("targetType", "none"),
+        targetValue = json.optString("targetValue").ifBlank { null },
+        sortOrder = json.optInt("sortOrder"),
+        isActive = json.optBoolean("isActive", true),
+    )
+
+    private fun parseGlobalCategory(json: JSONObject): GlobalCategory = GlobalCategory(
+        id = json.optString("id"),
+        name = json.optString("name"),
+        description = json.optStr("description"),
+        imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
+        sortOrder = json.optInt("sortOrder", json.optInt("sort_order")),
+        isActive = json.optBoolean("isActive", true),
+    )
+
+    private fun parseGlobalCategories(json: JSONObject?, key: String = "globalCategories"): List<GlobalCategory> {
+        val arr = json?.optJSONArray(key) ?: return emptyList()
+        return List(arr.length()) { parseGlobalCategory(arr.optJSONObject(it) ?: JSONObject()) }
+    }
+
+    private fun parseDiscoveryOffer(json: JSONObject): DiscoveryOffer = DiscoveryOffer(
+        id = json.optString("id"),
+        code = json.optString("code"),
+        type = json.optString("type"),
+        value = json.optInt("value"),
+        maxDiscountPoisha = if (json.isNull("maxDiscountPoisha")) null else json.optInt("maxDiscountPoisha"),
+        minOrderPoisha = json.optInt("minOrderPoisha"),
+        description = json.optStr("description"),
+        campaignName = json.optStr("campaignName"),
+        endsAt = if (json.isNull("endsAt")) null else json.optLong("endsAt"),
+    )
+
+    private fun parseModifierGroups(json: JSONArray?): List<ModifierGroup> {
+        if (json == null) return emptyList()
+        return List(json.length()) { g ->
+            val group = json.optJSONObject(g) ?: JSONObject()
+            val optsJson = group.optJSONArray("options") ?: JSONArray()
+            val options = List(optsJson.length()) { o ->
+                val opt = optsJson.optJSONObject(o) ?: JSONObject()
+                ModifierOption(opt.optString("id"), opt.optString("name"), opt.optInt("priceDeltaPoisha"))
+            }
+            ModifierGroup(
+                group.optString("id"),
+                group.optString("name"),
+                group.optInt("minSelect"),
+                group.optInt("maxSelect"),
+                options,
+            )
+        }
+    }
+
+    private fun parseDiscoveryProduct(json: JSONObject): DiscoveryProduct = DiscoveryProduct(
+        id = json.optString("id"),
+        name = json.optString("name"),
+        imageUrl = json.optStr("imageUrl"),
+        pricePoisha = json.optInt("pricePoisha"),
+        compareAtPoisha = if (json.isNull("compareAtPoisha")) null else json.optInt("compareAtPoisha"),
+        isVeg = json.optBoolean("isVeg"),
+        isAvailable = json.optBoolean("isAvailable"),
+        stockStatus = json.optString("stockStatus", "in_stock"),
+        prepTimeMin = if (json.isNull("prepTimeMin")) null else json.optInt("prepTimeMin"),
+        modifiers = parseModifierGroups(json.optJSONArray("modifiers")),
+        restaurantId = json.optString("restaurantId"),
+        restaurantName = json.optString("restaurantName"),
+    )
+
+    private fun parseDiscoveryPromo(json: JSONObject): DiscoveryPromo {
+        val offer = parseDiscoveryOffer(json)
+        return DiscoveryPromo(
+            id = offer.id,
+            code = offer.code,
+            type = offer.type,
+            value = offer.value,
+            maxDiscountPoisha = offer.maxDiscountPoisha,
+            minOrderPoisha = offer.minOrderPoisha,
+            description = offer.description,
+            campaignName = offer.campaignName,
+            endsAt = offer.endsAt,
+            restaurantId = json.optString("restaurantId").ifBlank { null },
+            restaurantName = json.optStr("restaurantName"),
+            restaurantImageUrl = json.optStr("restaurantImageUrl"),
+        )
+    }
+
+    /** One homepage discovery request for every merchandising section. */
+    suspend fun fetchDiscoveryHome(lat: Double? = null, lng: Double? = null, area: String? = null): List<DiscoverySection> {
+        val params = mutableListOf<String>()
+        if (lat != null && lng != null) {
+            params.add("lat=$lat")
+            params.add("lng=$lng")
+        } else if (!area.isNullOrBlank()) {
+            params.add("area=${java.net.URLEncoder.encode(area, "UTF-8")}")
+        }
+        val path = if (params.isEmpty()) "/v1/discovery/home" else "/v1/discovery/home?" + params.joinToString("&")
+        val sectionsJson = request(path).optJSONArray("sections") ?: JSONArray()
+        return List(sectionsJson.length()) { i ->
+            val sec = sectionsJson.optJSONObject(i) ?: JSONObject()
+            val itemsJson = sec.optJSONArray("items") ?: JSONArray()
+            val type = sec.optString("type")
+            DiscoverySection(
+                key = sec.optString("key"),
+                title = sec.optString("title"),
+                type = type,
+                order = sec.optInt("order"),
+                description = sec.optStr("description"),
+                bannerImageUrl = sec.optStr("bannerImageUrl"),
+                startTime = sec.optStr("startTime"),
+                endTime = sec.optStr("endTime"),
+                restaurants = when (type) {
+                    "restaurant_carousel", "banner" ->
+                        List(itemsJson.length()) { j -> parseRestaurant(itemsJson.optJSONObject(j) ?: JSONObject()) }
+                    "collection" -> {
+                        val arr = sec.optJSONArray("restaurants") ?: JSONArray()
+                        List(arr.length()) { j -> parseRestaurant(arr.optJSONObject(j) ?: JSONObject()) }
+                    }
+                    else -> emptyList()
+                },
+                products = when (type) {
+                    "product_carousel" ->
+                        List(itemsJson.length()) { j -> parseDiscoveryProduct(itemsJson.optJSONObject(j) ?: JSONObject()) }
+                    "collection" -> {
+                        val arr = sec.optJSONArray("products") ?: JSONArray()
+                        List(arr.length()) { j -> parseDiscoveryProduct(arr.optJSONObject(j) ?: JSONObject()) }
+                    }
+                    else -> emptyList()
+                },
+                promos = if (type == "promo_carousel") {
+                    List(itemsJson.length()) { j -> parseDiscoveryPromo(itemsJson.optJSONObject(j) ?: JSONObject()) }
+                } else {
+                    emptyList()
+                },
+            )
+        }
+    }
+
+    /** Grocery shops only (backend-enforced business_type=grocery). */
+    suspend fun fetchGroceryShops(cuisineId: String? = null): List<RestaurantSummary> {
+        val path = if (cuisineId.isNullOrBlank()) "/v1/grocery/shops?limit=50" else "/v1/grocery/shops?limit=50&cuisine=$cuisineId"
+        val items = request(path).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { parseRestaurant(items.optJSONObject(it) ?: JSONObject()) }
+    }
+
+    data class GroceryShopDetail(
+        val shop: RestaurantSummary?,
+        val items: List<MenuItem>,
+    )
+
+    /** Grocery shop detail with products (same MenuItem model as food menus). */
+    suspend fun fetchGroceryShop(shopId: String): GroceryShopDetail {
+        val json = request("/v1/grocery/shops/$shopId")
+        val shop = json.optJSONObject("shop")?.let { parseRestaurant(it) }
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val items = List(itemsJson.length()) { i ->
+            val it = itemsJson.optJSONObject(i) ?: JSONObject()
+            MenuItem(
+                id = it.optString("id"),
+                categoryId = it.optStr("categoryId"),
+                name = it.optString("name"),
+                description = it.optStr("description"),
+                pricePoisha = it.optInt("pricePoisha"),
+                imageUrl = it.optStr("imageUrl"),
+                isVeg = it.optBoolean("isVeg"),
+                isAvailable = it.optBoolean("isAvailable"),
+                modifiers = emptyList(),
+                compareAtPoisha = if (it.isNull("compareAtPoisha")) null else it.optInt("compareAtPoisha"),
+                stockStatus = it.optString("stockStatus", "in_stock"),
+                prepTimeMin = if (it.isNull("prepTimeMin")) null else it.optInt("prepTimeMin"),
+                globalCategoryId = it.optStr("globalCategoryId"),
+                globalCategoryName = it.optStr("categoryName"),
+            )
+        }
+        return GroceryShopDetail(shop = shop, items = items)
+    }
+
+    /** Restaurant exploration with real backend filters/sort/pagination. */
+    suspend fun fetchExploredRestaurants(
+        sort: String = "recommended",
+        minRating: Float? = null,
+        cuisine: String? = null,
+        offersOnly: Boolean = false,
+        freeDelivery: Boolean = false,
+        openOnly: Boolean = false,
+        maxMinOrder: Int? = null,
+        limit: Int = 20,
+        offset: Int = 0,
+    ): ExploredPage {
+        val params = mutableListOf("sort=$sort", "limit=$limit", "offset=$offset")
+        if (minRating != null && minRating > 0f) params.add("minRating=$minRating")
+        if (!cuisine.isNullOrBlank()) params.add("cuisine=${java.net.URLEncoder.encode(cuisine, "UTF-8")}")
+        if (offersOnly) params.add("offersOnly=1")
+        if (freeDelivery) params.add("freeDelivery=1")
+        if (openOnly) params.add("openOnly=1")
+        if (maxMinOrder != null) params.add("maxMinOrder=$maxMinOrder")
+        val json = request("/v1/restaurants?" + params.joinToString("&"))
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        val items = List(itemsJson.length()) { i -> parseRestaurant(itemsJson.optJSONObject(i) ?: JSONObject()) }
+        val cuisinesJson = json.optJSONArray("cuisines") ?: JSONArray()
+        val cuisines = List(cuisinesJson.length()) { i ->
+            val entry = cuisinesJson.optJSONObject(i)
+            if (entry != null) {
+                parseGlobalCategory(entry)
+            } else {
+                GlobalCategory(id = cuisinesJson.optString(i), name = cuisinesJson.optString(i))
+            }
+        }.filter { it.id.isNotBlank() }
+        return ExploredPage(items = items, total = json.optInt("total", items.size), cuisines = cuisines)
+    }
+
+    suspend fun fetchHomeBanners(): List<HomeBanner> {
+        val items = request("/v1/home/banners").optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseBanner(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun fetchHomeCoupons(): List<HomeCoupon> {
+        val items = request("/v1/home/coupons").optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val c = items.optJSONObject(i) ?: JSONObject()
+            HomeCoupon(
+                code = c.optString("code"),
+                description = c.optStr("description"),
+                type = c.optString("type"),
+                value = c.optInt("value"),
+                maxDiscountPoisha = if (c.isNull("maxDiscountPoisha")) null else c.optInt("maxDiscountPoisha"),
+                minOrderPoisha = c.optInt("minOrderPoisha"),
+                campaignName = c.optStr("campaignName"),
+                endsAt = if (c.isNull("endsAt")) null else c.optLong("endsAt"),
+            )
+        }
     }
 
     suspend fun fetchMenu(restaurantId: String): MenuData {
@@ -532,14 +1216,24 @@ object ApiClient {
                 id = item.optString("id"),
                 categoryId = item.optString("category_id").ifBlank { null },
                 name = item.optString("name"),
-                description = item.optString("description").ifBlank { null },
+                description = item.optStr("description"),
                 pricePoisha = item.optInt("price_poisha"),
+                imageUrl = item.optStr("image_url"),
                 isVeg = item.optInt("is_veg") == 1,
                 isAvailable = item.optInt("is_available") == 1,
                 modifiers = groups,
+                compareAtPoisha = if (item.isNull("compare_at_poisha")) null else item.optInt("compare_at_poisha"),
+                stockStatus = item.optString("stock_status", "in_stock"),
+                isHidden = item.optInt("is_hidden") == 1 || item.optBoolean("is_hidden"),
+                prepTimeMin = if (item.isNull("prep_time_min")) null else item.optInt("prep_time_min"),
+                ingredients = item.optString("ingredients").ifBlank { null },
+                dietaryInfo = item.optString("dietary_info").ifBlank { null },
+                isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
+                globalCategoryId = item.optString("global_category_id").ifBlank { null },
+                globalCategoryName = item.optStr("global_category_name"),
             )
         }
-        return MenuData(restaurant, categories, items)
+        return MenuData(restaurant, categories, items, parseGlobalCategories(json))
     }
 
     // ── Cart ────────────────────────────────────────────────────────────────
@@ -567,6 +1261,7 @@ object ApiClient {
                 id = item.optString("id"),
                 menuItemId = item.optString("menuItemId"),
                 name = item.optString("name"),
+                imageUrl = item.optStr("imageUrl"),
                 unitPricePoisha = item.optInt("unitPricePoisha"),
                 qty = item.optInt("qty"),
                 note = item.optString("note").ifBlank { null },
@@ -619,7 +1314,7 @@ object ApiClient {
         id = json.optString("id"),
         label = json.optString("label").ifBlank { null },
         addressText = json.optString("addressText"),
-        area = json.optString("area").ifBlank { null },
+        area = json.optStr("area"),
         lat = if (json.isNull("lat")) null else json.optDouble("lat"),
         lng = if (json.isNull("lng")) null else json.optDouble("lng"),
         isDefault = json.optBoolean("isDefault"),
@@ -710,7 +1405,7 @@ object ApiClient {
             restaurantName = json.optString("restaurantName"),
             customerName = json.optString("customerName").ifBlank { null },
             customerPhone = json.optString("customerPhone").ifBlank { null },
-            addressText = json.optString("addressText").ifBlank { null },
+            addressText = json.optStr("addressText"),
             lat = if (json.isNull("lat")) null else json.optDouble("lat"),
             lng = if (json.isNull("lng")) null else json.optDouble("lng"),
             subtotalPoisha = json.optInt("subtotalPoisha"),
@@ -720,6 +1415,7 @@ object ApiClient {
             promoCode = json.optString("promoCode").ifBlank { null },
             scheduledAt = if (json.isNull("scheduledAt")) null else json.optLong("scheduledAt"),
             riderId = json.optString("riderId").ifBlank { null },
+            riderAvatarUrl = json.optString("riderAvatarUrl").ifBlank { null },
             restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
             restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
             items = items,
@@ -807,7 +1503,7 @@ object ApiClient {
     private fun parseRider(json: JSONObject): RiderInfo = RiderInfo(
         id = json.optString("id"),
         vehicleType = json.optString("vehicleType").ifBlank { null },
-        vehicleNumber = json.optString("vehicleNumber").ifBlank { null },
+        vehicleNumber = json.optStr("vehicleNumber"),
         isOnline = json.optBoolean("isOnline"),
         isVerified = json.optBoolean("isVerified"),
         isActive = json.optBoolean("isActive"),
@@ -864,10 +1560,28 @@ object ApiClient {
 
     // ── Restaurant partner (mobile) ─────────────────────────────────────────
 
+    private fun brandingGalleryIds(json: JSONObject): List<String> {
+        val arr = json.optJSONArray("galleryImageIds") ?: return emptyList()
+        return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+    }
+
+    private fun brandingGalleryUrls(json: JSONObject): List<String> {
+        val arr = json.optJSONArray("galleryUrls") ?: return emptyList()
+        return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+    }
+
     private fun parsePartnerRestaurant(json: JSONObject): PartnerRestaurant = PartnerRestaurant(
         id = json.optString("id"),
         name = json.optString("name"),
+        imageUrl = json.optString("imageUrl", json.optString("image_url")).ifBlank { null },
+        logoImageId = json.optString("logoImageId").ifBlank { null },
+        logoUrl = json.optStr("logoUrl"),
+        coverImageId = json.optString("coverImageId").ifBlank { null },
+        coverUrl = json.optStr("coverUrl"),
+        galleryImageIds = brandingGalleryIds(json),
+        galleryUrls = brandingGalleryUrls(json),
         deliveryMode = json.optString("deliveryMode", "both"),
+        businessType = json.optString("businessType").takeIf { it == "grocery" } ?: "restaurant",
         commissionPercent = json.optDouble("commissionPercent"),
         isOpen = json.optBoolean("isOpen"),
         isActive = json.optBoolean("isActive"),
@@ -921,17 +1635,241 @@ object ApiClient {
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         val items = List(itemsJson.length()) { i ->
             val item = itemsJson.optJSONObject(i) ?: JSONObject()
+            val groupsJson = item.optJSONArray("modifiers") ?: JSONArray()
+            val groups = List(groupsJson.length()) { g ->
+                val group = groupsJson.optJSONObject(g) ?: JSONObject()
+                val optsJson = group.optJSONArray("options") ?: JSONArray()
+                val options = List(optsJson.length()) { o ->
+                    val opt = optsJson.optJSONObject(o) ?: JSONObject()
+                    ModifierOption(
+                        opt.optString("id"),
+                        opt.optString("name"),
+                        opt.optInt("priceDeltaPoisha"),
+                    )
+                }
+                ModifierGroup(
+                    group.optString("id"),
+                    group.optString("name"),
+                    group.optInt("minSelect"),
+                    group.optInt("maxSelect"),
+                    options,
+                )
+            }
             PartnerMenuItem(
                 id = item.optString("id"),
                 categoryId = item.optString("category_id").ifBlank { null },
                 name = item.optString("name"),
-                description = item.optString("description").ifBlank { null },
+                description = item.optStr("description"),
                 pricePoisha = item.optInt("price_poisha"),
-                isVeg = item.optInt("is_veg") == 1,
-                isAvailable = item.optInt("is_available") == 1,
+                isVeg = item.optInt("is_veg") == 1 || item.optBoolean("is_veg"),
+                isAvailable = item.optInt("is_available") == 1 || item.optBoolean("is_available"),
+                imageUrl = item.optString("image_url", item.optString("imageUrl")).ifBlank { null },
+                compareAtPoisha = if (item.isNull("compare_at_poisha")) null else item.optInt("compare_at_poisha"),
+                stockStatus = item.optString("stock_status", "in_stock"),
+                isHidden = item.optInt("is_hidden") == 1 || item.optBoolean("is_hidden"),
+                prepTimeMin = if (item.isNull("prep_time_min")) null else item.optInt("prep_time_min"),
+                ingredients = item.optString("ingredients").ifBlank { null },
+                dietaryInfo = item.optString("dietary_info").ifBlank { null },
+                isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
+                globalCategoryId = item.optString("global_category_id").ifBlank { null },
+                modifiers = groups,
             )
         }
-        return PartnerMenu(categories, items)
+        return PartnerMenu(categories, items, parseGlobalCategories(json))
+    }
+
+    suspend fun createPartnerMenuItem(body: JSONObject): JSONObject =
+        request("/v1/partner/menu-items", "POST", body, auth = true)
+
+    suspend fun patchPartnerMenuItemFull(itemId: String, body: JSONObject): JSONObject =
+        request("/v1/partner/menu-items/$itemId", "PATCH", body, auth = true)
+
+    suspend fun deletePartnerMenuItem(itemId: String) {
+        request("/v1/partner/menu-items/$itemId", "DELETE", null, auth = true)
+    }
+
+    suspend fun duplicatePartnerMenuItem(itemId: String): JSONObject =
+        request("/v1/partner/menu-items/$itemId/duplicate", "POST", JSONObject(), auth = true)
+
+    suspend fun createPartnerCategory(name: String): MenuCategory {
+        val cat = request("/v1/partner/categories", "POST", JSONObject().put("name", name), auth = true)
+            .optJSONObject("category") ?: JSONObject()
+        return MenuCategory(cat.optString("id"), cat.optString("name"))
+    }
+
+    suspend fun deletePartnerCategory(categoryId: String) {
+        request("/v1/partner/categories/$categoryId", "DELETE", null, auth = true)
+    }
+
+    /** THE shared multipart image upload used by menu photos, branding and avatars. */
+    suspend fun uploadImageMultipart(path: String, bytes: ByteArray, mime: String): JSONObject = withContext(Dispatchers.IO) {
+        fun build(): Request {
+            val part = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("image", "food.jpg", bytes.toRequestBody(mime.toMediaType()))
+                .build()
+            val b = Request.Builder().url(url(path)).post(part)
+            accessToken?.let { b.header("Authorization", "Bearer $it") }
+            return b.build()
+        }
+        var raw = execute(build())
+        if (raw.status == 401 && tryRefresh()) raw = execute(build())
+        parse(raw)
+    }
+
+    /** Uploads a menu photo (multipart); returns the public path to store as imageUrl. */
+    suspend fun uploadMenuImage(bytes: ByteArray, mime: String): String =
+        uploadImageMultipart("/v1/partner/images", bytes, mime).optString("url")
+
+    /** Uploads a branding image through the partner store; returns its image id. */
+    suspend fun uploadPartnerImageId(bytes: ByteArray, mime: String): String =
+        uploadImageMultipart("/v1/partner/images", bytes, mime).optString("id")
+
+    /** Uploads a branding image through the admin-authorized store; returns its image id. */
+    suspend fun uploadAdminImageId(bytes: ByteArray, mime: String): String =
+        uploadImageMultipart("/v1/admin/images", bytes, mime).optString("id")
+
+    // ── Unified profile (one system for all roles) ────────────────────────
+
+    private fun parseUnifiedProfile(json: JSONObject): UnifiedProfile {
+        val user = json.optJSONObject("user") ?: JSONObject()
+        val caps = json.optJSONObject("capabilities") ?: JSONObject()
+        val settings = json.optJSONObject("settings") ?: JSONObject()
+        val restaurant = json.optJSONObject("restaurant")
+        val rider = json.optJSONObject("rider")
+        return UnifiedProfile(
+            id = user.optString("id"),
+            email = user.optString("email"),
+            displayName = user.optStr("displayName"),
+            phone = user.optStr("phone"),
+            role = user.optString("role", "customer"),
+            emailVerified = user.optBoolean("emailVerified"),
+            avatarUrl = user.optStr("avatarUrl"),
+            notificationsEnabled = settings.optBoolean("notificationsEnabled", true),
+            offersEnabled = settings.optBoolean("offersEnabled", false),
+            canEditPhoto = caps.optBoolean("canEditPhoto", true),
+            canChangePassword = caps.optBoolean("canChangePassword", true),
+            canEditNotifications = caps.optBoolean("canEditNotifications", true),
+            brandingAccess = caps.optString("brandingAccess", "none"),
+            canManageVerification = caps.optBoolean("canManageVerification", false),
+            restaurantId = restaurant?.optString("id")?.ifBlank { null },
+            restaurantName = restaurant?.optString("name")?.ifBlank { null },
+            restaurantImageUrl = restaurant?.optStr("imageUrl"),
+            logoImageId = restaurant?.optString("logoImageId")?.ifBlank { null },
+            logoUrl = restaurant?.optStr("logoUrl"),
+            coverImageId = restaurant?.optString("coverImageId")?.ifBlank { null },
+            coverUrl = restaurant?.optStr("coverUrl"),
+            galleryImageIds = restaurant?.let { brandingGalleryIds(it) } ?: emptyList(),
+            galleryUrls = restaurant?.let { brandingGalleryUrls(it) } ?: emptyList(),
+            riderVerified = rider?.optBoolean("isVerified"),
+            riderVehicleType = rider?.optString("vehicleType")?.ifBlank { null },
+            riderVehicleNumber = rider?.optString("vehicleNumber")?.ifBlank { null },
+        )
+    }
+
+    suspend fun fetchUnifiedProfile(): UnifiedProfile =
+        parseUnifiedProfile(request("/v1/profile", auth = true))
+
+    suspend fun patchProfileDetails(displayName: String, phone: String?): UnifiedProfile {
+        val body = JSONObject()
+            .put("displayName", displayName)
+            .put("phone", phone ?: JSONObject.NULL)
+        return parseUnifiedProfile(request("/v1/profile", "PATCH", body, auth = true))
+    }
+
+    suspend fun patchProfileSettings(notificationsEnabled: Boolean, offersEnabled: Boolean) {
+        val body = JSONObject()
+            .put("notificationsEnabled", notificationsEnabled)
+            .put("offersEnabled", offersEnabled)
+        request("/v1/profile/settings", "PATCH", body, auth = true)
+    }
+
+    suspend fun changePassword(currentPassword: String, newPassword: String) {
+        val body = JSONObject()
+            .put("currentPassword", currentPassword)
+            .put("newPassword", newPassword)
+        request("/v1/profile/password", "POST", body, auth = true)
+    }
+
+    /** Removes the signed-in user's avatar (own account only, enforced server-side). */
+    suspend fun deleteAvatar() {
+        request("/v1/profile/photo", "DELETE", null, auth = true)
+    }
+
+    /** Uploads the signed-in user's avatar through the shared image infrastructure. */
+    suspend fun uploadAvatar(bytes: ByteArray, mime: String): String =
+        uploadImageMultipart("/v1/profile/photo", bytes, mime).optString("avatarUrl")
+
+    private fun brandingBody(logoImageId: String?, coverImageId: String?, galleryImageIds: List<String>): JSONObject =
+        JSONObject()
+            .put("logoImageId", logoImageId ?: JSONObject.NULL)
+            .put("coverImageId", coverImageId ?: JSONObject.NULL)
+            .put("galleryImageIds", JSONArray(galleryImageIds))
+
+    suspend fun updatePartnerBranding(logoImageId: String?, coverImageId: String?, galleryImageIds: List<String>) {
+        request("/v1/partner/restaurant/branding", "PATCH", brandingBody(logoImageId, coverImageId, galleryImageIds), auth = true)
+    }
+
+    suspend fun updateAdminBranding(restaurantId: String, logoImageId: String?, coverImageId: String?, galleryImageIds: List<String>) {
+        request("/v1/admin/restaurants/$restaurantId/branding", "PATCH", brandingBody(logoImageId, coverImageId, galleryImageIds), auth = true)
+    }
+
+    suspend fun fetchRestaurantCoupons(restaurantId: String): List<HomeCoupon> {
+        val items = request("/v1/restaurants/$restaurantId/coupons").optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val c = items.optJSONObject(i) ?: JSONObject()
+            HomeCoupon(
+                code = c.optString("code"),
+                description = c.optStr("description"),
+                type = c.optString("type"),
+                value = c.optInt("value"),
+                maxDiscountPoisha = if (c.isNull("maxDiscountPoisha")) null else c.optInt("maxDiscountPoisha"),
+                minOrderPoisha = c.optInt("minOrderPoisha"),
+                campaignName = c.optStr("campaignName"),
+                endsAt = if (c.isNull("endsAt")) null else c.optLong("endsAt"),
+            )
+        }
+    }
+
+    private fun parsePartnerCoupon(json: JSONObject): PartnerCoupon = PartnerCoupon(
+        id = json.optString("id"),
+        code = json.optString("code"),
+        campaignName = json.optStr("campaignName"),
+        description = json.optStr("description"),
+        type = json.optString("type"),
+        value = json.optInt("value"),
+        maxDiscountPoisha = if (json.isNull("maxDiscountPoisha")) null else json.optInt("maxDiscountPoisha"),
+        minOrderPoisha = json.optInt("minOrderPoisha"),
+        startsAt = if (json.isNull("startsAt")) null else json.optLong("startsAt"),
+        endsAt = if (json.isNull("endsAt")) null else json.optLong("endsAt"),
+        usageLimit = if (json.isNull("usageLimit")) null else json.optInt("usageLimit"),
+        maxPerCustomer = if (json.isNull("maxPerCustomer")) null else json.optInt("maxPerCustomer"),
+        usedCount = json.optInt("usedCount"),
+        remainingUses = if (json.isNull("remainingUses")) null else json.optInt("remainingUses"),
+        discountGivenPoisha = json.optInt("discountGivenPoisha"),
+        ordersGenerated = json.optInt("ordersGenerated"),
+        isActive = json.optBoolean("isActive"),
+        status = json.optString("status", "active"),
+        createdAt = json.optLong("createdAt"),
+    )
+
+    suspend fun fetchPartnerCoupons(): List<PartnerCoupon> {
+        val items = request("/v1/partner/coupons", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parsePartnerCoupon(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun createPartnerCoupon(body: JSONObject): PartnerCoupon =
+        parsePartnerCoupon(
+            request("/v1/partner/coupons", "POST", body, auth = true).optJSONObject("coupon") ?: JSONObject(),
+        )
+
+    suspend fun patchPartnerCoupon(couponId: String, body: JSONObject): PartnerCoupon =
+        parsePartnerCoupon(
+            request("/v1/partner/coupons/$couponId", "PATCH", body, auth = true).optJSONObject("coupon") ?: JSONObject(),
+        )
+
+    suspend fun deletePartnerCoupon(couponId: String) {
+        request("/v1/partner/coupons/$couponId", "DELETE", null, auth = true)
     }
 
     suspend fun setPartnerItemAvailable(itemId: String, available: Boolean) {
@@ -1007,10 +1945,11 @@ object ApiClient {
             AdminRider(
                 id = r.optString("id"),
                 name = r.optString("name").ifBlank { null },
+                avatarUrl = r.optStr("avatarUrl"),
                 email = r.optString("email"),
-                phone = r.optString("phone").ifBlank { null },
+                phone = r.optStr("phone"),
                 vehicleType = r.optString("vehicleType").ifBlank { null },
-                vehicleNumber = r.optString("vehicleNumber").ifBlank { null },
+                vehicleNumber = r.optStr("vehicleNumber"),
                 isOnline = r.optBoolean("isOnline"),
                 isVerified = r.optBoolean("isVerified"),
                 isActive = r.optBoolean("isActive"),
@@ -1032,13 +1971,354 @@ object ApiClient {
             AdminRestaurant(
                 id = r.optString("id"),
                 name = r.optString("name"),
+                businessType = r.optString("businessType").takeIf { it == "grocery" } ?: "restaurant",
                 deliveryMode = r.optString("deliveryMode"),
                 commissionPercent = r.optDouble("commissionPercent"),
                 isOpen = r.optBoolean("isOpen"),
                 isActive = r.optBoolean("isActive"),
-                ownerEmail = r.optString("ownerEmail").ifBlank { null },
+                ownerEmail = r.optStr("ownerEmail"),
+                logoImageId = r.optString("logoImageId").ifBlank { null },
+                logoUrl = r.optStr("logoUrl"),
+                coverImageId = r.optString("coverImageId").ifBlank { null },
+                coverUrl = r.optStr("coverUrl"),
+                galleryImageIds = brandingGalleryIds(r),
+                galleryUrls = brandingGalleryUrls(r),
             )
         }
+    }
+
+    // ── Admin merchandising placements (platform-wide homepage curation) ──
+
+    suspend fun fetchMerchPlacements(section: String? = null): List<MerchPlacement> {
+        val path = if (section == null) "/v1/admin/merchandising/placements"
+            else "/v1/admin/merchandising/placements?section=$section"
+        val items = request(path, auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            MerchPlacement(
+                id = r.optString("id"),
+                section = r.optString("section"),
+                restaurantId = r.optString("restaurantId").ifBlank { null },
+                restaurantName = r.optStr("restaurantName"),
+                menuItemId = r.optString("menuItemId").ifBlank { null },
+                menuItemName = r.optString("menuItemName").ifBlank { null },
+                sortOrder = r.optInt("sortOrder"),
+                isActive = r.optBoolean("isActive"),
+                startsAt = if (r.isNull("startsAt")) null else r.optLong("startsAt"),
+                endsAt = if (r.isNull("endsAt")) null else r.optLong("endsAt"),
+                collectionId = r.optString("collectionId").ifBlank { null },
+                collectionTitle = r.optString("collectionTitle").ifBlank { null },
+            )
+        }
+    }
+
+    suspend fun createMerchPlacement(
+        section: String,
+        restaurantId: String?,
+        menuItemId: String?,
+        sortOrder: Int,
+    ) {
+        val body = JSONObject()
+            .put("section", section)
+            .put("sortOrder", sortOrder)
+        if (restaurantId != null) body.put("restaurantId", restaurantId)
+        if (menuItemId != null) body.put("menuItemId", menuItemId)
+        request("/v1/admin/merchandising/placements", "POST", body, auth = true)
+    }
+
+    suspend fun patchMerchPlacement(id: String, isActive: Boolean? = null, sortOrder: Int? = null) {
+        val body = JSONObject()
+        if (isActive != null) body.put("isActive", isActive)
+        if (sortOrder != null) body.put("sortOrder", sortOrder)
+        request("/v1/admin/merchandising/placements/$id", "PATCH", body, auth = true)
+    }
+
+    suspend fun deleteMerchPlacement(id: String) {
+        request("/v1/admin/merchandising/placements/$id", "DELETE", null, auth = true)
+    }
+
+    suspend fun fetchMerchMenuItems(restaurantId: String, query: String = ""): List<MerchMenuItemOption> {
+        val q = java.net.URLEncoder.encode(query, "UTF-8")
+        val items = request("/v1/admin/merchandising/menu-items?restaurantId=$restaurantId&q=$q", auth = true)
+            .optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            MerchMenuItemOption(
+                id = r.optString("id"),
+                name = r.optString("name"),
+                pricePoisha = r.optInt("pricePoisha"),
+                isAvailable = r.optBoolean("isAvailable"),
+                stockStatus = r.optString("stockStatus", "in_stock"),
+            )
+        }
+    }
+
+    // ── Admin time-based collections ────────────────────────────────────
+
+    private fun parseMerchCollection(json: JSONObject): MerchCollection {
+        val daysJson = json.optJSONArray("daysOfWeek") ?: JSONArray()
+        return MerchCollection(
+            id = json.optString("id"),
+            slug = json.optString("slug"),
+            title = json.optString("title"),
+            description = json.optStr("description"),
+            bannerImageId = json.optString("bannerImageId").ifBlank { null },
+            bannerUrl = json.optStr("bannerUrl"),
+            startTime = json.optString("startTime"),
+            endTime = json.optString("endTime"),
+            daysOfWeek = List(daysJson.length()) { daysJson.optInt(it) },
+            campaignStartsAt = if (json.isNull("campaignStartsAt")) null else json.optLong("campaignStartsAt"),
+            campaignEndsAt = if (json.isNull("campaignEndsAt")) null else json.optLong("campaignEndsAt"),
+            displayOrder = json.optInt("displayOrder"),
+            isActive = json.optBoolean("isActive"),
+            itemCount = json.optInt("itemCount"),
+            cuisineIds = run {
+                val arr = json.optJSONArray("cuisineIds") ?: JSONArray()
+                List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+            },
+        )
+    }
+
+    suspend fun fetchMerchCollections(): List<MerchCollection> {
+        val items = request("/v1/admin/merchandising/collections", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseMerchCollection(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun createMerchCollection(
+        title: String,
+        description: String?,
+        startTime: String,
+        endTime: String,
+        daysOfWeek: List<Int>,
+        bannerImageId: String?,
+        displayOrder: Int,
+        cuisineIds: List<String> = emptyList(),
+    ) {
+        val body = JSONObject()
+            .put("title", title)
+            .put("description", description ?: JSONObject.NULL)
+            .put("startTime", startTime)
+            .put("endTime", endTime)
+            .put("daysOfWeek", JSONArray(daysOfWeek))
+            .put("bannerImageId", bannerImageId ?: JSONObject.NULL)
+            .put("displayOrder", displayOrder)
+            .put("cuisineIds", JSONArray(cuisineIds))
+        request("/v1/admin/merchandising/collections", "POST", body, auth = true)
+    }
+
+    suspend fun patchMerchCollection(id: String, isActive: Boolean) {
+        request(
+            "/v1/admin/merchandising/collections/$id", "PATCH",
+            JSONObject().put("isActive", isActive), auth = true,
+        )
+    }
+
+    suspend fun deleteMerchCollection(id: String) {
+        request("/v1/admin/merchandising/collections/$id", "DELETE", null, auth = true)
+    }
+
+    suspend fun fetchCollectionItems(collectionId: String): List<MerchPlacement> {
+        val items = request("/v1/admin/merchandising/collections/$collectionId/items", auth = true)
+            .optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            MerchPlacement(
+                id = r.optString("id"),
+                section = "collection",
+                restaurantId = r.optString("restaurantId").ifBlank { null },
+                restaurantName = r.optStr("restaurantName"),
+                menuItemId = r.optString("menuItemId").ifBlank { null },
+                menuItemName = r.optString("menuItemName").ifBlank { null },
+                sortOrder = r.optInt("sortOrder"),
+                isActive = r.optBoolean("isActive"),
+                collectionId = collectionId,
+            )
+        }
+    }
+
+    suspend fun addCollectionItem(collectionId: String, restaurantId: String?, menuItemId: String?, sortOrder: Int) {
+        val body = JSONObject().put("sortOrder", sortOrder)
+        if (restaurantId != null) body.put("restaurantId", restaurantId)
+        if (menuItemId != null) body.put("menuItemId", menuItemId)
+        request("/v1/admin/merchandising/collections/$collectionId/items", "POST", body, auth = true)
+    }
+
+    /** The one global category registry (active definitions, display order). */
+    suspend fun fetchGlobalCategories(): List<GlobalCategory> {
+        val arr = request("/v1/categories").optJSONArray("categories") ?: JSONArray()
+        return List(arr.length()) { parseGlobalCategory(arr.optJSONObject(it) ?: JSONObject()) }
+    }
+
+    suspend fun fetchAdminCategories(): List<GlobalCategory> {
+        val arr = request("/v1/admin/categories", auth = true).optJSONArray("categories") ?: JSONArray()
+        return List(arr.length()) { parseGlobalCategory(arr.optJSONObject(it) ?: JSONObject()) }
+    }
+
+    suspend fun createAdminCategory(name: String, description: String?, imageUrl: String?, sortOrder: Int) {
+        val body = JSONObject()
+            .put("name", name)
+            .put("sortOrder", sortOrder)
+        if (description != null) body.put("description", description)
+        if (imageUrl != null) body.put("imageUrl", imageUrl)
+        request("/v1/admin/categories", "POST", body, auth = true)
+    }
+
+    suspend fun patchAdminCategory(id: String, name: String? = null, isActive: Boolean? = null, sortOrder: Int? = null, imageUrl: String? = null, clearImage: Boolean = false) {
+        val body = JSONObject()
+        if (name != null) body.put("name", name)
+        if (isActive != null) body.put("isActive", isActive)
+        if (sortOrder != null) body.put("sortOrder", sortOrder)
+        if (clearImage) body.put("imageUrl", JSONObject.NULL)
+        else if (imageUrl != null) body.put("imageUrl", imageUrl)
+        request("/v1/admin/categories/$id", "PATCH", body, auth = true)
+    }
+
+    suspend fun fetchAdminUsers(query: String = ""): List<AdminUser> {
+        val path = if (query.isBlank()) "/v1/admin/users" else "/v1/admin/users?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
+        val items = request(path, auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val u = items.optJSONObject(i) ?: JSONObject()
+            AdminUser(
+                id = u.optString("id"),
+                email = u.optString("email"),
+                name = u.optString("name").ifBlank { null },
+                phone = u.optStr("phone"),
+                role = u.optString("role"),
+                emailVerified = u.optBoolean("emailVerified"),
+                isActive = u.optBoolean("isActive"),
+                createdAt = u.optLong("createdAt"),
+            )
+        }
+    }
+
+    // ── Admin: homepage banners + coupons ───────────────────────────────────
+
+    suspend fun fetchAdminBanners(): List<HomeBanner> {
+        val items = request("/v1/admin/banners", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseBanner(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun createAdminBanner(
+        title: String,
+        subtitle: String?,
+        imageUrl: String?,
+        ctaLabel: String?,
+        targetType: String,
+        targetValue: String?,
+        sortOrder: Int,
+        isActive: Boolean,
+    ): HomeBanner {
+        val body = JSONObject().put("title", title).put("targetType", targetType)
+            .put("sortOrder", sortOrder).put("isActive", isActive)
+        if (!subtitle.isNullOrBlank()) body.put("subtitle", subtitle)
+        if (!imageUrl.isNullOrBlank()) body.put("imageUrl", imageUrl)
+        if (!ctaLabel.isNullOrBlank()) body.put("ctaLabel", ctaLabel)
+        if (!targetValue.isNullOrBlank()) body.put("targetValue", targetValue)
+        return parseBanner(request("/v1/admin/banners", "POST", body, auth = true).optJSONObject("banner") ?: JSONObject())
+    }
+
+    suspend fun patchAdminBanner(
+        bannerId: String,
+        title: String? = null,
+        subtitle: String? = null,
+        imageUrl: String? = null,
+        ctaLabel: String? = null,
+        targetType: String? = null,
+        targetValue: String? = null,
+        sortOrder: Int? = null,
+        isActive: Boolean? = null,
+    ) {
+        val body = JSONObject()
+        if (title != null) body.put("title", title)
+        if (subtitle != null) body.put("subtitle", subtitle)
+        if (imageUrl != null) body.put("imageUrl", imageUrl)
+        if (ctaLabel != null) body.put("ctaLabel", ctaLabel)
+        if (targetType != null) body.put("targetType", targetType)
+        if (targetValue != null) body.put("targetValue", targetValue)
+        if (sortOrder != null) body.put("sortOrder", sortOrder)
+        if (isActive != null) body.put("isActive", isActive)
+        request("/v1/admin/banners/$bannerId", "PATCH", body, auth = true)
+    }
+
+    suspend fun deleteAdminBanner(bannerId: String) {
+        request("/v1/admin/banners/$bannerId", "DELETE", null, auth = true)
+    }
+
+    private fun parseAdminPromo(json: JSONObject): AdminPromo = AdminPromo(
+        id = json.optString("id"),
+        code = json.optString("code"),
+        description = json.optStr("description"),
+        type = json.optString("type"),
+        value = json.optInt("value"),
+        maxDiscountPoisha = if (json.isNull("maxDiscountPoisha")) null else json.optInt("maxDiscountPoisha"),
+        minOrderPoisha = json.optInt("minOrderPoisha"),
+        startsAt = if (json.isNull("startsAt")) null else json.optLong("startsAt"),
+        endsAt = if (json.isNull("endsAt")) null else json.optLong("endsAt"),
+        usageLimit = if (json.isNull("usageLimit")) null else json.optInt("usageLimit"),
+        usedCount = json.optInt("usedCount"),
+        isActive = json.optBoolean("isActive"),
+    )
+
+    suspend fun fetchAdminPromos(): List<AdminPromo> {
+        val items = request("/v1/admin/promos", auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i -> parseAdminPromo(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun createAdminPromo(
+        code: String,
+        description: String?,
+        type: String,
+        value: Int,
+        maxDiscountPoisha: Int?,
+        minOrderPoisha: Int,
+        isActive: Boolean,
+    ): AdminPromo {
+        val body = JSONObject().put("code", code).put("type", type).put("value", value)
+            .put("minOrderPoisha", minOrderPoisha).put("isActive", isActive)
+        if (!description.isNullOrBlank()) body.put("description", description)
+        if (maxDiscountPoisha != null) body.put("maxDiscountPoisha", maxDiscountPoisha)
+        return parseAdminPromo(request("/v1/admin/promos", "POST", body, auth = true).optJSONObject("promo") ?: JSONObject())
+    }
+
+    suspend fun patchAdminPromo(
+        promoId: String,
+        code: String? = null,
+        description: String? = null,
+        type: String? = null,
+        value: Int? = null,
+        maxDiscountPoisha: Int? = null,
+        clearMaxDiscount: Boolean = false,
+        minOrderPoisha: Int? = null,
+        isActive: Boolean? = null,
+    ) {
+        val body = JSONObject()
+        if (code != null) body.put("code", code)
+        if (description != null) body.put("description", description)
+        if (type != null) body.put("type", type)
+        if (value != null) body.put("value", value)
+        if (clearMaxDiscount) body.put("maxDiscountPoisha", JSONObject.NULL)
+        else if (maxDiscountPoisha != null) body.put("maxDiscountPoisha", maxDiscountPoisha)
+        if (minOrderPoisha != null) body.put("minOrderPoisha", minOrderPoisha)
+        if (isActive != null) body.put("isActive", isActive)
+        request("/v1/admin/promos/$promoId", "PATCH", body, auth = true)
+    }
+
+    suspend fun deleteAdminPromo(promoId: String) {
+        request("/v1/admin/promos/$promoId", "DELETE", null, auth = true)
+    }
+
+    suspend fun patchPartnerMenuItemPrice(itemId: String, pricePoisha: Int) {
+        request(
+            "/v1/partner/menu-items/$itemId", "PATCH",
+            JSONObject().put("pricePoisha", pricePoisha), auth = true,
+        )
+    }
+
+    suspend fun patchAdminRestaurantName(restaurantId: String, name: String) {
+        request(
+            "/v1/admin/restaurants/$restaurantId", "PATCH",
+            JSONObject().put("name", name), auth = true,
+        )
     }
 
     suspend fun patchAdminRestaurant(restaurantId: String, isOpen: Boolean) {
@@ -1068,19 +2348,121 @@ object ApiClient {
     private fun parseReview(json: JSONObject): RestaurantReview = RestaurantReview(
         id = json.optString("id"),
         rating = json.optInt("rating"),
-        comment = json.optString("comment").ifBlank { null },
-        customerName = json.optString("customerName").ifBlank { "Customer" },
+        comment = json.optStr("comment"),
+        customerName = json.optStr("customerName") ?: "Customer",
         createdAt = json.optLong("createdAt"),
+        userId = json.optStr("userId"),
+        orderId = json.optStr("orderId"),
+        isVerified = json.optBoolean("isVerified"),
+        ownerReply = json.optStr("ownerReply"),
+        ownerReplyAt = if (json.isNull("ownerReplyAt")) null else json.optLong("ownerReplyAt"),
+        mine = json.optBoolean("mine"),
     )
 
-    suspend fun fetchRestaurantReviews(restaurantId: String): ReviewsData {
-        val json = request("/v1/restaurants/$restaurantId/reviews")
+    private fun parseDistribution(json: JSONObject): Map<Int, Int> {
+        val dist = json.optJSONObject("distribution") ?: return emptyMap()
+        return (5 downTo 1).associateWith { star -> dist.optInt(star.toString()) }
+    }
+
+    suspend fun fetchRestaurantReviews(restaurantId: String, sort: String = "newest"): ReviewsData {
+        val json = request("/v1/restaurants/$restaurantId/reviews?sort=$sort")
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         return ReviewsData(
             ratingAvg = json.optDouble("ratingAvg"),
             ratingCount = json.optInt("ratingCount"),
             items = List(itemsJson.length()) { i -> parseReview(itemsJson.optJSONObject(i) ?: JSONObject()) },
+            distribution = parseDistribution(json),
         )
+    }
+
+    /** Submits a verified review (server auto-attaches the latest delivered order). */
+    suspend fun submitRestaurantReview(restaurantId: String, rating: Int, comment: String?) {
+        val body = JSONObject().put("rating", rating)
+        if (!comment.isNullOrBlank()) body.put("comment", comment)
+        request("/v1/restaurants/$restaurantId/reviews", "POST", body, auth = true)
+    }
+
+    suspend fun patchOwnReview(reviewId: String, rating: Int, comment: String?) {
+        val body = JSONObject().put("rating", rating).put("comment", comment ?: JSONObject.NULL)
+        request("/v1/reviews/$reviewId", "PATCH", body, auth = true)
+    }
+
+    suspend fun deleteOwnReview(reviewId: String) {
+        request("/v1/reviews/$reviewId", "DELETE", null, auth = true)
+    }
+
+    suspend fun fetchPartnerReviews(): ReviewsData {
+        val json = request("/v1/partner/reviews", auth = true)
+        val itemsJson = json.optJSONArray("items") ?: JSONArray()
+        return ReviewsData(
+            ratingAvg = json.optDouble("ratingAvg"),
+            ratingCount = json.optInt("ratingCount"),
+            items = List(itemsJson.length()) { i -> parseReview(itemsJson.optJSONObject(i) ?: JSONObject()) },
+            distribution = parseDistribution(json),
+        )
+    }
+
+    suspend fun replyPartnerReview(reviewId: String, reply: String?) {
+        val body = JSONObject().put("reply", reply ?: JSONObject.NULL)
+        request("/v1/partner/reviews/$reviewId/reply", "PATCH", body, auth = true)
+    }
+
+    suspend fun patchPartnerRestaurantImage(imageUrl: String?): PartnerRestaurant {
+        val body = JSONObject().put("imageUrl", imageUrl ?: JSONObject.NULL)
+        return parsePartnerRestaurant(
+            request("/v1/partner/restaurant", "PATCH", body, auth = true).optJSONObject("restaurant") ?: JSONObject(),
+        )
+    }
+
+    suspend fun fetchAdminReviews(restaurantId: String = ""): List<AdminReview> {
+        val path = if (restaurantId.isBlank()) "/v1/admin/reviews" else "/v1/admin/reviews?restaurantId=$restaurantId"
+        val items = request(path, auth = true).optJSONArray("items") ?: JSONArray()
+        return List(items.length()) { i ->
+            val r = items.optJSONObject(i) ?: JSONObject()
+            AdminReview(
+                id = r.optString("id"),
+                restaurantId = r.optString("restaurantId"),
+                restaurantName = r.optStr("restaurantName").orEmpty(),
+                customerName = r.optStr("customerName") ?: "Customer",
+                rating = r.optInt("rating"),
+                comment = r.optStr("comment"),
+                createdAt = r.optLong("createdAt"),
+                orderId = r.optStr("orderId"),
+                isHidden = r.optBoolean("isHidden"),
+                moderationReason = r.optStr("moderationReason"),
+            )
+        }
+    }
+
+    suspend fun patchAdminReview(reviewId: String, isHidden: Boolean, reason: String?) {
+        val body = JSONObject()
+            .put("isHidden", isHidden)
+            .put("moderationReason", reason ?: JSONObject.NULL)
+        request("/v1/admin/reviews/$reviewId", "PATCH", body, auth = true)
+    }
+
+    /** Admin remote-configuration management (existing config service). */
+    suspend fun fetchAdminRemoteConfig(): JSONObject =
+        request("/v1/admin/config", auth = true)
+
+    suspend fun saveAdminConfigDraft(config: JSONObject, note: String?) {
+        val body = JSONObject().put("config", config)
+        if (!note.isNullOrBlank()) body.put("note", note)
+        request("/v1/admin/config/draft", "PUT", body, auth = true)
+    }
+
+    suspend fun fetchAdminBusinessDetail(businessId: String): JSONObject =
+        request("/v1/admin/businesses/$businessId", auth = true)
+
+    suspend fun patchAdminBusinessType(businessId: String, businessType: String) {
+        request("/v1/admin/businesses/$businessId", "PATCH", JSONObject().put("businessType", businessType), auth = true)
+    }
+
+    suspend fun deleteAdminBusiness(businessId: String, confirmName: String): JSONObject =
+        request("/v1/admin/businesses/$businessId", "DELETE", JSONObject().put("confirmName", confirmName), auth = true)
+
+    suspend fun publishAdminConfig() {
+        request("/v1/admin/config/publish", "POST", JSONObject(), auth = true)
     }
 
     suspend fun fetchOwnReview(orderId: String): RestaurantReview? {

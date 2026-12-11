@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, formatTaka, formatTime, friendlyError } from "../api";
+import { api, API_BASE, formatTaka, formatTime, friendlyError } from "../api";
 import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
 import { StatusPill } from "../ui";
 
@@ -12,10 +12,22 @@ export default function AdminConsole() {
   const [orders, setOrders] = useState<AnyRow[]>([]);
   const [riders, setRiders] = useState<AnyRow[]>([]);
   const [restaurants, setRestaurants] = useState<AnyRow[]>([]);
+  const [users, setUsers] = useState<AnyRow[]>([]);
+  const [customerQuery, setCustomerQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [rcData, setRcData] = useState<AnyRow>(null);
+  const [draftText, setDraftText] = useState("");
+  const [rcNote, setRcNote] = useState("");
+  const [bizList, setBizList] = useState<AnyRow[]>([]);
+  const [bizTypeFilter, setBizTypeFilter] = useState("");
+  const [bizSearch, setBizSearch] = useState("");
+  const [bizDeleteFor, setBizDeleteFor] = useState<AnyRow>(null);
+  const [bizConfirmName, setBizConfirmName] = useState("");
+  const [rcPreviewSource, setRcPreviewSource] = useState<"draft" | "published">("draft");
+  const [rcDiscovery, setRcDiscovery] = useState<AnyRow[]>([]);
 
   const loadOrders = useCallback(async () => {
     const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
@@ -38,6 +50,12 @@ export default function AdminConsole() {
       setOrders(o.items ?? []);
       setRiders(r.items ?? []);
       setRestaurants(rest.items ?? []);
+      try {
+        const u = await api.get("/v1/admin/users");
+        setUsers(u.items ?? []);
+      } catch {
+        setUsers([]);
+      }
     } catch (e) {
       setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
     }
@@ -46,6 +64,37 @@ export default function AdminConsole() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const loadRemoteConfig = useCallback(async () => {
+    try {
+      const d = await api.get("/v1/admin/config");
+      setRcData(d);
+      const cfg = d.draft?.config ?? d.current?.config;
+      if (cfg) setDraftText(JSON.stringify(cfg, null, 2));
+      try {
+        const disc = await api.get("/v1/discovery/home");
+        setRcDiscovery(Array.isArray(disc.sections) ? disc.sections : []);
+      } catch { setRcDiscovery([]); }
+    } catch {
+      setRcData(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRemoteConfig();
+  }, [loadRemoteConfig]);
+
+  const loadBiz = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (bizTypeFilter) params.set("type", bizTypeFilter);
+      if (bizSearch.trim()) params.set("q", bizSearch.trim());
+      const d = await api.get(`/v1/admin/businesses?${params.toString()}`);
+      setBizList(d.items ?? []);
+    } catch { setBizList([]); }
+  }, [bizTypeFilter, bizSearch]);
+
+  useEffect(() => { void loadBiz(); }, [loadBiz]);
 
   useEffect(() => {
     void loadOrders().catch(() => undefined);
@@ -64,6 +113,117 @@ export default function AdminConsole() {
     } finally {
       setBusyId(null);
     }
+  }
+
+  const dayBuckets = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - (6 - i));
+    return d.getTime();
+  });
+  const dayCounts = dayBuckets.map((start) =>
+    orders.filter((o) => {
+      const d = new Date(o.placedAt);
+      d.setHours(0, 0, 0, 0);
+      return d.getTime() === start;
+    }).length,
+  );
+  const maxDay = Math.max(1, ...dayCounts);
+  const statusCounts: Array<[string, number]> = Object.entries(
+    orders.reduce<Record<string, number>>((acc, o) => {
+      const key = String(o.status);
+      acc[key] = (acc[key] ?? 0) + 1;
+      return acc;
+    }, {}),
+  );
+
+  const draftObj: AnyRow = (() => {
+    try { return draftText ? JSON.parse(draftText) : null; } catch { return null; }
+  })();
+  const previewCfg: AnyRow = rcPreviewSource === "draft" ? draftObj : rcData?.current?.config;
+  const previewEntries: AnyRow[] = previewCfg ? previewApplied(previewCfg) : [];
+  const previewTheme: AnyRow = previewCfg?.theme ?? {};
+
+  function updateDraft(mutator: (cfg: AnyRow) => void) {
+    if (!draftObj) { setError("Draft JSON is not valid yet."); return; }
+    const next = JSON.parse(JSON.stringify(draftObj));
+    mutator(next);
+    setDraftText(JSON.stringify(next, null, 2));
+  }
+
+  function setCardField(idx: number, key: string, val: unknown) {
+    updateDraft((cfg) => {
+      const target = cfg.homepage.sections[idx];
+      target.card = { ...(target.card ?? {}), [key]: val };
+    });
+  }
+
+  function toLocalInput(ms: unknown): string {
+    if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function fromLocalInput(v: string): number | null {
+    if (!v) return null;
+    const ms = Date.parse(v);
+    return Number.isNaN(ms) ? null : ms;
+  }
+
+  async function uploadAnnouncementImage(file: File): Promise<string> {
+    const token = localStorage.getItem("fb_access");
+    const form = new FormData();
+    form.append("image", file);
+    const res = await fetch(`${API_BASE}/v1/admin/images`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    const data = (await res.json().catch(() => ({}))) as AnyRow;
+    if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "upload_failed");
+    return String(data.url ?? "");
+  }
+
+  function rcImage(url: string | null | undefined): string | null {
+    if (!url) return null;
+    return url.startsWith("http") ? url : API_BASE + url;
+  }
+
+  // Mirror of Android applyRemoteConfig for the live preview.
+  function previewApplied(cfg: AnyRow): AnyRow[] {
+    if (!cfg) return [];
+    if (cfg.features?.new_homepage === false) return rcDiscovery.map((disc) => ({ cfg: null, disc }));
+    const feats: AnyRow = cfg.features ?? {};
+    const gated = (d: AnyRow) =>
+      (d.key === "featured_restaurants" && feats.featured_restaurants === false) ||
+      (d.key === "featured_products" && feats.featured_products === false) ||
+      (d.key === "promotional_collections" && feats.promotions === false) ||
+      (d.type === "collection" && feats.time_collections === false);
+    const matches = (c: AnyRow, d: AnyRow) =>
+      c.id === "nearby" ? d.key === "restaurants_nearby"
+      : c.id === "promotions" ? d.key === "promotional_collections"
+      : c.id === "collections" ? d.type === "collection"
+      : c.id === "featured_food" || c.id === "featured_products" ? d.key === "featured_products"
+      : c.id === "fast" ? d.key === "fast_delivery"
+      : d.key === c.id;
+    const out: AnyRow[] = [];
+    const used = new Set<string>();
+    for (const c of cfg.homepage?.sections ?? []) {
+      if (c.id === "categories") { if (c.visible !== false) out.push({ cfg: c, disc: null, categories: true }); continue; }
+      if (c.visible === false) continue;
+      for (const d of rcDiscovery) {
+        if (used.has(d.key) || gated(d)) continue;
+        if (matches(c, d)) { out.push({ cfg: c, disc: d }); used.add(d.key); }
+      }
+    }
+    for (const d of rcDiscovery) if (!used.has(d.key) && !gated(d)) out.push({ cfg: null, disc: d });
+    return out;
+  }
+
+  function parseDraftOrFail(): AnyRow | null {
+    try { return JSON.parse(draftText); }
+    catch { setError("Draft is not valid JSON — fix it before saving."); return null; }
   }
 
   return (
@@ -99,6 +259,43 @@ export default function AdminConsole() {
           </div>
         </div>
       )}
+
+      <div className="card">
+        <h3>Orders Overview</h3>
+        <p className="muted">Last 7 days from recent orders · status distribution</p>
+        <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-end", marginTop: 14 }}>
+          <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flex: "1 1 320px", height: 120, borderBottom: "1px solid var(--border)", paddingBottom: 0 }}>
+            {dayCounts.map((count, i) => (
+              <div key={dayBuckets[i]} style={{ flex: 1, textAlign: "center" }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)" }}>{count}</div>
+                <div
+                  style={{
+                    height: `${Math.max(4, Math.round((count / maxDay) * 78))}px`,
+                    background: "linear-gradient(180deg,#F4D58D,#C79A45)",
+                    borderRadius: "8px 8px 0 0",
+                    marginTop: 4,
+                  }}
+                />
+                <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 5 }}>
+                  {new Date(dayBuckets[i]).getDate()}/{new Date(dayBuckets[i]).getMonth() + 1}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ minWidth: 190, flex: "0 1 240px" }}>
+            {statusCounts.length === 0 && <p className="muted">No recent orders yet.</p>}
+            {statusCounts
+              .slice()
+              .sort((a, b) => b[1] - a[1])
+              .map(([status, count]) => (
+                <div key={status} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", borderBottom: "1px solid var(--border)" }}>
+                  <span style={{ textTransform: "capitalize" }}>{status.replace(/_/g, " ")}</span>
+                  <strong>{count}</strong>
+                </div>
+              ))}
+          </div>
+        </div>
+      </div>
 
       <div className="card">
         <h3>Payment verification queue (bKash / Nagad)</h3>
@@ -160,7 +357,7 @@ export default function AdminConsole() {
             </select>
           </label>
         </div>
-        <table>
+        <div className="table-scroll"><table>
           <thead>
             <tr>
               <th>Order</th>
@@ -226,13 +423,13 @@ export default function AdminConsole() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         {orders.length === 0 && <p className="muted">No orders match.</p>}
       </div>
 
       <div className="card">
         <h3>Riders</h3>
-        <table>
+        <div className="table-scroll"><table>
           <thead>
             <tr>
               <th>Rider</th>
@@ -293,13 +490,72 @@ export default function AdminConsole() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         {riders.length === 0 && <p className="muted">No riders registered yet.</p>}
       </div>
 
       <div className="card">
+        <h3>Customers</h3>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <input
+            value={customerQuery}
+            onChange={(e) => setCustomerQuery(e.target.value)}
+            placeholder="Search by name, email or phone"
+            style={{ flex: 1, minWidth: 200 }}
+          />
+          <button
+            className="secondary small"
+            onClick={() =>
+              void (async () => {
+                try {
+                  const u = await api.get(
+                    `/v1/admin/users${customerQuery ? `?q=${encodeURIComponent(customerQuery)}` : ""}`,
+                  );
+                  setUsers(u.items ?? []);
+                } catch (e) {
+                  setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
+                }
+              })()
+            }
+          >
+            Search
+          </button>
+        </div>
+        <div className="table-scroll">
+          <div className="table-scroll"><table>
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>Phone</th>
+                <th>Role</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Joined</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.id}>
+                  <td>
+                    <strong>{u.name ?? u.email}</strong>
+                    <div className="muted">{u.email}</div>
+                  </td>
+                  <td>{u.phone ?? "—"}</td>
+                  <td>{u.role}</td>
+                  <td>{u.emailVerified ? <span className="pill s-delivered">Verified</span> : <span className="pill neutral">Not verified</span>}</td>
+                  <td>{u.isActive ? <span className="pill s-delivered">Active</span> : <span className="pill s-cancelled">Inactive</span>}</td>
+                  <td>{formatTime(u.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        </div>
+        {users.length === 0 && <p className="muted">No customers found.</p>}
+      </div>
+
+      <div className="card">
         <h3>Restaurants</h3>
-        <table>
+        <div className="table-scroll"><table>
           <thead>
             <tr>
               <th>Restaurant</th>
@@ -338,6 +594,16 @@ export default function AdminConsole() {
                     </button>
                     <button
                       className="secondary small"
+                      onClick={() => {
+                        const entered = window.prompt("Restaurant name", r.name);
+                        if (entered == null || !entered.trim()) return;
+                        void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}`, { name: entered.trim() }));
+                      }}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      className="secondary small"
                       onClick={() => void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}`, { deliveryMode: r.deliveryMode === "platform" ? "restaurant" : r.deliveryMode === "restaurant" ? "both" : "platform" }))}
                     >
                       Delivery: {r.deliveryMode}
@@ -353,8 +619,669 @@ export default function AdminConsole() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
+
+      <div className="card">
+        <h3>Home Announcement</h3>
+        <p className="muted">
+          Homepage banner for the installed FoodBuzz app. Message, icon image, background
+          color and schedule publish remotely (no APK). Text color, icon background color
+          and native icon names are stored now and apply with the next approved app
+          release — the installed app currently uses white text and the bell (or your
+          uploaded icon image).
+        </p>
+        {!rcData && <p className="muted">Loading configuration…</p>}
+        {rcData && (
+          <>
+            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input
+                type="checkbox"
+                checked={draftObj?.homepage?.announcement?.visible === true}
+                onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), visible: e.target.checked }; })}
+              />
+              Announce visible on homepage
+            </label>
+
+            <label style={{ display: "block", marginTop: 12, fontSize: 12 }}>
+              Message ({String(draftObj?.homepage?.announcement?.message ?? "").length}/200)
+              <input
+                type="text"
+                placeholder="e.g. Welcome to FoodBuzz"
+                value={draftObj?.homepage?.announcement?.message ?? ""}
+                onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), message: e.target.value.slice(0, 200) }; })}
+                style={{ display: "block", width: "100%", maxWidth: 560, marginTop: 4 }}
+              />
+            </label>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "end", marginTop: 12 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Background color
+                <input
+                  type="color"
+                  value={String(draftObj?.theme?.announcement_color ?? "#780020").toLowerCase()}
+                  onChange={(e) => updateDraft((cfg) => { cfg.theme = { ...(cfg.theme ?? {}), announcement_color: e.target.value }; })}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Text color (next app release)
+                <input
+                  type="color"
+                  value={String(draftObj?.homepage?.announcement?.textColor ?? "#FFFFFF").toLowerCase()}
+                  onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), textColor: e.target.value }; })}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Icon background (next app release)
+                <input
+                  type="color"
+                  value={String(draftObj?.homepage?.announcement?.iconBgColor ?? "#FFFFFF").toLowerCase()}
+                  onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), iconBgColor: e.target.value }; })}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Icon (next app release; installed app shows uploaded image or bell)
+                <select
+                  value={draftObj?.homepage?.announcement?.icon ?? "bell"}
+                  onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), icon: e.target.value }; })}
+                >
+                  <option value="bell">Bell</option>
+                  <option value="star">Star</option>
+                  <option value="tag">Tag</option>
+                  <option value="gift">Gift</option>
+                  <option value="clock">Clock</option>
+                  <option value="percent">Percent</option>
+                </select>
+              </label>
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginTop: 12 }}>
+              <span style={{ fontSize: 12 }}>Icon image (optional — replaces bell in installed app):</span>
+              {rcImage(draftObj?.homepage?.announcement?.imageUrl) && (
+                <img src={rcImage(draftObj?.homepage?.announcement?.imageUrl) ?? ""} alt="" style={{ width: 36, height: 36, borderRadius: 10, objectFit: "cover" }} />
+              )}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  void act("announce-image", async () => {
+                    const url = await uploadAnnouncementImage(file);
+                    updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), imageUrl: url }; });
+                  }, "Icon image uploaded — Save draft or Publish to apply");
+                }}
+              />
+              <input
+                type="text"
+                placeholder="…or paste image URL"
+                value={draftObj?.homepage?.announcement?.imageUrl ?? ""}
+                onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), imageUrl: e.target.value || null }; })}
+                style={{ width: 260 }}
+              />
+              {draftObj?.homepage?.announcement?.imageUrl && (
+                <button
+                  className="secondary small"
+                  onClick={() => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), imageUrl: null }; })}
+                >
+                  Clear image (use bell)
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 12 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Start (optional)
+                <input
+                  type="datetime-local"
+                  value={toLocalInput(draftObj?.homepage?.announcement?.startAt)}
+                  onChange={(e) => updateDraft((cfg) => {
+                    const v = fromLocalInput(e.target.value);
+                    cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}) };
+                    if (v === null) delete cfg.homepage.announcement.startAt; else cfg.homepage.announcement.startAt = v;
+                  })}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Expiry (optional)
+                <input
+                  type="datetime-local"
+                  value={toLocalInput(draftObj?.homepage?.announcement?.endAt)}
+                  onChange={(e) => updateDraft((cfg) => {
+                    const v = fromLocalInput(e.target.value);
+                    cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}) };
+                    if (v === null) delete cfg.homepage.announcement.endAt; else cfg.homepage.announcement.endAt = v;
+                  })}
+                />
+              </label>
+            </div>
+            <p className="muted">Times are interpreted in your browser’s timezone and enforced by the server — outside the window the app automatically hides the announcement. Leave empty for no schedule.</p>
+
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <button
+                className="secondary small"
+                disabled={busyId === "announce"}
+                onClick={() => updateDraft((cfg) => {
+                  const pub = rcData.current?.config;
+                  cfg.homepage.announcement = JSON.parse(JSON.stringify(pub?.homepage?.announcement ?? { visible: false, message: "", imageUrl: null }));
+                  cfg.theme = { ...(cfg.theme ?? {}), announcement_color: pub?.theme?.announcement_color ?? "#780020" };
+                })}
+              >
+                Restore published announcement to draft
+              </button>
+              <button
+                className="secondary small"
+                disabled={busyId === "announce" || !draftObj}
+                onClick={() => { const cfg = parseDraftOrFail(); if (cfg) void act("announce", async () => { await api.put("/v1/admin/config/draft", { config: cfg, note: "home announcement draft" }); await loadRemoteConfig(); }, "Announcement draft saved"); }}
+              >
+                Save draft
+              </button>
+              <button
+                className="small"
+                disabled={busyId === "announce" || !rcData.draft}
+                onClick={() => void act("announce", async () => { await api.post("/v1/admin/config/publish", {}); await loadRemoteConfig(); }, "Published — installed apps pick it up on next refresh")}
+              >
+                Publish announcement
+              </button>
+            </div>
+            <p className="muted" style={{ marginTop: 6 }}>
+              Publishing applies the whole configuration draft. Use the live mobile preview
+              in Remote Configuration below to check the result before publishing.
+            </p>
+          </>
+        )}
+      </div>
+
+
+      <div className="card">
+        <h3>Business Management</h3>
+        <p className="muted">All partner businesses — restaurants and grocery shops. Type labels and statuses are live; business type changes and deletion are admin-only and audited.</p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
+          {([["", "All"], ["restaurant", "Restaurants"], ["grocery", "Grocery Shops"]] as Array<[string, string]>).map(([v, label]) => (
+            <button key={v} className="secondary small" disabled={bizTypeFilter === v} onClick={() => setBizTypeFilter(v)}>{label}</button>
+          ))}
+          <input type="text" placeholder="Search name, slug, address…" value={bizSearch} onChange={(e) => setBizSearch(e.target.value)} style={{ flex: "1 1 220px" }} />
+        </div>
+        <div className="table-scroll" style={{ marginTop: 10 }}><table>
+          <thead><tr><th>Business</th><th>Type</th><th>Status</th><th>Owner</th><th>Products</th><th>Orders</th><th>Actions</th></tr></thead>
+          <tbody>
+            {bizList.map((biz: AnyRow) => (
+              <tr key={biz.id}>
+                <td><strong>{biz.name}</strong><div className="muted" style={{ fontSize: 11 }}>{biz.addressText ?? ""}</div></td>
+                <td>
+                  <select
+                    value={biz.businessType}
+                    disabled={biz.status === "deleted"}
+                    onChange={(e) => void act(biz.id, async () => { await api.patch(`/v1/admin/businesses/${biz.id}`, { businessType: e.target.value }); await loadBiz(); }, "Business type updated")}
+                  >
+                    <option value="restaurant">Restaurant</option>
+                    <option value="grocery">Grocery Shop</option>
+                  </select>
+                </td>
+                <td>{biz.status === "deleted" ? "Deleted" : biz.isActive ? (biz.isOpen ? "Active · Open" : "Active · Closed") : "Suspended"}</td>
+                <td>{biz.ownerName ?? biz.ownerEmail ?? "—"}<div className="muted" style={{ fontSize: 11 }}>{biz.ownerEmail ?? ""}</div></td>
+                <td>{biz.productsCount}</td>
+                <td>{biz.ordersCount}</td>
+                <td>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {biz.status !== "deleted" && (
+                      <button className="secondary small" disabled={busyId === biz.id} onClick={() => void act(biz.id, async () => { await api.patch(`/v1/admin/businesses/${biz.id}`, { isActive: !biz.isActive }); await loadBiz(); }, biz.isActive ? "Business suspended" : "Business reactivated")}>
+                        {biz.isActive ? "Suspend" : "Reactivate"}
+                      </button>
+                    )}
+                    {biz.status !== "deleted" && (
+                      <button
+                        className="secondary small"
+                        disabled={busyId === biz.id}
+                        onClick={() => void (async () => {
+                          setError(null);
+                          try {
+                            const d = await api.get(`/v1/admin/businesses/${biz.id}`);
+                            setBizDeleteFor(d);
+                            setBizConfirmName("");
+                          } catch { setError("Could not load deletion details"); }
+                        })()}
+                      >
+                        Delete…
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+        {bizList.length === 0 && <p className="muted">No businesses match.</p>}
+        {bizDeleteFor && (
+          <div style={{ border: "1px solid #f0c9c9", background: "#FFF7F7", borderRadius: 14, padding: 14, marginTop: 12 }}>
+            <strong>Delete business — explicit confirmation required</strong>
+            <p style={{ margin: "8px 0" }}>
+              Business: <strong>{bizDeleteFor.business?.name}</strong> ({bizDeleteFor.business?.businessType === "grocery" ? "Grocery Shop" : "Restaurant"})<br />
+              Products: {bizDeleteFor.counts?.products} total ({bizDeleteFor.counts?.deletableProducts} will be deleted, {bizDeleteFor.counts?.referencedProducts} referenced by past orders will be hidden and preserved)<br />
+              Active orders: {bizDeleteFor.counts?.activeOrders} · Total orders: {bizDeleteFor.counts?.totalOrders}<br />
+              Active menu/products and merchandising will be removed; the business record is soft-deleted. <strong>Historical orders, order items, payments and financial records are preserved.</strong>
+            </p>
+            {bizDeleteFor.counts?.activeOrders > 0 && (
+              <p className="error">This business has active orders and cannot be deleted yet (409 until they complete or are cancelled).</p>
+            )}
+            <label style={{ display: "block", fontSize: 12 }}>
+              Type the business name exactly to confirm:
+              <input type="text" value={bizConfirmName} onChange={(e) => setBizConfirmName(e.target.value)} style={{ display: "block", width: "100%", maxWidth: 360, marginTop: 4 }} />
+            </label>
+            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+              <button className="secondary small" onClick={() => { setBizDeleteFor(null); setBizConfirmName(""); }}>Cancel</button>
+              <button
+                className="small"
+                disabled={busyId === String(bizDeleteFor.business?.id) || bizConfirmName !== bizDeleteFor.business?.name || (bizDeleteFor.counts?.activeOrders ?? 0) > 0}
+                onClick={() => void act(String(bizDeleteFor.business.id), async () => {
+                  await api.delete(`/v1/admin/businesses/${bizDeleteFor.business.id}`, { confirmName: bizConfirmName });
+                  setBizDeleteFor(null);
+                  setBizConfirmName("");
+                  await loadBiz();
+                }, "Business deleted (soft) — history preserved")}
+              >
+                Delete business
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h3>Remote Configuration (FoodBuzz Next)</h3>
+        <p className="muted">
+          Server-published configuration for the Next app: feature toggles, homepage section
+          order/titles/limits and announcements apply on next app launch — no APK needed.
+          New native component types still require an app release.
+        </p>
+        {!rcData && <p className="muted">Loading configuration…</p>}
+        {rcData && (
+          <>
+            <p className="muted">
+              Environment: <strong>{rcData.environment}</strong> · Published:{" "}
+              <strong>v{rcData.current?.version ?? "—"}</strong>
+              {rcData.current?.etag ? " · ETag " + rcData.current.etag : ""}
+              {rcData.current?.publishedAt ? " · " + formatTime(rcData.current.publishedAt) : ""}
+              {rcData.draft ? " · Draft v" + rcData.draft.version + " waiting" : ""}
+            </p>
+
+            <h4 style={{ marginTop: 16 }}>Features</h4>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
+              {["featured_restaurants", "featured_products", "promotions", "customer_reviews", "time_collections", "explore_filters", "new_homepage", "announcements"].map((f) => (
+                <label key={f} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={draftObj?.features?.[f] !== false}
+                    onChange={(e) => updateDraft((cfg) => { cfg.features = cfg.features ?? {}; cfg.features[f] = e.target.checked; })}
+                  />
+                  {f}
+                </label>
+              ))}
+            </div>
+
+            <p className="muted">The homepage announcement is managed in the <strong>Home Announcement</strong> section above.</p>
+
+            <h4 style={{ marginTop: 16 }}>Design tokens (theme)</h4>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "end" }}>
+              {["primary_color", "secondary_color", "orange_color", "gold_color", "cream_color", "announcement_color"].map((tk) => (
+                <label key={tk} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                  {tk}
+                  <input
+                    type="color"
+                    value={String(draftObj?.theme?.[tk] ?? "#780020").toLowerCase()}
+                    onChange={(e) => updateDraft((cfg) => { cfg.theme = { ...(cfg.theme ?? {}), [tk]: e.target.value }; })}
+                  />
+                </label>
+              ))}
+              {([["card_radius_dp", 18], ["section_spacing_dp", 12], ["card_spacing_dp", 12]] as Array<[string, number]>).map(([tk, def]) => (
+                <label key={tk} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                  {tk}
+                  <input
+                    type="number"
+                    style={{ width: 90 }}
+                    value={draftObj?.theme?.[tk] ?? def}
+                    onChange={(e) => updateDraft((cfg) => { const v = Number(e.target.value); if (Number.isInteger(v)) cfg.theme = { ...(cfg.theme ?? {}), [tk]: v }; })}
+                  />
+                </label>
+              ))}
+              {([["section_title_sp", 17], ["card_title_sp", 15]] as Array<[string, number]>).map(([tk, def]) => (
+                <label key={tk} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                  {tk}
+                  <input
+                    type="number"
+                    style={{ width: 90 }}
+                    value={draftObj?.theme?.typography?.[tk] ?? def}
+                    onChange={(e) => updateDraft((cfg) => { const v = Number(e.target.value); if (Number.isInteger(v)) cfg.theme = { ...(cfg.theme ?? {}), typography: { ...(cfg.theme?.typography ?? {}), [tk]: v } }; })}
+                  />
+                </label>
+              ))}
+            </div>
+            <p className="muted">Defaults match current FoodBuzz branding. Rating row is always shown (brand rule) — it cannot be disabled remotely.</p>
+
+            <h4 style={{ marginTop: 16 }}>Homepage sections (order, visibility, title, limit)</h4>
+            {(draftObj?.homepage?.sections ?? []).map((sec: AnyRow, idx: number) => (
+              <div key={sec.id ?? idx} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 220 }}>
+                  <input
+                    type="checkbox"
+                    checked={sec.visible !== false}
+                    onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].visible = e.target.checked; })}
+                  />
+                  <strong>{sec.id}</strong> <span className="muted">({sec.type})</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Title override"
+                  value={sec.title ?? ""}
+                  onChange={(e) => updateDraft((cfg) => { if (e.target.value) cfg.homepage.sections[idx].title = e.target.value; else delete cfg.homepage.sections[idx].title; })}
+                  style={{ width: 200 }}
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  placeholder="Limit"
+                  value={sec.limit ?? ""}
+                  onChange={(e) => updateDraft((cfg) => { const v = Number(e.target.value); if (Number.isInteger(v) && v >= 1 && v <= 50) cfg.homepage.sections[idx].limit = v; else delete cfg.homepage.sections[idx].limit; })}
+                  style={{ width: 80 }}
+                />
+                <button
+                  className="secondary small"
+                  disabled={idx === 0}
+                  onClick={() => updateDraft((cfg) => { const a = cfg.homepage.sections; const t = a[idx - 1]; a[idx - 1] = a[idx]; a[idx] = t; })}
+                >
+                  ↑
+                </button>
+                <button
+                  className="secondary small"
+                  disabled={idx === (draftObj.homepage.sections.length - 1)}
+                  onClick={() => updateDraft((cfg) => { const a = cfg.homepage.sections; const t = a[idx + 1]; a[idx + 1] = a[idx]; a[idx] = t; })}
+                >
+                  ↓
+                </button>
+                <div style={{ flexBasis: "100%", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginTop: 2 }}>
+                  <label>Layout
+                    <select value={sec.layout ?? "carousel"} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].layout = e.target.value; })}>
+                      <option value="carousel">Carousel</option>
+                      <option value="grid">Grid</option>
+                    </select>
+                  </label>
+                  <label>Empty
+                    <select value={sec.empty_behavior ?? "hide"} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].empty_behavior = e.target.value; })}>
+                      <option value="hide">Hide</option>
+                      <option value="placeholder">Placeholder</option>
+                    </select>
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <input type="checkbox" checked={sec.see_all !== false} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].see_all = e.target.checked; })} /> See All
+                  </label>
+                  <label>Card variant
+                    <select value={sec.card?.variant ?? "standard"} onChange={(e) => setCardField(idx, "variant", e.target.value)}>
+                      <option value="standard">Standard</option>
+                      <option value="compact">Compact</option>
+                      <option value="wide">Wide</option>
+                    </select>
+                  </label>
+                  <label>Density
+                    <select value={sec.card?.density ?? "comfortable"} onChange={(e) => setCardField(idx, "density", e.target.value)}>
+                      <option value="comfortable">Comfortable</option>
+                      <option value="compact">Compact</option>
+                    </select>
+                  </label>
+                  <label>Image
+                    <select value={sec.card?.image_aspect ?? "standard"} onChange={(e) => setCardField(idx, "image_aspect", e.target.value)}>
+                      <option value="standard">Standard</option>
+                      <option value="wide">Wide 16:9</option>
+                      <option value="square">Square</option>
+                      <option value="portrait">Portrait</option>
+                    </select>
+                  </label>
+                  {([["show_review_count", "Review count"], ["show_delivery_time", "Delivery time"], ["show_min_order", "Min order"], ["show_offer", "Offer badge"]] as Array<[string, string]>).map(([k, label]) => (
+                    <label key={k} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={(sec.card?.[k] ?? true) !== false}
+                        onChange={(e) => setCardField(idx, k, e.target.checked)}
+                      /> {label}
+                    </label>
+                  ))}
+                  <input
+                    type="text"
+                    placeholder="Banner image URL (collections)"
+                    value={sec.imageUrl ?? ""}
+                    onChange={(e) => updateDraft((cfg) => { if (e.target.value) cfg.homepage.sections[idx].imageUrl = e.target.value; else delete cfg.homepage.sections[idx].imageUrl; })}
+                    style={{ width: 240 }}
+                  />
+                  {sec.imageUrl && <img src={rcImage(sec.imageUrl) ?? ""} alt="" style={{ height: 28, borderRadius: 6, objectFit: "cover" }} />}
+                  {sec.id === "categories" && (
+                    <>
+                      <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        <input type="checkbox" checked={sec.show_more !== false} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].show_more = e.target.checked; })} /> More button
+                      </label>
+                      <label>Icon style
+                        <select value={sec.icon_style ?? "tile"} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].icon_style = e.target.value; })}>
+                          <option value="tile">Tile</option>
+                          <option value="circle">Circle</option>
+                          <option value="plain">Plain</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+
+
+            <h4 style={{ marginTop: 20 }}>Live preview (mobile)</h4>
+            <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+              <button className="secondary small" disabled={rcPreviewSource === "draft"} onClick={() => setRcPreviewSource("draft")}>Draft</button>
+              <button className="secondary small" disabled={rcPreviewSource === "published"} onClick={() => setRcPreviewSource("published")}>Published</button>
+              <span className="muted">Showing {rcPreviewSource} configuration with live discovery data</span>
+            </div>
+            {!draftObj && rcPreviewSource === "draft" && <p className="error">Draft JSON is invalid — preview unavailable for draft.</p>}
+            <div style={{
+              width: 390, maxWidth: "100%", border: "1px solid var(--border)", borderRadius: 28,
+              background: String(previewTheme.cream_color ?? "#FFF9F2"), padding: 14, overflow: "hidden",
+            }}>
+              {previewCfg?.features?.announcements !== false && previewCfg?.homepage?.announcement?.visible && previewCfg?.homepage?.announcement?.message && (
+                <div style={{
+                  background: String(previewTheme.announcement_color ?? previewTheme.primary_color ?? "#780020"),
+                  color: "#fff", borderRadius: 14, padding: "10px 12px", fontSize: 13, marginBottom: 12,
+                  display: "flex", alignItems: "center", gap: 8,
+                }}>
+                  {rcImage(previewCfg.homepage.announcement.imageUrl) && (
+                    <img src={rcImage(previewCfg.homepage.announcement.imageUrl) ?? ""} alt="" style={{ width: 36, height: 36, borderRadius: 10, objectFit: "cover" }} />
+                  )}
+                  <span>{previewCfg.homepage.announcement.message}</span>
+                </div>
+              )}
+              {previewEntries.map((entry, ei) => {
+                const csec: AnyRow = entry.cfg;
+                const disc: AnyRow = entry.disc;
+                const card: AnyRow = csec?.card ?? {};
+                const theme: AnyRow = previewTheme;
+                const radius = Number(card.radius_dp ?? theme.card_radius_dp ?? 18);
+                const imgH = Number(card.image_height_dp ?? (card.image_aspect === "wide" ? 84 : card.image_aspect === "square" ? 120 : card.image_aspect === "portrait" ? 150 : 84));
+                const title = csec?.title ?? disc?.title ?? (entry.categories ? "Shop by category" : "");
+                const limit = Number(csec?.limit ?? 50);
+                const rests: AnyRow[] = ((disc?.items ?? disc?.restaurants ?? []) as AnyRow[]).slice(0, limit);
+                const prods: AnyRow[] = ((disc?.products ?? []) as AnyRow[]).slice(0, limit);
+                const promos: AnyRow[] = ((disc?.items ?? []) as AnyRow[]).slice(0, limit);
+                const isEmpty = !entry.categories && rests.length === 0 && prods.length === 0 && promos.length === 0;
+                const catLabels = ["Biryani", "Grill & Kebab", "Burgers", "Pizza", "Bengali", "Haleem", "Tea & Coffee", "Healthy", "Drinks", "Desserts", "Chicken", "Beef", "Fish", "Snacks"];
+                const catKeys = ["biryani", "kebab", "burger", "pizza", "bengali", "haleem", "tea", "salad", "drink", "dessert", "chicken", "beef", "fish", "snacks"];
+                const orderedCats = catLabels.map((label, i) => ({ label, key: catKeys[i] }))
+                  .sort((a, b) => {
+                    const ord: string[] = csec?.order ?? [];
+                    const ia = ord.indexOf(a.key); const ib = ord.indexOf(b.key);
+                    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+                  })
+                  .slice(0, Number(csec?.limit ?? 4));
+                const restCard = (r: AnyRow) => (
+                  <div key={r.id} style={{ background: "#fff", borderRadius: radius, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,.08)", flex: "0 0 auto", width: csec?.layout === "grid" ? "100%" : 200 }}>
+                    {r.imageUrl
+                      ? <img src={r.imageUrl} alt="" style={{ width: "100%", height: imgH, objectFit: "cover", display: "block" }} />
+                      : <div style={{ height: imgH, background: "#F8EFD9", display: "flex", alignItems: "center", justifyContent: "center", color: "#780020", fontWeight: 800 }}>FB</div>}
+                    <div style={{ padding: card.density === "compact" ? 8 : 10 }}>
+                      <div style={{ fontWeight: 700, fontSize: Number(theme.card_title_sp ?? 15), color: "#24132F", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.name}</div>
+                      <div style={{ fontSize: 12, color: "#756B78", marginTop: 3 }}>
+                        <span style={{ color: String(theme.gold_color ?? "#FFB629"), fontWeight: 700 }}>★</span>{" "}
+                        {Number(r.ratingAvg ?? 0).toFixed(1)}{card.show_review_count !== false ? ` (${r.ratingCount ?? 0} reviews)` : ""}
+                        {card.show_delivery_time !== false && r.etaMinutes ? ` · ~${r.etaMinutes} min` : ""}
+                        {card.show_min_order !== false ? ` · Min ${formatTaka(r.minOrderPoisha ?? 0)}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                );
+                const promoCard = (pr: AnyRow) => (
+                  <div key={pr.id} style={{
+                    borderRadius: radius, color: "#fff", padding: 14, flex: "0 0 auto", width: csec?.layout === "grid" ? "100%" : 220,
+                    background: pr.type === "free_delivery" ? String(theme.orange_color ?? "#FF7100") : String(theme.primary_color ?? "#780020"),
+                  }}>
+                    <div style={{ fontWeight: 800, fontStyle: "italic" }}>
+                      {pr.type === "percent" ? `${pr.value}% OFF` : pr.type === "flat" ? `${formatTaka(pr.value)} OFF` : "Free delivery"}
+                    </div>
+                    <div style={{ fontSize: 12, opacity: 0.9 }}>{pr.code}</div>
+                  </div>
+                );
+                const prodCard = (pr: AnyRow) => (
+                  <div key={pr.id} style={{ background: "#fff", borderRadius: radius, overflow: "hidden", flex: "0 0 auto", width: 150 }}>
+                    {pr.imageUrl
+                      ? <img src={pr.imageUrl} alt="" style={{ width: "100%", height: 80, objectFit: "cover", display: "block" }} />
+                      : <div style={{ height: 80, background: "#F8EFD9" }} />}
+                    <div style={{ padding: 8, fontSize: 12 }}>
+                      <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{pr.name}</div>
+                      <div>{formatTaka(pr.pricePoisha ?? 0)}</div>
+                    </div>
+                  </div>
+                );
+                return (
+                  <div key={ei} style={{ marginBottom: Number(theme.section_spacing_dp ?? 12) }}>
+                    <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
+                      <div style={{ fontWeight: 800, fontSize: Number(theme.section_title_sp ?? 17), color: "#24132F" }}>{title}</div>
+                      {!entry.categories && csec?.see_all !== false && disc?.type !== "promo_carousel" && disc?.type !== "product_carousel" && (
+                        <span style={{ color: String(theme.primary_color ?? "#780020"), fontSize: 13, fontWeight: 700 }}>See All</span>
+                      )}
+                    </div>
+                    {csec?.description && <div style={{ fontSize: 12, color: "#756B78", marginTop: 2 }}>{csec.description}</div>}
+                    {entry.categories ? (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                        {orderedCats.map((c) => (
+                          <span key={c.key} style={{
+                            padding: "6px 10px", fontSize: 12, fontWeight: 600, background: "#fff",
+                            borderRadius: csec?.icon_style === "circle" ? 999 : 10, border: "1px solid #F3E4D8",
+                          }}>{c.label}</span>
+                        ))}
+                        {csec?.show_more !== false && <span style={{ padding: "6px 10px", fontSize: 12, fontWeight: 700, color: String(theme.orange_color ?? "#FF7100") }}>More</span>}
+                      </div>
+                    ) : isEmpty ? (
+                      csec?.empty_behavior === "placeholder" && (
+                        <div style={{ marginTop: 8, border: "1px dashed #E9D9C6", borderRadius: radius, padding: 14, textAlign: "center", color: "#756B78", fontSize: 13 }}>
+                          Nothing here right now
+                        </div>
+                      )
+                    ) : disc?.type === "collection" ? (
+                      <div style={{ marginTop: 8 }}>
+                        {(rcImage(csec?.imageUrl ?? disc?.bannerImageUrl)) && (
+                          <img src={rcImage(csec?.imageUrl ?? disc?.bannerImageUrl) ?? ""} alt="" style={{ width: "100%", borderRadius: radius, display: "block", marginBottom: 8 }} />
+                        )}
+                        {prods.length > 0 && <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto" }}>{prods.map(prodCard)}</div>}
+                        {rests.length > 0 && <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto", marginTop: 8 }}>{rests.map(restCard)}</div>}
+                      </div>
+                    ) : disc?.type === "promo_carousel" ? (
+                      csec?.layout === "grid"
+                        ? <div style={{ display: "flex", flexDirection: "column", gap: Number(theme.card_spacing_dp ?? 12), marginTop: 8 }}>{promos.map(promoCard)}</div>
+                        : <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto", marginTop: 8 }}>{promos.map(promoCard)}</div>
+                    ) : disc?.type === "product_carousel" ? (
+                      csec?.layout === "grid"
+                        ? <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: Number(theme.card_spacing_dp ?? 12), marginTop: 8 }}>{prods.map(prodCard)}</div>
+                        : <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto", marginTop: 8 }}>{prods.map(prodCard)}</div>
+                    ) : csec?.layout === "grid" ? (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: Number(theme.card_spacing_dp ?? 12), marginTop: 8 }}>{rests.map(restCard)}</div>
+                    ) : (
+                      <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto", marginTop: 8 }}>{rests.map(restCard)}</div>
+                    )}
+                  </div>
+                );
+              })}
+              {previewEntries.length === 0 && <p className="muted">No sections to preview (discovery returned none, or config hides all).</p>}
+            </div>
+
+            <div style={{ marginTop: 16 }}>
+              <label className="muted">Draft JSON (full preview — edits above update this)</label>
+              <textarea
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                rows={14}
+                spellCheck={false}
+                style={{ display: "block", width: "100%", fontFamily: "monospace", fontSize: 12, marginTop: 6 }}
+              />
+              {!draftObj && <p className="error">Draft JSON invalid — publishing is blocked until it parses and validates.</p>}
+              <input
+                type="text"
+                placeholder="Note for this draft (optional)"
+                value={rcNote}
+                onChange={(e) => setRcNote(e.target.value)}
+                style={{ display: "block", width: "100%", maxWidth: 420, marginTop: 8 }}
+              />
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                <button
+                  className="secondary small"
+                  disabled={busyId === "config" || !draftObj}
+                  onClick={() => { const cfg = parseDraftOrFail(); if (cfg) void act("config", async () => { await api.put("/v1/admin/config/draft", { config: cfg, note: rcNote || null }); await loadRemoteConfig(); }, "Draft saved"); }}
+                >
+                  Save draft
+                </button>
+                <button
+                  className="small"
+                  disabled={busyId === "config" || !rcData.draft}
+                  onClick={() => void act("config", async () => { await api.post("/v1/admin/config/publish", {}); await loadRemoteConfig(); }, "Configuration published — Next apps pick it up on next launch")}
+                >
+                  Publish draft (v{rcData.draft?.version ?? "—"})
+                </button>
+              </div>
+              <p className="muted" style={{ marginTop: 6 }}>
+                Validation is enforced by the API (whitelisted features/types, limits 1–50, hex theme tokens). Invalid drafts are rejected with reasons.
+              </p>
+            </div>
+
+            <h4 style={{ marginTop: 20 }}>Version history & rollback</h4>
+            <div className="table-scroll"><table>
+              <thead><tr><th>Version</th><th>Status</th><th>Note</th><th>Created</th><th></th></tr></thead>
+              <tbody>
+                {(rcData.history ?? []).map((hrow: AnyRow) => (
+                  <tr key={hrow.id ?? hrow.version}>
+                    <td>v{hrow.version}</td>
+                    <td>{hrow.status}</td>
+                    <td>{hrow.note ?? "—"}</td>
+                    <td>{hrow.created_at ? formatTime(hrow.created_at) : "—"}</td>
+                    <td>
+                      {hrow.status !== "draft" && hrow.version !== rcData.current?.version && (
+                        <button
+                          className="secondary small"
+                          disabled={busyId === "config"}
+                          onClick={() => { if (window.confirm("Roll back to v" + hrow.version + "? This publishes it as a new version.")) void act("config", async () => { await api.post("/v1/admin/config/rollback", { version: hrow.version }); await loadRemoteConfig(); }, "Rolled back"); }}
+                        >
+                          Roll back
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+
+            <h4 style={{ marginTop: 16 }}>Recent changes (audit)</h4>
+            {(rcData.audit ?? []).map((arow: AnyRow) => (
+              <p key={arow.id} className="muted" style={{ margin: "2px 0" }}>
+                {formatTime(arow.created_at)} · {arow.action} · v{arow.version ?? "—"}{arow.detail ? " · " + arow.detail : ""}
+              </p>
+            ))}
+          </>
+        )}
+      </div>
+
     </div>
   );
 }

@@ -1,5 +1,40 @@
 package com.foodbuzz.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.scale
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import java.text.SimpleDateFormat
@@ -54,14 +89,198 @@ fun friendlyError(code: String): String = when (code) {
     "cart_has_other_restaurant" -> "Your cart has items from another restaurant. Start a new cart to add this item."
     "restaurant_closed" -> "This restaurant is closed right now."
     "outside_delivery_zone" -> "Sorry, we don't deliver to that location yet. Try a pin inside the city zone."
+    "outside_bangladesh" -> "We currently deliver within Bangladesh — that pin looks outside the country."
     "address_pin_required" -> "Please set a location pin for this address."
     "trx_already_used" -> "This TrxID was already used. Check the number and try again."
     "amount_mismatch" -> "Amount doesn't match the order total."
     "valid_trx_id_required" -> "Enter a valid TrxID from your bKash/Nagad app."
     "invalid_promo" -> "Promo code not valid."
+    "promo_wrong_restaurant" -> "This coupon only works at its own restaurant."
+    "promo_limit_reached_for_you" -> "You've already used this coupon the maximum number of times."
+    "promo_usage_limit_reached" -> "This coupon has reached its usage limit."
+    "promo_no_longer_valid" -> "This coupon is no longer valid."
+    "item_out_of_stock" -> "Sorry, this item is out of stock."
+    "item_no_longer_available" -> "An item in your cart is no longer available. Please remove it and try again."
+    "category_not_empty" -> "This category still has items. Move or delete them first."
+    "expiry_must_be_after_start" -> "Expiry date must be after the start date."
     "promo_min_order_not_met" -> "Order doesn't meet the minimum for this promo."
     "cart_empty" -> "Your cart is empty."
     "item_unavailable" -> "That item is no longer available."
     "unauthorized" -> "Session expired — please sign in again."
+    "business_type_change_blocked" -> "Can't change business type while orders are active or carts contain its items."
+    "business_type_admin_only" -> "Only an admin can change the business type."
+    "active_orders_exist" -> "This business has active orders — complete or cancel them first."
+    "confirmation_name_mismatch" -> "Typed name doesn't match the business name."
+    "already_deleted" -> "This business was already deleted."
     else -> code.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
+
+/** Full-page loader pinned to the middle-center of the available screen area. */
+@Composable
+fun BrandLoaderCentered(darkBackground: Boolean = false) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        BrandLoader(darkBackground = darkBackground)
+    }
+}
+
+/** Small status/payment pill used on order and admin cards (tones follow the brand palette). */
+@Composable
+fun StatusPill(label: String, status: String) {
+    val (bg, fg) = when (status) {
+        "delivered", "paid" -> Color(0xFFDCFCE7) to Color(0xFF166534)
+        "cancelled", "rejected" -> Color(0xFFFEE2E2) to Color(0xFF991B1B)
+        "on_the_way" -> Color(0xFFCCFBF1) to Color(0xFF115E59)
+        "picked_up" -> Color(0xFFFFEDD5) to Color(0xFF9A3412)
+        "preparing", "ready" -> Color(0xFFE0E7FF) to Color(0xFF3730A3)
+        "accepted" -> Color(0xFFDBEAFE) to Color(0xFF1E40AF)
+        else -> Color(0xFFF8EFD9) to Color(0xFF6D4E19)
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = fg)
+    }
+}
+
+/**
+ * Unique FoodBuzz loading indicator (owner reference): a gold serving cloche
+ * with steam and sparkles inside a rotating gold arc ring.
+ * [darkBackground] selects the plum-surface variant (brighter track + light label);
+ * the default light variant suits cream/white screens.
+ */
+@Composable
+fun BrandLoader(label: String? = null, modifier: Modifier = Modifier, darkBackground: Boolean = false) {
+    val transition = rememberInfiniteTransition(label = "brand-loader")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+        label = "spin",
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    val gold = Color(0xFFC79A45)
+    val goldLight = Color(0xFFF4D58D)
+    val track = if (darkBackground) Color(0xFF4A3156) else Color(0xFFF0E8DD)
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier.size(76.dp).scale(pulse),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val stroke = 5.dp.toPx()
+                val inset = stroke / 2
+                val arcSize = Size(size.width - stroke, size.height - stroke)
+                drawArc(
+                    color = track,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = gold,
+                    startAngle = rotation,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+                val cx = size.width / 2
+                val cy = size.height / 2
+                val dome = Path().apply {
+                    moveTo(cx - 21.dp.toPx(), cy + 7.dp.toPx())
+                    arcTo(
+                        Rect(Offset(cx - 21.dp.toPx(), cy - 15.dp.toPx()), Size(42.dp.toPx(), 26.dp.toPx())),
+                        180f,
+                        180f,
+                        false,
+                    )
+                    close()
+                }
+                drawPath(
+                    dome,
+                    brush = Brush.linearGradient(
+                        listOf(goldLight, gold),
+                        Offset(cx - 21.dp.toPx(), cy),
+                        Offset(cx + 21.dp.toPx(), cy),
+                    ),
+                )
+                drawLine(
+                    gold,
+                    Offset(cx - 25.dp.toPx(), cy + 11.dp.toPx()),
+                    Offset(cx + 25.dp.toPx(), cy + 11.dp.toPx()),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawCircle(gold, radius = 3.5.dp.toPx(), center = Offset(cx, cy - 17.dp.toPx()))
+                val steamStyle = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(cx - 6.dp.toPx(), cy - 21.dp.toPx())
+                        cubicTo(cx - 10.dp.toPx(), cy - 26.dp.toPx(), cx - 2.dp.toPx(), cy - 28.dp.toPx(), cx - 6.dp.toPx(), cy - 34.dp.toPx())
+                    },
+                    gold.copy(alpha = 0.85f),
+                    style = steamStyle,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(cx + 6.dp.toPx(), cy - 21.dp.toPx())
+                        cubicTo(cx + 2.dp.toPx(), cy - 26.dp.toPx(), cx + 10.dp.toPx(), cy - 28.dp.toPx(), cx + 7.dp.toPx(), cy - 34.dp.toPx())
+                    },
+                    gold.copy(alpha = 0.85f),
+                    style = steamStyle,
+                )
+                val fPath = Path().apply {
+                    moveTo(cx + 1.dp.toPx(), cy - 7.dp.toPx())
+                    lineTo(cx + 14.dp.toPx(), cy - 9.dp.toPx())
+                    lineTo(cx + 11.dp.toPx(), cy - 3.dp.toPx())
+                    lineTo(cx + 4.dp.toPx(), cy - 2.dp.toPx())
+                    lineTo(cx + 3.dp.toPx(), cy + 2.dp.toPx())
+                    lineTo(cx + 9.dp.toPx(), cy + 2.dp.toPx())
+                    lineTo(cx + 7.dp.toPx(), cy + 5.5.dp.toPx())
+                    lineTo(cx + 2.dp.toPx(), cy + 5.5.dp.toPx())
+                    lineTo(cx + 0.5.dp.toPx(), cy + 8.dp.toPx())
+                    close()
+                }
+                drawPath(fPath, Color(0xFF6D4E19))
+                fun sparkle(centerX: Float, centerY: Float, r: Float, color: Color) {
+                    val inner = r * 0.32f
+                    val star = Path().apply {
+                        moveTo(centerX, centerY - r)
+                        lineTo(centerX + inner, centerY - inner)
+                        lineTo(centerX + r, centerY)
+                        lineTo(centerX + inner, centerY + inner)
+                        lineTo(centerX, centerY + r)
+                        lineTo(centerX - inner, centerY + inner)
+                        lineTo(centerX - r, centerY)
+                        lineTo(centerX - inner, centerY - inner)
+                        close()
+                    }
+                    drawPath(star, color)
+                }
+                sparkle(cx - 27.dp.toPx(), cy - 5.dp.toPx(), 5.dp.toPx(), goldLight)
+                sparkle(cx + 27.dp.toPx(), cy + 1.dp.toPx(), 4.dp.toPx(), goldLight)
+            }
+        }
+        if (label != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                label,
+                fontSize = 13.sp,
+                color = if (darkBackground) Color(0xFFD8CFC7) else Color(0xFF756B78),
+            )
+        }
+    }
+}
+

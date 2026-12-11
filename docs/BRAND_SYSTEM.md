@@ -31,6 +31,7 @@ Premium direction: **Midnight Plum + Warm Gold**. The identity is designed to fe
 - `assets/brand/foodbuzz-logo.svg`: horizontal wordmark for web and documents.
 - `assets/brand/foodbuzz-icon.svg`: square app / avatar mark.
 - `apps/web/favicon.svg`: website favicon.
+- Owner logo (adopted 2026-12-10): white chef-hat outline over an orange-gold swoosh "F" with speed lines on a deep plum tile (Android adaptive icon foreground + `ui/Logo.kt` mark use the same artwork as a vector drawable). Wordmark tagline: "GOOD FOOD. GOOD MOOD."
 
 ## Implementation notes
 

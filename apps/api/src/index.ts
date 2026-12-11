@@ -17,6 +17,13 @@ import riderApp, { publicTrackApp } from "./routes/rider";
 import socialApp from "./routes/social";
 import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
+import homeApp from "./routes/home";
+import profileApp, { usersApp } from "./routes/profile";
+import discoveryApp, { cuisinesByRestaurant, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
+import categoriesApp from "./routes/categories";
+import groceryApp from "./routes/grocery";
+import remoteConfigApp from "./routes/remoteConfig";
+import { updateProfileDetails } from "./services/profile";
 
 export { OrderTracker } from "./lib/tracking";
 
@@ -57,6 +64,13 @@ app.route("/v1/public/track", publicTrackApp);
 app.route("/v1", socialApp);
 app.route("/v1/devices", devicesApp);
 app.route("/v1/auth", passwordAuthApp);
+app.route("/v1/home", homeApp);
+app.route("/v1/profile", profileApp);
+app.route("/v1/users", usersApp);
+app.route("/v1/discovery", discoveryApp);
+app.route("/v1/categories", categoriesApp);
+app.route("/v1/grocery", groceryApp);
+app.route("/v1", remoteConfigApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -213,33 +227,19 @@ app.get("/v1/me", async (c) => {
 app.patch("/v1/me", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
-  const body = await c.req.json().catch(() => ({}));
-  const b = body as Record<string, unknown>;
-  const updates: string[] = [];
-  const values: Array<string | number | null> = [];
-  if (typeof b.displayName === "string") {
-    updates.push("display_name = ?");
-    const name = b.displayName.trim().slice(0, 80);
-    values.push(name === "" ? null : name);
-  }
-  if (b.phone !== undefined) {
-    if (b.phone !== null && !isValidPhone(b.phone)) return c.json({ error: "valid_phone_required" }, 400);
-    updates.push("phone = ?");
-    values.push(b.phone === null ? null : (b.phone as string));
-  }
-  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
-  updates.push("updated_at = ?");
-  values.push(Date.now(), user.id);
-  await c.env.DB.prepare(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`)
-    .bind(...values)
-    .run();
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  if ("displayName" in body) patch.displayName = body.displayName;
+  if ("phone" in body) patch.phone = body.phone;
+  const res = await updateProfileDetails(c.env.DB, user, patch);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 422);
   const updated = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first<UserRow>();
   return c.json({ user: updated ? publicUser(updated) : null });
 });
 
 // ── Public browse (edge-cached; guest-friendly, saves Worker requests) ─────
 
-async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<Response>): Promise<Response> {
+async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<Response>, maxAge = 60): Promise<Response> {
   const cache = (caches as unknown as { default?: Cache }).default;
   const cacheKey = new Request(c.req.url, { method: "GET" });
   if (cache) {
@@ -249,7 +249,7 @@ async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<
   const res = await produce();
   if (cache && res.status === 200) {
     const clone = res.clone();
-    clone.headers.set("Cache-Control", "public, max-age=60");
+    clone.headers.set("Cache-Control", `public, max-age=${maxAge}`);
     await cache.put(cacheKey, clone).catch(() => undefined);
   }
   return res;
@@ -259,30 +259,112 @@ app.get("/v1/restaurants", async (c) => {
   return edgeCached(c, async () => {
     const q = (c.req.query("q") ?? "").trim();
     const mode = c.req.query("deliveryMode");
-    const rows = q
-      ? await c.env.DB.prepare(
-          "SELECT id, name, slug, description, image_url, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE is_active = 1 AND (name LIKE ? OR description LIKE ?) ORDER BY rating_avg DESC LIMIT 50",
-        )
-          .bind(`%${q}%`, `%${q}%`)
-          .all()
-      : await c.env.DB.prepare(
-          "SELECT id, name, slug, description, image_url, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE is_active = 1 ORDER BY rating_avg DESC LIMIT 50",
-        ).all();
-    let items = rows.results as unknown[];
-    if (mode === "platform" || mode === "restaurant" || mode === "both") {
-      items = (items as Array<{ delivery_mode: string }>).filter(
-        (r) => r.delivery_mode === mode || r.delivery_mode === "both",
-      );
+    const sort = c.req.query("sort") ?? "recommended";
+    const minRating = Number(c.req.query("minRating") ?? "");
+    const cuisine = (c.req.query("cuisine") ?? "").trim();
+    const openOnly = c.req.query("openOnly") === "1";
+    const offersOnly = c.req.query("offersOnly") === "1";
+    const freeDelivery = c.req.query("freeDelivery") === "1";
+    const maxMinOrder = Number(c.req.query("maxMinOrder") ?? "");
+    const limit = Math.min(50, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
+    const offset = Math.max(0, Number(c.req.query("offset") ?? 0) || 0);
+    const now = Date.now();
+
+    // Business-type separation (backend-enforced): food surfaces default to
+    // restaurants only; ?type=grocery is the explicit grocery-scope opt-in.
+    const bizType = c.req.query("type") === "grocery" ? "grocery" : "restaurant";
+    const where: string[] = ["r.is_active = 1", "IFNULL(r.business_type, 'restaurant') = ?"];
+    const binds: unknown[] = [bizType];
+    if (q) {
+      where.push("(r.name LIKE ? OR r.description LIKE ?)");
+      binds.push(`%${q}%`, `%${q}%`);
     }
-    return c.json({ items });
-  });
+    if (mode === "platform" || mode === "restaurant" || mode === "both") {
+      where.push("(r.delivery_mode = ? OR r.delivery_mode = 'both')");
+      binds.push(mode);
+    }
+    if (openOnly) where.push("r.is_open = 1");
+    if (Number.isFinite(minRating) && minRating > 0) {
+      where.push("r.rating_avg >= ?");
+      binds.push(minRating);
+    }
+    if (Number.isFinite(maxMinOrder) && maxMinOrder > 0) {
+      where.push("r.min_order_poisha <= ?");
+      binds.push(maxMinOrder);
+    }
+    if (cuisine) {
+      const globalHit = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(cuisine).first();
+      if (globalHit) {
+        where.push("EXISTS (SELECT 1 FROM menu_items mi WHERE mi.restaurant_id = r.id AND mi.global_category_id = ? AND IFNULL(mi.is_hidden, 0) = 0)");
+        binds.push(cuisine);
+      } else {
+        where.push("EXISTS (SELECT 1 FROM categories cc WHERE cc.restaurant_id = r.id AND cc.name = ?)");
+        binds.push(cuisine);
+      }
+    }
+    if (offersOnly || freeDelivery) {
+      where.push(
+        `EXISTS (SELECT 1 FROM promos p WHERE p.restaurant_id = r.id AND p.is_active = 1
+           AND (p.starts_at IS NULL OR p.starts_at <= ?) AND (p.ends_at IS NULL OR p.ends_at > ?)` +
+          (freeDelivery ? " AND p.type = 'free_delivery'" : "") +
+          ")",
+      );
+      binds.push(now, now);
+    }
+    const whereSql = where.join(" AND ");
+    const orderBy =
+      sort === "fastest"
+        ? "r.eta_minutes IS NULL, r.eta_minutes ASC, r.rating_avg DESC"
+        : sort === "price_low"
+          ? "r.min_order_poisha ASC, r.rating_avg DESC"
+          : "r.rating_avg DESC, r.rating_count DESC";
+
+    const totalRow = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM restaurants r WHERE ${whereSql}`)
+      .bind(...binds)
+      .first<{ n: number }>();
+    const rows = await c.env.DB.prepare(
+      `SELECT r.id, r.name, r.slug, r.description, r.image_url, r.logo_image_id, r.cover_image_id,
+              r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.opens_at, r.closes_at, r.business_type
+       FROM restaurants r WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+    )
+      .bind(...binds, limit, offset)
+      .all<DiscoveryRestaurantRow>();
+
+    const page = rows.results ?? [];
+    const ids = page.map((r) => r.id);
+    const [offers, cuisines] = await Promise.all([
+      offersByRestaurant(c.env.DB, ids, now),
+      cuisinesByRestaurant(c.env.DB, ids),
+    ]);
+    const origin = new URL(c.req.url).origin;
+    const items = page.map((r) => ({
+      ...slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null),
+      // legacy snake_case fields kept for existing clients
+      image_url: r.image_url && r.image_url.startsWith("/") ? `${origin}${r.image_url}` : r.image_url,
+      delivery_mode: r.delivery_mode,
+      rating_avg: r.rating_avg,
+      rating_count: r.rating_count,
+      min_order_poisha: r.min_order_poisha,
+    }));
+
+    const cuisineRows = await c.env.DB.prepare(
+      `SELECT gc.id AS id, gc.name AS name FROM global_categories gc
+       WHERE gc.is_active = 1 AND EXISTS (
+         SELECT 1 FROM menu_items mi JOIN restaurants r2 ON r2.id = mi.restaurant_id
+         WHERE mi.global_category_id = gc.id AND r2.is_active = 1 AND IFNULL(r2.business_type, 'restaurant') = ? AND IFNULL(mi.is_hidden, 0) = 0)
+       ORDER BY gc.sort_order, gc.name LIMIT 30`,
+    ).bind(bizType).all<{ id: string; name: string }>();
+    const cuisinesList = (cuisineRows.results ?? []).map((r) => ({ id: r.id, name: r.name }));
+
+    return c.json({ items, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
+  }, 20);
 });
 
 app.get("/v1/restaurants/:id/menu", async (c) => {
   return edgeCached(c, async () => {
     const id = c.req.param("id");
     const restaurant = await c.env.DB.prepare(
-      "SELECT id, name, slug, description, image_url, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha FROM restaurants WHERE id = ? AND is_active = 1",
+      "SELECT id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, business_type FROM restaurants WHERE id = ? AND is_active = 1",
     )
       .bind(id)
       .first();
@@ -294,7 +376,10 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       .bind(id)
       .all();
     const menuItems = await c.env.DB.prepare(
-      "SELECT id, category_id, name, description, price_poisha, image_url, is_veg, is_available FROM menu_items WHERE restaurant_id = ? ORDER BY sort_order, name",
+      `SELECT mi.id, mi.category_id, mi.global_category_id, gc.name AS global_category_name, mi.name, mi.description, mi.price_poisha,
+              mi.compare_at_poisha, mi.image_url, mi.is_veg, mi.is_available, mi.stock_status, mi.is_featured
+       FROM menu_items mi LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+       WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0 ORDER BY mi.sort_order, mi.name`,
     )
       .bind(id)
       .all();
@@ -339,7 +424,57 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       modifiers: [...(byItem.get(String(item.id))?.values() ?? [])],
     }));
 
-    return c.json({ restaurant, categories: categories.results, items });
+    const menuOrigin = new URL(c.req.url).origin;
+    const restaurantOut = {
+      ...(restaurant as Record<string, unknown>),
+      businessType: ((restaurant as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant"),
+      logoUrl: (restaurant as { logo_image_id?: string | null }).logo_image_id
+        ? `${menuOrigin}/v1/partner/images/${(restaurant as { logo_image_id?: string }).logo_image_id}`
+        : null,
+      coverUrl: (restaurant as { cover_image_id?: string | null }).cover_image_id
+        ? `${menuOrigin}/v1/partner/images/${(restaurant as { cover_image_id?: string }).cover_image_id}`
+        : null,
+    };
+    const globalCats = await c.env.DB.prepare(
+      "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
+    ).all<Record<string, unknown>>();
+    return c.json({
+      restaurant: restaurantOut,
+      categories: categories.results,
+      globalCategories: (globalCats.results ?? []).map((g) => ({
+        id: g.id, name: g.name, description: g.description ?? null, imageUrl: g.image_url ?? null, sortOrder: g.sort_order,
+      })),
+      items,
+    });
+  }, 20);
+});
+
+// Public: a restaurant's currently-valid coupons (for its menu page). Platform coupons are excluded.
+app.get("/v1/restaurants/:id/coupons", async (c) => {
+  return edgeCached(c, async () => {
+    const id = c.req.param("id");
+    const restaurant = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ? AND is_active = 1")
+      .bind(id)
+      .first<{ id: string }>();
+    if (!restaurant) return c.json({ error: "restaurant_not_found" }, 404);
+    const { isPromoCurrentlyValid } = await import("./routes/cart");
+    const rows = await c.env.DB.prepare(
+      "SELECT * FROM promos WHERE restaurant_id = ? AND is_active = 1 ORDER BY created_at DESC LIMIT 20",
+    ).bind(id).all<import("./routes/cart").PromoRow & { description: string | null }>();
+    const now = Date.now();
+    const items = (rows.results ?? [])
+      .filter((rp) => isPromoCurrentlyValid(rp, now))
+      .map((rp) => ({
+        code: rp.code,
+        campaignName: rp.campaign_name ?? null,
+        description: rp.description ?? null,
+        type: rp.type,
+        value: rp.value,
+        maxDiscountPoisha: rp.max_discount_poisha,
+        minOrderPoisha: rp.min_order_poisha,
+        endsAt: rp.ends_at,
+      }));
+    return c.json({ items });
   });
 });
 

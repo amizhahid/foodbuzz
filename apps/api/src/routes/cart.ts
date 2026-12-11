@@ -53,6 +53,37 @@ export interface PromoRow {
   usage_limit: number | null;
   used_count: number;
   is_active: number;
+  restaurant_id: string | null;
+  campaign_name: string | null;
+  max_per_customer: number | null;
+}
+
+/** Count of times this user has already redeemed a promo. */
+export async function countUserRedemptions(db: D1Database, promoId: string, userId: string): Promise<number> {
+  const row = await db
+    .prepare("SELECT COUNT(*) AS n FROM promo_redemptions WHERE promo_id = ? AND user_id = ?")
+    .bind(promoId, userId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/** Full promo eligibility for a cart/order: validity window, restaurant ownership, per-customer limit. */
+export async function validatePromoEligibility(
+  db: D1Database,
+  promo: PromoRow,
+  userId: string,
+  cartRestaurantId: string | null,
+): Promise<string | null> {
+  if (!isPromoCurrentlyValid(promo)) return "invalid_promo";
+  if (promo.restaurant_id != null && cartRestaurantId != null && promo.restaurant_id !== cartRestaurantId) {
+    return "promo_wrong_restaurant";
+  }
+  if (promo.restaurant_id != null && cartRestaurantId == null) return "promo_wrong_restaurant";
+  if (promo.max_per_customer != null) {
+    const used = await countUserRedemptions(db, promo.id, userId);
+    if (used >= promo.max_per_customer) return "promo_limit_reached_for_you";
+  }
+  return null;
 }
 
 export async function ensureCart(db: D1Database, userId: string): Promise<CartRow> {
@@ -191,11 +222,12 @@ app.post("/items", async (c) => {
   }
 
   const item = await c.env.DB.prepare(
-    "SELECT id, restaurant_id, name, price_poisha, is_available FROM menu_items WHERE id = ?",
+    "SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden FROM menu_items WHERE id = ?",
   )
     .bind(menuItemId)
-    .first<{ id: string; restaurant_id: string; name: string; price_poisha: number; is_available: number }>();
-  if (!item || item.is_available !== 1) return c.json({ error: "item_unavailable" }, 404);
+    .first<{ id: string; restaurant_id: string; name: string; price_poisha: number; is_available: number; stock_status: string; is_hidden: number }>();
+  if (!item || item.is_available !== 1 || item.is_hidden === 1) return c.json({ error: "item_unavailable" }, 404);
+  if (item.stock_status === "out_of_stock") return c.json({ error: "item_out_of_stock" }, 409);
 
   const restaurant = await c.env.DB.prepare(
     "SELECT id, name, is_open, is_active FROM restaurants WHERE id = ?",
@@ -335,10 +367,12 @@ app.post("/promo", async (c) => {
   if (!code) return c.json({ error: "promo_code_required" }, 400);
 
   const promo = await c.env.DB.prepare("SELECT * FROM promos WHERE code = ?").bind(code).first<PromoRow>();
-  if (!promo || !isPromoCurrentlyValid(promo)) return c.json({ error: "invalid_promo" }, 422);
+  if (!promo) return c.json({ error: "invalid_promo" }, 422);
 
   const state = await loadCartState(c.env.DB, user.id);
   if (!state.cart || state.items.length === 0) return c.json({ error: "cart_empty" }, 422);
+  const eligibilityError = await validatePromoEligibility(c.env.DB, promo, user.id, state.cart.restaurant_id);
+  if (eligibilityError) return c.json({ error: eligibilityError }, 422);
   const check = computePromo(promo, state.subtotalPoisha, 0);
   if (!check.applicable) return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
 

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Main-app presentation (owner direction 2026-12-11): package remains
+     com.foodbuzz.next, but the launcher icon now uses the production
+     burgundy background like main FoodBuzz. Native-fixed in installed
+     builds; reaches devices only with an approved APK. -->
+<resources>
+    <color name="ic_launcher_background">#780020</color>
+</resources>

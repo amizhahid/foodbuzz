@@ -1,5 +1,17 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.ui.profile.ProfileUi
+
+import com.foodbuzz.ui.profile.ProfileRepository
+
+import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
+
+import com.foodbuzz.ui.profile.FoodBuzzAvatar
+
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.rememberScrollState
+
 import android.Manifest
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,16 +28,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -42,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -73,6 +92,11 @@ fun AccountScreen(
     var showHelp by remember { mutableStateOf(false) }
     var showTerms by remember { mutableStateOf(false) }
     var copiedCode by remember { mutableStateOf<String?>(null) }
+    var verifySent by remember { mutableStateOf(false) }
+    var verifyCode by remember { mutableStateOf("") }
+    var verifyDevCode by remember { mutableStateOf<String?>(null) }
+    var verifyBusy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -90,30 +114,58 @@ fun AccountScreen(
         ?: email.substringBefore("@")
     val initial = displayName.take(1).uppercase()
 
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
+    var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
+    var showProfileSettings by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { runCatching { unifiedProfile = ProfileRepository.load(email) } }
+
+    if (showProfileSettings) {
+        val currentProfile = unifiedProfile ?: me?.let { ProfileUi.fromMe(it, email) }
+        if (currentProfile != null) {
+            Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+                FoodBuzzAppHeader(title = "Profile Settings", titleIcon = FoodBuzzIcons.Person, onBack = { showProfileSettings = false }, onBellClick = null, onAvatarClick = null)
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
+                    FoodBuzzProfileSettings(profile = currentProfile, onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } })
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+            return
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        FoodBuzzAppHeader(
+            title = "Account",
+            titleIcon = FoodBuzzIcons.Account,
+            onBellClick = onOpenOrders,
+            onAvatarClick = null,
+            avatarUrl = unifiedProfile?.avatarUrl,
+            avatarName = displayName,
+            collapseProgress = headerCollapse,
+        )
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        item { ErrorText(error) }
         item {
-            Column {
-                Text("Account", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                ErrorText(error)
-            }
-        }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier.size(58.dp).clip(CircleShape).background(PandaPink),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(initial, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { showProfileSettings = true }) {
+                FoodBuzzAvatar(
+                    avatarUrl = unifiedProfile?.avatarUrl,
+                    name = displayName,
+                    size = 58.dp,
+                    background = Color(0xFFF5A623),
+                    foreground = Color.White,
+                )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(displayName, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(email, fontSize = 13.sp, color = Color(0xFF756B78))
-                    Text("View profile", fontSize = 12.5.sp, color = PandaPink, fontWeight = FontWeight.SemiBold)
+                    Text("View profile →", fontSize = 12.5.sp, color = BrandOrange, fontWeight = FontWeight.SemiBold)
                 }
                 me?.role?.takeIf { it.isNotBlank() && it != "customer" }?.let { role ->
                     Box(
@@ -126,33 +178,65 @@ fun AccountScreen(
             }
         }
         item {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF7C3AED), Color(0xFFA855F7))))
-                    .clickable { showPro = !showPro }
-                    .padding(18.dp),
+                    .background(MaroonGradient)
+                    .clickable { showPro = !showPro },
             ) {
-                Text("Save on your future orders with FoodBuzz Pro", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 21.sp)
-                Spacer(Modifier.height(6.dp))
-                Text("Learn more  ›", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                if (showPro) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Members get free delivery on larger orders and member-only vouchers. Launching soon — the codes below already work in your cart today.",
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 44.dp, y = 52.dp)
+                        .size(150.dp)
+                        .clip(CircleShape)
+                        .background(BrandOrange.copy(alpha = 0.16f)),
+                )
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandGold, size = 28.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Save on your future orders with FoodBuzz Pro", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 21.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Learn more →", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandGold, size = 44.dp)
+                    }
+                    if (showPro) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Members get free delivery on larger orders and member-only vouchers. Launching soon — the codes below already work in your cart today.",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
                 }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AccountShortcut(modifier = Modifier.weight(1f), icon = "🧾", label = "Orders") { onOpenOrders() }
-                AccountShortcut(modifier = Modifier.weight(1f), icon = "♥", label = "Favourites") { onOpenFavourites() }
-                AccountShortcut(modifier = Modifier.weight(1f), icon = "📍", label = "Addresses") { onOpenAddresses() }
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Receipt, label = "Orders") { onOpenOrders() }
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Heart, label = "Favourites", iconTint = Color(0xFFE11D48)) { onOpenFavourites() }
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Pin, label = "Addresses") { onOpenAddresses() }
+            }
+        }
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 28.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Refund account — wallet top-up & refunds are coming in the next release.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                    }
+                    Text("৳0", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BrandOrange)
+                }
             }
         }
         item {
@@ -162,25 +246,122 @@ fun AccountScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text("৳0", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = PandaPink)
+                        FoodBuzzIcon(FoodBuzzIcons.Email, tint = Maroon, size = 20.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Email verification", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (me?.emailVerified == true) {
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFDCFCE7))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text("Verified ✓", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF166534))
+                            }
+                        }
                     }
-                    Text("Refund account — wallet top-up & refunds are coming in the next release.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                    Spacer(Modifier.height(4.dp))
+                    if (me?.emailVerified == true) {
+                        Text("Your email is verified. Thanks!", fontSize = 13.sp, color = Color(0xFF756B78))
+                    } else if (!verifySent) {
+                        Text(
+                            "Optional — your account works without it. Verify to enable password resets by email code.",
+                            fontSize = 13.sp,
+                            color = Color(0xFF756B78),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                .clickable(enabled = !verifyBusy) {
+                                verifyBusy = true
+                                scope.launch {
+                                    try {
+                                        verifyDevCode = ApiClient.requestEmailVerification()
+                                        verifySent = true
+                                    } catch (e: ApiException) {
+                                        error = friendlyError(e.code)
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Couldn't send verification code"
+                                    } finally {
+                                        verifyBusy = false
+                                    }
+                                }
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("➤", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                Spacer(Modifier.width(7.dp))
+                                Text("Send verification code", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF390014))
+                            }
+                        }
+                    } else {
+                        Text("Enter the 6-digit code sent to your email.", fontSize = 13.sp, color = Color(0xFF756B78))
+                        verifyDevCode?.let { Text("Dev mode code: $it", fontSize = 13.sp) }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = verifyCode,
+                            onValueChange = { verifyCode = it.filter(Char::isDigit).take(6) },
+                            label = { Text("Verification code") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    brush = if (verifyBusy || verifyCode.length != 6) SolidColor(Color(0xFFF3E4D8))
+                                    else Brush.horizontalGradient(listOf(BrandGold, BrandOrange)),
+                                )
+                                .clickable(enabled = !verifyBusy && verifyCode.length == 6) {
+                                verifyBusy = true
+                                scope.launch {
+                                    try {
+                                        ApiClient.verifyEmailCode(verifyCode.trim())
+                                        me = me?.copy(emailVerified = true)
+                                        verifySent = false
+                                        verifyCode = ""
+                                    } catch (e: ApiException) {
+                                        error = friendlyError(e.code)
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Couldn't verify email"
+                                    } finally {
+                                        verifyBusy = false
+                                    }
+                                }
+                            }
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                                Text("Verify email", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF390014))
+                            }
+                        }
+                    }
                 }
             }
         }
         item {
             Column {
-                Text("Perks for you", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 19.dp)
+                    Spacer(Modifier.width(7.dp))
+                    Text("Perks for you", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                }
                 Spacer(Modifier.height(8.dp))
-                PerkRow("👑", "Become a pro") { showPro = !showPro }
+                PerkRow(FoodBuzzIcons.Crown, "Become a pro") { showPro = !showPro }
                 if (showPro) {
                     Text(
                         "FoodBuzz Pro: free delivery on orders over ৳500 plus member vouchers. Coming soon.",
                         fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
-                PerkRow("🎟️", "Vouchers") { showVouchers = !showVouchers }
+                PerkRow(FoodBuzzIcons.Ticket, "Vouchers") { showVouchers = !showVouchers }
                 if (showVouchers) {
                     Column(modifier = Modifier.padding(start = 44.dp, bottom = 6.dp)) {
                         VoucherRow("WELCOME10", "10% off up to ৳100 (min. order ৳300)") { code ->
@@ -194,14 +375,14 @@ fun AccountScreen(
                         copiedCode?.let { Text("Copied $it — paste it in your cart", fontSize = 12.5.sp, color = PandaPink) }
                     }
                 }
-                PerkRow("🎁", "Invite friends") {
+                PerkRow(FoodBuzzIcons.Gift, "Invite friends") {
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "Hungry? Order on FoodBuzz with code WELCOME10 for 10% off your first order!")
                     }
                     runCatching { context.startActivity(Intent.createChooser(intent, "Invite friends")) }
                 }
-                PerkRow("⭐", "FoodBuzz rewards") { showHelp = !showHelp }
+                PerkRow(FoodBuzzIcons.Star, "FoodBuzz rewards") { showHelp = !showHelp }
                 if (showHelp) {
                     Text(
                         "Earn points on every order and redeem them for food. Launching soon.",
@@ -212,17 +393,18 @@ fun AccountScreen(
         }
         item {
             Column {
-                Text("General", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("General", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(8.dp))
-                PerkRow("💬", "Help center") { showTerms = !showTerms }
+                PerkRow(FoodBuzzIcons.Chat, "Help center") { showTerms = !showTerms }
                 if (showTerms) {
                     Text(
                         "Need help with an order? Email support@foodbuzz.demo (demo address) with your order code and we'll sort it out.",
                         fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
-                PerkRow("🏪", "Become a partner") { onOpenAddresses() }
-                PerkRow("📄", "Terms & policies") { showTerms = !showTerms }
+                PerkRow(FoodBuzzIcons.Bell, "Order updates") { onOpenOrders() }
+                PerkRow(FoodBuzzIcons.Store, "Become a partner") { onOpenAddresses() }
+                PerkRow(FoodBuzzIcons.Receipt, "Terms & policies") { showTerms = !showTerms }
                 if (showTerms) {
                     Text(
                         "Demo terms: prices include all charges shown at checkout. bKash/Nagad payments are confirmed by TrxID verification before preparation; COD is collected on delivery. Scheduled orders are prepared at their scheduled time where possible.",
@@ -234,18 +416,19 @@ fun AccountScreen(
         item {
             Button(
                 onClick = onLogout,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = PandaPink),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp).border(1.dp, PandaPink, RoundedCornerShape(14.dp)),
-            ) { Text("Logout", fontWeight = FontWeight.Bold) }
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Maroon),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp).border(1.5.dp, Maroon, RoundedCornerShape(999.dp)),
+            ) { Text("↪ Logout", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
             Spacer(Modifier.height(8.dp))
             Text("FoodBuzz • Version 0.3.0 (demo)", fontSize = 11.5.sp, color = Color(0xFF9A909D), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
+    }
 }
 
 @Composable
-private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: String, onClick: () -> Unit) {
+private fun AccountShortcut(modifier: Modifier = Modifier, iconRes: Int, label: String, iconTint: Color = Maroon, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -255,21 +438,32 @@ private fun AccountShortcut(modifier: Modifier = Modifier, icon: String, label: 
             .clickable(onClick = onClick)
             .padding(vertical = 16.dp),
     ) {
-        Text(icon, fontSize = 24.sp)
+        FoodBuzzIcon(iconRes, tint = iconTint, size = 27.dp)
         Spacer(Modifier.height(6.dp))
         Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-private fun PerkRow(icon: String, label: String, onClick: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 11.dp),
-    ) {
-        Text(icon, fontSize = 19.sp, modifier = Modifier.width(34.dp))
-        Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
+private fun PerkRow(iconRes: Int, label: String, onClick: () -> Unit) {
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White)
+                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+        ) {
+            Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                FoodBuzzIcon(iconRes, tint = Maroon, size = 22.dp)
+            }
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -303,6 +497,7 @@ fun AddressesScreen(onBack: () -> Unit) {
     var latText by remember { mutableStateOf("") }
     var lngText by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var menuForId by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -333,102 +528,202 @@ fun AddressesScreen(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { reload() }
 
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        FoodBuzzAppHeader(
+            title = "Your Addresses",
+            titleIcon = FoodBuzzIcons.Pin,
+            onBack = onBack,
+            onBellClick = null,
+            onAvatarClick = null,
+            collapseProgress = headerCollapse,
+        )
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("← Back") }
-                Text("Your addresses", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            }
-            ErrorText(error)
-        }
+        item { ErrorText(error) }
         if (loading) {
-            item { Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = PandaPink) } }
+            item { Box(modifier = Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
         } else if (addresses.isEmpty()) {
             item { Text("No saved addresses yet. Add your home or office below.", color = Color(0xFF756B78)) }
         }
         items(addresses, key = { it.id }) { address ->
-            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(address.addressText, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (address.isDefault) {
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFDCFCE7))
-                                    .padding(horizontal = 9.dp, vertical = 3.dp),
-                            ) { Text("Default", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF166534)) }
-                        }
-                        TextButton(
-                            onClick = {
-                                scope.launch {
-                                    runCatching { ApiClient.deleteAddress(address.id) }
-                                        .onSuccess { reload() }
-                                        .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
-                                }
-                            },
-                        ) { Text("Delete", color = PandaPink) }
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    Box(
+                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFFDECEC)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 27.dp)
                     }
-                    address.area?.let { Text(it, fontSize = 13.sp, color = Color(0xFF756B78)) }
-                    if (address.lat != null && address.lng != null) {
-                        Text("${address.lat}, ${address.lng}", fontSize = 12.sp, color = Color(0xFF9A909D))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                address.addressText,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.5.sp,
+                                color = Color(0xFF24132F),
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (address.isDefault) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFDCFCE7))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                ) {
+                                    Text("✓ Default", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                                }
+                            }
+                        }
+                        address.area?.let {
+                            Spacer(Modifier.height(2.dp))
+                            Text(it, fontSize = 13.5.sp, color = Color(0xFF756B78))
+                        }
+                        if (address.lat != null && address.lng != null) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "%.6f, %.6f".format(address.lat, address.lng),
+                                fontSize = 13.sp,
+                                color = Color(0xFF756B78),
+                            )
+                        }
+                    }
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { menuForId = address.id }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("⋮", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF4A4450))
+                        }
+                        DropdownMenu(
+                            expanded = menuForId == address.id,
+                            onDismissRequest = { menuForId = null },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Delete", color = Color(0xFFDC2626), fontWeight = FontWeight.SemiBold) },
+                                onClick = {
+                                    menuForId = null
+                                    scope.launch {
+                                        runCatching { ApiClient.deleteAddress(address.id) }
+                                            .onSuccess { reload() }
+                                            .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
         item {
-            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Add a new address", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 22.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDC2626)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("+", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add a new address", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                    }
+                    Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
                         value = addressText,
                         onValueChange = { addressText = it },
-                        label = { Text("House / flat, road, landmark") },
+                        placeholder = { Text("House / flat, road, landmark", color = Color(0xFF9A909D)) },
+                        leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Home, tint = Maroon, size = 19.dp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = area,
                         onValueChange = { area = it },
-                        label = { Text("Area (e.g. Mirpur 10)") },
+                        placeholder = { Text("Area (e.g. Chandpur)", color = Color(0xFF9A909D)) },
+                        leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 18.dp) },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = latText,
                             onValueChange = { latText = it },
-                            label = { Text("Latitude") },
+                            placeholder = { Text("Latitude", color = Color(0xFF9A909D)) },
+                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 18.dp) },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = lngText,
                             onValueChange = { lngText = it },
-                            label = { Text("Longitude") },
+                            placeholder = { Text("Longitude", color = Color(0xFF9A909D)) },
+                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 18.dp) },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    TextButton(onClick = {
-                        if (hasLocationPermission(context)) {
-                            deviceLastLocation(context)?.let { (lat, lng) ->
-                                latText = "%.6f".format(lat)
-                                lngText = "%.6f".format(lng)
-                            } ?: run { error = "Couldn't get your location. Turn on GPS or enter coordinates." }
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                        }
-                    }) { Text("Use my current location") }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFDEFD3))
+                            .clickable {
+                                if (hasLocationPermission(context)) {
+                                    deviceLastLocation(context)?.let { (lat, lng) ->
+                                        latText = "%.6f".format(lat)
+                                        lngText = "%.6f".format(lng)
+                                    } ?: run { error = "Couldn't get your location. Turn on GPS or enter coordinates." }
+                                } else {
+                                    permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                }
+                            }
+                            .padding(vertical = 13.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FoodBuzzIcon(FoodBuzzIcons.Target, tint = Color(0xFFD97706), size = 18.dp)
+                        Spacer(Modifier.width(7.dp))
+                        Text("Use my current location", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Button(
                         enabled = !busy && addressText.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
                         onClick = {
                             busy = true
                             error = null
@@ -454,9 +749,10 @@ fun AddressesScreen(onBack: () -> Unit) {
                                 }
                             }
                         },
-                    ) { Text("Add address", fontWeight = FontWeight.Bold) }
+                    ) { Text("+ Add address", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White) }
                 }
             }
         }
+    }
     }
 }

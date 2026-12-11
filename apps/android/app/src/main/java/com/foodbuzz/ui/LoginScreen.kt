@@ -1,11 +1,19 @@
 package com.foodbuzz.ui
 
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Brush
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,12 +22,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,9 +51,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
+import com.foodbuzz.R
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -47,14 +71,15 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Session
+import com.foodbuzz.data.SessionStore
 import kotlinx.coroutines.launch
 
 private enum class AuthMode { Login, Register, Forgot }
 
-private enum class RegisterRole(val apiValue: String, val icon: String, val label: String) {
-    Customer("customer", "👤", "Customer"),
-    Restaurant("restaurant", "🏪", "Restaurant"),
-    Rider("rider", "🚴", "Rider"),
+private enum class RegisterRole(val apiValue: String, val label: String) {
+    Customer("customer", "Customer"),
+    Restaurant("restaurant", "Restaurant"),
+    Rider("rider", "Rider"),
 }
 
 /**
@@ -64,6 +89,7 @@ private enum class RegisterRole(val apiValue: String, val icon: String, val labe
  * optional — accounts work immediately), and forgot-password via email reset code.
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var mode by remember { mutableStateOf(AuthMode.Login) }
     var role by remember { mutableStateOf(RegisterRole.Customer) }
@@ -82,6 +108,9 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var restLng by remember { mutableStateOf("") }
 
     var showOtp by remember { mutableStateOf(false) }
+    var showIconCatalog by remember { mutableStateOf(false) }
+    var keepSignedIn by remember { mutableStateOf(true) }
+    var showTerms by remember { mutableStateOf(false) }
     var otpCode by remember { mutableStateOf("") }
     var otpSent by remember { mutableStateOf(false) }
     var devCodeHint by remember { mutableStateOf<String?>(null) }
@@ -117,68 +146,173 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
         error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Something went wrong"
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            LogoMark(size = 84.dp)
-        }
-        Spacer(Modifier.height(18.dp))
-        Text(
-            text = when (mode) {
-                AuthMode.Login -> "Welcome to FoodBuzz"
-                AuthMode.Register -> "Create your account"
-                AuthMode.Forgot -> "Forgot password?"
-            },
-            fontSize = 25.sp,
-            fontWeight = FontWeight.ExtraBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = when (mode) {
-                AuthMode.Login -> "Order food, deliver, or manage your restaurant — one app for everyone on the platform."
-                AuthMode.Register -> "Join as a customer, restaurant owner, or rider. No email verification needed to get started."
-                AuthMode.Forgot -> "Enter your account email and we'll send a 6-digit reset code."
-            },
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(22.dp))
+    if (showIconCatalog) {
+        IconCatalogScreen(onClose = { showIconCatalog = false })
+        return
+    }
 
-        // Segmented Sign in / Create account
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        // ── Burgundy branded header: logo + motto + food photography ───
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaroonGradient)
+                .statusBarsPadding(),
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.logo_mark),
+                        contentDescription = "FoodBuzz logo",
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .combinedClickable(onClick = {}, onLongClick = { showIconCatalog = true }),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = androidx.compose.ui.text.buildAnnotatedString {
+                                withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Food") }
+                                withStyle(androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Buzz") }
+                            },
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            "GOOD FOOD, GOOD MOOD —",
+                            fontSize = 10.5.sp,
+                            letterSpacing = 2.2.sp,
+                            color = Color.White.copy(alpha = 0.75f),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 34.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when (mode) {
+                                AuthMode.Login -> "Welcome Back"
+                                AuthMode.Register -> "Create Your Account"
+                                AuthMode.Forgot -> "Forgot password?"
+                            },
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            lineHeight = 32.sp,
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = when (mode) {
+                                AuthMode.Login -> "Sign in to your FoodBuzz account"
+                                AuthMode.Register -> "Join FoodBuzz and be part of our food community"
+                                AuthMode.Forgot -> "Enter your account email and we'll send a 6-digit reset code."
+                            },
+                            fontSize = 13.5.sp,
+                            color = Color.White.copy(alpha = 0.78f),
+                            lineHeight = 18.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier.size(width = 132.dp, height = 104.dp).clip(RoundedCornerShape(18.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FoodBuzzIcon(if (mode == AuthMode.Register) FoodBuzzIcons.Burger else FoodBuzzIcons.Biryani, tint = BrandGold, size = 58.dp)
+                        AsyncImage(
+                            model = if (mode == AuthMode.Register) {
+                                "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/62/NCI_Visuals_Food_Hamburger.jpg/960px-NCI_Visuals_Food_Hamburger.jpg"
+                            } else {
+                                "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Dum_Biryani_Plate.jpg/960px-Dum_Biryani_Plate.jpg"
+                            },
+                            contentDescription = "FoodBuzz food",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFF780020).copy(alpha = 0.85f), Color.Transparent),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+            }
+            // Orange wave swoosh along the header bottom edge.
+            Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(30.dp)) {
+                val wave = Path().apply {
+                    moveTo(0f, size.height * 0.62f)
+                    quadraticBezierTo(size.width * 0.30f, size.height * 1.25f, size.width * 0.58f, size.height * 0.80f)
+                    quadraticBezierTo(size.width * 0.82f, size.height * 0.42f, size.width, size.height * 0.70f)
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                drawPath(wave, BrandOrange)
+            }
+        }
+
+        // ── Cream sheet overlapping the wave ─────────────────────────────
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .offset(y = (-2).dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(CreamBg)
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+        ) {
+        CompositionLocalProvider(LocalContentColor provides Color(0xFF241F27)) {
+        // Segmented Sign in / Create account pill tabs (white card)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White)
+                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                .shadow(4.dp, RoundedCornerShape(999.dp))
                 .padding(4.dp),
         ) {
             SegmentButton(
-                label = "Sign in",
+                iconRes = FoodBuzzIcons.Person,
+                label = "Sign In",
                 selected = mode == AuthMode.Login,
                 modifier = Modifier.weight(1f),
             ) { switchMode(AuthMode.Login) }
             SegmentButton(
-                label = "Create account",
+                iconRes = FoodBuzzIcons.PersonAdd,
+                label = "Create Account",
                 selected = mode == AuthMode.Register,
                 modifier = Modifier.weight(1f),
             ) { switchMode(AuthMode.Register) }
         }
         Spacer(Modifier.height(18.dp))
 
+        Spacer(Modifier.height(18.dp))
+
         info?.let {
-            Text(it, color = Color(0xFF137333), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(it, color = Color(0xFF8FE3B0), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
         }
-        ErrorText(error)
-        if (error != null) Spacer(Modifier.height(10.dp))
+        if (error != null) {
+            Box(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White).padding(12.dp),
+            ) {
+                ErrorText(error)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
 
         when (mode) {
             AuthMode.Login -> {
@@ -187,24 +321,50 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     onValueChange = { email = it },
                     label = "Email",
                     keyboardType = KeyboardType.Email,
+                    iconRes = FoodBuzzIcons.Email,
                 )
                 Spacer(Modifier.height(12.dp))
                 PasswordField(label = "Password", value = password, onChange = { password = it })
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Spacer(Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { keepSignedIn = !keepSignedIn }.padding(vertical = 4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(23.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (keepSignedIn) Maroon else Color.White)
+                                .border(1.5.dp, if (keepSignedIn) Maroon else Color(0xFFC9BFB4), RoundedCornerShape(7.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (keepSignedIn) FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 14.dp)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text("Keep me signed in", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+                    }
+                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = { switchMode(AuthMode.Forgot) }) {
-                        Text("Forgot password?", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                        Text("Forgot password?", color = Maroon, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     }
                 }
+                Spacer(Modifier.height(6.dp))
                 if (busy) {
-                    CircularProgressIndicator()
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        BrandLoader(darkBackground = true)
+                    }
                 } else {
-                    Button(
-                        onClick = {
+                    FoodBuzzPrimaryButton(
+                            text = "Sign In  →",
+                            onClick = {
                             busy = true
                             error = null
                             scope.launch {
                                 try {
-                                    onLoginSuccess(ApiClient.loginPassword(email.trim(), password))
+                                    val session = ApiClient.loginPassword(email.trim(), password)
+                                    onLoginSuccess(session)
+                                    if (!keepSignedIn) runCatching { SessionStore(context).clear() }
                                 } catch (e: Exception) {
                                     failWith(e)
                                 } finally {
@@ -212,10 +372,9 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 }
                             }
                         },
-                        enabled = email.contains("@") && password.length >= 8,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                    ) { Text("Sign in", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                            enabled = email.contains("@") && password.length >= 8,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                 }
 
                 Spacer(Modifier.height(18.dp))
@@ -233,9 +392,15 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(
                     onClick = { showOtp = !showOtp },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                ) { Text("Sign in with email code", fontWeight = FontWeight.SemiBold) }
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.5.dp, Maroon),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Maroon),
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                ) { Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Email, tint = Color.White, size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sign in with Email Code", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                } }
 
                 if (showOtp) {
                     Spacer(Modifier.height(14.dp))
@@ -251,13 +416,16 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             Text("Dev mode code: $it", fontSize = 13.sp)
                         }
                         Spacer(Modifier.height(12.dp))
-                        Button(
-                            onClick = {
+                        FoodBuzzPrimaryButton(
+                                text = "Verify & Sign In",
+                                onClick = {
                                 busy = true
                                 error = null
                                 scope.launch {
                                     try {
-                                        onLoginSuccess(ApiClient.verifyOtp(email.trim(), otpCode.trim()))
+                                        val session = ApiClient.verifyOtp(email.trim(), otpCode.trim())
+                                        onLoginSuccess(session)
+                                        if (!keepSignedIn) runCatching { SessionStore(context).clear() }
                                     } catch (e: Exception) {
                                         failWith(e)
                                     } finally {
@@ -265,13 +433,13 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                     }
                                 }
                             },
-                            enabled = !busy && otpCode.length == 6,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                        ) { Text("Verify & sign in", fontWeight = FontWeight.Bold) }
+                                enabled = !busy && otpCode.length == 6,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                     } else {
-                        Button(
-                            onClick = {
+                        FoodBuzzPrimaryButton(
+                                text = "Send Code",
+                                onClick = {
                                 busy = true
                                 error = null
                                 scope.launch {
@@ -285,68 +453,136 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                     }
                                 }
                             },
-                            enabled = !busy && email.contains("@"),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                        ) { Text("Send code", fontWeight = FontWeight.Bold) }
+                                enabled = !busy && email.contains("@"),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                     }
                 }
 
                 Spacer(Modifier.height(20.dp))
-                Text(
-                    "New to FoodBuzz?",
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                TextButton(
-                    onClick = { switchMode(AuthMode.Register) },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) { Text("Create an account", fontWeight = FontWeight.Bold) }
+                // Role shortcuts: jump straight into Register with that role preselected.
+                @Composable
+                fun TrioItem(iconRes: Int, label: String, onClick: () -> Unit) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { onClick() }.padding(vertical = 4.dp),
+                    ) {
+                        FoodBuzzIcon(iconRes, tint = Maroon, size = 32.dp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450))
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFFFFF1DE))
+                        .padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        TrioItem(FoodBuzzIcons.Burger, "Order Food") { switchMode(AuthMode.Register); role = RegisterRole.Customer }
+                    }
+                    Box(modifier = Modifier.width(1.dp).height(44.dp).background(Color(0xFFEFDFC8)))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        TrioItem(FoodBuzzIcons.Scooter, "Deliver Orders") { switchMode(AuthMode.Register); role = RegisterRole.Rider }
+                    }
+                    Box(modifier = Modifier.width(1.dp).height(44.dp).background(Color(0xFFEFDFC8)))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        TrioItem(FoodBuzzIcons.Store, "Manage Restaurant") { switchMode(AuthMode.Register); role = RegisterRole.Restaurant }
+                    }
+                }
             }
 
             AuthMode.Register -> {
-                Text("I'm joining as", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("I'm joining as", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     for (option in RegisterRole.entries) {
                         val selected = role == option
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(if (selected) Color(0xFFF8EFD9) else Color.White)
-                                .border(
-                                    if (selected) 2.dp else 1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                    RoundedCornerShape(18.dp),
+                        val iconRes = when (option) {
+                            RegisterRole.Customer -> FoodBuzzIcons.Customers
+                            RegisterRole.Restaurant -> FoodBuzzIcons.Store
+                            RegisterRole.Rider -> FoodBuzzIcons.Scooter
+                        }
+                        val subtitle = when (option) {
+                            RegisterRole.Customer -> "Order food &\nshop easily"
+                            RegisterRole.Restaurant -> "Manage your\nrestaurant"
+                            RegisterRole.Rider -> "Deliver orders\n& earn"
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (selected) Color(0xFFFFF3D9) else Color.White)
+                                    .border(
+                                        if (selected) 2.dp else 1.dp,
+                                        if (selected) BrandOrange else Color(0xFFF0E2D6),
+                                        RoundedCornerShape(20.dp),
+                                    )
+                                    .clickable { role = option }
+                                    .padding(horizontal = 6.dp, vertical = 16.dp),
+                            ) {
+                                FoodBuzzIcon(iconRes, tint = Maroon, size = 38.dp)
+                                Spacer(Modifier.height(7.dp))
+                                Text(
+                                    option.label,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (selected) Maroon else Color(0xFF24132F),
+                                    textAlign = TextAlign.Center,
                                 )
-                                .clickable { role = option }
-                                .padding(vertical = 14.dp),
-                        ) {
-                            Text(option.icon, fontSize = 26.sp)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                option.label,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    subtitle,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF756B78),
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 14.sp,
+                                )
+                            }
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 5.dp, y = (-6).dp)
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(Maroon)
+                                        .border(2.dp, Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 13.dp)
+                                }
+                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                AuthTextField(value = name, onValueChange = { name = it }, label = "Full name")
+                AuthTextField(value = name, onValueChange = { name = it }, label = "Full name", iconRes = FoodBuzzIcons.Person)
                 Spacer(Modifier.height(12.dp))
-                AuthTextField(value = email, onValueChange = { email = it }, label = "Email", keyboardType = KeyboardType.Email)
+                AuthTextField(value = email, onValueChange = { email = it }, label = "Email", keyboardType = KeyboardType.Email, iconRes = FoodBuzzIcons.Email)
                 Spacer(Modifier.height(12.dp))
-                AuthTextField(value = phone, onValueChange = { phone = it }, label = "Phone (optional)", keyboardType = KeyboardType.Phone)
+                AuthTextField(value = phone, onValueChange = { phone = it }, label = "Phone (optional)", keyboardType = KeyboardType.Phone, iconRes = FoodBuzzIcons.Phone)
                 Spacer(Modifier.height(12.dp))
                 PasswordField(label = "Password", value = password, onChange = { password = it })
                 Spacer(Modifier.height(6.dp))
-                Text("At least 8 characters", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (password.length >= 8) "✓" else "○",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (password.length >= 8) Color(0xFF16A34A) else Color(0xFF9A909D),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "At least 8 characters",
+                        fontSize = 12.5.sp,
+                        color = if (password.length >= 8) Color(0xFF15803D) else Color(0xFF9A909D),
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 PasswordField(label = "Confirm password", value = confirmPassword, onChange = { confirmPassword = it })
 
@@ -372,18 +608,42 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             OutlinedTextField(
                                 value = restLat,
                                 onValueChange = { restLat = it },
-                                label = { Text("Latitude") },
+                                placeholder = { Text("Latitude", color = Color(0xFF9A909D)) },
+                                leadingIcon = { Text("◎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White,
+                                    focusedTextColor = Color(0xFF241F27),
+                                    unfocusedTextColor = Color(0xFF241F27),
+                                    focusedLabelColor = Color(0xFF756B78),
+                                    unfocusedLabelColor = Color(0xFF756B78),
+                                    cursorColor = MaterialTheme.colorScheme.primary,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = Color(0xFFE9E0D4),
+                                ),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f),
                             )
                             OutlinedTextField(
                                 value = restLng,
                                 onValueChange = { restLng = it },
-                                label = { Text("Longitude") },
+                                placeholder = { Text("Longitude", color = Color(0xFF9A909D)) },
+                                leadingIcon = { Text("◎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White,
+                                    focusedTextColor = Color(0xFF241F27),
+                                    unfocusedTextColor = Color(0xFF241F27),
+                                    focusedLabelColor = Color(0xFF756B78),
+                                    unfocusedLabelColor = Color(0xFF756B78),
+                                    cursorColor = MaterialTheme.colorScheme.primary,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = Color(0xFFE9E0D4),
+                                ),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f),
                             )
@@ -403,20 +663,23 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         Spacer(Modifier.height(20.dp))
                         Text("Vehicle details", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(12.dp))
-                        AuthTextField(value = vehicleType, onValueChange = { vehicleType = it }, label = "Vehicle type")
+                        AuthTextField(value = vehicleType, onValueChange = { vehicleType = it }, label = "Vehicle type", iconRes = FoodBuzzIcons.Scooter)
                         Spacer(Modifier.height(12.dp))
-                        AuthTextField(value = vehicleNumber, onValueChange = { vehicleNumber = it }, label = "Vehicle number")
+                        AuthTextField(value = vehicleNumber, onValueChange = { vehicleNumber = it }, label = "Vehicle number", iconRes = FoodBuzzIcons.Tag)
                         Spacer(Modifier.height(6.dp))
-                        Text("An admin verifies riders before they can be dispatched.", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("An admin verifies riders before they can be dispatched.", fontSize = 12.5.sp, color = Color(0xFF756B78))
                     }
                 }
 
                 Spacer(Modifier.height(20.dp))
                 if (busy) {
-                    CircularProgressIndicator()
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        BrandLoader(darkBackground = true)
+                    }
                 } else {
-                    Button(
-                        onClick = {
+                    FoodBuzzPrimaryButton(
+                            text = when (role) { RegisterRole.Customer -> "Create Customer Account  →"; RegisterRole.Restaurant -> "Create Restaurant Account  →"; RegisterRole.Rider -> "Create Rider Account  →" },
+                            onClick = {
                             when {
                                 name.isBlank() -> error = "Please enter your name."
                                 !email.contains("@") -> error = "Please enter a valid email."
@@ -453,36 +716,43 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 }
                             }
                         },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                    ) {
-                        Text(
-                            when (role) {
-                                RegisterRole.Customer -> "Create customer account"
-                                RegisterRole.Restaurant -> "Create restaurant account"
-                                RegisterRole.Rider -> "Create rider account"
-                            },
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
+                            enabled = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    }
                 }
                 Spacer(Modifier.height(14.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    Text(
+                        "By creating an account you agree to our ",
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF756B78),
+                    )
+                    Text(
+                        "Terms & Privacy Policy.",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Maroon,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                        modifier = Modifier.clickable { showTerms = true },
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    "By creating an account you agree to our Terms & Privacy Policy (demo). Email verification is optional — you can verify later from your account settings.",
+                    "Email verification is optional — you can verify later from your account settings.",
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Color(0xFF9A909D),
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             AuthMode.Forgot -> {
-                AuthTextField(value = email, onValueChange = { email = it }, label = "Email", keyboardType = KeyboardType.Email)
+                AuthTextField(value = email, onValueChange = { email = it }, label = "Email", keyboardType = KeyboardType.Email, iconRes = FoodBuzzIcons.Email)
                 Spacer(Modifier.height(16.dp))
                 if (!resetSent) {
-                    Button(
-                        onClick = {
+                    FoodBuzzPrimaryButton(
+                            text = "Send Reset Code",
+                            onClick = {
                             busy = true
                             error = null
                             scope.launch {
@@ -496,10 +766,9 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 }
                             }
                         },
-                        enabled = !busy && email.contains("@"),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                    ) { Text("Send reset code", fontWeight = FontWeight.Bold) }
+                            enabled = !busy && email.contains("@"),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                 } else {
                     devCodeHint?.let {
                         Text("Dev mode code: $it", fontSize = 13.sp)
@@ -516,8 +785,9 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     PasswordField(label = "Confirm new password", value = confirmNewPassword, onChange = { confirmNewPassword = it })
                     Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = {
+                    FoodBuzzPrimaryButton(
+                            text = "Reset Password",
+                            onClick = {
                             when {
                                 resetCode.length != 6 -> error = "Enter the 6-digit code from your email."
                                 newPassword.length < 8 -> error = "Password must be at least 8 characters."
@@ -544,35 +814,60 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 }
                             }
                         },
-                        enabled = !busy,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                    ) { Text("Reset password", fontWeight = FontWeight.Bold) }
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                 }
                 Spacer(Modifier.height(10.dp))
-                TextButton(onClick = { switchMode(AuthMode.Login) }) { Text("← Back to sign in") }
+                TextButton(onClick = { switchMode(AuthMode.Login) }) { Text("← Back to sign in", color = Maroon, fontWeight = FontWeight.Bold) }
             }
         }
         Spacer(Modifier.height(28.dp))
+        }
+        }
+    }
+    if (showTerms) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showTerms = false },
+            title = { Text("Terms & Privacy Policy") },
+            text = {
+                Text("Demo terms: prices include all charges shown at checkout. bKash/Nagad payments are confirmed by TrxID verification before preparation; COD is collected on delivery. Scheduled orders are prepared at their scheduled time where possible. Your email is optional to verify — it only enables password resets by email code. We never sell your personal data.")
+            },
+            confirmButton = {
+                TextButton(onClick = { showTerms = false }) { Text("Got it", color = Maroon, fontWeight = FontWeight.Bold) }
+            },
+        )
     }
 }
 
 @Composable
-private fun SegmentButton(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun SegmentButton(
+    iconRes: Int = 0,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color.White else Color.Transparent)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) Maroon else Color.White)
             .clickable(onClick = onClick)
             .padding(vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.5.sp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (iconRes != 0) {
+                FoodBuzzIcon(iconRes, tint = if (selected) Color.White else Maroon, size = 17.dp)
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp,
+                color = if (selected) Color.White else Color(0xFF24132F),
+            )
+        }
     }
 }
 
@@ -582,36 +877,20 @@ private fun AuthTextField(
     onValueChange: (String) -> Unit,
     label: String,
     keyboardType: KeyboardType = KeyboardType.Text,
+    iconRes: Int = 0,
 ) {
-    OutlinedTextField(
+    FoodBuzzTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
-        singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = Modifier.fillMaxWidth(),
+        placeholder = label,
+        iconRes = if (iconRes != 0) iconRes else null,
+        keyboardType = keyboardType,
     )
 }
 
 @Composable
 private fun PasswordField(label: String, value: String, onChange: (String) -> Unit) {
-    var show by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
-        trailingIcon = {
-            TextButton(onClick = { show = !show }) {
-                Text(if (show) "Hide" else "Show", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth(),
-    )
+    FoodBuzzPasswordField(value = value, onValueChange = onChange, placeholder = label)
 }
 
 @Composable
@@ -619,10 +898,10 @@ private fun DeliveryChip(label: String, selected: Boolean, onClick: () -> Unit) 
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primary else Color.White)
+            .background(if (selected) Maroon else Color.White)
             .border(
                 1.dp,
-                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                if (selected) Maroon else Color(0xFFF0E2D6),
                 RoundedCornerShape(999.dp),
             )
             .clickable(onClick = onClick)
@@ -631,8 +910,8 @@ private fun DeliveryChip(label: String, selected: Boolean, onClick: () -> Unit) 
         Text(
             label,
             fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) Color.White else Color(0xFF4A4450),
         )
     }
 }

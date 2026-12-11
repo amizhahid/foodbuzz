@@ -1,6 +1,11 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -8,7 +13,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,11 +23,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -34,7 +45,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
@@ -47,6 +60,9 @@ fun CartScreen(
     onBack: () -> Unit,
     onBrowseRestaurants: () -> Unit,
     onCheckout: () -> Unit,
+    onOpenOrders: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
+    onOpenRestaurant: ((String, String) -> Unit)? = null,
 ) {
     var cart by remember { mutableStateOf<CartState?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -92,15 +108,25 @@ fun CartScreen(
 
     LaunchedEffect(Unit) { reload() }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        TextButton(onClick = onBack) { Text("← Back") }
-        Text("Your Cart", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        FoodBuzzAppHeader(
+            title = "Your Cart",
+            titleIcon = FoodBuzzIcons.Carts,
+            onBellClick = onOpenOrders,
+            onAvatarClick = onOpenAccount,
+            collapseProgress = headerCollapse,
+        )
+        Column(modifier = Modifier.weight(1f).fillMaxSize().imePadding().padding(16.dp)) {
+        Spacer(Modifier.height(2.dp))
         ErrorText(error)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
 
         val current = cart
         when {
-            loading -> CircularProgressIndicator()
+            loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
             current == null || current.items.isEmpty() -> {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
@@ -113,7 +139,7 @@ fun CartScreen(
                             .background(Color(0xFFF8EFD9)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("🧺", fontSize = 52.sp)
+                        FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Maroon, size = 54.dp)
                     }
                     Spacer(Modifier.height(18.dp))
                     Text("Hungry?", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
@@ -126,57 +152,136 @@ fun CartScreen(
                     Spacer(Modifier.height(18.dp))
                     Button(
                         onClick = onBrowseRestaurants,
-                        colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
-                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.height(50.dp),
-                    ) { Text("Browse restaurants", fontWeight = FontWeight.Bold) }
+                    ) { Text("Browse restaurants", fontWeight = FontWeight.Bold, color = Color.White) }
                 }
             }
             else -> {
-                current.restaurantName?.let { Text("From $it", fontWeight = FontWeight.Bold) }
-                deliverTo?.let {
-                    Text(
-                        "Deliver to: $it",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    items(current.items, key = { it.id }) { item ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                current.restaurantName?.let { restaurantName ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = onOpenRestaurant != null && current.restaurantId != null) {
+                                val rid = current.restaurantId
+                                if (rid != null) onOpenRestaurant?.invoke(rid, restaurantName)
+                            },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3D9)),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(item.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.Bold)
+                                    FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 21.dp)
                                 }
-                                if (item.modifiers.isNotEmpty()) {
+                                Spacer(Modifier.width(11.dp))
+                                Text(
+                                    "From $restaurantName",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.5.sp,
+                                    color = Color(0xFF24132F),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (onOpenRestaurant != null && current.restaurantId != null) {
+                                    Text("›", fontSize = 26.sp, color = Color(0xFF780020))
+                                }
+                            }
+                            deliverTo?.let {
+                                Spacer(Modifier.height(10.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 17.dp)
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        item.modifiers.joinToString(", ") { m ->
-                                            m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
-                                        },
-                                        fontSize = 13.sp,
+                                        "Deliver to: $it",
+                                        fontSize = 13.5.sp,
+                                        color = Color(0xFF756B78),
                                     )
                                 }
-                                item.note?.let { Text("Note: $it", fontSize = 13.sp) }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(
-                                        enabled = !busy,
-                                        onClick = { runBusy { ApiClient.patchCartItem(item.id, item.qty - 1) } },
-                                    ) { Text("−") }
-                                    Text("${item.qty}")
-                                    TextButton(
-                                        enabled = !busy && item.qty < 20,
-                                        onClick = { runBusy { ApiClient.patchCartItem(item.id, item.qty + 1) } },
-                                    ) { Text("+") }
-                                    TextButton(
-                                        enabled = !busy,
-                                        onClick = { runBusy { ApiClient.patchCartItem(item.id, 0) } },
-                                    ) { Text("Remove") }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                    items(current.items, key = { it.id }) { item ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(84.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFFF8EFD9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 42.dp)
+                                    if (!item.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = item.imageUrl,
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                item.name,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.5.sp,
+                                                lineHeight = 19.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (item.modifiers.isNotEmpty()) {
+                                                Text(
+                                                    item.modifiers.joinToString(", ") { m ->
+                                                        m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
+                                                    },
+                                                    fontSize = 12.sp,
+                                                    color = Color(0xFF756B78),
+                                                )
+                                            }
+                                            item.note?.takeIf { it.isNotBlank() }?.let {
+                                                Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF24132F))
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        StepperButton("−", enabled = !busy) {
+                                            runBusy { ApiClient.patchCartItem(item.id, item.qty - 1) }
+                                        }
+                                        Text("${item.qty}", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 12.dp))
+                                        StepperButton("+", enabled = !busy && item.qty < 20) {
+                                            runBusy { ApiClient.patchCartItem(item.id, item.qty + 1) }
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.clickable(enabled = !busy) {
+                                                runBusy { ApiClient.patchCartItem(item.id, 0) }
+                                            }.padding(6.dp),
+                                        ) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 16.dp)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Remove", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -185,47 +290,99 @@ fun CartScreen(
 
                 Spacer(Modifier.height(8.dp))
                 if (current.promoCode != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Promo: ${current.promoCode}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFFF3D9))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Color(0xFF390014), size = 17.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Promo: ${current.promoCode}", fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                        }
                         TextButton(enabled = !busy, onClick = { runBusy { ApiClient.removePromo() } }) {
-                            Text("Remove")
+                            Text("Remove", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold)
                         }
                     }
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = promoInput,
                             onValueChange = { promoInput = it },
-                            label = { Text("Promo code") },
+                            placeholder = { Text("Promo code", color = Color(0xFF9A909D)) },
+                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Tag, tint = BrandOrange, size = 18.dp) },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
                         )
-                        Button(enabled = !busy && promoInput.isNotBlank(), onClick = {
-                            runBusy { ApiClient.applyPromo(promoInput.trim()) }
-                        }) { Text("Apply") }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (busy || promoInput.isBlank()) Color(0xFFF6E8E0) else Color(0xFFFDECEC))
+                                .clickable(enabled = !busy && promoInput.isNotBlank()) {
+                                    runBusy { ApiClient.applyPromo(promoInput.trim()) }
+                                }
+                                .padding(horizontal = 20.dp, vertical = 13.dp),
+                        ) {
+                            Text(
+                                "Apply",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (busy || promoInput.isBlank()) Color(0xFFB8AB9E) else Color(0xFF780020),
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Subtotal")
-                    Text(formatTaka(current.subtotalPoisha))
+                    Text("Subtotal", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+                    Text(formatTaka(current.subtotalPoisha), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
                 }
                 if (current.discountPoisha > 0) {
+                    Spacer(Modifier.height(4.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Discount")
-                        Text("-${formatTaka(current.discountPoisha)}")
+                        Text("Discount", fontSize = 14.sp, color = Color(0xFF756B78))
+                        Text("-${formatTaka(current.discountPoisha)}", fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
                     }
                 }
-                Text("Delivery fee is calculated at checkout by distance.", fontSize = 13.sp)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFF756B78), size = 15.dp)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Delivery fee is calculated at checkout by distance.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                }
+                Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = onCheckout,
-                    colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
                     enabled = !busy,
-                ) { Text("Proceed to Checkout", fontWeight = FontWeight.Bold) }
+                ) { Text("Proceed to Checkout", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White) }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun StepperButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFFFBF3E9))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (enabled) Maroon else Color(0xFFB8AB9E),
+        )
     }
 }

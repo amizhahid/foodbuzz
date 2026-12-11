@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" role="img" aria-labelledby="title desc">
-<title id="title">FoodBuzz</title><desc id="desc">FoodBuzz premium brand mark with a fork-inspired flame and wordmark.</desc>
-<defs><linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F4D58D"/><stop offset="1" stop-color="#C79A45"/></linearGradient></defs>
-<g transform="translate(12 10)"><rect x="0" y="0" width="140" height="140" rx="38" fill="#24132F"/>
-<path d="M69 20c-2 20-20 24-20 43 0 8 4 14 10 18-1-13 10-19 16-29 9 12 17 22 17 35 0 16-12 28-28 28-18 0-31-13-31-31 0-12 6-23 17-34-1 15-8 20-8 29 0 5 2 9 6 12-2-16 12-23 21-37 8-12 8-23 0-34z" fill="url(#gold)"/>
-<path d="M42 89h57l-8 12H50z" fill="#F8F3EA"/><path d="M54 99h31v6H54z" fill="#F8F3EA"/>
-</g><text x="178" y="91" fill="#24132F" font-family="Inter,Arial,sans-serif" font-size="66" font-weight="800" letter-spacing="-3">Food<tspan fill="#C79A45">Buzz</tspan></text>
-<text x="182" y="124" fill="#756B78" font-family="Inter,Arial,sans-serif" font-size="15" font-weight="600" letter-spacing="4.2">GOOD FOOD. GOOD MOOD.</text></svg>

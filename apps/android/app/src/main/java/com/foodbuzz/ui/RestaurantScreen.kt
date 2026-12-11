@@ -1,23 +1,40 @@
 package com.foodbuzz.ui
 
+import android.content.Intent
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -25,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,11 +50,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.foodbuzz.data.HomeCoupon
+import com.foodbuzz.R
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.CartItem
 import com.foodbuzz.data.MenuData
 import com.foodbuzz.data.MenuItem
 import com.foodbuzz.data.ReviewsData
@@ -49,26 +78,60 @@ private data class PendingAdd(
     val optionIds: List<String>,
 )
 
+private enum class RestaurantTab { Menu, Offers, Reviews, Info }
+
+/**
+ * Restaurant detail (reference-style): cover photo with back/favourite/share
+ * overlays, overlapping info card with real stats, Menu/Offers/Reviews/Info
+ * tabs, category chips, item rows with quantity steppers tied to the real
+ * cart, and a sticky View-cart bar.
+ */
 @Composable
 fun RestaurantScreen(
     restaurantId: String,
     onBack: () -> Unit,
     onOpenCart: () -> Unit,
+    onOpenOrders: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf<MenuData?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var cartCount by remember { mutableStateOf(0) }
+    var cartSubtotal by remember { mutableStateOf(0) }
+    var cartByMenuItem by remember { mutableStateOf<Map<String, CartItem>>(emptyMap()) }
+    var isFavourite by remember { mutableStateOf(false) }
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
+    var restaurantCoupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
     var selectedItem by remember { mutableStateOf<MenuItem?>(null) }
     var pendingAdd by remember { mutableStateOf<PendingAdd?>(null) }
+    var selectedTab by remember { mutableStateOf(RestaurantTab.Menu) }
+    var reviewSort by remember { mutableStateOf("newest") }
+    val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
+    val reviewsEnabled = !com.foodbuzz.BuildConfig.IS_NEXT || remoteConfig.feature("customer_reviews")
+    LaunchedEffect(reviewsEnabled) {
+        if (!reviewsEnabled && selectedTab == RestaurantTab.Reviews) selectedTab = RestaurantTab.Menu
+    }
+    var showWriteReview by remember { mutableStateOf(false) }
+    var editingReview by remember { mutableStateOf<com.foodbuzz.data.RestaurantReview?>(null) }
+    var deletingReview by remember { mutableStateOf<com.foodbuzz.data.RestaurantReview?>(null) }
+    var menuLayoutGrid by rememberSaveable { mutableStateOf(true) }
+    var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    fun applyCart(cart: com.foodbuzz.data.CartState) {
+        cartCount = cart.itemCount
+        cartSubtotal = cart.subtotalPoisha
+        cartByMenuItem = cart.items.associateBy { it.menuItemId }
+    }
 
     suspend fun performAdd(pending: PendingAdd) {
         try {
             val cart = ApiClient.addToCart(pending.menuItemId, pending.qty, pending.note, pending.optionIds)
-            cartCount = cart.itemCount
+            applyCart(cart)
             status = "Added to cart"
             pendingAdd = null
         } catch (e: ApiException) {
@@ -87,10 +150,68 @@ fun RestaurantScreen(
         scope.launch { performAdd(pending) }
     }
 
+    fun changeQty(item: MenuItem, delta: Int) {
+        val existing = cartByMenuItem[item.id]
+        scope.launch {
+            error = null
+            try {
+                val cart = if (existing == null) {
+                    if (delta > 0) ApiClient.addToCart(item.id, delta, null, emptyList())
+                    else ApiClient.fetchCart()
+                } else {
+                    ApiClient.patchCartItem(existing.id, existing.qty + delta)
+                }
+                applyCart(cart)
+            } catch (e: ApiException) {
+                if (e.code == "cart_has_other_restaurant") {
+                    pendingAdd = PendingAdd(item.id, delta, null, emptyList())
+                } else {
+                    error = friendlyError(e.code)
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't update cart"
+            }
+        }
+    }
+
+    fun toggleFavourite() {
+        scope.launch {
+            try {
+                if (isFavourite) {
+                    ApiClient.removeFavourite(restaurantId)
+                    isFavourite = false
+                } else {
+                    ApiClient.addFavourite(restaurantId)
+                    isFavourite = true
+                }
+            } catch (e: ApiException) {
+                error = friendlyError(e.code)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't update favourite"
+            }
+        }
+    }
+
+    fun shareRestaurant() {
+        val shareIntent = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "Check out ${menu?.restaurant?.name ?: "this restaurant"} on FoodBuzz!")
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, "Share restaurant"))
+        }
+    }
+
+    fun copyCouponCode(code: String) {
+        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FoodBuzz promo code", code))
+        android.widget.Toast.makeText(context, "Code $code copied — apply it in your cart", android.widget.Toast.LENGTH_LONG).show()
+    }
+
     LaunchedEffect(Unit) {
         try {
             menu = ApiClient.fetchMenu(restaurantId)
             runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId) }
+            runCatching { restaurantCoupons = ApiClient.fetchRestaurantCoupons(restaurantId) }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
         } catch (e: Exception) {
@@ -98,117 +219,545 @@ fun RestaurantScreen(
         } finally {
             loading = false
         }
-        runCatching { cartCount = ApiClient.fetchCart().itemCount }
+        runCatching {
+            applyCart(ApiClient.fetchCart())
+            isFavourite = ApiClient.fetchFavourites().any { it.id == restaurantId }
+        }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        androidx.compose.foundation.layout.Box(
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
+    LaunchedEffect(selectedTab, reviewSort) {
+        if (selectedTab == RestaurantTab.Reviews) {
+            runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId, reviewSort) }
+        }
+    }
+
+    fun reviewErrorText(code: String): String = when (code) {
+        "no_completed_order" -> "You can review after a delivered order from this restaurant"
+        "already_reviewed" -> "You already reviewed this restaurant for that order"
+        "order_not_delivered" -> "You can review once your order is delivered"
+        else -> friendlyError(code)
+    }
+
+    fun refreshReviews() {
+        scope.launch { runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId, reviewSort) } }
+    }
+
+    val restaurant = menu?.restaurant
+
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        // ── Unified global header: branding + restaurant name (back lives on the cover) ──
+        FoodBuzzAppHeader(
+            title = restaurant?.name ?: "Restaurant",
+            onBellClick = onOpenOrders,
+            onAvatarClick = onOpenAccount,
+            collapseProgress = if (selectedTab == RestaurantTab.Menu) headerCollapse else 0f,
+            compact = true,
+        )
+        // ── Cover ────────────────────────────────────────────────────
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
-                .background(Brush.verticalGradient(listOf(PandaPink, PandaPinkDark)))
-                .padding(16.dp),
+                .height(100.dp)
+                .background(Brush.horizontalGradient(listOf(PandaPinkDark, Color(0xFF3B2548)))),
+            contentAlignment = Alignment.Center,
         ) {
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = onBack) { Text("← Back", color = androidx.compose.ui.graphics.Color.White) }
-                    Button(
-                        onClick = onOpenCart,
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = androidx.compose.ui.graphics.Color.White,
-                            contentColor = PandaPink,
-                        ),
-                    ) { Text(if (cartCount > 0) "Cart ($cartCount)" else "Cart") }
-                }
-                Text(
-                    menu?.restaurant?.name ?: "Restaurant",
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = androidx.compose.ui.graphics.Color.White,
+            if (restaurant != null) {
+                // Illustration fallback stays behind the photo (slow/failed loads never go blank).
+                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 32.dp)
+            }
+            if (!restaurant?.imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = ApiClient.absoluteImageUrl(restaurant?.coverUrl ?: restaurant?.imageUrl),
+                    contentDescription = restaurant?.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
-                menu?.restaurant?.description?.let {
-                    Text(it, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f), fontSize = 13.5.sp)
-                }
-                menu?.restaurant?.let { rest ->
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (rest.ratingCount > 0) {
-                            HeaderPill("★ ${rest.ratingAvg} (${rest.ratingCount})")
-                        }
-                        HeaderPill("Min ${formatTaka(rest.minOrderPoisha)}")
-                        HeaderPill(deliveryModeLabel(rest.deliveryMode))
-                    }
-                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .clickable { onBack() },
+                contentAlignment = Alignment.Center,
+            ) {
+                FoodBuzzIcon(FoodBuzzIcons.Back, tint = Maroon, size = 17.dp, contentDescription = "Back")
+            }
+            Row(
+                modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth().padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Spacer(Modifier.weight(1f))
+                CircleIconButton(FoodBuzzIcons.Heart, tint = if (isFavourite) Color(0xFFE11D48) else Color(0xFF24132F)) { toggleFavourite() }
+                Spacer(Modifier.width(8.dp))
+                CircleIconButton(FoodBuzzIcons.Share) { shareRestaurant() }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        reviewsData?.let { data ->
-            if (data.ratingCount > 0) {
-                Text("★ ${data.ratingAvg} (${data.ratingCount} reviews)", fontWeight = FontWeight.Bold)
-                for (review in data.items.take(3)) {
-                    Text(
-                        "★${review.rating} ${review.comment ?: ""} — ${review.customerName}",
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        ErrorText(error)
-        status?.let { Text(it) }
-        Spacer(Modifier.height(8.dp))
 
-        when {
-            loading -> CircularProgressIndicator()
-            menu == null -> Text("Menu unavailable.")
-            else -> {
-                val data = menu!!
-                val sections = buildList {
-                    for (category in data.categories) {
-                        val items = data.items.filter { it.categoryId == category.id }
-                        if (items.isNotEmpty()) add(category.name to items)
+        // ── Overlapping info card (compact: identity + one meta line) ───
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .offset(y = (-22).dp),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFF8EFD9)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            restaurant?.name?.take(1)?.uppercase() ?: "F",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PandaPinkDark,
+                        )
                     }
-                    val knownIds = data.categories.map { it.id }.toSet()
-                    val other = data.items.filter { it.categoryId == null || it.categoryId !in knownIds }
-                    if (other.isNotEmpty()) add("Popular" to other)
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((title, sectionItems) in sections) {
-                        item(key = "section-$title") {
-                            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            restaurant?.name ?: "Restaurant",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF24132F),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        restaurant?.description?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, fontSize = 11.5.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        items(sectionItems, key = { it.id }) { item ->
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.name, fontWeight = FontWeight.Bold)
-                                        Text(if (item.isVeg) "🟢 Veg" else "🔴 Non-veg", fontSize = 12.sp)
-                                        item.description?.let { Text(it, fontSize = 13.sp) }
-                                        if (item.modifiers.isNotEmpty()) {
-                                            Text("Customisable", fontSize = 12.sp)
-                                        }
-                                        Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RatingRow(
+                                ratingAvg = restaurant?.ratingAvg ?: 0.0,
+                                ratingCount = restaurant?.ratingCount ?: 0,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (restaurant == null) "—" else "Min ${formatTaka(restaurant.minOrderPoisha)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF4A4450),
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when (restaurant?.deliveryMode) {
+                                    null -> "—"
+                                    "platform" -> "FoodBuzz delivery"
+                                    "restaurant" -> "Restaurant delivery"
+                                    else -> "Both delivery"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF4A4450),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .offset(y = (-12).dp),
+        ) {
+            // ── Tabs + menu layout toggle ────────────────────────────
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (tab in RestaurantTab.entries.filter { it != RestaurantTab.Reviews || reviewsEnabled }) {
+                        val selected = selectedTab == tab
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) PandaPinkDark else Color.White)
+                                .border(
+                                    1.dp,
+                                    if (selected) PandaPinkDark else Color(0xFFE9E0D4),
+                                    RoundedCornerShape(999.dp),
+                                )
+                                .height(44.dp)
+                                .clickable { selectedTab = tab }
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            Text(
+                                when (tab) {
+                                    RestaurantTab.Menu -> "Menu"
+                                    RestaurantTab.Offers -> "Offers"
+                                    RestaurantTab.Reviews -> {
+                                        val count = reviewsData?.ratingCount ?: 0
+                                        if (count > 0) "Reviews ($count)" else "Reviews"
                                     }
-                                    if (item.isAvailable) {
-                                        Button(onClick = {
-                                            status = null
-                                            error = null
-                                            if (item.modifiers.isEmpty()) {
-                                                addItem(item, 1, null, emptyList())
-                                            } else {
-                                                selectedItem = item
-                                            }
-                                        }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = PandaPink)) { Text("Add") }
+
+                        RestaurantTab.Info -> "Info"
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else Color(0xFF756B78),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (selectedTab == RestaurantTab.Menu) {
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFFF6EFE9))
+                            .padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (!menuLayoutGrid) Maroon else Color.Transparent)
+                                .clickable { menuLayoutGrid = false }
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FoodBuzzIcon(
+                                FoodBuzzIcons.ListIcon,
+                                contentDescription = "List view",
+                                tint = if (!menuLayoutGrid) Color.White else Maroon,
+                                size = 17.dp,
+                                active = !menuLayoutGrid,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (menuLayoutGrid) Maroon else Color.Transparent)
+                                .clickable { menuLayoutGrid = true }
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FoodBuzzIcon(
+                                FoodBuzzIcons.Grid,
+                                contentDescription = "Grid view",
+                                tint = if (menuLayoutGrid) Color.White else Maroon,
+                                size = 17.dp,
+                                active = menuLayoutGrid,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            ErrorText(error)
+            status?.let { Text(it, fontSize = 13.sp, color = Color(0xFF23845D), fontWeight = FontWeight.SemiBold) }
+            Spacer(Modifier.height(8.dp))
+
+            when {
+                loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
+                menu == null -> Text("Menu unavailable.")
+                else -> {
+                    val data = menu!!
+                    val sections = buildList {
+                        // Global categories first (shared definitions, global order);
+                        // items with a global assignment group there even if the
+                        // global was later deactivated (name comes from the payload).
+                        val assignedGlobalIds = mutableSetOf<String>()
+                        fun cleanTitle(raw: String?): String? =
+                            raw?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                        for (global in data.globalCategories) {
+                            val items = data.items.filter { it.globalCategoryId == global.id }
+                            if (items.isNotEmpty()) {
+                                add((cleanTitle(global.name) ?: "Other") to items)
+                                assignedGlobalIds += items.map { it.id }
+                            }
+                        }
+                        val leftoverGlobal = data.items.filter {
+                            it.globalCategoryId != null && it.id !in assignedGlobalIds
+                        }
+                        for ((gName, items) in leftoverGlobal.groupBy { cleanTitle(it.globalCategoryName) ?: "Other" }) {
+                            add(gName to items)
+                        }
+                        // Restaurant-specific custom categories (no global equivalent).
+                        for (category in data.categories) {
+                            val items = data.items.filter {
+                                it.globalCategoryId == null && it.categoryId == category.id
+                            }
+                            if (items.isNotEmpty()) add((cleanTitle(category.name) ?: "Other") to items)
+                        }
+                        val knownIds = data.categories.map { it.id }.toSet()
+                        val other = data.items.filter {
+                            it.globalCategoryId == null && (it.categoryId == null || it.categoryId !in knownIds)
+                        }
+                        if (other.isNotEmpty()) add("Popular" to other)
+                    }
+
+                    when (selectedTab) {
+                        RestaurantTab.Menu -> Column(modifier = Modifier.weight(1f)) {
+                            val visibleSections = if (selectedCategory == null) {
+                                sections
+                            } else {
+                                sections.filter { it.first == selectedCategory }
+                            }
+                            val recommended = visibleSections.flatMap { it.second }.filter { it.isFeatured }
+                            val onAddItem: (MenuItem) -> Unit = { clicked ->
+                                status = null
+                                error = null
+                                if (clicked.modifiers.isEmpty()) {
+                                    addItem(clicked, 1, null, emptyList())
+                                } else {
+                                    selectedItem = clicked
+                                }
+                            }
+
+                            // Category filters (fixed above the scrolling menu)
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            ) {
+                                item(key = "cat-all") {
+                                    CategoryPill(
+                                        label = "All",
+                                        selected = selectedCategory == null,
+                                        onClick = {
+                                            selectedCategory = null
+                                            scope.launch { listState.scrollToItem(0) }
+                                        },
+                                    )
+                                }
+                                items(sections, key = { it.first }) { (title, _) ->
+                                    CategoryPill(
+                                        label = title,
+                                        selected = selectedCategory == title,
+                                        onClick = {
+                                            selectedCategory = title
+                                            scope.launch { listState.scrollToItem(0) }
+                                        },
+                                    )
+                                }
+                            }
+
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (recommended.isNotEmpty()) {
+                                    item(key = "recommended-header") {
+                                        Text("Recommended", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                    }
+                                    if (menuLayoutGrid) {
+                                        items(recommended.chunked(2), key = { rowItems -> "rec-" + rowItems.first().id }) { pair ->
+                                            MenuGridRow(
+                                                items = pair,
+                                                cartByMenuItem = cartByMenuItem,
+                                                onAddItem = onAddItem,
+                                                onIncrement = { changeQty(it, 1) },
+                                                onDecrement = { changeQty(it, -1) },
+                                            )
+                                        }
                                     } else {
-                                        Text("Unavailable")
+                                        items(recommended, key = { "rec-" + it.id }) { item ->
+                                            MenuItemRow(
+                                                item = item,
+                                                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                                                onAdd = { onAddItem(item) },
+                                                onIncrement = { changeQty(item, 1) },
+                                                onDecrement = { changeQty(item, -1) },
+                                            )
+                                        }
+                                    }
+                                }
+                                for ((title, sectionItems) in visibleSections) {
+                                    if (selectedCategory == null) {
+                                        item(key = "section-$title") {
+                                            Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                        }
+                                    }
+                                    if (menuLayoutGrid) {
+                                        items(sectionItems.chunked(2), key = { rowItems -> "$title-" + rowItems.first().id }) { pair ->
+                                            MenuGridRow(
+                                                items = pair,
+                                                cartByMenuItem = cartByMenuItem,
+                                                onAddItem = onAddItem,
+                                                onIncrement = { changeQty(it, 1) },
+                                                onDecrement = { changeQty(it, -1) },
+                                            )
+                                        }
+                                    } else {
+                                        items(sectionItems, key = { it.id }) { item ->
+                                            MenuItemRow(
+                                                item = item,
+                                                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                                                onAdd = { onAddItem(item) },
+                                                onIncrement = { changeQty(item, 1) },
+                                                onDecrement = { changeQty(item, -1) },
+                                            )
+                                        }
+                                    }
+                                }
+                                if (visibleSections.isEmpty()) {
+                                    item { Text("No dishes in this category yet.", color = Color(0xFF756B78)) }
+                                }
+                                item { Spacer(Modifier.height(4.dp)) }
+                            }
+                        }
+
+                        RestaurantTab.Offers -> LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                                item(key = "restaurant-coupons") {
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 18.dp)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Restaurant coupons", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                            Spacer(Modifier.weight(1f))
+                                            Text("Tap a code to copy", fontSize = 12.sp, color = Color(0xFF756B78))
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            items(restaurantCoupons, key = { it.code }) { coupon ->
+                                                val headline = when (coupon.type) {
+                                                    "percent" -> "${coupon.value}% OFF" + (coupon.maxDiscountPoisha?.let { " up to ${formatTaka(it)}" } ?: "")
+                                                    "free_delivery" -> "FREE DELIVERY"
+                                                    else -> "${formatTaka(coupon.value)} OFF"
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(208.dp)
+                                                        .clip(RoundedCornerShape(18.dp))
+                                                        .background(
+                                                            if (coupon.type == "free_delivery") Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+                                                            else MaroonGradient,
+                                                        )
+                                                        .clickable { copyCouponCode(coupon.code) }
+                                                        .padding(12.dp),
+                                                ) {
+                                                    Column {
+                                                        Text(headline, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        coupon.campaignName?.let {
+                                                            Text(it, color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                        if (coupon.minOrderPoisha > 0) {
+                                                            Text("Min order ${formatTaka(coupon.minOrderPoisha)}", color = Color.White.copy(alpha = 0.8f), fontSize = 11.5.sp)
+                                                        }
+                                                        Spacer(Modifier.height(8.dp))
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).background(Color.White)
+                                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Text(coupon.code, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                                            Text("⧉", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BrandOrange)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { onOpenCart() },
+                                    shape = RoundedCornerShape(20.dp),
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Text("WELCOME10", fontWeight = FontWeight.ExtraBold, color = PandaPinkDark, fontSize = 16.sp)
+                                        Text("10% off up to ${formatTaka(10000)} on orders over ${formatTaka(30000)} — apply in cart.", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                                    }
+                                }
+                            }
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { onOpenCart() },
+                                    shape = RoundedCornerShape(20.dp),
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Text("FREEDEL", fontWeight = FontWeight.ExtraBold, color = PandaPinkDark, fontSize = 16.sp)
+                                        Text("Free delivery on orders over ${formatTaka(50000)} — apply in cart.", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                                    }
+                                }
+                            }
+                        }
+
+                        RestaurantTab.Reviews -> {
+                            ReviewsTabContent(
+                                data = reviewsData,
+                                sort = reviewSort,
+                                onSortChange = { reviewSort = it },
+                                onWriteReview = { showWriteReview = true },
+                                onEditReview = { editingReview = it },
+                                onDeleteReview = { deletingReview = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        RestaurantTab.Info -> LazyColumn(modifier = Modifier.weight(1f)) {
+                            item {
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Text("Restaurant info", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(8.dp))
+                                        data.restaurant.description?.let { Text(it, fontSize = 14.sp) }
+                                        Text("Delivery: ${deliveryModeLabel(data.restaurant.deliveryMode)}", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                                        Text("Minimum order: ${formatTaka(data.restaurant.minOrderPoisha)}", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                                        RatingRow(ratingAvg = data.restaurant.ratingAvg, ratingCount = data.restaurant.ratingCount)
+                                        data.restaurant.addressText?.let { Text("Address: $it", fontSize = 13.5.sp, color = Color(0xFF756B78)) }
+                                        if (data.categories.isNotEmpty()) {
+                                            Text(
+                                                "Categories: ${data.categories.joinToString(", ") { it.name }}",
+                                                fontSize = 13.5.sp,
+                                                color = Color(0xFF756B78),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (cartSubtotal > 0) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Brush.horizontalGradient(listOf(BrandGold, Color(0xFFF59E0B))))
+                    .clickable { onOpenCart() }
+                    .padding(horizontal = 20.dp, vertical = 15.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color(0xFF390014), size = 21.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "View Cart ($cartCount)  •  ${formatTaka(cartSubtotal)}",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                        color = Color(0xFF390014),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text("→", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color(0xFF390014))
                 }
             }
         }
@@ -221,6 +770,77 @@ fun RestaurantScreen(
             onConfirm = { qty, note, optionIds ->
                 selectedItem = null
                 addItem(item, qty, note, optionIds)
+            },
+        )
+    }
+
+    if (showWriteReview) {
+        ReviewEditorDialog(
+            title = "Write a review",
+            initialRating = 0,
+            initialComment = "",
+            onDismiss = { showWriteReview = false },
+            onSubmit = { rating, comment ->
+                showWriteReview = false
+                scope.launch {
+                    try {
+                        ApiClient.submitRestaurantReview(restaurantId, rating, comment)
+                        status = "Review submitted"
+                        refreshReviews()
+                    } catch (e: ApiException) {
+                        error = reviewErrorText(e.code)
+                    } catch (e: Exception) {
+                        error = e.message ?: "Couldn't submit review"
+                    }
+                }
+            },
+        )
+    }
+
+    editingReview?.let { review ->
+        ReviewEditorDialog(
+            title = "Edit your review",
+            initialRating = review.rating,
+            initialComment = review.comment.orEmpty(),
+            onDismiss = { editingReview = null },
+            onSubmit = { rating, comment ->
+                editingReview = null
+                scope.launch {
+                    try {
+                        ApiClient.patchOwnReview(review.id, rating, comment)
+                        status = "Review updated"
+                        refreshReviews()
+                    } catch (e: ApiException) {
+                        error = reviewErrorText(e.code)
+                    } catch (e: Exception) {
+                        error = e.message ?: "Couldn't update review"
+                    }
+                }
+            },
+        )
+    }
+
+    deletingReview?.let { review ->
+        AlertDialog(
+            onDismissRequest = { deletingReview = null },
+            title = { Text("Delete your review?") },
+            text = { Text("Your rating will be removed from this restaurant's average. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingReview = null
+                    scope.launch {
+                        try {
+                            ApiClient.deleteOwnReview(review.id)
+                            status = "Review deleted"
+                            refreshReviews()
+                        } catch (e: Exception) {
+                            error = e.message ?: "Couldn't delete review"
+                        }
+                    }
+                }) { Text("Delete", color = Color(0xFFB4232E), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingReview = null }) { Text("Cancel") }
             },
         )
     }
@@ -247,7 +867,331 @@ fun RestaurantScreen(
 }
 
 @Composable
-private fun ModifierDialog(
+private fun CircleIconButton(iconRes: Int, tint: Color = Color(0xFF24132F), onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(Color.White)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        FoodBuzzIcon(iconRes, tint = tint, size = 17.dp)
+    }
+}
+
+@Composable
+private fun InfoStat(modifier: Modifier = Modifier, value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
+        Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+        Text(label, fontSize = 11.sp, color = Color(0xFF756B78))
+    }
+}
+
+@Composable
+private fun MenuItemRow(
+    item: MenuItem,
+    cartQty: Int,
+    onAdd: () -> Unit,
+    onIncrement: () -> Unit,
+    onDecrement: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFF8EFD9)),
+                contentAlignment = Alignment.Center,
+            ) {
+                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 32.dp)
+                if (!item.imageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ApiClient.absoluteImageUrl(item.imageUrl),
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(item.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E)),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(if (item.isVeg) "Veg" else "Non-veg", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E))
+                }
+                item.description?.let {
+                    Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (item.modifiers.isNotEmpty()) {
+                    Text("Customisable", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = Color(0xFF24132F))
+                    item.compareAtPoisha?.takeIf { it > item.pricePoisha }?.let { cmp ->
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            formatTaka(cmp),
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF9A909D),
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                        )
+                    }
+                    item.prepTimeMin?.let { mins ->
+                        Spacer(Modifier.width(7.dp))
+                        FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF9A909D), size = 12.dp)
+                        Spacer(Modifier.width(3.dp))
+                        Text("$mins min", fontSize = 12.sp, color = Color(0xFF9A909D))
+                    }
+                }
+            }
+            MenuAddControl(
+                item = item,
+                cartQty = cartQty,
+                onAdd = onAdd,
+                onIncrement = onIncrement,
+                onDecrement = onDecrement,
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun CategoryPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) Maroon else Color.White)
+            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+    ) {
+        Text(
+            label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) Color.White else Color(0xFF756B78),
+            maxLines = 1,
+        )
+    }
+}
+
+/** Shared Add / quantity-stepper / sold-out control for grid cards and list rows. */
+@Composable
+internal fun MenuAddControl(
+    item: MenuItem,
+    cartQty: Int,
+    onAdd: () -> Unit,
+    onIncrement: () -> Unit,
+    onDecrement: () -> Unit,
+) {
+    if (item.isSoldOut) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xFFFDECEC))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            Text(
+                if (item.stockStatus == "out_of_stock") "Sold out" else "Unavailable",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFB4232E),
+                maxLines = 1,
+            )
+        }
+    } else if (cartQty > 0) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, Color(0xFFE9E0D4), CircleShape)
+                    .background(Color.White)
+                    .clickable { onDecrement() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+            Text("$cartQty", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, modifier = Modifier.padding(horizontal = 7.dp))
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(BrandGold)
+                    .clickable { onIncrement() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+            }
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(BrandGold)
+                .clickable { onAdd() }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text("Add +", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun MenuItemGridCard(
+    item: MenuItem,
+    cartQty: Int,
+    modifier: Modifier = Modifier,
+    onAdd: () -> Unit,
+    onIncrement: () -> Unit,
+    onDecrement: () -> Unit,
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                    .background(Color(0xFFF8EFD9)),
+                contentAlignment = Alignment.Center,
+            ) {
+                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 44.dp)
+                if (!item.imageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ApiClient.absoluteImageUrl(item.imageUrl),
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (item.isFeatured) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(BrandGold)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text("Bestseller", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                    }
+                }
+                if (item.isSoldOut) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(Color(0xFF390014).copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Sold out", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    }
+                }
+            }
+            Column(modifier = Modifier.padding(9.dp)) {
+                Text(
+                    item.name,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.height(36.dp),
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E)),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        if (item.isVeg) "Veg" else "Non-veg",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E),
+                    )
+                    item.prepTimeMin?.let { mins ->
+                        Spacer(Modifier.width(7.dp))
+                        FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF9A909D), size = 11.dp)
+                        Spacer(Modifier.width(3.dp))
+                        Text("$mins min", fontSize = 11.sp, color = Color(0xFF9A909D))
+                    }
+                }
+                if (item.modifiers.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text("Customisable", fontSize = 11.sp, color = Color(0xFF9A909D))
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        formatTaka(item.pricePoisha),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                        color = Color(0xFF24132F),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                    )
+                    MenuAddControl(
+                        item = item,
+                        cartQty = cartQty,
+                        onAdd = onAdd,
+                        onIncrement = onIncrement,
+                        onDecrement = onDecrement,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuGridRow(
+    items: List<MenuItem>,
+    cartByMenuItem: Map<String, CartItem>,
+    onAddItem: (MenuItem) -> Unit,
+    onIncrement: (MenuItem) -> Unit,
+    onDecrement: (MenuItem) -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        items.forEach { item ->
+            MenuItemGridCard(
+                item = item,
+                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                modifier = Modifier.weight(1f),
+                onAdd = { onAddItem(item) },
+                onIncrement = { onIncrement(item) },
+                onDecrement = { onDecrement(item) },
+            )
+        }
+        if (items.size == 1) Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+internal fun ModifierDialog(
     item: MenuItem,
     onDismiss: () -> Unit,
     onConfirm: (qty: Int, note: String?, optionIds: List<String>) -> Unit,
@@ -266,6 +1210,19 @@ private fun ModifierDialog(
         title = { Text(item.name) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold)
+                    item.compareAtPoisha?.takeIf { it > item.pricePoisha }?.let { cmp ->
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            formatTaka(cmp),
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF9A909D),
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 for (group in item.modifiers) {
                     Text(group.name, fontWeight = FontWeight.Bold)
                     if (group.minSelect > 0) Text("Required — choose ${group.minSelect} to ${group.maxSelect}", fontSize = 12.sp)
@@ -317,16 +1274,4 @@ private fun ModifierDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
-}
-
-@Composable
-private fun HeaderPill(text: String) {
-    androidx.compose.foundation.layout.Box(
-        modifier = Modifier
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-            .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.22f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    ) {
-        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
-    }
 }

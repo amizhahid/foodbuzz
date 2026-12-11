@@ -1,8 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" role="img" aria-labelledby="title desc">
-<title id="title">FoodBuzz</title><desc id="desc">FoodBuzz premium brand mark with a fork-inspired flame and wordmark.</desc>
-<defs><linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F4D58D"/><stop offset="1" stop-color="#C79A45"/></linearGradient></defs>
-<g transform="translate(12 10)"><rect x="0" y="0" width="140" height="140" rx="38" fill="#24132F"/>
-<path d="M69 20c-2 20-20 24-20 43 0 8 4 14 10 18-1-13 10-19 16-29 9 12 17 22 17 35 0 16-12 28-28 28-18 0-31-13-31-31 0-12 6-23 17-34-1 15-8 20-8 29 0 5 2 9 6 12-2-16 12-23 21-37 8-12 8-23 0-34z" fill="url(#gold)"/>
-<path d="M42 89h57l-8 12H50z" fill="#F8F3EA"/><path d="M54 99h31v6H54z" fill="#F8F3EA"/>
-</g><text x="178" y="91" fill="#24132F" font-family="Inter,Arial,sans-serif" font-size="66" font-weight="800" letter-spacing="-3">Food<tspan fill="#C79A45">Buzz</tspan></text>
-<text x="182" y="124" fill="#756B78" font-family="Inter,Arial,sans-serif" font-size="15" font-weight="600" letter-spacing="4.2">GOOD FOOD. GOOD MOOD.</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 108">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4A0E5C"/>
+      <stop offset="1" stop-color="#1E0528"/>
+    </linearGradient>
+    <linearGradient id="fg" x1="0" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="#FBBF24"/>
+      <stop offset="0.55" stop-color="#F97316"/>
+      <stop offset="1" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#F97316"/>
+      <stop offset="1" stop-color="#EA580C"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="24" fill="url(#bg)"/>
+  <rect x="6" y="6" width="96" height="96" rx="21" fill="none" stroke="#C79A45" stroke-width="2.5"/>
+  <g fill="#F59E0B">
+    <path d="M21 57 L31 57 L29 61 L21 61 Z"/>
+    <path d="M24 65 L33 65 L31 69 L24 69 Z"/>
+    <path d="M27 73 L34 73 L32 77 L27 77 Z"/>
+  </g>
+  <path fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" d="M36 46 a8.5 8.5 0 1 1 7-12.5 a10.5 10.5 0 0 1 22 0 a8.5 8.5 0 1 1 7 12.5 Z"/>
+  <path fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" d="M36 46 L72 46"/>
+  <path fill="url(#fg)" d="M30 88 L43 54 L85 46 L71 58 L54 60 L50 68 L63 68 L59 76 L47 76 L42 88 Z"/>
+  <path fill="#FBBF24" d="M43 54 L85 46 L71 58 L52 60 Z"/>
+  <text x="128" y="58" font-family="Inter,system-ui,-apple-system,sans-serif" font-size="42" font-weight="800" fill="#24132F">Food<tspan fill="url(#word)">Buzz</tspan></text>
+  <text x="130" y="82" font-family="Inter,system-ui,-apple-system,sans-serif" font-size="12.5" font-weight="600" letter-spacing="3" fill="#756B78">GOOD FOOD. GOOD MOOD.</text>
+</svg>

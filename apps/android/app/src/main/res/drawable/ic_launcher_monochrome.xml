@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon (Android 13+) monochrome silhouette of the FoodBuzz cloche:
+     dome + knob + steam hints + plate. System tints this layer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Steam -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M47,38 C44,32 50,28 48,22 C47,18 44,16 43,12 L47,12 C49,16 52,18 52,23 C52,29 46,32 49,38 Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M58,38 C55,31 62,26 60,19 C59,14 55,12 54,7 L59,7 C61,12 65,15 65,21 C65,28 58,31 61,38 Z" />
+    <!-- Knob -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M48,44 a6,5 0 1,1 12,0 a6,5 0 1,1 -12,0 Z" />
+    <!-- Dome -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M26,80 C26,60 38,48 54,48 C70,48 82,60 82,80 Z" />
+    <!-- Plate -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M18,84 L90,84 L86,90 L22,90 Z" />
+</vector>

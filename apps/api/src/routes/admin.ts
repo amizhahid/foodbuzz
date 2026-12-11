@@ -3,8 +3,20 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
-import { serializeOrder } from "./orders";
+import { serializeOrder, serializeOrders } from "./orders";
+import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import { serializeGlobalCategory, slugifyCategory } from "./categories";
+import { purgePublicCaches } from "../lib/cache";
+import { parseCuisineIds } from "./discovery";
+import { recomputeRestaurantRating } from "./social";
+import {
+  IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  serializeBranding,
+  storeImageBytes,
+  updateRestaurantBranding,
+} from "../services/profile";
 
 type Ctx = Context<{ Bindings: Env }>;
 
@@ -148,11 +160,7 @@ app.get("/orders", async (c) => {
   const rows = await c.env.DB.prepare(`SELECT id FROM orders ${where} ORDER BY placed_at DESC LIMIT 100`)
     .bind(...binds)
     .all<{ id: string }>();
-  const orders = [];
-  for (const r of rows.results ?? []) {
-    const o = await serializeOrder(c.env.DB, r.id);
-    if (o) orders.push(o);
-  }
+  const orders = await serializeOrders(c.env.DB, (rows.results ?? []).map((r) => r.id));
   return c.json({ items: orders });
 });
 
@@ -258,6 +266,35 @@ app.post("/orders/:id/cancel", async (c) => {
   return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
 });
 
+// ── Customers / users ───────────────────────────────────────────────────────
+
+app.get("/users", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const q = (c.req.query("q") ?? "").trim();
+  const rows = q
+    ? await c.env.DB.prepare(
+        `SELECT id, email, display_name, phone, role, email_verified_at, is_active, created_at
+         FROM users WHERE email LIKE ? OR display_name LIKE ? OR phone LIKE ?
+         ORDER BY created_at DESC LIMIT 100`,
+      ).bind(`%${q}%`, `%${q}%`, `%${q}%`).all<Record<string, unknown>>()
+    : await c.env.DB.prepare(
+        `SELECT id, email, display_name, phone, role, email_verified_at, is_active, created_at
+         FROM users ORDER BY created_at DESC LIMIT 100`,
+      ).all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((u) => ({
+    id: u.id,
+    email: u.email,
+    name: u.display_name ?? null,
+    phone: u.phone ?? null,
+    role: u.role,
+    emailVerified: u.email_verified_at != null,
+    isActive: u.is_active === 1,
+    createdAt: u.created_at,
+  }));
+  return c.json({ items });
+});
+
 // ── Riders ──────────────────────────────────────────────────────────────────
 
 app.get("/riders", async (c) => {
@@ -265,7 +302,7 @@ app.get("/riders", async (c) => {
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const rows = await c.env.DB.prepare(
     `SELECT rd.id, rd.user_id, rd.vehicle_type, rd.vehicle_number, rd.is_online, rd.is_verified, rd.is_active,
-            rd.current_lat, rd.current_lng, rd.last_seen_at, u.email, u.display_name, u.phone
+            rd.current_lat, rd.current_lng, rd.last_seen_at, u.email, u.display_name, u.phone, u.avatar_url
      FROM riders rd JOIN users u ON u.id = rd.user_id
      ORDER BY rd.created_at DESC LIMIT 100`,
   ).all<Record<string, unknown>>();
@@ -274,6 +311,7 @@ app.get("/riders", async (c) => {
     userId: r.user_id,
     name: r.display_name,
     email: r.email,
+    avatarUrl: r.avatar_url ?? null,
     phone: r.phone,
     vehicleType: r.vehicle_type,
     vehicleNumber: r.vehicle_number,
@@ -309,21 +347,32 @@ app.get("/restaurants", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const rows = await c.env.DB.prepare(
-    `SELECT r.id, r.name, r.slug, r.delivery_mode, r.commission_percent, r.is_open, r.is_active, r.rating_avg,
+    `SELECT r.id, r.name, r.slug, r.delivery_mode, r.business_type, r.commission_percent, r.is_open, r.is_active, r.rating_avg,
+            r.logo_image_id, r.cover_image_id, r.gallery_image_ids,
             u.email AS owner_email
      FROM restaurants r LEFT JOIN users u ON u.id = r.owner_user_id
      ORDER BY r.created_at DESC LIMIT 100`,
   ).all<Record<string, unknown>>();
+  const origin = new URL(c.req.url).origin;
   const items = (rows.results ?? []).map((r) => ({
     id: r.id,
     name: r.name,
     slug: r.slug,
+    businessType: (r as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
     deliveryMode: r.delivery_mode,
     commissionPercent: r.commission_percent,
     isOpen: r.is_open === 1,
     isActive: r.is_active === 1,
     ratingAvg: r.rating_avg,
     ownerEmail: r.owner_email ?? null,
+    ...serializeBranding(
+      {
+        logo_image_id: (r.logo_image_id as string | null) ?? null,
+        cover_image_id: (r.cover_image_id as string | null) ?? null,
+        gallery_image_ids: (r.gallery_image_ids as string | null) ?? null,
+      },
+      origin,
+    ),
   }));
   return c.json({ items });
 });
@@ -334,7 +383,19 @@ app.patch("/restaurants/:id", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const b = body as Record<string, unknown>;
   const updates: string[] = [];
-  const values: Array<number | string> = [];
+  const values: Array<string | number | null> = [];
+  if (b.name !== undefined) {
+    if (typeof b.name !== "string" || !b.name.trim()) return c.json({ error: "valid_name_required" }, 422);
+    updates.push("name = ?"); values.push(b.name.trim().slice(0, 120));
+  }
+  if (b.description !== undefined) {
+    updates.push("description = ?");
+    values.push(typeof b.description === "string" ? b.description.slice(0, 500) : null);
+  }
+  if (b.imageUrl !== undefined) {
+    updates.push("image_url = ?");
+    values.push(typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 2000) : null);
+  }
   if (typeof b.commissionPercent === "number" && b.commissionPercent >= 0 && b.commissionPercent <= 50) {
     updates.push("commission_percent = ?"); values.push(b.commissionPercent);
   }
@@ -343,10 +404,990 @@ app.patch("/restaurants/:id", async (c) => {
   }
   if (typeof b.isOpen === "boolean") { updates.push("is_open = ?"); values.push(b.isOpen ? 1 : 0); }
   if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
+  if (b.businessType !== undefined) {
+    if (b.businessType !== "restaurant" && b.businessType !== "grocery") {
+      return c.json({ error: "invalid_business_type" }, 422);
+    }
+    const block = await businessTypeChangeBlock(c.env.DB, c.req.param("id"), b.businessType);
+    if (block) return c.json({ error: "business_type_change_blocked", ...block }, 409);
+    updates.push("business_type = ?"); values.push(b.businessType);
+  }
+  if (b.etaMinutes !== undefined) {
+    if (b.etaMinutes !== null && !(Number.isInteger(b.etaMinutes) && (b.etaMinutes as number) >= 5 && (b.etaMinutes as number) <= 240)) {
+      return c.json({ error: "valid_eta_required" }, 422);
+    }
+    updates.push("eta_minutes = ?"); values.push(b.etaMinutes as number | null);
+  }
+  for (const [key, column] of [["opensAt", "opens_at"], ["closesAt", "closes_at"]] as const) {
+    if (b[key] !== undefined) {
+      const v = b[key];
+      if (v !== null && !(typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) {
+        return c.json({ error: "valid_opening_hours_required" }, 422);
+      }
+      updates.push(`${column} = ?`); values.push(v as string | null);
+    }
+  }
+  if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
   if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
   updates.push("updated_at = ?");
   values.push(Date.now(), c.req.param("id"));
+  // Diagnostics (public restaurant fields only - safe for Worker logs):
+  console.log(`[admin] PATCH restaurant ${c.req.param("id")} fields=${updates.join(",")}`);
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  await purgePublicCaches(c);
+  return c.json({ ok: true });
+});
+
+// ── Global categories (one platform registry shared by all restaurants) ──
+
+app.get("/categories", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare(
+    "SELECT * FROM global_categories ORDER BY sort_order, name",
+  ).all<Record<string, unknown>>();
+  return c.json({ categories: (rows.results ?? []).map(serializeGlobalCategory) });
+});
+
+app.post("/categories", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+  if (!name) return c.json({ error: "category_name_required" }, 422);
+  const dup = await c.env.DB.prepare("SELECT id FROM global_categories WHERE lower(trim(name)) = lower(trim(?))")
+    .bind(name)
+    .first();
+  if (dup) return c.json({ error: "category_name_exists" }, 409);
+  let id = typeof body.id === "string" && body.id.trim() ? body.id.trim().slice(0, 48) : slugifyCategory(name);
+  const existing = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(id).first();
+  if (existing) id = `${id}-${randomId().slice(0, 4)}`;
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "INSERT INTO global_categories (id, name, description, image_url, sort_order, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+  )
+    .bind(
+      id, name,
+      typeof body.description === "string" ? body.description.slice(0, 300) : null,
+      typeof body.imageUrl === "string" && body.imageUrl.trim() ? body.imageUrl.trim().slice(0, 2000) : null,
+      typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder) ? body.sortOrder : 0,
+      now, now,
+    )
+    .run();
+  await purgePublicCaches(c);
+  const row = await c.env.DB.prepare("SELECT * FROM global_categories WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  return c.json({ category: row ? serializeGlobalCategory(row) : null }, 201);
+});
+
+app.patch("/categories/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof body.name === "string" && body.name.trim()) {
+    const wanted = body.name.trim().slice(0, 80);
+    const dup = await c.env.DB.prepare("SELECT id FROM global_categories WHERE lower(trim(name)) = lower(trim(?)) AND id != ?")
+      .bind(wanted, c.req.param("id"))
+      .first();
+    if (dup) return c.json({ error: "category_name_exists" }, 409);
+    updates.push("name = ?"); values.push(wanted);
+  }
+  if (body.description !== undefined) { updates.push("description = ?"); values.push(typeof body.description === "string" ? body.description.slice(0, 300) : null); }
+  if (body.imageUrl !== undefined) { updates.push("image_url = ?"); values.push(typeof body.imageUrl === "string" && body.imageUrl.trim() ? body.imageUrl.trim().slice(0, 2000) : null); }
+  if (typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder)) { updates.push("sort_order = ?"); values.push(body.sortOrder); }
+  if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE global_categories SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "category_not_found" }, 404);
+  await purgePublicCaches(c);
+  const row = await c.env.DB.prepare("SELECT * FROM global_categories WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  return c.json({ category: row ? serializeGlobalCategory(row) : null });
+});
+
+// ── Merchandising placements (platform-wide homepage curation, admin only) ──
+
+const PLACEMENT_SECTIONS = ["popular_restaurants", "featured_products", "try_something_new", "fast_delivery", "late_night", "collection"] as const;
+
+app.get("/merchandising/placements", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const section = c.req.query("section");
+  const rows = await c.env.DB.prepare(
+    `SELECT p.id, p.section_key, p.restaurant_id, p.menu_item_id, p.collection_id, p.sort_order, p.is_active, p.starts_at, p.ends_at,
+            r.name AS restaurant_name, mi.name AS menu_item_name, dc.title AS collection_title, dc.slug AS collection_slug
+     FROM home_placements p
+     LEFT JOIN restaurants r ON r.id = p.restaurant_id
+     LEFT JOIN menu_items mi ON mi.id = p.menu_item_id
+     LEFT JOIN discovery_collections dc ON dc.id = p.collection_id
+     WHERE (? IS NULL OR p.section_key = ?)
+     ORDER BY p.section_key, p.sort_order, p.created_at`,
+  )
+    .bind(section ?? null, section ?? null)
+    .all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    section: r.section_key,
+    restaurantId: r.restaurant_id,
+    restaurantName: r.restaurant_name ?? null,
+    menuItemId: r.menu_item_id,
+    menuItemName: r.menu_item_name ?? null,
+    collectionId: r.collection_id ?? null,
+    collectionTitle: r.collection_title ?? null,
+    collectionSlug: r.collection_slug ?? null,
+    sortOrder: r.sort_order,
+    isActive: r.is_active === 1,
+    startsAt: r.starts_at,
+    endsAt: r.ends_at,
+  }));
+  return c.json({ items });
+});
+
+app.post("/merchandising/placements", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const section = body.section;
+  if (typeof section !== "string" || !(PLACEMENT_SECTIONS as readonly string[]).includes(section)) {
+    return c.json({ error: "valid_section_required" }, 422);
+  }
+  let restaurantId: string | null = typeof body.restaurantId === "string" ? body.restaurantId : null;
+  let menuItemId: string | null = typeof body.menuItemId === "string" ? body.menuItemId : null;
+  let sectionKey: string = section;
+  let collectionId: string | null = null;
+  if (section === "late_night") {
+    // Legacy section: translate to a pin on the seeded Late-Night collection.
+    const coll = await c.env.DB.prepare("SELECT id FROM discovery_collections WHERE slug = 'late-night'").first<{ id: string }>();
+    if (!coll) return c.json({ error: "collection_not_found" }, 404);
+    sectionKey = "collection";
+    collectionId = coll.id;
+  }
+  if (sectionKey === "collection") {
+    if (!collectionId) {
+      collectionId = typeof body.collectionId === "string" ? body.collectionId : null;
+    }
+    if (!collectionId) return c.json({ error: "collection_required" }, 422);
+    const coll = await c.env.DB.prepare("SELECT id FROM discovery_collections WHERE id = ?").bind(collectionId).first();
+    if (!coll) return c.json({ error: "collection_not_found" }, 404);
+    if (menuItemId) {
+      const item = await c.env.DB.prepare("SELECT id, restaurant_id FROM menu_items WHERE id = ?")
+        .bind(menuItemId)
+        .first<{ id: string; restaurant_id: string }>();
+      if (!item) return c.json({ error: "menu_item_not_found" }, 404);
+      restaurantId = item.restaurant_id;
+    } else {
+      if (!restaurantId) return c.json({ error: "restaurant_required" }, 422);
+      const rest = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ?").bind(restaurantId).first();
+      if (!rest) return c.json({ error: "restaurant_not_found" }, 404);
+    }
+  } else if (section === "featured_products") {
+    if (!menuItemId) return c.json({ error: "menu_item_required" }, 422);
+    const item = await c.env.DB.prepare("SELECT id, restaurant_id FROM menu_items WHERE id = ?")
+      .bind(menuItemId)
+      .first<{ id: string; restaurant_id: string }>();
+    if (!item) return c.json({ error: "menu_item_not_found" }, 404);
+    restaurantId = item.restaurant_id;
+  } else {
+    if (!restaurantId) return c.json({ error: "restaurant_required" }, 422);
+    menuItemId = null;
+    const rest = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ?").bind(restaurantId).first();
+    if (!rest) return c.json({ error: "restaurant_not_found" }, 404);
+  }
+  const sortOrder = typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder) ? body.sortOrder : 0;
+  const startsAt = typeof body.startsAt === "number" ? body.startsAt : null;
+  const endsAt = typeof body.endsAt === "number" ? body.endsAt : null;
+  const id = randomId();
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "INSERT INTO home_placements (id, section_key, restaurant_id, menu_item_id, collection_id, sort_order, is_active, starts_at, ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+  )
+    .bind(id, sectionKey, restaurantId, menuItemId, collectionId, sortOrder, startsAt, endsAt, now, now)
+    .run();
+  await purgePublicCaches(c);
+  return c.json({ id }, 201);
+});
+
+app.patch("/merchandising/placements/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
+  if (typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder)) { updates.push("sort_order = ?"); values.push(body.sortOrder); }
+  if (body.startsAt !== undefined) { updates.push("starts_at = ?"); values.push(typeof body.startsAt === "number" ? body.startsAt : null); }
+  if (body.endsAt !== undefined) { updates.push("ends_at = ?"); values.push(typeof body.endsAt === "number" ? body.endsAt : null); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE home_placements SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "placement_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+app.delete("/merchandising/placements/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const res = await c.env.DB.prepare("DELETE FROM home_placements WHERE id = ?").bind(c.req.param("id")).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "placement_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+/** Item picker source for merchandising: one restaurant's visible menu items. */
+app.get("/merchandising/menu-items", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const restaurantId = c.req.query("restaurantId") ?? "";
+  const q = (c.req.query("q") ?? "").trim();
+  if (!restaurantId) return c.json({ error: "restaurant_required" }, 422);
+  const rows = await c.env.DB.prepare(
+    `SELECT id, name, price_poisha, is_available, stock_status FROM menu_items
+     WHERE restaurant_id = ? AND IFNULL(is_hidden, 0) = 0 AND (? = '' OR name LIKE ?)
+     ORDER BY sort_order, name LIMIT 30`,
+  )
+    .bind(restaurantId, q, `%${q}%`)
+    .all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    name: r.name,
+    pricePoisha: r.price_poisha,
+    isAvailable: r.is_available === 1,
+    stockStatus: r.stock_status ?? "in_stock",
+  }));
+  return c.json({ items });
+});
+
+
+// ── Time-based collections (admin-configured daypart merchandising) ─────────
+
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function parseDaysInput(v: unknown): number[] | null {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) return null;
+  const days = v.filter((x): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 6);
+  return days.length === v.length ? days : null;
+}
+
+function slugify(title: string): string {
+  const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return base || "collection";
+}
+
+async function serializeCollection(db: D1Database, origin: string, r: Record<string, unknown>) {
+  const countRow = await db
+    .prepare("SELECT COUNT(*) AS n FROM home_placements WHERE collection_id = ?")
+    .bind(r.id)
+    .first<{ n: number }>();
+  return {
+    id: r.id,
+    slug: r.slug,
+    title: r.title,
+    description: r.description ?? null,
+    bannerImageId: r.banner_image_id ?? null,
+    bannerUrl: r.banner_image_id ? `${origin}/v1/partner/images/${r.banner_image_id}` : null,
+    startTime: r.start_time,
+    endTime: r.end_time,
+    daysOfWeek: JSON.parse((r.days_of_week as string) || "[]"),
+    campaignStartsAt: r.campaign_starts_at ?? null,
+    campaignEndsAt: r.campaign_ends_at ?? null,
+    cuisineIds: parseCuisineIds(r.cuisine_ids),
+    displayOrder: r.display_order,
+    isActive: r.is_active === 1,
+    itemCount: countRow?.n ?? 0,
+  };
+}
+
+app.get("/merchandising/collections", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare("SELECT * FROM discovery_collections ORDER BY display_order, created_at").all<Record<string, unknown>>();
+  const origin = new URL(c.req.url).origin;
+  const items = await Promise.all((rows.results ?? []).map((r) => serializeCollection(c.env.DB, origin, r)));
+  return c.json({ items });
+});
+
+app.post("/merchandising/collections", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
+  const startTime = typeof body.startTime === "string" ? body.startTime : "";
+  const endTime = typeof body.endTime === "string" ? body.endTime : "";
+  if (!title) return c.json({ error: "title_required" }, 422);
+  if (!HHMM_RE.test(startTime) || !HHMM_RE.test(endTime)) return c.json({ error: "valid_time_required" }, 422);
+  const days = parseDaysInput(body.daysOfWeek);
+  if (days == null) return c.json({ error: "valid_days_required" }, 422);
+  const cuisineIds = Array.isArray(body.cuisineIds)
+    ? (body.cuisineIds as unknown[]).filter((v): v is string => typeof v === "string")
+    : [];
+  if (body.cuisineIds !== undefined && cuisineIds.length !== (body.cuisineIds as unknown[]).length) {
+    return c.json({ error: "valid_cuisine_ids_required" }, 422);
+  }
+  for (const cid of cuisineIds) {
+    const gc = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(cid).first();
+    if (!gc) return c.json({ error: "global_category_not_found" }, 422);
+  }
+  const bannerImageId = typeof body.bannerImageId === "string" ? body.bannerImageId : null;
+  if (bannerImageId) {
+    const img = await c.env.DB.prepare("SELECT id FROM menu_images WHERE id = ?").bind(bannerImageId).first();
+    if (!img) return c.json({ error: "valid_image_required" }, 422);
+  }
+  let slug = slugify(title);
+  const existing = await c.env.DB.prepare("SELECT id FROM discovery_collections WHERE slug = ?").bind(slug).first();
+  if (existing) slug = `${slug}-${randomId().slice(0, 4)}`;
+  const id = randomId();
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `INSERT INTO discovery_collections
+       (id, slug, title, description, banner_image_id, start_time, end_time, days_of_week,
+        campaign_starts_at, campaign_ends_at, cuisine_ids, display_order, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+  )
+    .bind(
+      id, slug, title,
+      typeof body.description === "string" ? body.description.slice(0, 300) : null,
+      bannerImageId, startTime, endTime, JSON.stringify(days),
+      typeof body.campaignStartsAt === "number" ? body.campaignStartsAt : null,
+      typeof body.campaignEndsAt === "number" ? body.campaignEndsAt : null,
+      JSON.stringify(cuisineIds),
+      typeof body.displayOrder === "number" && Number.isInteger(body.displayOrder) ? body.displayOrder : 0,
+      now, now,
+    )
+    .run();
+  await purgePublicCaches(c);
+  const row = await c.env.DB.prepare("SELECT * FROM discovery_collections WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  return c.json({ collection: row ? await serializeCollection(c.env.DB, new URL(c.req.url).origin, row) : null }, 201);
+});
+
+app.patch("/merchandising/collections/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof body.title === "string" && body.title.trim()) { updates.push("title = ?"); values.push(body.title.trim().slice(0, 80)); }
+  if (body.description !== undefined) { updates.push("description = ?"); values.push(typeof body.description === "string" ? body.description.slice(0, 300) : null); }
+  if (body.startTime !== undefined) {
+    if (typeof body.startTime !== "string" || !HHMM_RE.test(body.startTime)) return c.json({ error: "valid_time_required" }, 422);
+    updates.push("start_time = ?"); values.push(body.startTime);
+  }
+  if (body.endTime !== undefined) {
+    if (typeof body.endTime !== "string" || !HHMM_RE.test(body.endTime)) return c.json({ error: "valid_time_required" }, 422);
+    updates.push("end_time = ?"); values.push(body.endTime);
+  }
+  if (body.daysOfWeek !== undefined) {
+    const days = parseDaysInput(body.daysOfWeek);
+    if (days == null) return c.json({ error: "valid_days_required" }, 422);
+    updates.push("days_of_week = ?"); values.push(JSON.stringify(days));
+  }
+  if (body.bannerImageId !== undefined) {
+    const v = body.bannerImageId;
+    if (v !== null && typeof v === "string") {
+      const img = await c.env.DB.prepare("SELECT id FROM menu_images WHERE id = ?").bind(v).first();
+      if (!img) return c.json({ error: "valid_image_required" }, 422);
+    }
+    updates.push("banner_image_id = ?"); values.push(v as string | null);
+  }
+  if (body.cuisineIds !== undefined) {
+    if (!Array.isArray(body.cuisineIds) || !(body.cuisineIds as unknown[]).every((v) => typeof v === "string")) {
+      return c.json({ error: "valid_cuisine_ids_required" }, 422);
+    }
+    for (const cid of body.cuisineIds as string[]) {
+      const gc = await c.env.DB.prepare("SELECT id FROM global_categories WHERE id = ?").bind(cid).first();
+      if (!gc) return c.json({ error: "global_category_not_found" }, 422);
+    }
+    updates.push("cuisine_ids = ?"); values.push(JSON.stringify(body.cuisineIds));
+  }
+  if (body.campaignStartsAt !== undefined) { updates.push("campaign_starts_at = ?"); values.push(typeof body.campaignStartsAt === "number" ? body.campaignStartsAt : null); }
+  if (body.campaignEndsAt !== undefined) { updates.push("campaign_ends_at = ?"); values.push(typeof body.campaignEndsAt === "number" ? body.campaignEndsAt : null); }
+  if (typeof body.displayOrder === "number" && Number.isInteger(body.displayOrder)) { updates.push("display_order = ?"); values.push(body.displayOrder); }
+  if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE discovery_collections SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "collection_not_found" }, 404);
+  const row = await c.env.DB.prepare("SELECT * FROM discovery_collections WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  return c.json({ collection: row ? await serializeCollection(c.env.DB, new URL(c.req.url).origin, row) : null });
+});
+
+app.delete("/merchandising/collections/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  await c.env.DB.prepare("DELETE FROM home_placements WHERE collection_id = ?").bind(c.req.param("id")).run();
+  const res = await c.env.DB.prepare("DELETE FROM discovery_collections WHERE id = ?").bind(c.req.param("id")).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "collection_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+app.get("/merchandising/collections/:id/items", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare(
+    `SELECT p.id, p.restaurant_id, p.menu_item_id, p.sort_order, p.is_active,
+            r.name AS restaurant_name, mi.name AS menu_item_name
+     FROM home_placements p
+     LEFT JOIN restaurants r ON r.id = p.restaurant_id
+     LEFT JOIN menu_items mi ON mi.id = p.menu_item_id
+     WHERE p.collection_id = ?
+     ORDER BY p.sort_order, p.created_at`,
+  )
+    .bind(c.req.param("id"))
+    .all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    restaurantId: r.restaurant_id,
+    restaurantName: r.restaurant_name ?? null,
+    menuItemId: r.menu_item_id,
+    menuItemName: r.menu_item_name ?? null,
+    sortOrder: r.sort_order,
+    isActive: r.is_active === 1,
+  }));
+  return c.json({ items });
+});
+
+app.post("/merchandising/collections/:id/items", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const collectionId = c.req.param("id");
+  const coll = await c.env.DB.prepare("SELECT id FROM discovery_collections WHERE id = ?").bind(collectionId).first();
+  if (!coll) return c.json({ error: "collection_not_found" }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  let restaurantId: string | null = typeof body.restaurantId === "string" ? body.restaurantId : null;
+  const menuItemId: string | null = typeof body.menuItemId === "string" ? body.menuItemId : null;
+  if ((restaurantId != null) === (menuItemId != null)) {
+    return c.json({ error: "exactly_one_target_required" }, 422);
+  }
+  if (menuItemId) {
+    const item = await c.env.DB.prepare("SELECT id, restaurant_id FROM menu_items WHERE id = ?")
+      .bind(menuItemId)
+      .first<{ id: string; restaurant_id: string }>();
+    if (!item) return c.json({ error: "menu_item_not_found" }, 404);
+    restaurantId = item.restaurant_id;
+  } else {
+    const rest = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ?").bind(restaurantId).first();
+    if (!rest) return c.json({ error: "restaurant_not_found" }, 404);
+  }
+  const sortOrder = typeof body.sortOrder === "number" && Number.isInteger(body.sortOrder) ? body.sortOrder : 0;
+  const id = randomId();
+  const now = Date.now();
+  await c.env.DB.prepare(
+    "INSERT INTO home_placements (id, section_key, restaurant_id, menu_item_id, collection_id, sort_order, is_active, starts_at, ends_at, created_at, updated_at) VALUES (?, 'collection', ?, ?, ?, ?, 1, NULL, NULL, ?, ?)",
+  )
+    .bind(id, restaurantId, menuItemId, collectionId, sortOrder, now, now)
+    .run();
+  return c.json({ id }, 201);
+});
+
+// ── Review moderation (admin only; aggregates recomputed, audit preserved) ──
+
+app.get("/reviews", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const restaurantId = c.req.query("restaurantId") ?? "";
+  const rows = await c.env.DB.prepare(
+    `SELECT rv.id, rv.restaurant_id, r.name AS restaurant_name, rv.user_id, u.display_name AS customer_name,
+            rv.rating, rv.comment, rv.created_at, rv.order_id, rv.is_hidden, rv.moderation_reason, rv.moderated_at
+     FROM reviews rv
+     JOIN restaurants r ON r.id = rv.restaurant_id
+     JOIN users u ON u.id = rv.user_id
+     WHERE (? = '' OR rv.restaurant_id = ?)
+     ORDER BY rv.created_at DESC LIMIT 50`,
+  )
+    .bind(restaurantId, restaurantId)
+    .all<Record<string, unknown>>();
+  const items = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    restaurantId: r.restaurant_id,
+    restaurantName: r.restaurant_name,
+    userId: r.user_id,
+    customerName: r.customer_name ?? "Customer",
+    rating: r.rating,
+    comment: r.comment ?? null,
+    createdAt: r.created_at,
+    orderId: r.order_id ?? null,
+    isHidden: r.is_hidden === 1,
+    moderationReason: r.moderation_reason ?? null,
+    moderatedAt: r.moderated_at ?? null,
+  }));
+  return c.json({ items });
+});
+
+app.patch("/reviews/:id", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  if (typeof body.isHidden !== "boolean") return c.json({ error: "valid_is_hidden_required" }, 422);
+  const reason = typeof body.moderationReason === "string" ? body.moderationReason.trim().slice(0, 300) : "";
+  if (body.isHidden && !reason) return c.json({ error: "moderation_reason_required" }, 422);
+  const review = await c.env.DB.prepare("SELECT id, restaurant_id FROM reviews WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ id: string; restaurant_id: string }>();
+  if (!review) return c.json({ error: "review_not_found" }, 404);
+  await c.env.DB.prepare(
+    "UPDATE reviews SET is_hidden = ?, moderation_reason = ?, moderated_by = ?, moderated_at = ? WHERE id = ?",
+  )
+    .bind(body.isHidden ? 1 : 0, reason || null, user.id, Date.now(), review.id)
+    .run();
+  await recomputeRestaurantRating(c.env.DB, review.restaurant_id);
+  await purgePublicCaches(c);
+  return c.json({ ok: true });
+});
+
+// ── Business management (restaurant + grocery unified) ──────────────────────
+
+/**
+ * Type-change safety: re-typing a business with active orders or live cart
+ * items would silently re-label products/checkout snapshots. Block with
+ * 409 in that case; completed orders keep their frozen business_type
+ * snapshot, so history-only businesses may still be re-typed by an admin.
+ */
+async function businessTypeChangeBlock(
+  db: D1Database,
+  businessId: string,
+  nextType: string,
+): Promise<{ activeOrders: number; cartItems: number } | null> {
+  const cur = await db.prepare("SELECT business_type FROM restaurants WHERE id = ?").bind(businessId).first<{ business_type: string | null }>();
+  if (!cur) return null;
+  const currentType = cur.business_type === "grocery" ? "grocery" : "restaurant";
+  if (currentType === nextType) return null;
+  const [active, cart] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE restaurant_id = ? AND status NOT IN ('delivered','cancelled','rejected')").bind(businessId).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id WHERE mi.restaurant_id = ?").bind(businessId).first<{ n: number }>(),
+  ]);
+  const activeOrders = active?.n ?? 0;
+  const cartItems = cart?.n ?? 0;
+  return activeOrders > 0 || cartItems > 0 ? { activeOrders, cartItems } : null;
+}
+
+function serializeBusinessRow(r: Record<string, unknown>, origin: string) {
+  const deleted = r.deleted_flag === 1;
+  return {
+    id: r.id,
+    name: r.name,
+    slug: r.slug,
+    businessType: r.business_type === "grocery" ? "grocery" : "restaurant",
+    description: r.description ?? null,
+    imageUrl: typeof r.image_url === "string" && r.image_url.startsWith("/") ? `${origin}${r.image_url}` : (r.image_url ?? null),
+    logoUrl: r.logo_image_id ? `${origin}/v1/partner/images/${r.logo_image_id}` : null,
+    coverUrl: r.cover_image_id ? `${origin}/v1/partner/images/${r.cover_image_id}` : null,
+    addressText: r.address_text ?? null,
+    deliveryMode: r.delivery_mode,
+    isOpen: r.is_open === 1,
+    isActive: r.is_active === 1,
+    status: deleted ? "deleted" : r.is_active === 1 ? "active" : "suspended",
+    commissionPercent: r.commission_percent,
+    ratingAvg: r.rating_avg,
+    ratingCount: r.rating_count,
+    minOrderPoisha: r.min_order_poisha,
+    ownerEmail: r.owner_email ?? null,
+    ownerName: r.owner_name ?? null,
+    productsCount: Number(r.products_count ?? 0),
+    ordersCount: Number(r.orders_count ?? 0),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+const BUSINESS_LIST_SELECT = `
+  SELECT r.*, u.email AS owner_email, u.display_name AS owner_name,
+    (SELECT COUNT(*) FROM menu_items mi WHERE mi.restaurant_id = r.id) AS products_count,
+    (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id = r.id) AS orders_count,
+    EXISTS (SELECT 1 FROM business_deletion_audit a WHERE a.business_id = r.id) AS deleted_flag
+  FROM restaurants r LEFT JOIN users u ON u.id = r.owner_user_id`;
+
+app.get("/businesses", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const type = c.req.query("type");
+  const q = (c.req.query("q") ?? "").trim();
+  const clauses: string[] = [];
+  const binds: Array<string | number> = [];
+  if (type === "restaurant" || type === "grocery") { clauses.push("IFNULL(r.business_type, 'restaurant') = ?"); binds.push(type); }
+  if (q) { clauses.push("(r.name LIKE ? OR r.slug LIKE ? OR r.address_text LIKE ?)"); binds.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const rows = await c.env.DB.prepare(`${BUSINESS_LIST_SELECT} ${where} ORDER BY r.created_at DESC LIMIT 100`)
+    .bind(...binds)
+    .all<Record<string, unknown>>();
+  const origin = new URL(c.req.url).origin;
+  return c.json({ items: (rows.results ?? []).map((r) => serializeBusinessRow(r, origin)) });
+});
+
+app.get("/businesses/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const id = c.req.param("id");
+  const row = await c.env.DB.prepare(`${BUSINESS_LIST_SELECT} WHERE r.id = ?`).bind(id).first<Record<string, unknown>>();
+  if (!row) return c.json({ error: "business_not_found" }, 404);
+  const db = c.env.DB;
+  const [products, referenced, activeOrders, totalOrders, categories] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM menu_items WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM menu_items mi WHERE mi.restaurant_id = ? AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.menu_item_id = mi.id)").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE restaurant_id = ? AND status NOT IN ('delivered','cancelled','rejected')").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM categories WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+  ]);
+  const origin = new URL(c.req.url).origin;
+  return c.json({
+    business: serializeBusinessRow(row, origin),
+    counts: {
+      products: products?.n ?? 0,
+      referencedProducts: referenced?.n ?? 0,
+      deletableProducts: (products?.n ?? 0) - (referenced?.n ?? 0),
+      activeOrders: activeOrders?.n ?? 0,
+      totalOrders: totalOrders?.n ?? 0,
+      categories: categories?.n ?? 0,
+    },
+  });
+});
+
+app.patch("/businesses/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (body.businessType !== undefined) {
+    if (body.businessType !== "restaurant" && body.businessType !== "grocery") {
+      return c.json({ error: "invalid_business_type" }, 422);
+    }
+    const block = await businessTypeChangeBlock(c.env.DB, c.req.param("id"), body.businessType);
+    if (block) return c.json({ error: "business_type_change_blocked", ...block }, 409);
+    updates.push("business_type = ?"); values.push(body.businessType);
+  }
+  if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
+  if (typeof body.isOpen === "boolean") { updates.push("is_open = ?"); values.push(body.isOpen ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?"); values.push(Date.now());
+  values.push(c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "business_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+/**
+ * Safe business deletion (admin only, requires exact-name confirmation):
+ * soft-deletes the business record (FK/history-safe), deletes unreferenced
+ * products, hides order-referenced products (snapshots preserved), removes
+ * merchandising placements, deactivates promos, deletes now-empty custom
+ * categories, and writes an audit row — all in one atomic batch. Blocked
+ * while active (non-terminal) orders exist. Historical orders, items,
+ * payments and audit history are never deleted.
+ */
+app.delete("/businesses/:id", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const db = c.env.DB;
+  const biz = await db.prepare("SELECT id, name, business_type FROM restaurants WHERE id = ?").bind(id).first<{ id: string; name: string; business_type: string | null }>();
+  if (!biz) return c.json({ error: "business_not_found" }, 404);
+  if (typeof body.confirmName !== "string" || body.confirmName !== biz.name) {
+    return c.json({ error: "confirmation_name_mismatch" }, 422);
+  }
+  const already = await db.prepare("SELECT id FROM business_deletion_audit WHERE business_id = ? LIMIT 1").bind(id).first();
+  if (already) return c.json({ error: "already_deleted" }, 409);
+  const active = await db.prepare(
+    "SELECT COUNT(*) AS n FROM orders WHERE restaurant_id = ? AND status NOT IN ('delivered','cancelled','rejected')",
+  ).bind(id).first<{ n: number }>();
+  if ((active?.n ?? 0) > 0) {
+    return c.json({ error: "active_orders_exist", activeOrders: active?.n ?? 0 }, 409);
+  }
+  const [prodTotal, prodReferenced, placementsBiz, placementsItems, catsKept] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM menu_items WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM menu_items mi WHERE mi.restaurant_id = ? AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.menu_item_id = mi.id)").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM home_placements WHERE restaurant_id = ?").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM home_placements WHERE menu_item_id IN (SELECT id FROM menu_items WHERE restaurant_id = ?)").bind(id).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(DISTINCT category_id) AS n FROM menu_items WHERE restaurant_id = ? AND category_id IS NOT NULL AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.menu_item_id = menu_items.id)").bind(id).first<{ n: number }>(),
+  ]);
+  const productsTotal = prodTotal?.n ?? 0;
+  const productsHidden = prodReferenced?.n ?? 0;
+  const productsDeleted = productsTotal - productsHidden;
+  const placementsRemoved = (placementsBiz?.n ?? 0) + (placementsItems?.n ?? 0);
+  const catsTotalRow = await db.prepare("SELECT COUNT(*) AS n FROM categories WHERE restaurant_id = ?").bind(id).first<{ n: number }>();
+  const cartItemsRow = await db.prepare("SELECT COUNT(*) AS n FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id WHERE mi.restaurant_id = ?").bind(id).first<{ n: number }>();
+  const cartItemsCleared = cartItemsRow?.n ?? 0;
+  const categoriesRemoved = Math.max(0, (catsTotalRow?.n ?? 0) - (catsKept?.n ?? 0));
+  const now = Date.now();
+  const bizType = biz.business_type === "grocery" ? "grocery" : "restaurant";
+  await db.batch([
+    // Cart rows are ephemeral (not history): clear them first so product
+    // deletion cannot trip cart_items' FK to menu_items.
+    db.prepare("DELETE FROM cart_items WHERE menu_item_id IN (SELECT id FROM menu_items WHERE restaurant_id = ?)").bind(id),
+    db.prepare("DELETE FROM home_placements WHERE restaurant_id = ?").bind(id),
+    db.prepare("DELETE FROM home_placements WHERE menu_item_id IN (SELECT id FROM menu_items WHERE restaurant_id = ?)").bind(id),
+    db.prepare("DELETE FROM menu_items WHERE restaurant_id = ? AND id NOT IN (SELECT menu_item_id FROM order_items WHERE menu_item_id IS NOT NULL)").bind(id),
+    db.prepare("UPDATE menu_items SET is_hidden = 1, is_available = 0, updated_at = ? WHERE restaurant_id = ?").bind(now, id),
+    db.prepare("DELETE FROM categories WHERE restaurant_id = ? AND id NOT IN (SELECT category_id FROM menu_items WHERE category_id IS NOT NULL AND restaurant_id = ?)").bind(id, id),
+    db.prepare("UPDATE promos SET is_active = 0 WHERE restaurant_id = ?").bind(id),
+    db.prepare("UPDATE restaurants SET is_active = 0, is_open = 0, updated_at = ? WHERE id = ?").bind(now, id),
+    db.prepare(
+      "INSERT INTO business_deletion_audit (id, business_id, business_type, admin_id, products_deleted, products_hidden, placements_removed, categories_removed, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'deleted', ?)",
+    ).bind(randomId(), id, bizType, user.id, productsDeleted, productsHidden, placementsRemoved, categoriesRemoved, now),
+  ]);
+  await purgePublicCaches(c);
+  return c.json({
+    ok: true,
+    businessId: id,
+    businessType: bizType,
+    counts: {
+      productsDeleted,
+      productsHidden,
+      placementsRemoved,
+      categoriesRemoved,
+      cartItemsCleared,
+    },
+  });
+});
+
+// ── Branding images (admin-authorized; same shared image store) ─────────────
+
+app.post("/images", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const form = await c.req.formData().catch(() => null);
+  const rawFile = form?.get("image");
+  if (!rawFile || typeof rawFile === "string") return c.json({ error: "image_file_required" }, 400);
+  const file = rawFile as File;
+  if (!IMAGE_TYPES.includes(file.type)) return c.json({ error: "valid_image_required" }, 422);
+  if (file.size === 0 || file.size > MAX_IMAGE_BYTES) return c.json({ error: "image_too_large" }, 422);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const id = await storeImageBytes(c.env.DB, bytes, file.type);
+  return c.json({ id, url: `/v1/partner/images/${id}` }, 201);
+});
+
+app.patch("/restaurants/:id/branding", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const res = await updateRestaurantBranding(c.env.DB, user, c.req.param("id"), body);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 422);
+  return c.json({ ok: true });
+});
+
+// ── Homepage banners (slider) ───────────────────────────────────────────────
+
+const BANNER_TARGET_TYPES = ["none", "category", "restaurant", "promo"] as const;
+type BannerTargetType = (typeof BANNER_TARGET_TYPES)[number];
+
+function serializeBanner(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    title: r.title,
+    subtitle: r.subtitle ?? null,
+    imageUrl: r.image_url ?? null,
+    ctaLabel: r.cta_label ?? null,
+    targetType: r.target_type,
+    targetValue: r.target_value ?? null,
+    sortOrder: r.sort_order ?? 0,
+    isActive: r.is_active === 1,
+    createdAt: r.created_at,
+  };
+}
+
+app.get("/banners", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare(
+    "SELECT * FROM home_banners ORDER BY sort_order ASC, created_at DESC LIMIT 100",
+  ).all<Record<string, unknown>>();
+  return c.json({ items: (rows.results ?? []).map(serializeBanner) });
+});
+
+app.post("/banners", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const title = typeof b.title === "string" ? b.title.trim().slice(0, 120) : "";
+  if (!title) return c.json({ error: "banner_title_required" }, 400);
+  const subtitle = typeof b.subtitle === "string" && b.subtitle.trim() ? b.subtitle.trim().slice(0, 200) : null;
+  const imageUrl = typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 1000) : null;
+  const ctaLabel = typeof b.ctaLabel === "string" && b.ctaLabel.trim() ? b.ctaLabel.trim().slice(0, 60) : null;
+  const targetType: BannerTargetType = BANNER_TARGET_TYPES.includes(b.targetType as BannerTargetType)
+    ? (b.targetType as BannerTargetType)
+    : "none";
+  const targetValue = typeof b.targetValue === "string" && b.targetValue.trim() ? b.targetValue.trim().slice(0, 200) : null;
+  const sortOrder = typeof b.sortOrder === "number" && Number.isInteger(b.sortOrder) ? b.sortOrder : 0;
+  const isActive = typeof b.isActive === "boolean" ? (b.isActive ? 1 : 0) : 1;
+  const now = Date.now();
+  const id = randomId();
+  await c.env.DB.prepare(
+    `INSERT INTO home_banners (id, title, subtitle, image_url, cta_label, target_type, target_value, sort_order, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, title, subtitle, imageUrl, ctaLabel, targetType, targetValue, sortOrder, isActive, now, now).run();
+  const row = await c.env.DB.prepare("SELECT * FROM home_banners WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  return c.json({ banner: row ? serializeBanner(row) : null }, 201);
+});
+
+app.patch("/banners/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (typeof b.title === "string") {
+    const title = b.title.trim().slice(0, 120);
+    if (!title) return c.json({ error: "banner_title_required" }, 400);
+    updates.push("title = ?"); values.push(title);
+  }
+  if (b.subtitle !== undefined) { updates.push("subtitle = ?"); values.push(typeof b.subtitle === "string" && b.subtitle.trim() ? b.subtitle.trim().slice(0, 200) : null); }
+  if (b.imageUrl !== undefined) { updates.push("image_url = ?"); values.push(typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 1000) : null); }
+  if (b.ctaLabel !== undefined) { updates.push("cta_label = ?"); values.push(typeof b.ctaLabel === "string" && b.ctaLabel.trim() ? b.ctaLabel.trim().slice(0, 60) : null); }
+  if (typeof b.targetType === "string" && BANNER_TARGET_TYPES.includes(b.targetType as BannerTargetType)) {
+    updates.push("target_type = ?"); values.push(b.targetType);
+  }
+  if (b.targetValue !== undefined) { updates.push("target_value = ?"); values.push(typeof b.targetValue === "string" && b.targetValue.trim() ? b.targetValue.trim().slice(0, 200) : null); }
+  if (typeof b.sortOrder === "number" && Number.isInteger(b.sortOrder)) { updates.push("sort_order = ?"); values.push(b.sortOrder); }
+  if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now(), c.req.param("id"));
+  await c.env.DB.prepare(`UPDATE home_banners SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  const row = await c.env.DB.prepare("SELECT * FROM home_banners WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  if (!row) return c.json({ error: "banner_not_found" }, 404);
+  return c.json({ banner: serializeBanner(row) });
+});
+
+app.delete("/banners/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  await c.env.DB.prepare("DELETE FROM home_banners WHERE id = ?").bind(c.req.param("id")).run();
+  return c.json({ ok: true });
+});
+
+// ── Coupons (promos) ──────────────────────────────────────────────────────────
+
+const PROMO_TYPES = ["percent", "flat", "free_delivery"] as const;
+type PromoType = (typeof PROMO_TYPES)[number];
+
+function serializePromo(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    code: r.code,
+    description: r.description ?? null,
+    type: r.type,
+    value: r.value,
+    maxDiscountPoisha: r.max_discount_poisha ?? null,
+    minOrderPoisha: r.min_order_poisha ?? 0,
+    startsAt: r.starts_at ?? null,
+    endsAt: r.ends_at ?? null,
+    usageLimit: r.usage_limit ?? null,
+    usedCount: r.used_count ?? 0,
+    isActive: r.is_active === 1,
+    restaurantId: r.restaurant_id ?? null,
+    campaignName: r.campaign_name ?? null,
+    maxPerCustomer: r.max_per_customer ?? null,
+    createdAt: r.created_at,
+  };
+}
+
+function validatePromoInput(b: Record<string, unknown>, partial: boolean) {
+  const errors: string[] = [];
+  let code: string | undefined;
+  let type: PromoType | undefined;
+  let value: number | undefined;
+  if (!partial || b.code !== undefined) {
+    code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9][A-Z0-9_-]{2,19}$/.test(code)) errors.push("valid_coupon_code_required");
+  }
+  if (!partial || b.type !== undefined) {
+    if (typeof b.type === "string" && (PROMO_TYPES as readonly string[]).includes(b.type)) type = b.type as PromoType;
+    else errors.push("valid_coupon_type_required");
+  }
+  if (!partial || b.value !== undefined) {
+    value = typeof b.value === "number" && Number.isInteger(b.value) ? b.value : NaN;
+    const t = type ?? (typeof b.type === "string" ? (b.type as PromoType) : undefined);
+    if (t === "percent" && !(value >= 1 && value <= 90)) errors.push("percent_value_1_to_90_required");
+    if (t === "flat" && !(value > 0)) errors.push("flat_value_poisha_required");
+    if (t === "free_delivery") value = 0;
+  }
+  return { errors, code, type, value };
+}
+
+app.get("/promos", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare("SELECT * FROM promos ORDER BY created_at DESC LIMIT 100").all<Record<string, unknown>>();
+  return c.json({ items: (rows.results ?? []).map(serializePromo) });
+});
+
+app.post("/promos", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const { errors, code, type, value } = validatePromoInput(b, false);
+  if (errors.length) return c.json({ error: errors[0] }, 400);
+  const existing = await c.env.DB.prepare("SELECT id FROM promos WHERE code = ?").bind(code!).first();
+  if (existing) return c.json({ error: "coupon_code_exists" }, 409);
+  const description = typeof b.description === "string" && b.description.trim() ? b.description.trim().slice(0, 200) : null;
+  const maxDiscountPoisha = typeof b.maxDiscountPoisha === "number" && b.maxDiscountPoisha > 0 ? Math.round(b.maxDiscountPoisha) : null;
+  const minOrderPoisha = typeof b.minOrderPoisha === "number" && b.minOrderPoisha >= 0 ? Math.round(b.minOrderPoisha) : 0;
+  const startsAt = typeof b.startsAt === "number" ? Math.round(b.startsAt) : null;
+  const endsAt = typeof b.endsAt === "number" ? Math.round(b.endsAt) : null;
+  const usageLimit = typeof b.usageLimit === "number" && b.usageLimit > 0 ? Math.round(b.usageLimit) : null;
+  const isActive = typeof b.isActive === "boolean" ? (b.isActive ? 1 : 0) : 1;
+  const now = Date.now();
+  const id = randomId();
+  await c.env.DB.prepare(
+    `INSERT INTO promos (id, code, description, type, value, max_discount_poisha, min_order_poisha, starts_at, ends_at, usage_limit, used_count, is_active, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+  ).bind(id, code!, description, type!, value!, maxDiscountPoisha, minOrderPoisha, startsAt, endsAt, usageLimit, isActive, now).run();
+  const row = await c.env.DB.prepare("SELECT * FROM promos WHERE id = ?").bind(id).first<Record<string, unknown>>();
+  return c.json({ promo: row ? serializePromo(row) : null }, 201);
+});
+
+app.patch("/promos/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const { errors } = validatePromoInput(b, true);
+  // percent/flat range errors only matter when value (or type) is being changed
+  const row = await c.env.DB.prepare("SELECT * FROM promos WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  if (!row) return c.json({ error: "coupon_not_found" }, 404);
+  const effectiveType = typeof b.type === "string" ? b.type : String(row.type);
+  if (b.value !== undefined || b.type !== undefined) {
+    if (errors.length) return c.json({ error: errors[0] }, 400);
+  } else if (errors.length && b.code !== undefined) {
+    return c.json({ error: errors[0] }, 400);
+  }
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (b.code !== undefined) {
+    const code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9][A-Z0-9_-]{2,19}$/.test(code)) return c.json({ error: "valid_coupon_code_required" }, 400);
+    const dup = await c.env.DB.prepare("SELECT id FROM promos WHERE code = ? AND id != ?").bind(code, c.req.param("id")).first();
+    if (dup) return c.json({ error: "coupon_code_exists" }, 409);
+    updates.push("code = ?"); values.push(code);
+  }
+  if (b.description !== undefined) { updates.push("description = ?"); values.push(typeof b.description === "string" && b.description.trim() ? b.description.trim().slice(0, 200) : null); }
+  if (typeof b.type === "string" && (PROMO_TYPES as readonly string[]).includes(b.type)) { updates.push("type = ?"); values.push(b.type); }
+  if (b.value !== undefined) {
+    let v = typeof b.value === "number" && Number.isInteger(b.value) ? b.value : NaN;
+    if (effectiveType === "free_delivery") v = 0;
+    updates.push("value = ?"); values.push(v);
+  } else if (b.type === "free_delivery") {
+    updates.push("value = ?"); values.push(0);
+  }
+  if (b.maxDiscountPoisha !== undefined) { updates.push("max_discount_poisha = ?"); values.push(typeof b.maxDiscountPoisha === "number" && b.maxDiscountPoisha > 0 ? Math.round(b.maxDiscountPoisha) : null); }
+  if (typeof b.minOrderPoisha === "number" && b.minOrderPoisha >= 0) { updates.push("min_order_poisha = ?"); values.push(Math.round(b.minOrderPoisha)); }
+  if (b.startsAt !== undefined) { updates.push("starts_at = ?"); values.push(typeof b.startsAt === "number" ? Math.round(b.startsAt) : null); }
+  if (b.endsAt !== undefined) { updates.push("ends_at = ?"); values.push(typeof b.endsAt === "number" ? Math.round(b.endsAt) : null); }
+  if (b.usageLimit !== undefined) { updates.push("usage_limit = ?"); values.push(typeof b.usageLimit === "number" && b.usageLimit > 0 ? Math.round(b.usageLimit) : null); }
+  if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  values.push(c.req.param("id"));
+  await c.env.DB.prepare(`UPDATE promos SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  const updated = await c.env.DB.prepare("SELECT * FROM promos WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
+  return c.json({ promo: updated ? serializePromo(updated) : null });
+});
+
+app.delete("/promos/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  await c.env.DB.prepare("DELETE FROM promos WHERE id = ?").bind(c.req.param("id")).run();
   return c.json({ ok: true });
 });
 

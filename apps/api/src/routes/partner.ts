@@ -3,8 +3,17 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
-import { serializeOrder } from "./orders";
+import { serializeOrder, serializeOrders } from "./orders";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import { purgePublicCaches } from "../lib/cache";
+import {
+  IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  decodeImageBlob,
+  serializeBranding,
+  storeImageBytes,
+  updateRestaurantBranding,
+} from "../services/profile";
 
 interface RestaurantRow {
   id: string;
@@ -15,22 +24,32 @@ interface RestaurantRow {
   image_url: string | null;
   address_text: string | null;
   delivery_mode: string;
+  business_type?: string | null;
   commission_percent: number;
   is_open: number;
   is_active: number;
   rating_avg: number;
   rating_count: number;
   min_order_poisha: number;
+  logo_image_id?: string | null;
+  cover_image_id?: string | null;
+  gallery_image_ids?: string | null;
 }
 
-const serializeRestaurant = (r: RestaurantRow) => ({
+function originOf(c: Context<{ Bindings: Env }>): string {
+  return new URL(c.req.url).origin;
+}
+
+const serializeRestaurant = (r: RestaurantRow, origin: string) => ({
   id: r.id,
   name: r.name,
   slug: r.slug,
   description: r.description,
   imageUrl: r.image_url,
+  ...serializeBranding(r, origin),
   addressText: r.address_text,
   deliveryMode: r.delivery_mode,
+  businessType: (r as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
   commissionPercent: r.commission_percent,
   isOpen: r.is_open === 1,
   isActive: r.is_active === 1,
@@ -38,6 +57,142 @@ const serializeRestaurant = (r: RestaurantRow) => ({
   ratingCount: r.rating_count,
   minOrderPoisha: r.min_order_poisha,
 });
+
+interface MenuItemRow {
+  id: string;
+  category_id: string | null;
+  name: string;
+  description: string | null;
+  price_poisha: number;
+  compare_at_poisha: number | null;
+  image_url: string | null;
+  is_veg: number;
+  is_available: number;
+  stock_status: string;
+  is_hidden: number;
+  prep_time_min: number | null;
+  ingredients: string | null;
+  dietary_info: string | null;
+  is_featured: number;
+  global_category_id?: string | null;
+}
+
+interface ModifierOptionIn { name: string; priceDeltaPoisha: number }
+interface ModifierGroupIn { name: string; minSelect: number; maxSelect: number; options: ModifierOptionIn[] }
+
+/** Validates a modifiers payload; returns normalized groups or an error code. */
+function parseModifiersInput(raw: unknown): { groups: ModifierGroupIn[] } | { error: string } {
+  if (raw === undefined || raw === null) return { groups: [] };
+  if (!Array.isArray(raw) || raw.length > 10) return { error: "invalid_modifiers" };
+  const groups: ModifierGroupIn[] = [];
+  for (const g of raw as Array<Record<string, unknown>>) {
+    const name = typeof g.name === "string" ? g.name.trim().slice(0, 60) : "";
+    const minSelect = g.minSelect;
+    const maxSelect = g.maxSelect;
+    if (!name || typeof minSelect !== "number" || !Number.isInteger(minSelect) || minSelect < 0 || minSelect > 10) {
+      return { error: "invalid_modifier_group" };
+    }
+    if (typeof maxSelect !== "number" || !Number.isInteger(maxSelect) || maxSelect < minSelect || maxSelect > 20) {
+      return { error: "invalid_modifier_group" };
+    }
+    if (!Array.isArray(g.options) || g.options.length === 0 || g.options.length > 20) {
+      return { error: "invalid_modifier_options" };
+    }
+    const options: ModifierOptionIn[] = [];
+    for (const o of g.options as Array<Record<string, unknown>>) {
+      const oname = typeof o.name === "string" ? o.name.trim().slice(0, 80) : "";
+      const delta = o.priceDeltaPoisha;
+      if (!oname || typeof delta !== "number" || !Number.isInteger(delta) || delta < -1000000 || delta > 10000000) {
+        return { error: "invalid_modifier_options" };
+      }
+      options.push({ name: oname, priceDeltaPoisha: delta });
+    }
+    groups.push({ name, minSelect, maxSelect, options });
+  }
+  return { groups };
+}
+
+async function insertModifiers(db: D1Database, itemId: string, groups: ModifierGroupIn[]) {
+  const stmts: D1PreparedStatement[] = [];
+  groups.forEach((g, gi) => {
+    const gid = randomId();
+    stmts.push(
+      db.prepare("INSERT INTO modifier_groups (id, menu_item_id, name, min_select, max_select, sort_order) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(gid, itemId, g.name, g.minSelect, g.maxSelect, gi + 1),
+    );
+    g.options.forEach((o, oi) => {
+      stmts.push(
+        db.prepare("INSERT INTO modifier_options (id, group_id, name, price_delta_poisha, is_available) VALUES (?, ?, ?, ?, 1)")
+          .bind(randomId(), gid, o.name, o.priceDeltaPoisha),
+      );
+      void oi;
+    });
+  });
+  if (stmts.length) await db.batch(stmts);
+}
+
+async function loadItemModifiers(db: D1Database, itemIds: string[]) {
+  const byItem = new Map<string, Array<Record<string, unknown>>>();
+  if (!itemIds.length) return byItem;
+  const placeholders = itemIds.map(() => "?").join(",");
+  interface ModRow {
+    group_id: string; menu_item_id: string; group_name: string; min_select: number; max_select: number;
+    option_id: string | null; option_name: string | null; price_delta_poisha: number | null;
+  }
+  const rows = await db.prepare(
+    `SELECT g.id AS group_id, g.menu_item_id, g.name AS group_name, g.min_select, g.max_select,
+            o.id AS option_id, o.name AS option_name, o.price_delta_poisha
+     FROM modifier_groups g
+     LEFT JOIN modifier_options o ON o.group_id = g.id AND o.is_available = 1
+     WHERE g.menu_item_id IN (${placeholders})
+     ORDER BY g.sort_order, o.id`,
+  ).bind(...itemIds).all<ModRow>();
+  const grouped = new Map<string, Map<string, Record<string, unknown>>>();
+  for (const row of rows.results ?? []) {
+    let groups = grouped.get(row.menu_item_id);
+    if (!groups) { groups = new Map(); grouped.set(row.menu_item_id, groups); }
+    let group = groups.get(row.group_id);
+    if (!group) {
+      group = {
+        id: row.group_id, name: row.group_name, minSelect: row.min_select, maxSelect: row.max_select,
+        options: [] as Array<Record<string, unknown>>,
+      };
+      groups.set(row.group_id, group);
+    }
+    if (row.option_id) {
+      (group.options as Array<Record<string, unknown>>).push({
+        id: row.option_id, name: row.option_name ?? "", priceDeltaPoisha: row.price_delta_poisha ?? 0,
+      });
+    }
+  }
+  for (const [itemId, groups] of grouped) byItem.set(itemId, [...groups.values()]);
+  return byItem;
+}
+
+function serializeMenuItem(row: MenuItemRow, modifiers: Array<Record<string, unknown>> = []) {
+  return {
+    id: row.id,
+    category_id: row.category_id,
+    name: row.name,
+    description: row.description,
+    price_poisha: row.price_poisha,
+    compare_at_poisha: row.compare_at_poisha ?? null,
+    image_url: row.image_url,
+    is_veg: row.is_veg === 1,
+    is_available: row.is_available === 1,
+    stock_status: row.stock_status ?? "in_stock",
+    is_hidden: row.is_hidden === 1,
+    prep_time_min: row.prep_time_min ?? null,
+    ingredients: row.ingredients ?? null,
+    dietary_info: row.dietary_info ?? null,
+    is_featured: row.is_featured === 1,
+    global_category_id: row.global_category_id ?? null,
+    modifiers,
+  };
+}
+
+const MENU_ITEM_SELECT =
+  "id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured";
 
 async function ownedRestaurant(
   db: D1Database,
@@ -63,7 +218,7 @@ app.get("/restaurant", async (c) => {
   const { user, restaurant, status } = await requirePartner(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   if (!restaurant) return c.json({ error: "not_a_partner" }, status);
-  return c.json({ restaurant: serializeRestaurant(restaurant) });
+  return c.json({ restaurant: serializeRestaurant(restaurant, originOf(c)) });
 });
 
 app.patch("/restaurant", async (c) => {
@@ -72,20 +227,56 @@ app.patch("/restaurant", async (c) => {
   if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
   const body = await c.req.json().catch(() => ({}));
   const b = body as Record<string, unknown>;
+  // Business type is assigned at registration or by an admin — partners
+  // cannot re-type their own business (would break order/cart separation).
+  if (b.businessType !== undefined && b.businessType !== (restaurant.business_type === "grocery" ? "grocery" : "restaurant")) {
+    return c.json({ error: "business_type_admin_only" }, 422);
+  }
   const updates: string[] = [];
   const values: Array<string | number | null> = [];
   if (typeof b.isOpen === "boolean") { updates.push("is_open = ?"); values.push(b.isOpen ? 1 : 0); }
   if (typeof b.name === "string" && b.name.trim()) { updates.push("name = ?"); values.push(b.name.trim().slice(0, 120)); }
   if (typeof b.description === "string") { updates.push("description = ?"); values.push(b.description.slice(0, 500)); }
+  if (b.imageUrl !== undefined) {
+    updates.push("image_url = ?");
+    values.push(typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 2000) : null);
+  }
   if (typeof b.minOrderPoisha === "number" && Number.isInteger(b.minOrderPoisha) && b.minOrderPoisha >= 0) {
     updates.push("min_order_poisha = ?"); values.push(b.minOrderPoisha);
+  }
+  if (b.etaMinutes !== undefined) {
+    if (b.etaMinutes !== null && !(Number.isInteger(b.etaMinutes) && (b.etaMinutes as number) >= 5 && (b.etaMinutes as number) <= 240)) {
+      return c.json({ error: "valid_eta_required" }, 422);
+    }
+    updates.push("eta_minutes = ?"); values.push(b.etaMinutes as number | null);
+  }
+  for (const [key, column] of [["opensAt", "opens_at"], ["closesAt", "closes_at"]] as const) {
+    if (b[key] !== undefined) {
+      const v = b[key];
+      if (v !== null && !(typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) {
+        return c.json({ error: "valid_opening_hours_required" }, 422);
+      }
+      updates.push(`${column} = ?`); values.push(v as string | null);
+    }
   }
   if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
   updates.push("updated_at = ?");
   values.push(Date.now(), restaurant.id);
   await c.env.DB.prepare(`UPDATE restaurants SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  await purgePublicCaches(c);
   const updated = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(restaurant.id).first<RestaurantRow>();
-  return c.json({ restaurant: updated ? serializeRestaurant(updated) : null });
+  return c.json({ restaurant: updated ? serializeRestaurant(updated, originOf(c)) : null });
+});
+
+app.patch("/restaurant/branding", async (c) => {
+  const { user, restaurant, status } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const res = await updateRestaurantBranding(c.env.DB, user, restaurant.id, body);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 422);
+  const updated = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(restaurant.id).first<RestaurantRow>();
+  return c.json({ restaurant: updated ? serializeRestaurant(updated, originOf(c)) : null });
 });
 
 app.get("/menu", async (c) => {
@@ -96,9 +287,20 @@ app.get("/menu", async (c) => {
     "SELECT id, name, sort_order FROM categories WHERE restaurant_id = ? ORDER BY sort_order, name",
   ).bind(restaurant.id).all();
   const items = await c.env.DB.prepare(
-    "SELECT id, category_id, name, description, price_poisha, image_url, is_veg, is_available FROM menu_items WHERE restaurant_id = ? ORDER BY sort_order, name",
-  ).bind(restaurant.id).all();
-  return c.json({ categories: categories.results, items: items.results });
+    `SELECT ${MENU_ITEM_SELECT} FROM menu_items WHERE restaurant_id = ? ORDER BY sort_order, name`,
+  ).bind(restaurant.id).all<MenuItemRow>();
+  const rows = (items.results ?? []) as MenuItemRow[];
+  const mods = await loadItemModifiers(c.env.DB, rows.map((r) => r.id));
+  const globalCats = await c.env.DB.prepare(
+    "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
+  ).all<Record<string, unknown>>();
+  return c.json({
+    categories: categories.results,
+    globalCategories: (globalCats.results ?? []).map((g) => ({
+      id: g.id, name: g.name, description: g.description ?? null, imageUrl: g.image_url ?? null, sortOrder: g.sort_order,
+    })),
+    items: rows.map((r) => serializeMenuItem(r, mods.get(r.id) ?? [])),
+  });
 });
 
 app.post("/categories", async (c) => {
@@ -117,6 +319,39 @@ app.post("/categories", async (c) => {
   return c.json({ category: { id, name } }, 201);
 });
 
+app.patch("/categories/:id", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const body = await c.req.json().catch(() => ({}));
+  const name = typeof (body as Record<string, unknown>).name === "string"
+    ? ((body as Record<string, unknown>).name as string).trim().slice(0, 80)
+    : "";
+  if (!name) return c.json({ error: "category_name_required" }, 400);
+  const res = await c.env.DB.prepare("UPDATE categories SET name = ? WHERE id = ? AND restaurant_id = ?")
+    .bind(name, c.req.param("id"), restaurant.id)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "category_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+app.delete("/categories/:id", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const catId = c.req.param("id");
+  const owned = await c.env.DB.prepare("SELECT id FROM categories WHERE id = ? AND restaurant_id = ?")
+    .bind(catId, restaurant.id)
+    .first<{ id: string }>();
+  if (!owned) return c.json({ error: "category_not_found" }, 404);
+  const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM menu_items WHERE category_id = ?")
+    .bind(catId)
+    .first<{ n: number }>();
+  if ((count?.n ?? 0) > 0) return c.json({ error: "category_not_empty" }, 409);
+  await c.env.DB.prepare("DELETE FROM categories WHERE id = ?").bind(catId).run();
+  return c.json({ ok: true });
+});
+
 app.post("/menu-items", async (c) => {
   const { user, restaurant } = await requirePartner(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
@@ -128,6 +363,22 @@ app.post("/menu-items", async (c) => {
   if (!name || typeof pricePoisha !== "number" || !Number.isInteger(pricePoisha) || pricePoisha <= 0) {
     return c.json({ error: "valid_name_and_price_required" }, 400);
   }
+  const compareAtPoisha =
+    typeof b.compareAtPoisha === "number" && Number.isInteger(b.compareAtPoisha) && b.compareAtPoisha > pricePoisha
+      ? b.compareAtPoisha
+      : null;
+  let globalCategoryId: string | null = null;
+  if (typeof b.globalCategoryId === "string" && b.globalCategoryId) {
+    const gc = await c.env.DB.prepare("SELECT id, is_active FROM global_categories WHERE id = ?")
+      .bind(b.globalCategoryId)
+      .first<{ id: string; is_active: number }>();
+    if (!gc) return c.json({ error: "global_category_not_found" }, 422);
+    if (gc.is_active !== 1) return c.json({ error: "global_category_inactive" }, 422);
+    if (typeof b.categoryId === "string" && b.categoryId) {
+      return c.json({ error: "ambiguous_category_assignment" }, 422);
+    }
+    globalCategoryId = gc.id;
+  }
   let categoryId: string | null = null;
   if (typeof b.categoryId === "string" && b.categoryId) {
     const cat = await c.env.DB.prepare("SELECT id FROM categories WHERE id = ? AND restaurant_id = ?")
@@ -136,22 +387,35 @@ app.post("/menu-items", async (c) => {
     if (!cat) return c.json({ error: "category_not_found" }, 422);
     categoryId = cat.id;
   }
+  const parsedMods = parseModifiersInput(b.modifiers);
+  if ("error" in parsedMods) return c.json({ error: parsedMods.error }, 422);
+  const stockStatus = b.stockStatus === "out_of_stock" ? "out_of_stock" : "in_stock";
   const now = Date.now();
   const id = randomId();
   await c.env.DB.prepare(
-    `INSERT INTO menu_items (id, restaurant_id, category_id, name, description, price_poisha, image_url, is_veg, is_available, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
+    `INSERT INTO menu_items (id, restaurant_id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
-      id, restaurant.id, categoryId, name,
+      id, restaurant.id, categoryId, globalCategoryId, name,
       typeof b.description === "string" ? b.description.slice(0, 500) : null,
-      pricePoisha,
-      typeof b.imageUrl === "string" ? b.imageUrl : null,
+      pricePoisha, compareAtPoisha,
+      typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 2000) : null,
       b.isVeg === true ? 1 : 0,
+      b.isAvailable === false ? 0 : 1,
+      stockStatus,
+      b.isHidden === true ? 1 : 0,
+      typeof b.prepTimeMin === "number" && Number.isInteger(b.prepTimeMin) && b.prepTimeMin > 0 ? b.prepTimeMin : null,
+      typeof b.ingredients === "string" && b.ingredients.trim() ? b.ingredients.trim().slice(0, 1000) : null,
+      typeof b.dietaryInfo === "string" && b.dietaryInfo.trim() ? b.dietaryInfo.trim().slice(0, 500) : null,
+      b.isFeatured === true ? 1 : 0,
       now, now,
     )
     .run();
-  return c.json({ item: { id, name, pricePoisha } }, 201);
+  await insertModifiers(c.env.DB, id, parsedMods.groups);
+  const row = await c.env.DB.prepare(`SELECT ${MENU_ITEM_SELECT} FROM menu_items WHERE id = ?`)
+    .bind(id).first<MenuItemRow>();
+  return c.json({ item: row ? serializeMenuItem(row, parsedMods.groups as unknown as Array<Record<string, unknown>>) : null }, 201);
 });
 
 app.patch("/menu-items/:id", async (c) => {
@@ -176,11 +440,139 @@ app.patch("/menu-items/:id", async (c) => {
   if (typeof b.isAvailable === "boolean") { updates.push("is_available = ?"); values.push(b.isAvailable ? 1 : 0); }
   if (typeof b.isVeg === "boolean") { updates.push("is_veg = ?"); values.push(b.isVeg ? 1 : 0); }
   if (typeof b.imageUrl === "string" || b.imageUrl === null) { updates.push("image_url = ?"); values.push(b.imageUrl as string | null); }
-  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
-  updates.push("updated_at = ?");
-  values.push(Date.now(), itemId);
-  await c.env.DB.prepare(`UPDATE menu_items SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  if (b.compareAtPoisha !== undefined) {
+    updates.push("compare_at_poisha = ?");
+    values.push(
+      typeof b.compareAtPoisha === "number" && Number.isInteger(b.compareAtPoisha) && b.compareAtPoisha > 0
+        ? (b.compareAtPoisha as number)
+        : null,
+    );
+  }
+  if (b.stockStatus === "in_stock" || b.stockStatus === "out_of_stock") { updates.push("stock_status = ?"); values.push(b.stockStatus); }
+  if (typeof b.isHidden === "boolean") { updates.push("is_hidden = ?"); values.push(b.isHidden ? 1 : 0); }
+  if (b.prepTimeMin !== undefined) {
+    updates.push("prep_time_min = ?");
+    values.push(typeof b.prepTimeMin === "number" && Number.isInteger(b.prepTimeMin) && b.prepTimeMin > 0 ? b.prepTimeMin : null);
+  }
+  if (b.ingredients !== undefined) { updates.push("ingredients = ?"); values.push(typeof b.ingredients === "string" && b.ingredients.trim() ? b.ingredients.trim().slice(0, 1000) : null); }
+  if (b.dietaryInfo !== undefined) { updates.push("dietary_info = ?"); values.push(typeof b.dietaryInfo === "string" && b.dietaryInfo.trim() ? b.dietaryInfo.trim().slice(0, 500) : null); }
+  if (typeof b.isFeatured === "boolean") { updates.push("is_featured = ?"); values.push(b.isFeatured ? 1 : 0); }
+  if (b.globalCategoryId !== undefined) {
+    if (b.categoryId !== undefined) return c.json({ error: "ambiguous_category_assignment" }, 422);
+    if (b.globalCategoryId === null) {
+      updates.push("global_category_id = ?"); values.push(null);
+    } else if (typeof b.globalCategoryId === "string") {
+      const gc = await c.env.DB.prepare("SELECT id, is_active FROM global_categories WHERE id = ?")
+        .bind(b.globalCategoryId)
+        .first<{ id: string; is_active: number }>();
+      if (!gc) return c.json({ error: "global_category_not_found" }, 422);
+      if (gc.is_active !== 1) return c.json({ error: "global_category_inactive" }, 422);
+      updates.push("global_category_id = ?"); values.push(gc.id);
+    } else {
+      return c.json({ error: "valid_global_category_required" }, 422);
+    }
+  }
+  if (b.categoryId !== undefined) {
+    if (b.categoryId === null || b.categoryId === "") {
+      updates.push("category_id = ?"); values.push(null);
+    } else if (typeof b.categoryId === "string") {
+      const cat = await c.env.DB.prepare("SELECT id FROM categories WHERE id = ? AND restaurant_id = ?")
+        .bind(b.categoryId, restaurant.id)
+        .first<{ id: string }>();
+      if (!cat) return c.json({ error: "category_not_found" }, 422);
+      updates.push("category_id = ?"); values.push(cat.id);
+    }
+  }
+  const parsedMods = b.modifiers !== undefined ? parseModifiersInput(b.modifiers) : null;
+  if (parsedMods && "error" in parsedMods) return c.json({ error: parsedMods.error }, 422);
+  if (updates.length === 0 && !parsedMods) return c.json({ error: "nothing_to_update" }, 400);
+  if (updates.length) {
+    updates.push("updated_at = ?");
+    values.push(Date.now(), itemId);
+    await c.env.DB.prepare(`UPDATE menu_items SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  }
+  if (parsedMods && "groups" in parsedMods) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM modifier_options WHERE group_id IN (SELECT id FROM modifier_groups WHERE menu_item_id = ?)")
+        .bind(itemId),
+      c.env.DB.prepare("DELETE FROM modifier_groups WHERE menu_item_id = ?").bind(itemId),
+    ]);
+    await insertModifiers(c.env.DB, itemId, parsedMods.groups);
+  }
+  const row = await c.env.DB.prepare(`SELECT ${MENU_ITEM_SELECT} FROM menu_items WHERE id = ?`)
+    .bind(itemId).first<MenuItemRow>();
+  const mods = await loadItemModifiers(c.env.DB, [itemId]);
+  return c.json({ ok: true, item: row ? serializeMenuItem(row, mods.get(itemId) ?? []) : null });
+});
+
+// Delete a menu item (and its modifiers + any cart copies of it).
+app.delete("/menu-items/:id", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const itemId = c.req.param("id");
+  const owned = await c.env.DB.prepare("SELECT id FROM menu_items WHERE id = ? AND restaurant_id = ?")
+    .bind(itemId, restaurant.id)
+    .first<{ id: string }>();
+  if (!owned) return c.json({ error: "item_not_found" }, 404);
+  // Items referenced by past orders keep their order history: archive
+  // (hide + unavailable) instead of hard-deleting past the FK constraint.
+  const ordered = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM order_items WHERE menu_item_id = ?")
+    .bind(itemId)
+    .first<{ n: number }>();
+  if ((ordered?.n ?? 0) > 0) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM cart_items WHERE menu_item_id = ?").bind(itemId),
+      c.env.DB.prepare("UPDATE menu_items SET is_hidden = 1, is_available = 0, updated_at = ? WHERE id = ?")
+        .bind(Date.now(), itemId),
+    ]);
+    return c.json({ ok: true, archived: true });
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM modifier_options WHERE group_id IN (SELECT id FROM modifier_groups WHERE menu_item_id = ?)")
+      .bind(itemId),
+    c.env.DB.prepare("DELETE FROM modifier_groups WHERE menu_item_id = ?").bind(itemId),
+    c.env.DB.prepare("DELETE FROM cart_items WHERE menu_item_id = ?").bind(itemId),
+    c.env.DB.prepare("DELETE FROM menu_items WHERE id = ?").bind(itemId),
+  ]);
   return c.json({ ok: true });
+});
+
+// Duplicate a menu item (including its modifier groups/options).
+app.post("/menu-items/:id/duplicate", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const itemId = c.req.param("id");
+  const src = await c.env.DB.prepare("SELECT * FROM menu_items WHERE id = ? AND restaurant_id = ?")
+    .bind(itemId, restaurant.id)
+    .first<MenuItemRow & { restaurant_id: string }>();
+  if (!src) return c.json({ error: "item_not_found" }, 404);
+  const now = Date.now();
+  const newId = randomId();
+  await c.env.DB.prepare(
+    `INSERT INTO menu_items (id, restaurant_id, category_id, global_category_id, name, description, price_poisha, compare_at_poisha, image_url, is_veg, is_available, stock_status, is_hidden, prep_time_min, ingredients, dietary_info, is_featured, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+  ).bind(
+    newId, restaurant.id, src.category_id, src.global_category_id ?? null, `${src.name} (copy)`.slice(0, 160), src.description,
+    src.price_poisha, src.compare_at_poisha ?? null, src.image_url, src.is_veg, src.is_available,
+    src.stock_status ?? "in_stock", src.is_hidden ?? 0, src.prep_time_min ?? null,
+    src.ingredients ?? null, src.dietary_info ?? null, src.is_featured ?? 0, now, now,
+  ).run();
+  const mods = await loadItemModifiers(c.env.DB, [itemId]);
+  const groups = (mods.get(itemId) ?? []).map((g) => ({
+    name: String(g.name),
+    minSelect: Number(g.minSelect),
+    maxSelect: Number(g.maxSelect),
+    options: (g.options as Array<Record<string, unknown>>).map((o) => ({
+      name: String(o.name),
+      priceDeltaPoisha: Number(o.priceDeltaPoisha),
+    })),
+  }));
+  await insertModifiers(c.env.DB, newId, groups);
+  const row = await c.env.DB.prepare(`SELECT ${MENU_ITEM_SELECT} FROM menu_items WHERE id = ?`)
+    .bind(newId).first<MenuItemRow>();
+  return c.json({ item: row ? serializeMenuItem(row, groups as unknown as Array<Record<string, unknown>>) : null }, 201);
 });
 
 app.get("/orders", async (c) => {
@@ -197,11 +589,7 @@ app.get("/orders", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT id FROM orders WHERE restaurant_id = ? AND ${where} ORDER BY placed_at DESC LIMIT 100`,
   ).bind(restaurant.id).all<{ id: string }>();
-  const orders = [];
-  for (const r of rows.results ?? []) {
-    const o = await serializeOrder(c.env.DB, r.id);
-    if (o) orders.push(o);
-  }
+  const orders = await serializeOrders(c.env.DB, (rows.results ?? []).map((r) => r.id));
   return c.json({ items: orders });
 });
 
@@ -309,6 +697,319 @@ app.post("/orders/:id/tracking-link", async (c) => {
     .bind(await sha256Hex(token), orderId)
     .run();
   return c.json({ token, path: `/track.html?token=${token}&mode=rider` });
+});
+
+
+// ── Menu images (uploaded bytes in D1, served publicly by id) ────────────────
+
+
+app.post("/images", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const form = await c.req.formData().catch(() => null);
+  const rawFile = form?.get("image");
+  if (!rawFile || typeof rawFile === "string") return c.json({ error: "image_file_required" }, 400);
+  const file = rawFile as File;
+  if (!IMAGE_TYPES.includes(file.type)) return c.json({ error: "valid_image_required" }, 422);
+  if (file.size === 0 || file.size > MAX_IMAGE_BYTES) return c.json({ error: "image_too_large" }, 422);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const id = await storeImageBytes(c.env.DB, bytes, file.type);
+  return c.json({ id, url: `/v1/partner/images/${id}` }, 201);
+});
+
+// Public read (menu photos are customer-facing). Ids are unguessable UUIDs.
+app.get("/images/:id", async (c) => {
+  const row = await c.env.DB.prepare("SELECT mime_type, data FROM menu_images WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first<{ mime_type: string; data: ArrayBuffer }>();
+  if (!row) return c.json({ error: "image_not_found" }, 404);
+  const bytes = decodeImageBlob(row.data);
+  return new Response(bytes, {
+    headers: {
+      "Content-Type": row.mime_type,
+      "Cache-Control": "public, max-age=86400, immutable",
+    },
+  });
+});
+
+// ── Customer reviews (read + reply; partners can never edit/delete them) ────
+
+app.get("/reviews", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const db = c.env.DB;
+  const rows = await db
+    .prepare(
+      `SELECT rv.id, rv.rating, rv.comment, rv.created_at, rv.owner_reply, rv.owner_reply_at, rv.order_id, u.display_name
+       FROM reviews rv JOIN users u ON u.id = rv.user_id
+       WHERE rv.restaurant_id = ? AND IFNULL(rv.is_hidden, 0) = 0
+       ORDER BY rv.created_at DESC LIMIT 30`,
+    )
+    .bind(restaurant.id)
+    .all<Record<string, unknown>>();
+  const distRows = await db
+    .prepare("SELECT rating, COUNT(*) AS n FROM reviews WHERE restaurant_id = ? AND is_hidden = 0 GROUP BY rating")
+    .bind(restaurant.id)
+    .all<{ rating: number; n: number }>();
+  const distribution: Record<string, number> = { "5": 0, "4": 0, "3": 0, "2": 0, "1": 0 };
+  for (const r of distRows.results ?? []) distribution[String(r.rating)] = r.n;
+  const fresh = await db
+    .prepare("SELECT rating_avg, rating_count FROM restaurants WHERE id = ?")
+    .bind(restaurant.id)
+    .first<{ rating_avg: number; rating_count: number }>();
+  return c.json({
+    restaurantId: restaurant.id,
+    ratingAvg: fresh?.rating_avg ?? 0,
+    ratingCount: fresh?.rating_count ?? 0,
+    distribution,
+    items: (rows.results ?? []).map((r) => ({
+      id: r.id,
+      rating: r.rating,
+      comment: r.comment ?? null,
+      customerName: r.display_name ?? "Customer",
+      createdAt: r.created_at,
+      orderId: r.order_id ?? null,
+      ownerReply: r.owner_reply ?? null,
+      ownerReplyAt: r.owner_reply_at ?? null,
+    })),
+  });
+});
+
+app.patch("/reviews/:id/reply", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const reply = typeof body.reply === "string" ? body.reply.trim().slice(0, 500) : null;
+  const res = await c.env.DB.prepare(
+    "UPDATE reviews SET owner_reply = ?, owner_reply_at = ? WHERE id = ? AND restaurant_id = ?",
+  )
+    .bind(reply === "" ? null : reply, reply ? Date.now() : null, c.req.param("id"), restaurant.id)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "review_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+// ── Restaurant coupons (ownership derived from the authenticated user) ───────
+
+interface PartnerCouponRow {
+  id: string;
+  code: string;
+  campaign_name: string | null;
+  description: string | null;
+  type: string;
+  value: number;
+  max_discount_poisha: number | null;
+  min_order_poisha: number;
+  starts_at: number | null;
+  ends_at: number | null;
+  usage_limit: number | null;
+  max_per_customer: number | null;
+  used_count: number;
+  is_active: number;
+  created_at: number;
+  discount_given_poisha: number | null;
+  orders_generated: number | null;
+}
+
+function couponStatus(r: PartnerCouponRow, now: number): string {
+  if (r.is_active !== 1) return "paused";
+  if (r.starts_at != null && now < r.starts_at) return "scheduled";
+  if (r.ends_at != null && now > r.ends_at) return "expired";
+  return "active";
+}
+
+function serializePartnerCoupon(r: PartnerCouponRow) {
+  const now = Date.now();
+  return {
+    id: r.id,
+    code: r.code,
+    campaignName: r.campaign_name ?? null,
+    description: r.description ?? null,
+    type: r.type,
+    value: r.value,
+    maxDiscountPoisha: r.max_discount_poisha ?? null,
+    minOrderPoisha: r.min_order_poisha ?? 0,
+    startsAt: r.starts_at ?? null,
+    endsAt: r.ends_at ?? null,
+    usageLimit: r.usage_limit ?? null,
+    maxPerCustomer: r.max_per_customer ?? null,
+    usedCount: r.used_count ?? 0,
+    remainingUses: r.usage_limit == null ? null : Math.max(0, r.usage_limit - (r.used_count ?? 0)),
+    discountGivenPoisha: r.discount_given_poisha ?? 0,
+    ordersGenerated: r.orders_generated ?? 0,
+    isActive: r.is_active === 1,
+    status: couponStatus(r, now),
+    createdAt: r.created_at,
+  };
+}
+
+const COUPON_SELECT = `
+  SELECT p.id, p.code, p.campaign_name, p.description, p.type, p.value, p.max_discount_poisha,
+         p.min_order_poisha, p.starts_at, p.ends_at, p.usage_limit, p.max_per_customer,
+         p.used_count, p.is_active, p.created_at,
+         (SELECT IFNULL(SUM(discount_poisha), 0) FROM promo_redemptions pr WHERE pr.promo_id = p.id) AS discount_given_poisha,
+         (SELECT COUNT(DISTINCT order_id) FROM promo_redemptions pr WHERE pr.promo_id = p.id AND pr.order_id IS NOT NULL) AS orders_generated
+  FROM promos p`;
+
+function validateCouponInput(b: Record<string, unknown>, partial: boolean, currentType?: string) {
+  const errors: string[] = [];
+  let code: string | undefined;
+  let type: string | undefined;
+  let value: number | undefined;
+  if (!partial || b.code !== undefined) {
+    code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9][A-Z0-9_-]{2,19}$/.test(code)) errors.push("valid_coupon_code_required");
+  }
+  if (!partial || b.type !== undefined) {
+    if (b.type === "percent" || b.type === "flat") type = b.type;
+    else if (b.type === "free_delivery") errors.push("restaurant_coupons_percent_or_flat_only");
+    else errors.push("valid_coupon_type_required");
+  }
+  if (!partial || b.value !== undefined) {
+    value = typeof b.value === "number" && Number.isInteger(b.value) ? b.value : NaN;
+    const t = type ?? (typeof b.type === "string" ? b.type : currentType);
+    if (t === "percent" && !(value >= 1 && value <= 90)) errors.push("percent_value_1_to_90_required");
+    if (t === "flat" && !(value > 0)) errors.push("flat_value_poisha_required");
+  }
+  return { errors, code, type, value };
+}
+
+app.get("/coupons", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const rows = await c.env.DB.prepare(
+    `${COUPON_SELECT} WHERE p.restaurant_id = ? ORDER BY p.created_at DESC LIMIT 100`,
+  ).bind(restaurant.id).all<PartnerCouponRow>();
+  return c.json({ items: (rows.results ?? []).map(serializePartnerCoupon) });
+});
+
+app.post("/coupons", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const { errors, code, type, value } = validateCouponInput(b, false);
+  if (errors.length) return c.json({ error: errors[0] }, 400);
+  const existing = await c.env.DB.prepare("SELECT id FROM promos WHERE code = ?").bind(code!).first();
+  if (existing) return c.json({ error: "coupon_code_exists" }, 409);
+  const startsAt = typeof b.startsAt === "number" ? Math.round(b.startsAt) : null;
+  const endsAt = typeof b.endsAt === "number" ? Math.round(b.endsAt) : null;
+  if (startsAt != null && endsAt != null && endsAt <= startsAt) {
+    return c.json({ error: "expiry_must_be_after_start" }, 400);
+  }
+  const maxDiscountPoisha =
+    type === "percent" && typeof b.maxDiscountPoisha === "number" && b.maxDiscountPoisha > 0
+      ? Math.round(b.maxDiscountPoisha)
+      : null;
+  const minOrderPoisha = typeof b.minOrderPoisha === "number" && b.minOrderPoisha >= 0 ? Math.round(b.minOrderPoisha) : 0;
+  const usageLimit = typeof b.usageLimit === "number" && b.usageLimit > 0 ? Math.round(b.usageLimit) : null;
+  const maxPerCustomer =
+    typeof b.maxPerCustomer === "number" && b.maxPerCustomer > 0 ? Math.round(b.maxPerCustomer) : null;
+  const campaignName =
+    typeof b.campaignName === "string" && b.campaignName.trim() ? b.campaignName.trim().slice(0, 120) : null;
+  const description =
+    typeof b.description === "string" && b.description.trim() ? b.description.trim().slice(0, 200) : null;
+  const isActive = typeof b.isActive === "boolean" ? (b.isActive ? 1 : 0) : 1;
+  const now = Date.now();
+  const id = randomId();
+  await c.env.DB.prepare(
+    `INSERT INTO promos (id, code, campaign_name, description, type, value, max_discount_poisha, min_order_poisha,
+       starts_at, ends_at, usage_limit, max_per_customer, used_count, is_active, restaurant_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+  ).bind(id, code!, campaignName, description, type!, value!, maxDiscountPoisha, minOrderPoisha,
+    startsAt, endsAt, usageLimit, maxPerCustomer, isActive, restaurant.id, now).run();
+  const row = await c.env.DB.prepare(`${COUPON_SELECT} WHERE p.id = ?`).bind(id).first<PartnerCouponRow>();
+  return c.json({ coupon: row ? serializePartnerCoupon(row) : null }, 201);
+});
+
+app.patch("/coupons/:id", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const couponId = c.req.param("id");
+  // Ownership-scoped lookup: another restaurant's coupon (or a platform
+  // coupon) is indistinguishable from missing — never touchable here.
+  const existing = await c.env.DB.prepare(
+    "SELECT * FROM promos WHERE id = ? AND restaurant_id = ?",
+  ).bind(couponId, restaurant.id).first<PartnerCouponRow>();
+  if (!existing) return c.json({ error: "coupon_not_found" }, 404);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const { errors } = validateCouponInput(b, true, existing.type);
+  if (errors.length && (b.code !== undefined || b.type !== undefined || b.value !== undefined)) {
+    return c.json({ error: errors[0] }, 400);
+  }
+  const updates: string[] = [];
+  const values: Array<string | number | null> = [];
+  if (b.code !== undefined) {
+    const code = typeof b.code === "string" ? b.code.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9][A-Z0-9_-]{2,19}$/.test(code)) return c.json({ error: "valid_coupon_code_required" }, 400);
+    const dup = await c.env.DB.prepare("SELECT id FROM promos WHERE code = ? AND id != ?")
+      .bind(code, couponId)
+      .first();
+    if (dup) return c.json({ error: "coupon_code_exists" }, 409);
+    updates.push("code = ?"); values.push(code);
+  }
+  if (b.campaignName !== undefined) {
+    updates.push("campaign_name = ?");
+    values.push(typeof b.campaignName === "string" && b.campaignName.trim() ? b.campaignName.trim().slice(0, 120) : null);
+  }
+  if (b.description !== undefined) {
+    updates.push("description = ?");
+    values.push(typeof b.description === "string" && b.description.trim() ? b.description.trim().slice(0, 200) : null);
+  }
+  const effectiveType = typeof b.type === "string" ? b.type : existing.type;
+  if (b.type === "percent" || b.type === "flat") { updates.push("type = ?"); values.push(b.type); }
+  if (b.value !== undefined) {
+    const v = typeof b.value === "number" && Number.isInteger(b.value) ? b.value : NaN;
+    if (effectiveType === "percent" && !(v >= 1 && v <= 90)) return c.json({ error: "percent_value_1_to_90_required" }, 400);
+    if (effectiveType === "flat" && !(v > 0)) return c.json({ error: "flat_value_poisha_required" }, 400);
+    updates.push("value = ?"); values.push(v);
+  }
+  if (b.maxDiscountPoisha !== undefined) {
+    updates.push("max_discount_poisha = ?");
+    values.push(
+      effectiveType === "percent" && typeof b.maxDiscountPoisha === "number" && b.maxDiscountPoisha > 0
+        ? Math.round(b.maxDiscountPoisha)
+        : null,
+    );
+  }
+  if (typeof b.minOrderPoisha === "number" && b.minOrderPoisha >= 0) { updates.push("min_order_poisha = ?"); values.push(Math.round(b.minOrderPoisha)); }
+  if (b.startsAt !== undefined) { updates.push("starts_at = ?"); values.push(typeof b.startsAt === "number" ? Math.round(b.startsAt) : null); }
+  if (b.endsAt !== undefined) { updates.push("ends_at = ?"); values.push(typeof b.endsAt === "number" ? Math.round(b.endsAt) : null); }
+  if (b.usageLimit !== undefined) { updates.push("usage_limit = ?"); values.push(typeof b.usageLimit === "number" && b.usageLimit > 0 ? Math.round(b.usageLimit) : null); }
+  if (b.maxPerCustomer !== undefined) { updates.push("max_per_customer = ?"); values.push(typeof b.maxPerCustomer === "number" && b.maxPerCustomer > 0 ? Math.round(b.maxPerCustomer) : null); }
+  if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
+  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
+  // Final expiry sanity against merged values.
+  const mergedStart = b.startsAt !== undefined ? b.startsAt : existing.starts_at;
+  const mergedEnd = b.endsAt !== undefined ? b.endsAt : existing.ends_at;
+  if (typeof mergedStart === "number" && typeof mergedEnd === "number" && mergedEnd <= mergedStart) {
+    return c.json({ error: "expiry_must_be_after_start" }, 400);
+  }
+  values.push(couponId);
+  await c.env.DB.prepare(`UPDATE promos SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  const row = await c.env.DB.prepare(`${COUPON_SELECT} WHERE p.id = ?`).bind(couponId).first<PartnerCouponRow>();
+  return c.json({ coupon: row ? serializePartnerCoupon(row) : null });
+});
+
+app.delete("/coupons/:id", async (c) => {
+  const { user, restaurant } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
+  const couponId = c.req.param("id");
+  const existing = await c.env.DB.prepare(
+    "SELECT id FROM promos WHERE id = ? AND restaurant_id = ?",
+  ).bind(couponId, restaurant.id).first<{ id: string }>();
+  if (!existing) return c.json({ error: "coupon_not_found" }, 404);
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM promo_redemptions WHERE promo_id = ?").bind(couponId),
+    c.env.DB.prepare("DELETE FROM promos WHERE id = ?").bind(couponId),
+  ]);
+  return c.json({ ok: true });
 });
 
 export default app;

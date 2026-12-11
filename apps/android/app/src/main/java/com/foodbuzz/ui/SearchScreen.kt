@@ -1,5 +1,8 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,10 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -54,7 +60,12 @@ private val POPULAR_SHOP_SEARCHES = listOf("chips", "biscuit", "coffee", "drinks
 
 /** Search tab (foodpanda-style): cuisines, featured, popular searches, results. */
 @Composable
-fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
+fun SearchScreen(
+    onOpenRestaurant: (RestaurantSummary) -> Unit,
+    onOpenGrocery: () -> Unit = {},
+    onOpenOrders: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
+) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var featured by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
@@ -85,21 +96,23 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
         runCatching { featured = ApiClient.fetchRestaurants("") }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(PandaPink, PandaPinkDark)), RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                .padding(16.dp),
-        ) {
-            Column {
-                Text("Search", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.height(12.dp))
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
+
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        FoodBuzzAppHeader(
+            title = "Search",
+            titleIcon = FoodBuzzIcons.Search,
+            onBellClick = onOpenOrders,
+            onAvatarClick = onOpenAccount,
+            collapseProgress = headerCollapse,
+            bottomContent = {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text("Search FoodBuzz", color = Color(0xFF9A909D)) },
-                    leadingIcon = { Text("🔍", fontSize = 17.sp) },
+                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
                     trailingIcon = {
                         if (query.isNotBlank()) {
                             TextButton(onClick = { doSearch(query) }) { Text("Go", color = PandaPink, fontWeight = FontWeight.Bold) }
@@ -117,11 +130,43 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                     keyboardActions = KeyboardActions(onSearch = { doSearch(query) }),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                    Spacer(Modifier.height(14.dp))
+                }
+            },
+        )
+
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Maroon)
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Fork, tint = Color.White, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restaurants", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.5.sp)
+                }
+            }
+            Box(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Color.White)
+                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                    .clickable { onOpenGrocery() }.padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Maroon, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Grocery", fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450), fontSize = 13.5.sp)
+                }
             }
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -133,7 +178,7 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                     }
                 }
                 when {
-                    loading -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = PandaPink) } }
+                    loading -> item { Box(modifier = Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
                     error != null -> item { ErrorText(error) }
                     results.isEmpty() -> item { Text("No restaurants match “${query}”. Try biryani, burger or coffee.", color = Color(0xFF756B78)) }
                     else -> items(results, key = { it.id }) { restaurant ->
@@ -143,7 +188,11 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
             } else {
                 item {
                     Column {
-                        Text("Cuisines", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Fork, tint = Maroon, size = 18.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cuisines", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             items(HOME_CATEGORIES, key = { it.label }) { category ->
@@ -156,7 +205,7 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                                             .border(1.dp, Color(0xFFE9E0D4), CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(category.emoji, fontSize = 28.sp)
+                                        FoodBuzzIcon(category.iconRes, contentDescription = category.label, tint = Maroon, size = 38.dp)
                                     }
                                     Spacer(Modifier.height(5.dp))
                                     Text(category.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -168,33 +217,53 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                 if (featured.isNotEmpty()) {
                     item {
                         Column {
-                            Text("Featured on FoodBuzz", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 18.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Featured on FoodBuzz", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                            }
                             Spacer(Modifier.height(10.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(featured.take(6), key = { it.id }) { restaurant ->
-                                    Column(
-                                        modifier = Modifier
-                                            .width(220.dp)
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(Color.White)
-                                            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(18.dp))
-                                            .clickable { onOpenRestaurant(restaurant) },
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth().height(96.dp)
-                                                .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(categoryEmoji(restaurant), fontSize = 44.sp)
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                featured.take(6).chunked(2).forEach { pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                        pair.forEach { restaurant ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(18.dp))
+                                                    .background(Color.White)
+                                                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
+                                                    .clickable { onOpenRestaurant(restaurant) },
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxWidth().height(92.dp)
+                                                        .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 48.dp)
+                                                    if (!restaurant.imageUrl.isNullOrBlank()) {
+                                                        AsyncImage(
+                                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
+                                                            contentDescription = restaurant.name,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                    Text(restaurant.name, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 12.dp)
+                                                        Text(
+                                                            " ${restaurant.ratingAvg} · Min ${formatTaka(restaurant.minOrderPoisha)}",
+                                                            fontSize = 12.sp,
+                                                            color = Color(0xFF756B78),
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
-                                        Column(modifier = Modifier.padding(12.dp)) {
-                                            Text(restaurant.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(
-                                                "★ ${restaurant.ratingAvg} • Min ${formatTaka(restaurant.minOrderPoisha)}",
-                                                fontSize = 12.5.sp,
-                                                color = Color(0xFF756B78),
-                                            )
-                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
@@ -203,7 +272,11 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                 }
                 item {
                     Column {
-                        Text("Popular searches in restaurants", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Flame, tint = BrandOrange, size = 18.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Text("Popular searches in restaurants", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(POPULAR_RESTAURANT_SEARCHES) { term ->
@@ -211,7 +284,11 @@ fun SearchScreen(onOpenRestaurant: (RestaurantSummary) -> Unit) {
                             }
                         }
                         Spacer(Modifier.height(18.dp))
-                        Text("Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 18.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Text("Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(POPULAR_SHOP_SEARCHES) { term ->
@@ -256,18 +333,30 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
                 .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
             contentAlignment = Alignment.Center,
         ) {
-            Text(categoryEmoji(restaurant), fontSize = 26.sp)
+            FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 32.dp)
+            if (!restaurant.imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
+                    contentDescription = restaurant.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(restaurant.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                "★ ${restaurant.ratingAvg} • Min ${formatTaka(restaurant.minOrderPoisha)} • ${deliveryModeLabel(restaurant.deliveryMode)}",
-                fontSize = 12.5.sp,
-                color = Color(0xFF756B78),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RatingRow(ratingAvg = restaurant.ratingAvg, ratingCount = restaurant.ratingCount)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "• Min ${formatTaka(restaurant.minOrderPoisha)} • ${deliveryModeLabel(restaurant.deliveryMode)}",
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF756B78),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Text("›", fontSize = 24.sp, color = Color(0xFF9A909D))
     }

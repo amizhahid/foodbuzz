@@ -27,6 +27,8 @@ export interface UserRow {
   is_active: number;
   password_hash?: string | null;
   email_verified_at?: number | null;
+  avatar_url?: string | null;
+  settings_json?: string | null;
   created_at: number;
 }
 
