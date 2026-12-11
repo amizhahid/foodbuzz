@@ -79,6 +79,34 @@ publish config that assumes native capability the installed v8 lacks.
 Invalid remote config must never crash the app; no executable code or
 arbitrary scripts via config — validated data/tokens/components only.
 
+## Stable v8 client & safe remote releases (permanent)
+
+- **v8 is the stable installed client and baseline.** Do not require
+  reinstalls for ordinary UI, content, branding, or supported feature
+  updates. Maintain backward compatibility with the installed v8 renderer
+  at all times.
+- **Remote compatibility first:** before implementing any feature, determine
+  whether it can work through existing APIs, remote configuration, or
+  supported components. Prefer remote delivery wherever technically possible.
+- **Last-known-good (LKG) is mandatory:** retain the last valid config;
+  reject invalid configs safely; fall back to LKG on refresh failure;
+  keep working offline from cache; never replace a working config with an
+  invalid one.
+- **Safe publishing procedure (every remote release):** 1) validate the
+  complete config against the schema → 2) check installed-v8 compatibility →
+  3) test important screens/component rendering → 4) verify fallback
+  behavior → 5) preserve the previous working version → 6) publish to
+  staging first → 7) verify through the installed application →
+  8) keep rollback available.
+- **Rollback without reinstalling:** if a remote update causes a problem,
+  roll back to the previous known-good configuration, verify the installed
+  app recovers, and investigate the failed config. Do **not** build another
+  APK as a first response.
+- **Release philosophy:** FoodBuzz evolves through safe remote updates while
+  the installed client stays stable. A new APK is an exception reserved for
+  genuinely necessary native changes — and the owner must explicitly
+  authorize **every** APK build.
+
 ## Environment & production safety
 
 - Staging is the normal environment. **Never** deploy to production, apply

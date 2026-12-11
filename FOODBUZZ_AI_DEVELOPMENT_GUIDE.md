@@ -96,6 +96,40 @@ data, tokens and already-shipped native components only. Maintain
 compatibility with the **installed v8 renderer**: never publish config
 assuming native capability v8 lacks; document such needs and wait.
 
+## 5A. Stable installed client & safe remote releases (permanent)
+
+- **Stable client:** the currently installed **v8** application is the
+  baseline. Users must not reinstall for ordinary UI, content, branding, or
+  supported feature updates. Every change must maintain backward
+  compatibility with the installed v8 renderer.
+- **Remote compatibility first:** before implementing a feature, determine
+  whether it can work through existing APIs, remote configuration, or
+  supported components. Prefer remote delivery wherever technically
+  possible; only fall back to native work when remote delivery is
+  genuinely impossible (§7).
+- **Last-known-good configuration:** maintain a tested LKG config. The app
+  must retain its last valid configuration, reject invalid configurations
+  safely, fall back to the last valid configuration when a refresh fails,
+  continue working offline with cached data, and never replace a working
+  configuration with an invalid one.
+- **Safe publishing procedure (mandatory before every publish):**
+  1. Validate the complete configuration against the schema.
+  2. Check compatibility with the installed v8 app.
+  3. Test important screens and component rendering.
+  4. Verify fallback behavior.
+  5. Preserve the previous working version.
+  6. Publish to staging first.
+  7. Verify the result through the installed application.
+  8. Keep rollback available.
+- **Rollback without reinstalling:** if a remote update causes a problem,
+  roll back to the previous known-good configuration, verify the installed
+  app recovers, and investigate the failed configuration. Do not build
+  another APK as a first response.
+- **Release philosophy:** FoodBuzz evolves through safe remote updates
+  while its installed client remains stable. A new APK is an exception for
+  genuinely necessary native changes, not the normal release method — and
+  the owner must explicitly authorize **every** APK build (§1, §13).
+
 ## 6. Required workflow per task
 
 - **Inspect:** both instruction files; relevant Android/backend/dashboard/
@@ -171,6 +205,8 @@ fields/component types in v8; confirm safe defaults; test old-config
 compatibility; check offline behavior; confirm rollback path. Feature flags
 are UX gates only — backend authorization always enforced server-side.
 If support requires native code: document it and wait for authorization.
+Follow the §5A safe-publishing and rollback procedure for every release,
+including LKG preservation and staging-first verification.
 
 ## 12. Mandatory final report (every task)
 
