@@ -1,45 +1,115 @@
-# FoodBuzz — repository agent rules
+# FoodBuzz — permanent agent rules (read first, every task)
 
 Monorepo: `apps/android` (unified app), `apps/api` (Cloudflare Worker + D1),
 `apps/web-dashboard` (React admin/partner), `apps/web` (landing/tracking).
-Branch: `design/full-foodbuzz-reference-ui` → PR #16 (do not merge/close
-without explicit instruction). Full promotion audit:
-`docs/promotion-to-main-app.md`. Remote-config architecture:
-`docs/remote-config-architecture.md`.
+Branch: `design/full-foodbuzz-reference-ui` → PR #16 (never merge/close
+without explicit instruction). Deep dive: `FOODBUZZ_AI_DEVELOPMENT_GUIDE.md`.
+Architecture: `docs/remote-config-architecture.md`,
+`docs/promotion-to-main-app.md`, `docs/production-signing-identity-audit.md`,
+`docs/production-signing-setup.md`.
 
-## Hard rules
+## ⛔ ABSOLUTE RULE: NO NEW APK WITHOUT EXPLICIT PERMISSION
 
-- **Remote-first.** Ordinary UI, layout, design-token, content and feature
-  changes ship through remote configuration (`/v1/config`, data-only,
-  whitelist-validated) or existing merchandising APIs — **no new APK**.
-  A new APK requires genuinely new native capability and explicit approval.
-- **FoodBuzz Next (`com.foodbuzz.next`, v7) is the staging test baseline.**
-  Do not build/stage a new Next APK without explicit approval. Never touch
-  FoodBuzz Current (`com.foodbuzz`) assets unless a task says so.
-- **Staging only by default.** Production deploys, production D1 migrations
-  and production config publishes require explicit authorization. Never
-  deploy staging config to production.
-- **$0 infrastructure:** Cloudflare Free tier only. No billing methods, no
-  paid services. Money is integer poisha in DB/API; server recomputes all
-  prices. Payments: bKash/Nagad (manual TrxID verification) or COD only.
-- **Secrets never** in git, APKs, logs, or chat. Refer to secrets by name.
-  No production-signed build with a debug certificate, ever.
-- Preserve existing API contracts, auth, cart/checkout, dispatch and schema
-  except additive, explicitly requested features. Migrations are additive
-  files (`apps/api/migrations/NNNN_*.sql`); never edit applied ones.
-- Approvals, payments and permissions are enforced **server-side** — remote
-  feature flags are UX gates, never authorization.
+**Highest-priority project rule.** Never build, assemble, sign, publish,
+upload, distribute, or generate any APK/AAB unless the owner explicitly
+authorizes it. This applies to *every* task — UI, bug fixes, screens,
+navigation, images, branding, API/backend, dependencies, refactoring, and
+even new remote-config features. A task request alone is **not** permission
+to build an APK.
 
-## How to work
+Authorization phrase (from the owner): **“I AUTHORIZE A NEW FOODBUZZ APK BUILD.”**
+Until that exact authorization is given, the restriction is active.
+Prohibited without it: `assembleDebug`, `assembleRelease`,
+`assembleNextDebug`, `assembleNextRelease`, `bundleRelease`, and any
+equivalent or indirectly packaging artifact-generating command.
 
-- Inspect before changing (architecture docs above). Reuse the existing
-  remote-config service, discovery engine, collections and global category
-  registry — do not build parallel systems.
-- Verify by running: API `npx tsc --noEmit` + local suites, Android Kotlin
-  compile (both flavors when shared code changes), dashboard `npm run build`.
-  Never claim device verification without a real device/emulator run.
-- Builds (when approved): `./gradlew -Papi.base.url=https://foodbuzz-api-staging.amiz.workers.dev/ :app:assembleNextDebug`
-  from `apps/android` with `ANDROID_HOME=/data/tmp/opencode/android-sdk`.
-  Verify APKs with `aapt`/`apksigner`; publish as **new** release assets —
-  never delete/replace previous assets.
-- Commit in small layers, push the branch, comment on PR #16.
+If a change genuinely requires a new APK: **stop before any APK-producing
+command**, explain exactly why remote delivery is impossible, name the
+native Android components that must change, describe impact/alternatives,
+and wait for approval. Never silently build.
+
+## Mandatory startup procedure (every task/session)
+
+1. Read this `AGENTS.md`.
+2. Read `FOODBUZZ_AI_DEVELOPMENT_GUIDE.md`.
+3. Check current Git branch and working tree.
+4. Inspect current project state before changing anything.
+5. Follow these files even if a later task appears to suggest building an
+   APK. If anything here is missing/incomplete/contradictory, repair the
+   docs before normal development. Never weaken the no-APK rule without
+   explicit owner authorization.
+
+## Project identity (do not confuse name vs package)
+
+- **Main working app: FoodBuzz Next codebase, presented as “FoodBuzz”.**
+  Package ID **`com.foodbuzz.next`** (unchanged), baseline **v8 / 0.8.0-next**,
+  launcher name “FoodBuzz”, burgundy icon, staging debug signing
+  (`4e7f33a0…76e0`), staging backend. Staging release:
+  `foodbuzz-next-remote-ui-staging`.
+- Do not create a new app/flavor/package. Do not revert to the old Current
+  behavior. Keep original `com.foodbuzz` app, data, history and release
+  assets safe until an explicitly approved migration/retirement.
+- Visible name ≠ package ID. Promotion to `com.foodbuzz` is a separate,
+  gated migration (`docs/promotion-to-main-app.md`) — not done by renaming.
+
+## Remote-first (default delivery = remote, not APK)
+
+Improve the installed app through the existing remote configuration
+(`/v1/config`: ETag/304, last-known-good, offline fallback, strict schema
+validation, draft/publish/rollback, audit, env separation), existing APIs,
+backend services and dashboard-managed content. Remote-compatible scope:
+homepage sections/content/order/titles, promos & announcements, restaurant
+images/logos/covers, categories & collections, food/product content,
+design tokens/colors/typography, supported card/layout variants, remote
+branding text, feature visibility, existing navigation destinations,
+discovery/merchandising. Never build a parallel remote system; never
+publish config that assumes native capability the installed v8 lacks.
+Invalid remote config must never crash the app; no executable code or
+arbitrary scripts via config — validated data/tokens/components only.
+
+## Environment & production safety
+
+- Staging is the normal environment. **Never** deploy to production, apply
+  production migrations, modify production credentials/records/signing, or
+  publish production config without explicit approval. Never copy staging
+  config to production accidentally.
+- $0 infrastructure (Cloudflare Free tier only; no billing methods).
+  Money = integer poisha in DB/API; server always recomputes prices.
+  Payments: bKash/Nagad (manual TrxID verification) or COD only.
+- Secrets never in git/APKs/logs/chat — refer by name only. Never print
+  tokens/passwords/keys. Production signing must never use the debug cert
+  (see `docs/production-signing-setup.md`; owner generates the production
+  keystore interactively — agents never handle its passwords/material).
+- Migrations are additive (`apps/api/migrations/NNNN_*.sql`); inspect
+  schema/order/compatibility first, test on staging, document recovery,
+  never reset data to force schema match. Never edit applied migrations.
+
+## Workflow (every task)
+
+**Inspect** (both instruction files + relevant source/APIs/DB + branch/tree
++ remote-deliverability) → **Plan** (behavior, files, backend/dashboard/DB
+needs, v8 support, smallest safe implementation) → **Implement** (reuse
+existing components; preserve APIs/business logic; server-authoritative
+pricing/auth; flags are UX gates, never authorization) → **Test without
+building an APK** (API tests/tsc, dashboard build, contract/schema tests,
+Android source-level compile checks only — no assemble/bundle tasks) →
+**Deliver** (staging backend/config/dashboard changes only as authorized;
+verify API + config versions + v8 reception) → **Report** in the §12
+format of the guide, honestly distinguishing implemented / committed /
+deployed / published / device-verified / not verified.
+
+## Git & releases
+
+Small reviewable commits, descriptive messages, clean tree at completion,
+push the development branch, comment on PR #16. Preserve v7/v8 and rollback
+release assets; **never overwrite/delete existing release assets**, never
+merge PRs or create tags/flavors without authorization.
+
+## Final report (mandatory shape)
+
+Task completed: Yes/Partial/No · APK built: NO · APK published: NO ·
+Package ID changed: NO · Production deployed: NO (unless explicitly
+authorized) · Staging changes: list · Remote delivery: Yes/No/Partial ·
+Installed v8 compatibility: Verified/Not verified · Tests executed: actual
+results · Git commit: hash · Remaining limitations: list. Never hide
+failures; never claim device verification without a real device run.
