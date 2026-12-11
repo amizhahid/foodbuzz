@@ -525,6 +525,17 @@ fun AddressesScreen(onBack: () -> Unit) {
         }
     }
 
+    fun setDefaultAddress(address: Address) {
+        scope.launch {
+            runCatching { ApiClient.setDefaultAddress(address.id) }
+                .onSuccess {
+                    com.foodbuzz.data.DeliveryLocationStore.refreshFromBackend()
+                    reload()
+                }
+                .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
+        }
+    }
+
     LaunchedEffect(Unit) { reload() }
 
     val listState = rememberLazyListState()
@@ -558,7 +569,12 @@ fun AddressesScreen(onBack: () -> Unit) {
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             ) {
-                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                Row(
+                    modifier = Modifier
+                        .padding(14.dp)
+                        .clickable(enabled = !address.isDefault) { setDefaultAddress(address) },
+                    verticalAlignment = Alignment.Top,
+                ) {
                     Box(
                         modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFFDECEC)),
                         contentAlignment = Alignment.Center,
@@ -612,13 +628,25 @@ fun AddressesScreen(onBack: () -> Unit) {
                             expanded = menuForId == address.id,
                             onDismissRequest = { menuForId = null },
                         ) {
+                            if (!address.isDefault) {
+                                DropdownMenuItem(
+                                    text = { Text("Set as default") },
+                                    onClick = {
+                                        menuForId = null
+                                        setDefaultAddress(address)
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Delete", color = Color(0xFFDC2626), fontWeight = FontWeight.SemiBold) },
                                 onClick = {
                                     menuForId = null
                                     scope.launch {
                                         runCatching { ApiClient.deleteAddress(address.id) }
-                                            .onSuccess { reload() }
+                                            .onSuccess {
+                                                com.foodbuzz.data.DeliveryLocationStore.onAddressDeleted(address.id)
+                                                reload()
+                                            }
                                             .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                                     }
                                 },
@@ -728,12 +756,13 @@ fun AddressesScreen(onBack: () -> Unit) {
                             error = null
                             scope.launch {
                                 try {
-                                    ApiClient.createAddress(
+                                    val created = ApiClient.createAddress(
                                         addressText.trim(),
                                         area.ifBlank { null },
                                         latText.trim().toDoubleOrNull(),
                                         lngText.trim().toDoubleOrNull(),
                                     )
+                                    com.foodbuzz.data.DeliveryLocationStore.onAddressSaved(created)
                                     addressText = ""
                                     area = ""
                                     latText = ""

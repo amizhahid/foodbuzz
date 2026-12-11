@@ -1587,6 +1587,11 @@ object ApiClient {
         return parseAddress(json.optJSONObject("address") ?: JSONObject())
     }
 
+    suspend fun setDefaultAddress(addressId: String): Address {
+        val json = request("/v1/addresses/$addressId/default", "PATCH", JSONObject(), auth = true)
+        return parseAddress(json.optJSONObject("address") ?: JSONObject())
+    }
+
     suspend fun deleteAddress(addressId: String) {
         request("/v1/addresses/$addressId", "DELETE", null, auth = true)
     }

@@ -241,6 +241,7 @@ class MainActivity : ComponentActivity() {
                         scope.launch {
                             runCatching { ApiClient.logout() }
                             sessionStore.clear()
+                            com.foodbuzz.data.DeliveryLocationStore.resetForAccountChange()
                             ProfileRepository.clear()
                             session = null
                         }

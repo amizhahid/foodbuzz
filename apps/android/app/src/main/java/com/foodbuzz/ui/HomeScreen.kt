@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.R
 import com.foodbuzz.data.ApiClient
+import com.foodbuzz.data.DeliveryLocationState
+import com.foodbuzz.data.DeliveryLocationStore
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.HomeCoupon
@@ -180,11 +182,21 @@ fun HomeScreen(
     var query by remember { mutableStateOf("") }
     var favIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var filterMode by remember { mutableStateOf(if (initialFavouritesOnly) "fav" else "all") }
-    var locationLabel by remember { mutableStateOf("Chandpur") }
-    var deliveryLat by remember { mutableStateOf<Double?>(null) }
-    var deliveryLng by remember { mutableStateOf<Double?>(null) }
-    var deliveryArea by remember { mutableStateOf<String?>(null) }
-    var hasDeliveryAddress by remember { mutableStateOf(false) }
+    // Shared observable delivery location: saved address wins over device
+    // GPS; both re-resolve on resume and after address mutations, so Home
+    // updates immediately without restarting the app.
+    val deliveryState by DeliveryLocationStore.state.collectAsState()
+    val hasDeliveryAddress = deliveryState.selectedAddress != null
+    val locationLabel = if (deliveryState.detecting && deliveryState.selectedAddress == null) {
+        "Detecting location…"
+    } else {
+        deliveryState.label
+    }
+    var lastDiscoveryKey by remember { mutableStateOf<String?>(null) }
+    var discoveryJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun discoveryKeyOf(state: DeliveryLocationState): String =
+        "${state.effectiveLat},${state.effectiveLng},${state.effectiveArea}"
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -208,34 +220,20 @@ fun HomeScreen(
                     val couponsD = async { runCatching { ApiClient.fetchHomeCoupons() } }
                     val favsD = async { runCatching { ApiClient.fetchFavourites() } }
                     val restaurantsD = async { ApiClient.fetchRestaurants(query.trim()) }
-                    val addressD = async {
-                        runCatching { ApiClient.fetchAddresses().firstOrNull() }
-                    }
                     restaurants = restaurantsD.await()
                     bannersD.await().onSuccess { banners = it }
                     couponsD.await().onSuccess { coupons = it }
-                    addressD.await().onSuccess { first ->
-                        if (first != null) {
-                            hasDeliveryAddress = true
-                            locationLabel = first.area?.takeIf { it.isNotBlank() }
-                                ?: first.addressText.take(28)
-                            deliveryLat = first.lat
-                            deliveryLng = first.lng
-                            deliveryArea = first.area?.takeIf { it.isNotBlank() }
-                                ?: first.addressText.substringBefore(",").trim().take(28)
-                        } else {
-                            hasDeliveryAddress = false
-                            deliveryLat = null
-                            deliveryLng = null
-                            deliveryArea = null
-                        }
-                    }
+                    // Resolve the shared delivery location before discovery so
+                    // the first fetch already uses the saved address coords.
+                    DeliveryLocationStore.refreshFromBackend()
                     runCatching {
+                        val st = DeliveryLocationStore.state.value
                         discoverySections = ApiClient.fetchDiscoveryHome(
-                            lat = deliveryLat,
-                            lng = deliveryLng,
-                            area = deliveryArea,
+                            lat = st.effectiveLat,
+                            lng = st.effectiveLng,
+                            area = st.effectiveArea,
                         )
+                        lastDiscoveryKey = discoveryKeyOf(st)
                         discoveryError = null
                     }.onFailure { discoveryError = it.message ?: "discovery_failed" }
                     favsD.await().onSuccess { favIds = it.map { f -> f.id }.toSet() }
@@ -296,23 +294,46 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && isActiveNow.value) {
+                // Returning from Location Settings / background / other screens:
+                // re-resolve saved address + re-detect device GPS. Resulting
+                // state changes drive the discovery-refresh effect below.
                 scope.launch {
-                    runCatching {
-                        discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea)
-                        discoveryError = null
-                    }.onFailure { discoveryError = it.message ?: "discovery_failed" }
+                    DeliveryLocationStore.refreshFromBackend()
+                    DeliveryLocationStore.detectDeviceLocation(context)
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    // Refresh location-dependent discovery immediately when the effective
+    // delivery location changes, cancelling obsolete in-flight fetches.
+    // Key-deduped against load()/resume so identical coords never double-fetch.
+    LaunchedEffect(deliveryState.effectiveLat, deliveryState.effectiveLng, deliveryState.effectiveArea) {
+        val key = discoveryKeyOf(deliveryState)
+        if (key == lastDiscoveryKey) return@LaunchedEffect
+        lastDiscoveryKey = key
+        discoveryJob?.cancel()
+        discoveryJob = scope.launch {
+            runCatching {
+                discoverySections = ApiClient.fetchDiscoveryHome(
+                    lat = deliveryState.effectiveLat,
+                    lng = deliveryState.effectiveLng,
+                    area = deliveryState.effectiveArea,
+                )
+                discoveryError = null
+            }.onFailure { discoveryError = it.message ?: "discovery_failed" }
+        }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000)
             if (!isActiveNow.value) continue
             runCatching {
-                discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea)
+                val st = DeliveryLocationStore.state.value
+                discoverySections = ApiClient.fetchDiscoveryHome(st.effectiveLat, st.effectiveLng, st.effectiveArea)
+                lastDiscoveryKey = discoveryKeyOf(st)
                 discoveryError = null
             }.onFailure { discoveryError = it.message ?: "discovery_failed" }
             // Both variants: keep the browse list fresh on the same cadence
@@ -577,11 +598,18 @@ fun HomeScreen(
                                 modifier = Modifier.size(42.dp).clip(CircleShape).background(Color(0xFFFDECEC)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 21.dp)
+                                if (deliveryState.detecting) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Maroon, strokeWidth = 2.5.dp)
+                                } else {
+                                    FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 21.dp)
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Set your delivery location", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                Text(
+                                    if (deliveryState.detecting) "Detecting your location…" else "Set your delivery location",
+                                    fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F),
+                                )
                                 Text("See restaurants that can deliver to you, with real distances.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
                             }
                             Text("Add", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
