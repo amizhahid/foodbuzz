@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -963,7 +962,7 @@ fun RestaurantMobileScreen(
 
                 LazyColumn(
                     state = headerListState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -2245,7 +2244,7 @@ private fun MenuItemFormScreen(
             onBack = onBack,
         )
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

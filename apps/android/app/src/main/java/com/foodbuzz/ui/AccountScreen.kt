@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -126,7 +125,7 @@ fun AccountScreen(
         if (currentProfile != null) {
             Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
                 FoodBuzzAppHeader(title = "Profile Settings", titleIcon = FoodBuzzIcons.Person, onBack = { showProfileSettings = false }, onBellClick = null, onAvatarClick = null)
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
                     FoodBuzzProfileSettings(profile = currentProfile, onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } })
                     Spacer(Modifier.height(24.dp))
                 }
@@ -542,7 +541,7 @@ fun AddressesScreen(onBack: () -> Unit) {
         )
     LazyColumn(
         state = listState,
-        modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

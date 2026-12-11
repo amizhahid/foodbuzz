@@ -17,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.background
@@ -449,7 +448,7 @@ fun AdminMobileScreen(
         )
         Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
             FoodBuzzAppHeader(title = "Admin Profile", titleIcon = FoodBuzzIcons.Shield, onBack = { showAdminProfile = false }, onBellClick = null, onAvatarClick = null)
-            Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
+            Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 FoodBuzzProfileSettings(
                     profile = currentProfile,
                     brandingRestaurants = adminBrandingRestaurants,
@@ -575,7 +574,7 @@ fun AdminMobileScreen(
                 }
             }
 
-        LazyColumn(state = headerListState, modifier = Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(state = headerListState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (bottomTab == 0) {
                 item(key = "admin-dashboard") {
                     Column {

@@ -195,6 +195,14 @@ class MainActivity : ComponentActivity() {
         // navigation bar with light gesture icons. Content avoids the bars
         // via statusBarsPadding/navigationBarsPadding applied exactly once
         // at the shell level (UnifiedShell / LoginScreen / bottom bars).
+        //
+        // KEYBOARD STRATEGY (app-wide, do not reintroduce imePadding):
+        // windowSoftInputMode=adjustResize shrinks the window by the IME, so
+        // scroll containers (weight/fillMaxSize) resize naturally and focused
+        // fields scroll into view. Applying Modifier.imePadding() anywhere
+        // double-counts the keyboard height and leaves a blank block above
+        // the keyboard — that was the recurring blank-space bug (Search,
+        // Addresses, all forms). Status/nav paddings stay (they are not IME).
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),

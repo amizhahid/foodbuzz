@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -147,7 +146,7 @@ fun CartScreen(
             onAvatarClick = onOpenAccount,
             collapseProgress = headerCollapse,
         )
-        Column(modifier = Modifier.weight(1f).fillMaxSize().imePadding().padding(16.dp)) {
+        Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
         Spacer(Modifier.height(2.dp))
         ErrorText(error)
         Spacer(Modifier.height(4.dp))
