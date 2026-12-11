@@ -36,15 +36,8 @@ jobs:
       - name: Generate Gradle wrapper if missing
         run: |
           if [ ! -f gradlew ]; then gradle wrapper --gradle-version 8.10.2 --distribution-type bin; fi
-      - name: Build debug APK (unified app)
-        run: ./gradlew :app:assembleDebug --stacktrace
-      - name: Upload debug APK artifacts
-        # Account artifact storage quota is currently full (other repos) — build success is the gate,
-        # artifact upload is best-effort. APKs are also attached to GitHub Releases.
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: 1
-          name: foodbuzz-unified-debug-apk
-          path: apps/android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+      # Permanent no-APK policy (AGENTS.md): ordinary pushes/PRs compile and
+      # test only — no APK/AAB generation or artifact upload. APK builds
+      # require the owner's explicit authorization phrase.
+      - name: Compile and unit-test (no APK artifacts)
+        run: ./gradlew :app:compileNextDebugKotlin :app:compileStandardDebugKotlin :app:testNextDebugUnitTest :app:testStandardDebugUnitTest --stacktrace
