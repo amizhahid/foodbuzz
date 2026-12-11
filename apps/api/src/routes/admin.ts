@@ -407,6 +407,8 @@ app.patch("/restaurants/:id", async (c) => {
     if (b.businessType !== "restaurant" && b.businessType !== "grocery") {
       return c.json({ error: "invalid_business_type" }, 422);
     }
+    const block = await businessTypeChangeBlock(c.env.DB, c.req.param("id"), b.businessType);
+    if (block) return c.json({ error: "business_type_change_blocked", ...block }, 409);
     updates.push("business_type = ?"); values.push(b.businessType);
   }
   if (b.etaMinutes !== undefined) {
@@ -936,6 +938,30 @@ app.patch("/reviews/:id", async (c) => {
 
 // ── Business management (restaurant + grocery unified) ──────────────────────
 
+/**
+ * Type-change safety: re-typing a business with active orders or live cart
+ * items would silently re-label products/checkout snapshots. Block with
+ * 409 in that case; completed orders keep their frozen business_type
+ * snapshot, so history-only businesses may still be re-typed by an admin.
+ */
+async function businessTypeChangeBlock(
+  db: D1Database,
+  businessId: string,
+  nextType: string,
+): Promise<{ activeOrders: number; cartItems: number } | null> {
+  const cur = await db.prepare("SELECT business_type FROM restaurants WHERE id = ?").bind(businessId).first<{ business_type: string | null }>();
+  if (!cur) return null;
+  const currentType = cur.business_type === "grocery" ? "grocery" : "restaurant";
+  if (currentType === nextType) return null;
+  const [active, cart] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE restaurant_id = ? AND status NOT IN ('delivered','cancelled','rejected')").bind(businessId).first<{ n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id WHERE mi.restaurant_id = ?").bind(businessId).first<{ n: number }>(),
+  ]);
+  const activeOrders = active?.n ?? 0;
+  const cartItems = cart?.n ?? 0;
+  return activeOrders > 0 || cartItems > 0 ? { activeOrders, cartItems } : null;
+}
+
 function serializeBusinessRow(r: Record<string, unknown>, origin: string) {
   const deleted = r.deleted_flag === 1;
   return {
@@ -1027,6 +1053,8 @@ app.patch("/businesses/:id", async (c) => {
     if (body.businessType !== "restaurant" && body.businessType !== "grocery") {
       return c.json({ error: "invalid_business_type" }, 422);
     }
+    const block = await businessTypeChangeBlock(c.env.DB, c.req.param("id"), body.businessType);
+    if (block) return c.json({ error: "business_type_change_blocked", ...block }, 409);
     updates.push("business_type = ?"); values.push(body.businessType);
   }
   if (typeof body.isActive === "boolean") { updates.push("is_active = ?"); values.push(body.isActive ? 1 : 0); }
@@ -1079,10 +1107,15 @@ app.delete("/businesses/:id", async (c) => {
   const productsDeleted = productsTotal - productsHidden;
   const placementsRemoved = (placementsBiz?.n ?? 0) + (placementsItems?.n ?? 0);
   const catsTotalRow = await db.prepare("SELECT COUNT(*) AS n FROM categories WHERE restaurant_id = ?").bind(id).first<{ n: number }>();
+  const cartItemsRow = await db.prepare("SELECT COUNT(*) AS n FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id WHERE mi.restaurant_id = ?").bind(id).first<{ n: number }>();
+  const cartItemsCleared = cartItemsRow?.n ?? 0;
   const categoriesRemoved = Math.max(0, (catsTotalRow?.n ?? 0) - (catsKept?.n ?? 0));
   const now = Date.now();
   const bizType = biz.business_type === "grocery" ? "grocery" : "restaurant";
   await db.batch([
+    // Cart rows are ephemeral (not history): clear them first so product
+    // deletion cannot trip cart_items' FK to menu_items.
+    db.prepare("DELETE FROM cart_items WHERE menu_item_id IN (SELECT id FROM menu_items WHERE restaurant_id = ?)").bind(id),
     db.prepare("DELETE FROM home_placements WHERE restaurant_id = ?").bind(id),
     db.prepare("DELETE FROM home_placements WHERE menu_item_id IN (SELECT id FROM menu_items WHERE restaurant_id = ?)").bind(id),
     db.prepare("DELETE FROM menu_items WHERE restaurant_id = ? AND id NOT IN (SELECT menu_item_id FROM order_items WHERE menu_item_id IS NOT NULL)").bind(id),
@@ -1104,6 +1137,7 @@ app.delete("/businesses/:id", async (c) => {
       productsHidden,
       placementsRemoved,
       categoriesRemoved,
+      cartItemsCleared,
     },
   });
 });
