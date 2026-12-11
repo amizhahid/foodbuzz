@@ -107,6 +107,11 @@ fun friendlyError(code: String): String = when (code) {
     "cart_empty" -> "Your cart is empty."
     "item_unavailable" -> "That item is no longer available."
     "unauthorized" -> "Session expired — please sign in again."
+    "business_type_change_blocked" -> "Can't change business type while orders are active or carts contain its items."
+    "business_type_admin_only" -> "Only an admin can change the business type."
+    "active_orders_exist" -> "This business has active orders — complete or cancel them first."
+    "confirmation_name_mismatch" -> "Typed name doesn't match the business name."
+    "already_deleted" -> "This business was already deleted."
     else -> code.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 

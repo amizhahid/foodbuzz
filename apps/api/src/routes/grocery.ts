@@ -16,6 +16,11 @@ app.get("/shops", async (c) => {
   const where: string[] = ["business_type = 'grocery'", "is_active = 1"];
   const binds: Array<string | number> = [];
   if (q) { where.push("(name LIKE ? OR description LIKE ? OR address_text LIKE ?)"); binds.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  const cuisine = (c.req.query("cuisine") ?? "").trim();
+  if (cuisine) {
+    where.push("EXISTS (SELECT 1 FROM menu_items mi WHERE mi.restaurant_id = restaurants.id AND mi.global_category_id = ? AND IFNULL(mi.is_hidden, 0) = 0)");
+    binds.push(cuisine);
+  }
   const whereSql = where.join(" AND ");
   const [rows, totalRow] = await Promise.all([
     c.env.DB.prepare(`SELECT ${RESTAURANT_SELECT} FROM restaurants WHERE ${whereSql} ORDER BY rating_avg DESC, rating_count DESC LIMIT ? OFFSET ?`)

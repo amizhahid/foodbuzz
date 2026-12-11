@@ -1087,8 +1087,9 @@ object ApiClient {
     }
 
     /** Grocery shops only (backend-enforced business_type=grocery). */
-    suspend fun fetchGroceryShops(): List<RestaurantSummary> {
-        val items = request("/v1/grocery/shops?limit=50").optJSONArray("items") ?: JSONArray()
+    suspend fun fetchGroceryShops(cuisineId: String? = null): List<RestaurantSummary> {
+        val path = if (cuisineId.isNullOrBlank()) "/v1/grocery/shops?limit=50" else "/v1/grocery/shops?limit=50&cuisine=$cuisineId"
+        val items = request(path).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { parseRestaurant(items.optJSONObject(it) ?: JSONObject()) }
     }
 
@@ -2449,6 +2450,16 @@ object ApiClient {
         if (!note.isNullOrBlank()) body.put("note", note)
         request("/v1/admin/config/draft", "PUT", body, auth = true)
     }
+
+    suspend fun fetchAdminBusinessDetail(businessId: String): JSONObject =
+        request("/v1/admin/businesses/$businessId", auth = true)
+
+    suspend fun patchAdminBusinessType(businessId: String, businessType: String) {
+        request("/v1/admin/businesses/$businessId", "PATCH", JSONObject().put("businessType", businessType), auth = true)
+    }
+
+    suspend fun deleteAdminBusiness(businessId: String, confirmName: String): JSONObject =
+        request("/v1/admin/businesses/$businessId", "DELETE", JSONObject().put("confirmName", confirmName), auth = true)
 
     suspend fun publishAdminConfig() {
         request("/v1/admin/config/publish", "POST", JSONObject(), auth = true)

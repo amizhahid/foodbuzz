@@ -157,6 +157,10 @@ fun AdminMobileScreen(
     var annError by remember { mutableStateOf<String?>(null) }
     var showAnnPublishConfirm by remember { mutableStateOf(false) }
     var moderationForId by remember { mutableStateOf<String?>(null) }
+    var bizTypeFilter by remember { mutableStateOf("all") }
+    var bizDeleteFor by remember { mutableStateOf<com.foodbuzz.data.AdminRestaurant?>(null) }
+    var bizDeleteCounts by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var bizConfirmName by remember { mutableStateOf("") }
     var moderationReason by remember { mutableStateOf("") }
     var catName by remember { mutableStateOf("") }
     var catDesc by remember { mutableStateOf("") }
@@ -603,14 +607,14 @@ fun AdminMobileScreen(
                     it.email.contains(searchQuery, ignoreCase = true)
             }
         }
-        val visibleRestaurants = if (searchQuery.isBlank()) {
-            restaurants
-        } else {
-            restaurants.filter {
-                it.name.contains(searchQuery, ignoreCase = true) ||
-                    it.ownerEmail?.contains(searchQuery, ignoreCase = true) == true
+        val visibleRestaurants = restaurants
+            .filter { if (BuildConfig.IS_NEXT && bizTypeFilter != "all") it.businessType == bizTypeFilter else true }
+            .let { list ->
+                if (searchQuery.isBlank()) list else list.filter {
+                    it.name.contains(searchQuery, ignoreCase = true) ||
+                        it.ownerEmail?.contains(searchQuery, ignoreCase = true) == true
+                }
             }
-        }
 
         LazyColumn(state = headerListState, modifier = Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (tab) {
@@ -1853,6 +1857,30 @@ fun AdminMobileScreen(
                     }
                 }
                 AdminTab.Restaurants -> {
+                    if (BuildConfig.IS_NEXT) {
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("all" to "All", "restaurant" to "Restaurants", "grocery" to "Grocery").forEach { (value, label) ->
+                                    val selectedFilter = bizTypeFilter == value
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (selectedFilter) Maroon else Color.White)
+                                            .border(1.dp, if (selectedFilter) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                            .clickable { bizTypeFilter = value }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            label,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selectedFilter) Color.White else Color(0xFF756B78),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (restaurants.isEmpty()) {
                         item { Text("No restaurants loaded.") }
                     }
@@ -1945,6 +1973,40 @@ fun AdminMobileScreen(
                                             color = if (restaurant.isOpen) Color(0xFFDC2626) else Color(0xFF15803D),
                                         )
                                     }
+                                    if (BuildConfig.IS_NEXT) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            TextButton(
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    val nextType = if (restaurant.businessType == "grocery") "restaurant" else "grocery"
+                                                    act(restaurant.id) { ApiClient.patchAdminBusinessType(restaurant.id, nextType) }
+                                                },
+                                            ) {
+                                                Text(
+                                                    if (restaurant.businessType == "grocery") "Change to Restaurant" else "Change to Grocery",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Maroon,
+                                                )
+                                            }
+                                            TextButton(
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    scope.launch {
+                                                        runCatching {
+                                                            val d = ApiClient.fetchAdminBusinessDetail(restaurant.id)
+                                                            bizDeleteCounts = d.optJSONObject("counts")
+                                                            bizDeleteFor = restaurant
+                                                            bizConfirmName = ""
+                                                        }.onFailure { error = it.message ?: "Couldn't load deletion details" }
+                                                    }
+                                                },
+                                            ) {
+                                                Text("Delete…", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1953,6 +2015,63 @@ fun AdminMobileScreen(
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
+        }
+        bizDeleteFor?.let { biz ->
+            AlertDialog(
+                onDismissRequest = { bizDeleteFor = null },
+                title = { Text("Delete business?") },
+                text = {
+                    Column {
+                        Text(
+                            "${biz.name} (${if (biz.businessType == "grocery") "Grocery Shop" else "Restaurant"})",
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Products: ${bizDeleteCounts?.optInt("products") ?: 0} (${bizDeleteCounts?.optInt("deletableProducts") ?: 0} deleted, ${bizDeleteCounts?.optInt("referencedProducts") ?: 0} hidden + preserved) • Active orders: ${bizDeleteCounts?.optInt("activeOrders") ?: 0}",
+                            fontSize = 12.5.sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Active menu/products and merchandising are removed; the business is soft-deleted. Historical orders, payments and financial records are preserved.",
+                            fontSize = 12.5.sp,
+                        )
+                        if ((bizDeleteCounts?.optInt("activeOrders") ?: 0) > 0) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Blocked: active orders must complete or be cancelled first.",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFB4232E),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = bizConfirmName,
+                            onValueChange = { bizConfirmName = it },
+                            label = { Text("Type company name exactly") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = busyId == null && bizConfirmName == biz.name && (bizDeleteCounts?.optInt("activeOrders") ?: 0) == 0,
+                        onClick = {
+                            val target = biz
+                            bizDeleteFor = null
+                            act(target.id) {
+                                ApiClient.deleteAdminBusiness(target.id, bizConfirmName)
+                                bizConfirmName = ""
+                            }
+                        },
+                    ) { Text("Delete business", fontWeight = FontWeight.ExtraBold, color = Color(0xFFB4232E)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { bizDeleteFor = null }) { Text("Cancel") }
+                },
+            )
         }
         AdminBottomBar()
     }
