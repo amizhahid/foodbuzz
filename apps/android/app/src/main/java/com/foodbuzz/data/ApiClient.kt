@@ -697,6 +697,43 @@ object ApiClient {
         return builder.build()
     }
 
+    // ── GET response cache (in-memory, token-keyed, TTL-bounded) ──
+    // Complements in-flight dedupe below: returning to a screen within the
+    // TTL re-renders instantly from cache while existing refresh loops fetch
+    // fresh data in the background. NEVER cached: cart, orders (all list/
+    // detail/tracking paths), payment claims — operational data must always
+    // be live. Keys include the access-token hash, so entries can never be
+    // shared across accounts/roles; any successful non-GET mutation (except
+    // the internal auth refresh) clears the whole cache, as does logout.
+    private data class CacheEntry(val body: String, val status: Int, val etag: String?, val expiresAtMs: Long)
+
+    private val responseCache = java.util.concurrent.ConcurrentHashMap<String, CacheEntry>()
+
+    private fun cacheTtlMs(path: String): Long {
+        val clean = path.substringBefore("?")
+        // Always-live operational data: never cache.
+        if (clean.contains("/orders") || clean.startsWith("/v1/cart") || clean.contains("payment-claims") || clean.contains("tracking")) return 0
+        return when {
+            clean.startsWith("/v1/discovery/") -> 30_000L
+            clean.startsWith("/v1/grocery/") -> 30_000L
+            clean.startsWith("/v1/home/") -> 30_000L
+            clean.startsWith("/v1/restaurants") -> 30_000L
+            clean.startsWith("/v1/categories") -> 60_000L
+            clean == "/v1/me" || clean.startsWith("/v1/profile") -> 30_000L
+            clean.startsWith("/v1/partner/") -> 15_000L
+            clean.startsWith("/v1/admin/") -> 15_000L
+            clean.startsWith("/v1/rider/me") || clean.startsWith("/v1/rider/earnings") -> 15_000L
+            else -> 0L
+        }
+    }
+
+    private fun cacheKey(path: String, auth: Boolean): String =
+        path + "|" + if (auth) (accessToken?.hashCode() ?: 0).toString() else "-"
+
+    fun clearResponseCache() {
+        responseCache.clear()
+    }
+
     // In-flight GET deduplication (no response caching): concurrent identical
     // GETs (e.g. rapid workspace switching re-entering a dashboard) share one
     // network call. Keys include the access-token hash, so data can never be
@@ -712,7 +749,11 @@ object ApiClient {
         body: JSONObject? = null,
         auth: Boolean = false,
     ): JSONObject {
-        if (method != "GET") return requestInternal(path, method, body, auth)
+        if (method != "GET") {
+            val result = requestInternal(path, method, body, auth)
+            if (path != "/v1/auth/refresh") responseCache.clear()
+            return result
+        }
         val key = path + "|" + if (auth) (accessToken?.hashCode() ?: 0).toString() else "-"
         val deferred: Deferred<JSONObject> = synchronized(inFlightLock) {
             inFlight[key] ?: dedupeScope.async { requestInternal(path, method, body, auth) }
@@ -732,14 +773,30 @@ object ApiClient {
         method: String = "GET",
         body: JSONObject? = null,
         auth: Boolean = false,
-    ): JSONObject = withContext(Dispatchers.IO) {
-        var raw = execute(buildRequest(path, method, body, auth))
-        if (auth && raw.status == 401 && !refreshToken.isNullOrBlank() && path != "/v1/auth/refresh") {
-            if (tryRefresh()) {
-                raw = execute(buildRequest(path, method, body, auth))
+    ): JSONObject {
+        val ttl = if (method == "GET") cacheTtlMs(path) else 0L
+        val key = if (ttl > 0) cacheKey(path, auth) else null
+        if (key != null) {
+            val hit = responseCache[key]
+            if (hit != null && System.currentTimeMillis() < hit.expiresAtMs) {
+                if (BuildConfig.IS_NEXT) Log.d("FBPerf", "GET $path -> CACHE HIT")
+                return parse(Raw(hit.status, hit.body, hit.etag))
             }
         }
-        parse(raw)
+        val raw = withContext(Dispatchers.IO) {
+            var r = execute(buildRequest(path, method, body, auth))
+            if (auth && r.status == 401 && !refreshToken.isNullOrBlank() && path != "/v1/auth/refresh") {
+                if (tryRefresh()) {
+                    r = execute(buildRequest(path, method, body, auth))
+                }
+            }
+            r
+        }
+        if (key != null && raw.status == 200) {
+            if (responseCache.size > 256) responseCache.clear()
+            responseCache[key] = CacheEntry(raw.body, raw.status, raw.etag, System.currentTimeMillis() + ttl)
+        }
+        return parse(raw)
     }
 
     private suspend fun tryRefresh(): Boolean {
@@ -791,6 +848,7 @@ object ApiClient {
         val token = refreshToken
         accessToken = null
         refreshToken = null
+        responseCache.clear()
         if (!token.isNullOrBlank()) {
             runCatching {
                 request("/v1/auth/logout", "POST", JSONObject().put("refreshToken", token))
