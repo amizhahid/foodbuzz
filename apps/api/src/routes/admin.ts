@@ -346,11 +346,20 @@ app.patch("/riders/:id", async (c) => {
 app.get("/restaurants", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  // Soft-deleted businesses (audit row exists) are excluded by default and
+  // available only via ?view=deleted (or ?includeDeleted=1 for audits).
+  const view = c.req.query("view");
+  const deletedClause = view === "deleted"
+    ? "EXISTS (SELECT 1 FROM business_deletion_audit a WHERE a.business_id = r.id)"
+    : c.req.query("includeDeleted") === "1"
+      ? "1 = 1"
+      : "NOT EXISTS (SELECT 1 FROM business_deletion_audit a WHERE a.business_id = r.id)";
   const rows = await c.env.DB.prepare(
     `SELECT r.id, r.name, r.slug, r.delivery_mode, r.business_type, r.commission_percent, r.is_open, r.is_active, r.rating_avg,
             r.logo_image_id, r.cover_image_id, r.gallery_image_ids,
             u.email AS owner_email
      FROM restaurants r LEFT JOIN users u ON u.id = r.owner_user_id
+     WHERE ${deletedClause}
      ORDER BY r.created_at DESC LIMIT 100`,
   ).all<Record<string, unknown>>();
   const origin = new URL(c.req.url).origin;
@@ -1003,9 +1012,19 @@ app.get("/businesses", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const type = c.req.query("type");
+  const statusParam = c.req.query("status");
   const q = (c.req.query("q") ?? "").trim();
   const clauses: string[] = [];
   const binds: Array<string | number> = [];
+  // Deleted businesses are excluded from the default list; ?status=deleted
+  // is the separate audit view. Suspended = is_active=0 without audit row.
+  if (statusParam === "deleted") {
+    clauses.push("EXISTS (SELECT 1 FROM business_deletion_audit a WHERE a.business_id = r.id)");
+  } else {
+    clauses.push("NOT EXISTS (SELECT 1 FROM business_deletion_audit a WHERE a.business_id = r.id)");
+    if (statusParam === "active") clauses.push("r.is_active = 1");
+    else if (statusParam === "suspended") clauses.push("r.is_active = 0");
+  }
   if (type === "restaurant" || type === "grocery") { clauses.push("IFNULL(r.business_type, 'restaurant') = ?"); binds.push(type); }
   if (q) { clauses.push("(r.name LIKE ? OR r.slug LIKE ? OR r.address_text LIKE ?)"); binds.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";

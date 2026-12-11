@@ -23,6 +23,7 @@ export default function AdminConsole() {
   const [rcNote, setRcNote] = useState("");
   const [bizList, setBizList] = useState<AnyRow[]>([]);
   const [bizTypeFilter, setBizTypeFilter] = useState("");
+  const [bizStatusView, setBizStatusView] = useState("");
   const [bizSearch, setBizSearch] = useState("");
   const [bizDeleteFor, setBizDeleteFor] = useState<AnyRow>(null);
   const [bizConfirmName, setBizConfirmName] = useState("");
@@ -88,11 +89,12 @@ export default function AdminConsole() {
     try {
       const params = new URLSearchParams();
       if (bizTypeFilter) params.set("type", bizTypeFilter);
+      if (bizStatusView) params.set("status", bizStatusView);
       if (bizSearch.trim()) params.set("q", bizSearch.trim());
       const d = await api.get(`/v1/admin/businesses?${params.toString()}`);
       setBizList(d.items ?? []);
     } catch { setBizList([]); }
-  }, [bizTypeFilter, bizSearch]);
+  }, [bizTypeFilter, bizSearch, bizStatusView]);
 
   useEffect(() => { void loadBiz(); }, [loadBiz]);
 
@@ -801,6 +803,10 @@ export default function AdminConsole() {
           {([["", "All"], ["restaurant", "Restaurants"], ["grocery", "Grocery Shops"]] as Array<[string, string]>).map(([v, label]) => (
             <button key={v} className="secondary small" disabled={bizTypeFilter === v} onClick={() => setBizTypeFilter(v)}>{label}</button>
           ))}
+          <button className="secondary small" disabled={bizStatusView === "deleted"} onClick={() => setBizStatusView("deleted")}>Deleted businesses</button>
+          {bizStatusView === "deleted" && (
+            <button className="secondary small" onClick={() => setBizStatusView("")}>Back to active businesses</button>
+          )}
           <input type="text" placeholder="Search name, slug, address…" value={bizSearch} onChange={(e) => setBizSearch(e.target.value)} style={{ flex: "1 1 220px" }} />
         </div>
         <div className="table-scroll" style={{ marginTop: 10 }}><table>
