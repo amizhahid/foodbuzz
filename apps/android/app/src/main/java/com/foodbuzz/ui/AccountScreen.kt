@@ -421,7 +421,7 @@ fun AccountScreen(
                 modifier = Modifier.fillMaxWidth().height(52.dp).border(1.5.dp, Maroon, RoundedCornerShape(999.dp)),
             ) { Text("↪ Logout", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
             Spacer(Modifier.height(8.dp))
-            Text("FoodBuzz • Version 0.3.0 (demo)", fontSize = 11.5.sp, color = Color(0xFF9A909D), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text("FoodBuzz • Version ${com.foodbuzz.BuildConfig.VERSION_NAME}", fontSize = 11.5.sp, color = Color(0xFF9A909D), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
     }
