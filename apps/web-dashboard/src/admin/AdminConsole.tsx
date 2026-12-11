@@ -21,6 +21,11 @@ export default function AdminConsole() {
   const [rcData, setRcData] = useState<AnyRow>(null);
   const [draftText, setDraftText] = useState("");
   const [rcNote, setRcNote] = useState("");
+  const [bizList, setBizList] = useState<AnyRow[]>([]);
+  const [bizTypeFilter, setBizTypeFilter] = useState("");
+  const [bizSearch, setBizSearch] = useState("");
+  const [bizDeleteFor, setBizDeleteFor] = useState<AnyRow>(null);
+  const [bizConfirmName, setBizConfirmName] = useState("");
   const [rcPreviewSource, setRcPreviewSource] = useState<"draft" | "published">("draft");
   const [rcDiscovery, setRcDiscovery] = useState<AnyRow[]>([]);
 
@@ -78,6 +83,18 @@ export default function AdminConsole() {
   useEffect(() => {
     void loadRemoteConfig();
   }, [loadRemoteConfig]);
+
+  const loadBiz = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (bizTypeFilter) params.set("type", bizTypeFilter);
+      if (bizSearch.trim()) params.set("q", bizSearch.trim());
+      const d = await api.get(`/v1/admin/businesses?${params.toString()}`);
+      setBizList(d.items ?? []);
+    } catch { setBizList([]); }
+  }, [bizTypeFilter, bizSearch]);
+
+  useEffect(() => { void loadBiz(); }, [loadBiz]);
 
   useEffect(() => {
     void loadOrders().catch(() => undefined);
@@ -773,6 +790,101 @@ export default function AdminConsole() {
               in Remote Configuration below to check the result before publishing.
             </p>
           </>
+        )}
+      </div>
+
+
+      <div className="card">
+        <h3>Business Management</h3>
+        <p className="muted">All partner businesses — restaurants and grocery shops. Type labels and statuses are live; business type changes and deletion are admin-only and audited.</p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
+          {([["", "All"], ["restaurant", "Restaurants"], ["grocery", "Grocery Shops"]] as Array<[string, string]>).map(([v, label]) => (
+            <button key={v} className="secondary small" disabled={bizTypeFilter === v} onClick={() => setBizTypeFilter(v)}>{label}</button>
+          ))}
+          <input type="text" placeholder="Search name, slug, address…" value={bizSearch} onChange={(e) => setBizSearch(e.target.value)} style={{ flex: "1 1 220px" }} />
+        </div>
+        <div className="table-scroll" style={{ marginTop: 10 }}><table>
+          <thead><tr><th>Business</th><th>Type</th><th>Status</th><th>Owner</th><th>Products</th><th>Orders</th><th>Actions</th></tr></thead>
+          <tbody>
+            {bizList.map((biz: AnyRow) => (
+              <tr key={biz.id}>
+                <td><strong>{biz.name}</strong><div className="muted" style={{ fontSize: 11 }}>{biz.addressText ?? ""}</div></td>
+                <td>
+                  <select
+                    value={biz.businessType}
+                    disabled={biz.status === "deleted"}
+                    onChange={(e) => void act(biz.id, async () => { await api.patch(`/v1/admin/businesses/${biz.id}`, { businessType: e.target.value }); await loadBiz(); }, "Business type updated")}
+                  >
+                    <option value="restaurant">Restaurant</option>
+                    <option value="grocery">Grocery Shop</option>
+                  </select>
+                </td>
+                <td>{biz.status === "deleted" ? "Deleted" : biz.isActive ? (biz.isOpen ? "Active · Open" : "Active · Closed") : "Suspended"}</td>
+                <td>{biz.ownerName ?? biz.ownerEmail ?? "—"}<div className="muted" style={{ fontSize: 11 }}>{biz.ownerEmail ?? ""}</div></td>
+                <td>{biz.productsCount}</td>
+                <td>{biz.ordersCount}</td>
+                <td>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {biz.status !== "deleted" && (
+                      <button className="secondary small" disabled={busyId === biz.id} onClick={() => void act(biz.id, async () => { await api.patch(`/v1/admin/businesses/${biz.id}`, { isActive: !biz.isActive }); await loadBiz(); }, biz.isActive ? "Business suspended" : "Business reactivated")}>
+                        {biz.isActive ? "Suspend" : "Reactivate"}
+                      </button>
+                    )}
+                    {biz.status !== "deleted" && (
+                      <button
+                        className="secondary small"
+                        disabled={busyId === biz.id}
+                        onClick={() => void (async () => {
+                          setError(null);
+                          try {
+                            const d = await api.get(`/v1/admin/businesses/${biz.id}`);
+                            setBizDeleteFor(d);
+                            setBizConfirmName("");
+                          } catch { setError("Could not load deletion details"); }
+                        })()}
+                      >
+                        Delete…
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+        {bizList.length === 0 && <p className="muted">No businesses match.</p>}
+        {bizDeleteFor && (
+          <div style={{ border: "1px solid #f0c9c9", background: "#FFF7F7", borderRadius: 14, padding: 14, marginTop: 12 }}>
+            <strong>Delete business — explicit confirmation required</strong>
+            <p style={{ margin: "8px 0" }}>
+              Business: <strong>{bizDeleteFor.business?.name}</strong> ({bizDeleteFor.business?.businessType === "grocery" ? "Grocery Shop" : "Restaurant"})<br />
+              Products: {bizDeleteFor.counts?.products} total ({bizDeleteFor.counts?.deletableProducts} will be deleted, {bizDeleteFor.counts?.referencedProducts} referenced by past orders will be hidden and preserved)<br />
+              Active orders: {bizDeleteFor.counts?.activeOrders} · Total orders: {bizDeleteFor.counts?.totalOrders}<br />
+              Active menu/products and merchandising will be removed; the business record is soft-deleted. <strong>Historical orders, order items, payments and financial records are preserved.</strong>
+            </p>
+            {bizDeleteFor.counts?.activeOrders > 0 && (
+              <p className="error">This business has active orders and cannot be deleted yet (409 until they complete or are cancelled).</p>
+            )}
+            <label style={{ display: "block", fontSize: 12 }}>
+              Type the business name exactly to confirm:
+              <input type="text" value={bizConfirmName} onChange={(e) => setBizConfirmName(e.target.value)} style={{ display: "block", width: "100%", maxWidth: 360, marginTop: 4 }} />
+            </label>
+            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+              <button className="secondary small" onClick={() => { setBizDeleteFor(null); setBizConfirmName(""); }}>Cancel</button>
+              <button
+                className="small"
+                disabled={busyId === String(bizDeleteFor.business?.id) || bizConfirmName !== bizDeleteFor.business?.name || (bizDeleteFor.counts?.activeOrders ?? 0) > 0}
+                onClick={() => void act(String(bizDeleteFor.business.id), async () => {
+                  await api.delete(`/v1/admin/businesses/${bizDeleteFor.business.id}`, { confirmName: bizConfirmName });
+                  setBizDeleteFor(null);
+                  setBizConfirmName("");
+                  await loadBiz();
+                }, "Business deleted (soft) — history preserved")}
+              >
+                Delete business
+              </button>
+            </div>
+          </div>
         )}
       </div>
 

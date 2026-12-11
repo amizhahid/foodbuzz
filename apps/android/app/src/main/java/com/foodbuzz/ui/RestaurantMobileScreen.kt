@@ -657,7 +657,14 @@ fun RestaurantMobileScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        MaroonHeader(subtitle = "Restaurant Partner", collapseProgress = headerCollapse)
+        MaroonHeader(
+            subtitle = if (BuildConfig.IS_NEXT) {
+                if (restaurant?.businessType == "grocery") "Grocery Shop" else "Business Partner"
+            } else {
+                "Restaurant Partner"
+            },
+            collapseProgress = headerCollapse,
+        )
         AccountHeaderCard(
             email = email,
             roleLabel = "Restaurant partner",
@@ -942,7 +949,11 @@ fun RestaurantMobileScreen(
                                     FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 54.dp)
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Menu", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text(
+                                            if (BuildConfig.IS_NEXT && restaurant?.businessType == "grocery") "Products" else "Menu",
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
                                         Text(
                                             if (menuItems.isEmpty()) "No menu items yet — add them from the web dashboard."
                                             else "${menuItems.size} items live — tap Menu below to manage prices & availability.",
@@ -1629,7 +1640,7 @@ fun RestaurantMobileScreen(
                     items = listOf(
                         BottomNavItem(FoodBuzzIcons.Food, "Home"),
                         BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
-                        BottomNavItem(FoodBuzzIcons.Fork, "Menu"),
+                        BottomNavItem(FoodBuzzIcons.Fork, if (BuildConfig.IS_NEXT && restaurant?.businessType == "grocery") "Products" else "Menu"),
                         BottomNavItem(FoodBuzzIcons.Chart, "Reports"),
                         BottomNavItem(FoodBuzzIcons.Gear, "Settings"),
                     ),
