@@ -112,7 +112,7 @@ export interface CartState {
   items: CartItemEnriched[];
   subtotalPoisha: number;
   itemCount: number;
-  restaurant: { id: string; name: string; delivery_mode: string } | null;
+  restaurant: { id: string; name: string; delivery_mode: string; logo_image_id?: string | null; image_url?: string | null } | null;
   promo: PromoRow | null;
 }
 
@@ -133,9 +133,9 @@ export async function loadCartState(db: D1Database, userId: string): Promise<Car
       .all<CartItemRow>(),
     cart.restaurant_id
       ? db
-          .prepare("SELECT id, name, delivery_mode FROM restaurants WHERE id = ?")
+          .prepare("SELECT id, name, delivery_mode, logo_image_id, image_url FROM restaurants WHERE id = ?")
           .bind(cart.restaurant_id)
-          .first<{ id: string; name: string; delivery_mode: string }>()
+          .first<{ id: string; name: string; delivery_mode: string; logo_image_id: string | null; image_url: string | null }>()
       : Promise.resolve(null),
     cart.promo_id
       ? db.prepare("SELECT * FROM promos WHERE id = ?").bind(cart.promo_id).first<PromoRow>()
@@ -170,7 +170,13 @@ export function serializeCart(state: CartState) {
     ? computePromo(state.promo, state.subtotalPoisha, 0)
     : { applicable: false, itemDiscountPoisha: 0 };
   return {
-    restaurant: state.restaurant,
+    restaurant: state.restaurant
+      ? {
+          ...state.restaurant,
+          logoImageId: state.restaurant.logo_image_id ?? null,
+          imageUrl: state.restaurant.image_url ?? null,
+        }
+      : null,
     promo: state.promo
       ? { code: state.promo.code, type: state.promo.type, value: state.promo.value }
       : null,
@@ -216,7 +222,8 @@ app.post("/items", async (c) => {
   const b = body as Record<string, unknown>;
   const menuItemId = typeof b.menuItemId === "string" ? b.menuItemId : "";
   const qty = b.qty === undefined ? 1 : b.qty;
-  const note = typeof b.note === "string" ? b.note.slice(0, 200) : null;
+  const noteRaw = typeof b.note === "string" ? b.note.trim() : null;
+  const note = noteRaw && noteRaw !== "null" ? noteRaw.slice(0, 200) : null;
   const optionIdsRaw = Array.isArray(b.optionIds) ? b.optionIds.filter((x): x is string => typeof x === "string") : [];
   if (!menuItemId || typeof qty !== "number" || !Number.isInteger(qty) || qty < 1 || qty > 20) {
     return c.json({ error: "menu_item_and_valid_qty_required" }, 400);
@@ -315,8 +322,23 @@ app.patch("/items/:itemId", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const body = await c.req.json().catch(() => ({}));
-  const qty = (body as Record<string, unknown>).qty;
-  if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 0 || qty > 20) {
+  const b = body as Record<string, unknown>;
+  const hasNote = Object.prototype.hasOwnProperty.call(b, "note");
+  let noteValue: string | null = null;
+  if (hasNote) {
+    if (b.note === null) noteValue = null;
+    else if (typeof b.note === "string") {
+      const trimmed = b.note.trim();
+      noteValue = trimmed === "" || trimmed === "null" ? null : trimmed.slice(0, 200);
+    } else {
+      return c.json({ error: "valid_note_required" }, 400);
+    }
+  }
+  const qty = b.qty;
+  if (qty !== undefined && (typeof qty !== "number" || !Number.isInteger(qty) || qty < 0 || qty > 20)) {
+    return c.json({ error: "valid_qty_required" }, 400);
+  }
+  if (qty === undefined && !hasNote) {
     return c.json({ error: "valid_qty_required" }, 400);
   }
   const cart = await ensureCart(c.env.DB, user.id);
@@ -324,8 +346,12 @@ app.patch("/items/:itemId", async (c) => {
   if (qty === 0) {
     await c.env.DB.prepare("DELETE FROM cart_items WHERE id = ? AND cart_id = ?").bind(itemId, cart.id).run();
   } else {
-    await c.env.DB.prepare("UPDATE cart_items SET qty = ? WHERE id = ? AND cart_id = ?")
-      .bind(qty, itemId, cart.id)
+    const sets: string[] = [];
+    const binds: Array<string | number | null> = [];
+    if (qty !== undefined) { sets.push("qty = ?"); binds.push(qty); }
+    if (hasNote) { sets.push("note = ?"); binds.push(noteValue); }
+    await c.env.DB.prepare(`UPDATE cart_items SET ${sets.join(", ")} WHERE id = ? AND cart_id = ?`)
+      .bind(...binds, itemId, cart.id)
       .run();
   }
   // If the last item was removed, detach the restaurant/promo so a fresh cart can start.

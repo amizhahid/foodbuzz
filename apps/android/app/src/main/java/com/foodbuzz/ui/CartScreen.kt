@@ -33,6 +33,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +74,8 @@ fun CartScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var promoInput by remember { mutableStateOf("") }
+    var noteEditingItemId by remember { mutableStateOf<String?>(null) }
+    var noteDraft by remember { mutableStateOf("") }
     var deliverTo by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -220,6 +223,17 @@ fun CartScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 21.dp)
+                                    val logoModel = com.foodbuzz.data.ApiClient.absoluteImageUrl(
+                                        current.restaurantLogoImageId?.let { "/v1/partner/images/$it" } ?: current.restaurantImageUrl,
+                                    )
+                                    if (!logoModel.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = logoModel,
+                                            contentDescription = restaurantName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.width(11.dp))
                                 Text(
@@ -268,7 +282,7 @@ fun CartScreen(
                                     FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 42.dp)
                                     if (!item.imageUrl.isNullOrBlank()) {
                                         AsyncImage(
-                                            model = item.imageUrl,
+                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
                                             contentDescription = item.name,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
@@ -296,8 +310,23 @@ fun CartScreen(
                                                     color = Color(0xFF756B78),
                                                 )
                                             }
-                                            item.note?.takeIf { it.isNotBlank() }?.let {
+                                            val validNote = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                                            validNote?.let {
                                                 Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    noteEditingItemId = item.id
+                                                    noteDraft = validNote ?: ""
+                                                },
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                            ) {
+                                                Text(
+                                                    if (validNote != null) "Edit note" else "Add note",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Maroon,
+                                                )
                                             }
                                         }
                                         Spacer(Modifier.width(8.dp))
@@ -408,7 +437,55 @@ fun CartScreen(
         }
         }
     }
+    noteEditingItemId?.let { editingId ->
+        val editingItem = cart?.items?.firstOrNull { it.id == editingId }
+        AlertDialog(
+            onDismissRequest = { noteEditingItemId = null },
+            title = { Text("Item note") },
+            text = {
+                Column {
+                    editingItem?.let { Text(it.name, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = noteDraft,
+                        onValueChange = { if (it.length <= 200) noteDraft = it },
+                        label = { Text("Special instructions (${noteDraft.length}/200)") },
+                        placeholder = { Text("Less spicy, no onion, extra sauce…") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        val targetId = editingId
+                        val toSave = noteDraft.trim().ifBlank { null }
+                        noteEditingItemId = null
+                        runBusy { ApiClient.patchCartItemNote(targetId, toSave) }
+                    },
+                ) { Text("Save", fontWeight = FontWeight.ExtraBold, color = Maroon) }
+            },
+            dismissButton = {
+                Row {
+                    if (!editingItem?.note.isNullOrBlank()) {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                val targetId = editingId
+                                noteEditingItemId = null
+                                runBusy { ApiClient.patchCartItemNote(targetId, null) }
+                            },
+                        ) { Text("Clear note", color = Color(0xFFB4232E)) }
+                    }
+                    TextButton(onClick = { noteEditingItemId = null }) { Text("Cancel") }
+                }
+            },
+        )
+    }
 }
+
 
 @Composable
 private fun StepperButton(label: String, enabled: Boolean, onClick: () -> Unit) {
@@ -427,4 +504,5 @@ private fun StepperButton(label: String, enabled: Boolean, onClick: () -> Unit) 
             color = if (enabled) Maroon else Color(0xFFB8AB9E),
         )
     }
+
 }

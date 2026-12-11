@@ -135,6 +135,8 @@ data class CartItem(
 data class CartState(
     val restaurantId: String?,
     val restaurantName: String?,
+    val restaurantLogoImageId: String? = null,
+    val restaurantImageUrl: String? = null,
     val promoCode: String?,
     val items: List<CartItem>,
     val itemCount: Int,
@@ -1363,7 +1365,7 @@ object ApiClient {
                 imageUrl = item.optStr("imageUrl"),
                 unitPricePoisha = item.optInt("unitPricePoisha"),
                 qty = item.optInt("qty"),
-                note = item.optString("note").ifBlank { null },
+                note = item.optStr("note"),
                 modifiers = parseModifiers(item.optJSONArray("modifiers")),
                 lineTotalPoisha = item.optInt("lineTotalPoisha"),
             )
@@ -1371,6 +1373,8 @@ object ApiClient {
         return CartState(
             restaurantId = restaurant?.optString("id")?.ifBlank { null },
             restaurantName = restaurant?.optString("name"),
+            restaurantLogoImageId = restaurant?.optStr("logoImageId") ?: restaurant?.optStr("logo_image_id"),
+            restaurantImageUrl = restaurant?.optStr("imageUrl") ?: restaurant?.optStr("image_url"),
             promoCode = promo?.optString("code")?.ifBlank { null },
             items = items,
             itemCount = json.optInt("itemCount"),
@@ -1394,6 +1398,9 @@ object ApiClient {
         if (!note.isNullOrBlank()) body.put("note", note)
         return parseCart(request("/v1/cart/items", "POST", body, auth = true))
     }
+
+    suspend fun patchCartItemNote(itemId: String, note: String?): CartState =
+        parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("note", note ?: JSONObject.NULL), auth = true))
 
     suspend fun patchCartItem(itemId: String, qty: Int): CartState =
         parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("qty", qty), auth = true))
@@ -1481,7 +1488,7 @@ object ApiClient {
                 unitPricePoisha = item.optInt("unitPricePoisha"),
                 qty = item.optInt("qty"),
                 modifiers = parseModifiers(item.optJSONArray("modifiers")),
-                note = item.optString("note").ifBlank { null },
+                note = item.optStr("note"),
                 lineTotalPoisha = item.optInt("lineTotalPoisha"),
             )
         }
