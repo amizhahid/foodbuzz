@@ -1,4 +1,4 @@
-const API_BASE: string = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8787").replace(/\/+$/, "");
+export const API_BASE: string = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8787").replace(/\/+$/, "");
 
 export interface SessionUser {
   email: string;
@@ -125,7 +125,9 @@ async function rawFetch(path: string, init: RequestInit): Promise<Json> {
   });
   const json = (await res.json().catch(() => ({}))) as Json;
   if (!res.ok) {
-    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+    const code = typeof json.error === "string" ? json.error : `http_${res.status}`;
+    const errs = (json as { errors?: unknown }).errors;
+    throw new Error(Array.isArray(errs) && errs.length ? `${code}: ${errs.join("; ")}` : code);
   }
   return json;
 }

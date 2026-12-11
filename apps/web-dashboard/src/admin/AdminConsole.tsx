@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, formatTaka, formatTime, friendlyError } from "../api";
+import { api, API_BASE, formatTaka, formatTime, friendlyError } from "../api";
 import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
 import { StatusPill } from "../ui";
 
@@ -21,6 +21,8 @@ export default function AdminConsole() {
   const [rcData, setRcData] = useState<AnyRow>(null);
   const [draftText, setDraftText] = useState("");
   const [rcNote, setRcNote] = useState("");
+  const [rcPreviewSource, setRcPreviewSource] = useState<"draft" | "published">("draft");
+  const [rcDiscovery, setRcDiscovery] = useState<AnyRow[]>([]);
 
   const loadOrders = useCallback(async () => {
     const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
@@ -64,6 +66,10 @@ export default function AdminConsole() {
       setRcData(d);
       const cfg = d.draft?.config ?? d.current?.config;
       if (cfg) setDraftText(JSON.stringify(cfg, null, 2));
+      try {
+        const disc = await api.get("/v1/discovery/home");
+        setRcDiscovery(Array.isArray(disc.sections) ? disc.sections : []);
+      } catch { setRcDiscovery([]); }
     } catch {
       setRcData(null);
     }
@@ -117,12 +123,58 @@ export default function AdminConsole() {
   const draftObj: AnyRow = (() => {
     try { return draftText ? JSON.parse(draftText) : null; } catch { return null; }
   })();
+  const previewCfg: AnyRow = rcPreviewSource === "draft" ? draftObj : rcData?.current?.config;
+  const previewEntries: AnyRow[] = previewCfg ? previewApplied(previewCfg) : [];
+  const previewTheme: AnyRow = previewCfg?.theme ?? {};
 
   function updateDraft(mutator: (cfg: AnyRow) => void) {
     if (!draftObj) { setError("Draft JSON is not valid yet."); return; }
     const next = JSON.parse(JSON.stringify(draftObj));
     mutator(next);
     setDraftText(JSON.stringify(next, null, 2));
+  }
+
+  function setCardField(idx: number, key: string, val: unknown) {
+    updateDraft((cfg) => {
+      const target = cfg.homepage.sections[idx];
+      target.card = { ...(target.card ?? {}), [key]: val };
+    });
+  }
+
+  function rcImage(url: string | null | undefined): string | null {
+    if (!url) return null;
+    return url.startsWith("http") ? url : API_BASE + url;
+  }
+
+  // Mirror of Android applyRemoteConfig for the live preview.
+  function previewApplied(cfg: AnyRow): AnyRow[] {
+    if (!cfg) return [];
+    if (cfg.features?.new_homepage === false) return rcDiscovery.map((disc) => ({ cfg: null, disc }));
+    const feats: AnyRow = cfg.features ?? {};
+    const gated = (d: AnyRow) =>
+      (d.key === "featured_restaurants" && feats.featured_restaurants === false) ||
+      (d.key === "featured_products" && feats.featured_products === false) ||
+      (d.key === "promotional_collections" && feats.promotions === false) ||
+      (d.type === "collection" && feats.time_collections === false);
+    const matches = (c: AnyRow, d: AnyRow) =>
+      c.id === "nearby" ? d.key === "restaurants_nearby"
+      : c.id === "promotions" ? d.key === "promotional_collections"
+      : c.id === "collections" ? d.type === "collection"
+      : c.id === "featured_food" || c.id === "featured_products" ? d.key === "featured_products"
+      : c.id === "fast" ? d.key === "fast_delivery"
+      : d.key === c.id;
+    const out: AnyRow[] = [];
+    const used = new Set<string>();
+    for (const c of cfg.homepage?.sections ?? []) {
+      if (c.id === "categories") { if (c.visible !== false) out.push({ cfg: c, disc: null, categories: true }); continue; }
+      if (c.visible === false) continue;
+      for (const d of rcDiscovery) {
+        if (used.has(d.key) || gated(d)) continue;
+        if (matches(c, d)) { out.push({ cfg: c, disc: d }); used.add(d.key); }
+      }
+    }
+    for (const d of rcDiscovery) if (!used.has(d.key) && !gated(d)) out.push({ cfg: null, disc: d });
+    return out;
   }
 
   function parseDraftOrFail(): AnyRow | null {
@@ -545,7 +597,7 @@ export default function AdminConsole() {
 
             <h4 style={{ marginTop: 16 }}>Features</h4>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
-              {["featured_restaurants", "customer_reviews", "time_collections", "new_homepage", "announcements"].map((f) => (
+              {["featured_restaurants", "featured_products", "promotions", "customer_reviews", "time_collections", "explore_filters", "new_homepage", "announcements"].map((f) => (
                 <label key={f} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <input
                     type="checkbox"
@@ -573,6 +625,43 @@ export default function AdminConsole() {
               onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), message: e.target.value }; })}
               style={{ display: "block", width: "100%", maxWidth: 560, marginTop: 8 }}
             />
+
+            <h4 style={{ marginTop: 16 }}>Design tokens (theme)</h4>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "end" }}>
+              {["primary_color", "secondary_color", "orange_color", "gold_color", "cream_color", "announcement_color"].map((tk) => (
+                <label key={tk} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                  {tk}
+                  <input
+                    type="color"
+                    value={String(draftObj?.theme?.[tk] ?? "#780020").toLowerCase()}
+                    onChange={(e) => updateDraft((cfg) => { cfg.theme = { ...(cfg.theme ?? {}), [tk]: e.target.value }; })}
+                  />
+                </label>
+              ))}
+              {([["card_radius_dp", 18], ["section_spacing_dp", 12], ["card_spacing_dp", 12]] as Array<[string, number]>).map(([tk, def]) => (
+                <label key={tk} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                  {tk}
+                  <input
+                    type="number"
+                    style={{ width: 90 }}
+                    value={draftObj?.theme?.[tk] ?? def}
+                    onChange={(e) => updateDraft((cfg) => { const v = Number(e.target.value); if (Number.isInteger(v)) cfg.theme = { ...(cfg.theme ?? {}), [tk]: v }; })}
+                  />
+                </label>
+              ))}
+              {([["section_title_sp", 17], ["card_title_sp", 15]] as Array<[string, number]>).map(([tk, def]) => (
+                <label key={tk} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                  {tk}
+                  <input
+                    type="number"
+                    style={{ width: 90 }}
+                    value={draftObj?.theme?.typography?.[tk] ?? def}
+                    onChange={(e) => updateDraft((cfg) => { const v = Number(e.target.value); if (Number.isInteger(v)) cfg.theme = { ...(cfg.theme ?? {}), typography: { ...(cfg.theme?.typography ?? {}), [tk]: v } }; })}
+                  />
+                </label>
+              ))}
+            </div>
+            <p className="muted">Defaults match current FoodBuzz branding. Rating row is always shown (brand rule) — it cannot be disabled remotely.</p>
 
             <h4 style={{ marginTop: 16 }}>Homepage sections (order, visibility, title, limit)</h4>
             {(draftObj?.homepage?.sections ?? []).map((sec: AnyRow, idx: number) => (
@@ -615,8 +704,213 @@ export default function AdminConsole() {
                 >
                   ↓
                 </button>
+                <div style={{ flexBasis: "100%", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginTop: 2 }}>
+                  <label>Layout
+                    <select value={sec.layout ?? "carousel"} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].layout = e.target.value; })}>
+                      <option value="carousel">Carousel</option>
+                      <option value="grid">Grid</option>
+                    </select>
+                  </label>
+                  <label>Empty
+                    <select value={sec.empty_behavior ?? "hide"} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].empty_behavior = e.target.value; })}>
+                      <option value="hide">Hide</option>
+                      <option value="placeholder">Placeholder</option>
+                    </select>
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <input type="checkbox" checked={sec.see_all !== false} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].see_all = e.target.checked; })} /> See All
+                  </label>
+                  <label>Card variant
+                    <select value={sec.card?.variant ?? "standard"} onChange={(e) => setCardField(idx, "variant", e.target.value)}>
+                      <option value="standard">Standard</option>
+                      <option value="compact">Compact</option>
+                      <option value="wide">Wide</option>
+                    </select>
+                  </label>
+                  <label>Density
+                    <select value={sec.card?.density ?? "comfortable"} onChange={(e) => setCardField(idx, "density", e.target.value)}>
+                      <option value="comfortable">Comfortable</option>
+                      <option value="compact">Compact</option>
+                    </select>
+                  </label>
+                  <label>Image
+                    <select value={sec.card?.image_aspect ?? "standard"} onChange={(e) => setCardField(idx, "image_aspect", e.target.value)}>
+                      <option value="standard">Standard</option>
+                      <option value="wide">Wide 16:9</option>
+                      <option value="square">Square</option>
+                      <option value="portrait">Portrait</option>
+                    </select>
+                  </label>
+                  {([["show_review_count", "Review count"], ["show_delivery_time", "Delivery time"], ["show_min_order", "Min order"], ["show_offer", "Offer badge"]] as Array<[string, string]>).map(([k, label]) => (
+                    <label key={k} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={(sec.card?.[k] ?? true) !== false}
+                        onChange={(e) => setCardField(idx, k, e.target.checked)}
+                      /> {label}
+                    </label>
+                  ))}
+                  <input
+                    type="text"
+                    placeholder="Banner image URL (collections)"
+                    value={sec.imageUrl ?? ""}
+                    onChange={(e) => updateDraft((cfg) => { if (e.target.value) cfg.homepage.sections[idx].imageUrl = e.target.value; else delete cfg.homepage.sections[idx].imageUrl; })}
+                    style={{ width: 240 }}
+                  />
+                  {sec.imageUrl && <img src={rcImage(sec.imageUrl) ?? ""} alt="" style={{ height: 28, borderRadius: 6, objectFit: "cover" }} />}
+                  {sec.id === "categories" && (
+                    <>
+                      <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        <input type="checkbox" checked={sec.show_more !== false} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].show_more = e.target.checked; })} /> More button
+                      </label>
+                      <label>Icon style
+                        <select value={sec.icon_style ?? "tile"} onChange={(e) => updateDraft((cfg) => { cfg.homepage.sections[idx].icon_style = e.target.value; })}>
+                          <option value="tile">Tile</option>
+                          <option value="circle">Circle</option>
+                          <option value="plain">Plain</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
+                </div>
               </div>
             ))}
+
+
+            <h4 style={{ marginTop: 20 }}>Live preview (mobile)</h4>
+            <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+              <button className="secondary small" disabled={rcPreviewSource === "draft"} onClick={() => setRcPreviewSource("draft")}>Draft</button>
+              <button className="secondary small" disabled={rcPreviewSource === "published"} onClick={() => setRcPreviewSource("published")}>Published</button>
+              <span className="muted">Showing {rcPreviewSource} configuration with live discovery data</span>
+            </div>
+            {!draftObj && rcPreviewSource === "draft" && <p className="error">Draft JSON is invalid — preview unavailable for draft.</p>}
+            <div style={{
+              width: 390, maxWidth: "100%", border: "1px solid var(--border)", borderRadius: 28,
+              background: String(previewTheme.cream_color ?? "#FFF9F2"), padding: 14, overflow: "hidden",
+            }}>
+              {previewCfg?.features?.announcements !== false && previewCfg?.homepage?.announcement?.visible && previewCfg?.homepage?.announcement?.message && (
+                <div style={{
+                  background: String(previewTheme.announcement_color ?? previewTheme.primary_color ?? "#780020"),
+                  color: "#fff", borderRadius: 14, padding: "10px 12px", fontSize: 13, marginBottom: 12,
+                  display: "flex", alignItems: "center", gap: 8,
+                }}>
+                  {rcImage(previewCfg.homepage.announcement.imageUrl) && (
+                    <img src={rcImage(previewCfg.homepage.announcement.imageUrl) ?? ""} alt="" style={{ width: 36, height: 36, borderRadius: 10, objectFit: "cover" }} />
+                  )}
+                  <span>{previewCfg.homepage.announcement.message}</span>
+                </div>
+              )}
+              {previewEntries.map((entry, ei) => {
+                const csec: AnyRow = entry.cfg;
+                const disc: AnyRow = entry.disc;
+                const card: AnyRow = csec?.card ?? {};
+                const theme: AnyRow = previewTheme;
+                const radius = Number(card.radius_dp ?? theme.card_radius_dp ?? 18);
+                const imgH = Number(card.image_height_dp ?? (card.image_aspect === "wide" ? 84 : card.image_aspect === "square" ? 120 : card.image_aspect === "portrait" ? 150 : 84));
+                const title = csec?.title ?? disc?.title ?? (entry.categories ? "Shop by category" : "");
+                const limit = Number(csec?.limit ?? 50);
+                const rests: AnyRow[] = ((disc?.items ?? disc?.restaurants ?? []) as AnyRow[]).slice(0, limit);
+                const prods: AnyRow[] = ((disc?.products ?? []) as AnyRow[]).slice(0, limit);
+                const promos: AnyRow[] = ((disc?.items ?? []) as AnyRow[]).slice(0, limit);
+                const isEmpty = !entry.categories && rests.length === 0 && prods.length === 0 && promos.length === 0;
+                const catLabels = ["Biryani", "Grill & Kebab", "Burgers", "Pizza", "Bengali", "Haleem", "Tea & Coffee", "Healthy", "Drinks", "Desserts", "Chicken", "Beef", "Fish", "Snacks"];
+                const catKeys = ["biryani", "kebab", "burger", "pizza", "bengali", "haleem", "tea", "salad", "drink", "dessert", "chicken", "beef", "fish", "snacks"];
+                const orderedCats = catLabels.map((label, i) => ({ label, key: catKeys[i] }))
+                  .sort((a, b) => {
+                    const ord: string[] = csec?.order ?? [];
+                    const ia = ord.indexOf(a.key); const ib = ord.indexOf(b.key);
+                    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+                  })
+                  .slice(0, Number(csec?.limit ?? 4));
+                const restCard = (r: AnyRow) => (
+                  <div key={r.id} style={{ background: "#fff", borderRadius: radius, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,.08)", flex: "0 0 auto", width: csec?.layout === "grid" ? "100%" : 200 }}>
+                    {r.imageUrl
+                      ? <img src={r.imageUrl} alt="" style={{ width: "100%", height: imgH, objectFit: "cover", display: "block" }} />
+                      : <div style={{ height: imgH, background: "#F8EFD9", display: "flex", alignItems: "center", justifyContent: "center", color: "#780020", fontWeight: 800 }}>FB</div>}
+                    <div style={{ padding: card.density === "compact" ? 8 : 10 }}>
+                      <div style={{ fontWeight: 700, fontSize: Number(theme.card_title_sp ?? 15), color: "#24132F", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.name}</div>
+                      <div style={{ fontSize: 12, color: "#756B78", marginTop: 3 }}>
+                        <span style={{ color: String(theme.gold_color ?? "#FFB629"), fontWeight: 700 }}>★</span>{" "}
+                        {Number(r.ratingAvg ?? 0).toFixed(1)}{card.show_review_count !== false ? ` (${r.ratingCount ?? 0} reviews)` : ""}
+                        {card.show_delivery_time !== false && r.etaMinutes ? ` · ~${r.etaMinutes} min` : ""}
+                        {card.show_min_order !== false ? ` · Min ${formatTaka(r.minOrderPoisha ?? 0)}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                );
+                const promoCard = (pr: AnyRow) => (
+                  <div key={pr.id} style={{
+                    borderRadius: radius, color: "#fff", padding: 14, flex: "0 0 auto", width: csec?.layout === "grid" ? "100%" : 220,
+                    background: pr.type === "free_delivery" ? String(theme.orange_color ?? "#FF7100") : String(theme.primary_color ?? "#780020"),
+                  }}>
+                    <div style={{ fontWeight: 800, fontStyle: "italic" }}>
+                      {pr.type === "percent" ? `${pr.value}% OFF` : pr.type === "flat" ? `${formatTaka(pr.value)} OFF` : "Free delivery"}
+                    </div>
+                    <div style={{ fontSize: 12, opacity: 0.9 }}>{pr.code}</div>
+                  </div>
+                );
+                const prodCard = (pr: AnyRow) => (
+                  <div key={pr.id} style={{ background: "#fff", borderRadius: radius, overflow: "hidden", flex: "0 0 auto", width: 150 }}>
+                    {pr.imageUrl
+                      ? <img src={pr.imageUrl} alt="" style={{ width: "100%", height: 80, objectFit: "cover", display: "block" }} />
+                      : <div style={{ height: 80, background: "#F8EFD9" }} />}
+                    <div style={{ padding: 8, fontSize: 12 }}>
+                      <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{pr.name}</div>
+                      <div>{formatTaka(pr.pricePoisha ?? 0)}</div>
+                    </div>
+                  </div>
+                );
+                return (
+                  <div key={ei} style={{ marginBottom: Number(theme.section_spacing_dp ?? 12) }}>
+                    <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
+                      <div style={{ fontWeight: 800, fontSize: Number(theme.section_title_sp ?? 17), color: "#24132F" }}>{title}</div>
+                      {!entry.categories && csec?.see_all !== false && disc?.type !== "promo_carousel" && disc?.type !== "product_carousel" && (
+                        <span style={{ color: String(theme.primary_color ?? "#780020"), fontSize: 13, fontWeight: 700 }}>See All</span>
+                      )}
+                    </div>
+                    {csec?.description && <div style={{ fontSize: 12, color: "#756B78", marginTop: 2 }}>{csec.description}</div>}
+                    {entry.categories ? (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                        {orderedCats.map((c) => (
+                          <span key={c.key} style={{
+                            padding: "6px 10px", fontSize: 12, fontWeight: 600, background: "#fff",
+                            borderRadius: csec?.icon_style === "circle" ? 999 : 10, border: "1px solid #F3E4D8",
+                          }}>{c.label}</span>
+                        ))}
+                        {csec?.show_more !== false && <span style={{ padding: "6px 10px", fontSize: 12, fontWeight: 700, color: String(theme.orange_color ?? "#FF7100") }}>More</span>}
+                      </div>
+                    ) : isEmpty ? (
+                      csec?.empty_behavior === "placeholder" && (
+                        <div style={{ marginTop: 8, border: "1px dashed #E9D9C6", borderRadius: radius, padding: 14, textAlign: "center", color: "#756B78", fontSize: 13 }}>
+                          Nothing here right now
+                        </div>
+                      )
+                    ) : disc?.type === "collection" ? (
+                      <div style={{ marginTop: 8 }}>
+                        {(rcImage(csec?.imageUrl ?? disc?.bannerImageUrl)) && (
+                          <img src={rcImage(csec?.imageUrl ?? disc?.bannerImageUrl) ?? ""} alt="" style={{ width: "100%", borderRadius: radius, display: "block", marginBottom: 8 }} />
+                        )}
+                        {prods.length > 0 && <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto" }}>{prods.map(prodCard)}</div>}
+                        {rests.length > 0 && <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto", marginTop: 8 }}>{rests.map(restCard)}</div>}
+                      </div>
+                    ) : disc?.type === "promo_carousel" ? (
+                      csec?.layout === "grid"
+                        ? <div style={{ display: "flex", flexDirection: "column", gap: Number(theme.card_spacing_dp ?? 12), marginTop: 8 }}>{promos.map(promoCard)}</div>
+                        : <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto", marginTop: 8 }}>{promos.map(promoCard)}</div>
+                    ) : disc?.type === "product_carousel" ? (
+                      csec?.layout === "grid"
+                        ? <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: Number(theme.card_spacing_dp ?? 12), marginTop: 8 }}>{prods.map(prodCard)}</div>
+                        : <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto", marginTop: 8 }}>{prods.map(prodCard)}</div>
+                    ) : csec?.layout === "grid" ? (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: Number(theme.card_spacing_dp ?? 12), marginTop: 8 }}>{rests.map(restCard)}</div>
+                    ) : (
+                      <div style={{ display: "flex", gap: Number(theme.card_spacing_dp ?? 12), overflowX: "auto", marginTop: 8 }}>{rests.map(restCard)}</div>
+                    )}
+                  </div>
+                );
+              })}
+              {previewEntries.length === 0 && <p className="muted">No sections to preview (discovery returned none, or config hides all).</p>}
+            </div>
 
             <div style={{ marginTop: 16 }}>
               <label className="muted">Draft JSON (full preview — edits above update this)</label>
