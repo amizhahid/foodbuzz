@@ -589,9 +589,19 @@ app.get("/home", async (c) => {
            WHERE is_active = 1 AND is_open = 1 ORDER BY rating_avg DESC, rating_count DESC LIMIT 16`,
         )
         .all<DiscoveryRestaurantRow>();
-      for (const r of auto.results ?? []) {
+      const pool = auto.results ?? [];
+      for (const r of pool) {
         if (rows.length >= 10) break;
         if (!seen.has(r.id) && !usedRestaurantIds.has(r.id)) { seen.add(r.id); rows.push(r); }
+      }
+      // De-dup is "where alternatives exist": if earlier sections consumed
+      // the whole rated pool, fall back to repeats instead of hiding the
+      // section entirely (pins above always win their slots first).
+      if (rows.length === 0) {
+        for (const r of pool) {
+          if (rows.length >= 10) break;
+          if (!seen.has(r.id)) { seen.add(r.id); rows.push(r); }
+        }
       }
     }
     if (rows.length > 0) {
