@@ -2326,6 +2326,20 @@ object ApiClient {
         request("/v1/admin/reviews/$reviewId", "PATCH", body, auth = true)
     }
 
+    /** Admin remote-configuration management (existing config service). */
+    suspend fun fetchAdminRemoteConfig(): JSONObject =
+        request("/v1/admin/config", auth = true)
+
+    suspend fun saveAdminConfigDraft(config: JSONObject, note: String?) {
+        val body = JSONObject().put("config", config)
+        if (!note.isNullOrBlank()) body.put("note", note)
+        request("/v1/admin/config/draft", "PUT", body, auth = true)
+    }
+
+    suspend fun publishAdminConfig() {
+        request("/v1/admin/config/publish", "POST", JSONObject(), auth = true)
+    }
+
     suspend fun fetchOwnReview(orderId: String): RestaurantReview? {
         val review = request("/v1/orders/$orderId/review", auth = true).optJSONObject("review")
             ?: return null

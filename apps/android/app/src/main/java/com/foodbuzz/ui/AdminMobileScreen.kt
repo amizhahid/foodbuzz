@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,7 +78,7 @@ import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.Order
 import kotlinx.coroutines.launch
 
-private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising, Categories, Reviews }
+private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising, Categories, Reviews, Announcement }
 
 /**
  * Admin mobile app: payment verification, dispatch, rider verification.
@@ -139,6 +140,20 @@ fun AdminMobileScreen(
     var merchSort by remember { mutableStateOf("0") }
     var adminCategories by remember { mutableStateOf<List<com.foodbuzz.data.GlobalCategory>>(emptyList()) }
     var adminReviews by remember { mutableStateOf<List<com.foodbuzz.data.AdminReview>>(emptyList()) }
+    // Home Announcement manager (Next admin; same remote-config draft/publish flow)
+    var annConfigJson by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var annPublishedVersion by remember { mutableStateOf(0) }
+    var annEnabled by remember { mutableStateOf(false) }
+    var annMessage by remember { mutableStateOf("") }
+    var annBgColor by remember { mutableStateOf("#780020") }
+    var annTextColor by remember { mutableStateOf("") }
+    var annIconBgColor by remember { mutableStateOf("") }
+    var annIcon by remember { mutableStateOf("bell") }
+    var annImageUrl by remember { mutableStateOf("") }
+    var annStartText by remember { mutableStateOf("") }
+    var annEndText by remember { mutableStateOf("") }
+    var annError by remember { mutableStateOf<String?>(null) }
+    var showAnnPublishConfirm by remember { mutableStateOf(false) }
     var moderationForId by remember { mutableStateOf<String?>(null) }
     var moderationReason by remember { mutableStateOf("") }
     var catName by remember { mutableStateOf("") }
@@ -195,6 +210,77 @@ fun AdminMobileScreen(
     var confirmCancelId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    fun applyAnnConfig(cfg: org.json.JSONObject?) {
+        val base = cfg ?: return
+        annConfigJson = org.json.JSONObject(base.toString())
+        val ann = base.optJSONObject("homepage")?.optJSONObject("announcement")
+        annEnabled = ann?.optBoolean("visible", false) ?: false
+        annMessage = ann?.optString("message") ?: ""
+        annImageUrl = ann?.optString("imageUrl")?.takeIf { it.isNotBlank() && it != "null" } ?: ""
+        annTextColor = ann?.optString("textColor")?.takeIf { it.isNotBlank() && it != "null" } ?: ""
+        annIconBgColor = ann?.optString("iconBgColor")?.takeIf { it.isNotBlank() && it != "null" } ?: ""
+        annIcon = ann?.optString("icon")?.takeIf { it in listOf("bell", "star", "tag", "gift", "clock", "percent") } ?: "bell"
+        annBgColor = base.optJSONObject("theme")?.optString("announcement_color")?.takeIf { it.isNotBlank() } ?: "#780020"
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        val zone = java.time.ZoneId.of("Asia/Dhaka")
+        annStartText = if (ann != null && !ann.isNull("startAt")) {
+            java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(ann.optLong("startAt")), zone).format(fmt)
+        } else ""
+        annEndText = if (ann != null && !ann.isNull("endAt")) {
+            java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(ann.optLong("endAt")), zone).format(fmt)
+        } else ""
+    }
+
+    fun buildAnnConfig(): org.json.JSONObject? {
+        annError = null
+        val base = annConfigJson
+        if (base == null) {
+            annError = "Configuration not loaded yet — tap Refresh."
+            return null
+        }
+        val hexRe = Regex("^#[0-9A-Fa-f]{6}$")
+        fun hexOk(v: String) = v.isBlank() || hexRe.matches(v.trim())
+        if (!hexOk(annBgColor) || !hexOk(annTextColor) || !hexOk(annIconBgColor)) {
+            annError = "Colors must look like #780020 (or be left blank)."
+            return null
+        }
+        fun parseDhaka(text: String, label: String): Long? {
+            if (text.isBlank()) return null
+            return try {
+                java.time.LocalDateTime.parse(
+                    text.trim(),
+                    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
+                ).atZone(java.time.ZoneId.of("Asia/Dhaka")).toInstant().toEpochMilli()
+            } catch (e: Exception) {
+                annError = "$label must look like 2027-01-10 23:59 (Asia/Dhaka)."
+                -1L
+            }
+        }
+        val startMs = parseDhaka(annStartText, "Start")
+        if (annError != null) return null
+        val endMs = parseDhaka(annEndText, "Expiry")
+        if (annError != null) return null
+        if (startMs != null && endMs != null && endMs <= startMs) {
+            annError = "Expiry must be after Start."
+            return null
+        }
+        val copy = org.json.JSONObject(base.toString())
+        val homepage = copy.optJSONObject("homepage") ?: org.json.JSONObject().also { copy.put("homepage", it) }
+        val ann = homepage.optJSONObject("announcement") ?: org.json.JSONObject()
+        ann.put("visible", annEnabled)
+        ann.put("message", annMessage.take(200))
+        if (annImageUrl.isBlank()) ann.put("imageUrl", org.json.JSONObject.NULL) else ann.put("imageUrl", annImageUrl.trim())
+        if (annTextColor.isBlank()) ann.remove("textColor") else ann.put("textColor", annTextColor.trim())
+        if (annIconBgColor.isBlank()) ann.remove("iconBgColor") else ann.put("iconBgColor", annIconBgColor.trim())
+        ann.put("icon", annIcon)
+        if (startMs == null) ann.remove("startAt") else ann.put("startAt", startMs)
+        if (endMs == null) ann.remove("endAt") else ann.put("endAt", endMs)
+        homepage.put("announcement", ann)
+        val theme = copy.optJSONObject("theme") ?: org.json.JSONObject().also { copy.put("theme", it) }
+        theme.put("announcement_color", annBgColor.trim())
+        return copy
+    }
+
     suspend fun loadAll() {
         error = null
         try {
@@ -210,6 +296,13 @@ fun AdminMobileScreen(
             runCatching { merchCollections = ApiClient.fetchMerchCollections() }
             runCatching { adminCategories = ApiClient.fetchAdminCategories() }
             runCatching { adminReviews = ApiClient.fetchAdminReviews() }
+            if (BuildConfig.IS_NEXT) {
+                runCatching {
+                    val rc = ApiClient.fetchAdminRemoteConfig()
+                    annPublishedVersion = rc.optJSONObject("current")?.optInt("version") ?: 0
+                    applyAnnConfig(rc.optJSONObject("draft")?.optJSONObject("config") ?: rc.optJSONObject("current")?.optJSONObject("config"))
+                }
+            }
             runCatching { restaurantImages = ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
@@ -410,7 +503,7 @@ fun AdminMobileScreen(
 
         Spacer(Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(AdminTab.entries, key = { it.name }) { t ->
+            items(AdminTab.entries.filter { it != AdminTab.Announcement || BuildConfig.IS_NEXT }, key = { it.name }) { t ->
                 val selected = tab == t
                 Box(
                     modifier = Modifier
@@ -1457,6 +1550,204 @@ fun AdminMobileScreen(
                                 )
                             }
                         }
+                    }
+                }
+                AdminTab.Announcement -> {
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Home Announcement", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                Text(
+                                    "Homepage banner in the installed app. Message, background color, icon image and schedule publish immediately (no APK). Text color, icon background and icon names apply with the next approved app release.",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF756B78),
+                                    lineHeight = 16.sp,
+                                )
+                                if (annPublishedVersion > 0) {
+                                    Text("Published config v$annPublishedVersion", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
+                                }
+                                annError?.let { err ->
+                                    Text(err, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB4232E))
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Switch(
+                                        checked = annEnabled,
+                                        onCheckedChange = { annEnabled = it },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = Maroon,
+                                        ),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Visible on homepage", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+                                }
+                                OutlinedTextField(
+                                    value = annMessage,
+                                    onValueChange = { if (it.length <= 200) annMessage = it },
+                                    label = { Text("Message (${annMessage.length}/200)") },
+                                    placeholder = { Text("Welcome to FoodBuzz") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(themeColor(annBgColor, Color(0xFF780020)))
+                                            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(10.dp)),
+                                    )
+                                    OutlinedTextField(
+                                        value = annBgColor,
+                                        onValueChange = { annBgColor = it },
+                                        label = { Text("Background #RRGGBB") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = annTextColor,
+                                    onValueChange = { annTextColor = it },
+                                    label = { Text("Text color #RRGGBB (next app release)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = annIconBgColor,
+                                    onValueChange = { annIconBgColor = it },
+                                    label = { Text("Icon background #RRGGBB (next app release)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text("Icon (next app release; installed app shows uploaded image or bell):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("bell", "star", "tag", "gift", "clock", "percent").forEach { iconName ->
+                                        val selectedIcon = annIcon == iconName
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (selectedIcon) Maroon else Color.White)
+                                                .border(1.dp, if (selectedIcon) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                .clickable { annIcon = iconName }
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        ) {
+                                            Text(
+                                                iconName.replaceFirstChar { it.uppercase() },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selectedIcon) Color.White else Color(0xFF756B78),
+                                            )
+                                        }
+                                    }
+                                }
+                                Text("Icon image (optional — replaces bell in installed app):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                                if (annImageUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = ApiClient.absoluteImageUrl(annImageUrl),
+                                        contentDescription = null,
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)),
+                                    )
+                                }
+                                FoodBuzzImagePicker(
+                                    onImage = { bytes, mime ->
+                                        act("ann-image") {
+                                            val id = ApiClient.uploadAdminImageId(bytes, mime)
+                                            annImageUrl = "/v1/partner/images/$id"
+                                        }
+                                    },
+                                    galleryLabel = "Upload icon image",
+                                    cameraLabel = "Camera",
+                                )
+                                OutlinedTextField(
+                                    value = annImageUrl,
+                                    onValueChange = { annImageUrl = it },
+                                    label = { Text("Icon image URL (blank = bell)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = annStartText,
+                                    onValueChange = { annStartText = it },
+                                    label = { Text("Start (yyyy-MM-dd HH:mm, Asia/Dhaka, optional)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = annEndText,
+                                    onValueChange = { annEndText = it },
+                                    label = { Text("Expiry (yyyy-MM-dd HH:mm, Asia/Dhaka, optional)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text("Preview (exact customer component):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                                AnnouncementBanner(
+                                    announcement = com.foodbuzz.data.RemoteAnnouncement(
+                                        visible = annEnabled,
+                                        message = annMessage.ifBlank { "Announcement preview" },
+                                        imageUrl = annImageUrl.ifBlank { null },
+                                    ),
+                                    colorHex = annBgColor.ifBlank { "#780020" },
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching {
+                                                    val rc = ApiClient.fetchAdminRemoteConfig()
+                                                    annPublishedVersion = rc.optJSONObject("current")?.optInt("version") ?: 0
+                                                    applyAnnConfig(rc.optJSONObject("current")?.optJSONObject("config"))
+                                                    annError = null
+                                                }.onFailure { annError = it.message ?: "Couldn't restore published announcement" }
+                                            }
+                                        },
+                                    ) { Text("Restore published", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon) }
+                                    TextButton(
+                                        enabled = busyId == null,
+                                        onClick = {
+                                            act("ann-save") {
+                                                val cfg = buildAnnConfig() ?: throw IllegalStateException(annError ?: "Invalid announcement")
+                                                ApiClient.saveAdminConfigDraft(cfg, "home announcement (android admin)")
+                                            }
+                                        },
+                                    ) { Text("Save draft", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon) }
+                                    TextButton(
+                                        enabled = busyId == null,
+                                        onClick = { showAnnPublishConfirm = true },
+                                    ) { Text("Publish", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Maroon) }
+                                }
+                                Text(
+                                    "Publishing applies the whole configuration draft. Unpublished changes are never visible to customers.",
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF9A909D),
+                                )
+                            }
+                        }
+                    if (showAnnPublishConfirm) {
+                        AlertDialog(
+                            onDismissRequest = { showAnnPublishConfirm = false },
+                            title = { Text("Publish announcement?") },
+                            text = { Text("The current draft (including this announcement) goes live for installed apps on their next refresh. Rollback stays available in Remote Configuration history.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    showAnnPublishConfirm = false
+                                    act("ann-publish") {
+                                        val cfg = buildAnnConfig() ?: throw IllegalStateException(annError ?: "Invalid announcement")
+                                        ApiClient.saveAdminConfigDraft(cfg, "home announcement (android admin)")
+                                        ApiClient.publishAdminConfig()
+                                    }
+                                }) { Text("Publish", fontWeight = FontWeight.ExtraBold, color = Maroon) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showAnnPublishConfirm = false }) { Text("Cancel") }
+                            },
+                        )
+                    }
                     }
                 }
                 AdminTab.Reviews -> {
