@@ -121,15 +121,26 @@ export async function loadCartState(db: D1Database, userId: string): Promise<Car
   if (!cart) {
     return { cart: null, items: [], subtotalPoisha: 0, itemCount: 0, restaurant: null, promo: null };
   }
-  const rows = await db
-    .prepare(
-      `SELECT ci.id, ci.menu_item_id, ci.qty, ci.note, ci.modifiers_json, ci.unit_price_poisha,
+  const [rows, restaurant, promo] = await Promise.all([
+    db
+      .prepare(
+        `SELECT ci.id, ci.menu_item_id, ci.qty, ci.note, ci.modifiers_json, ci.unit_price_poisha,
               mi.name, mi.image_url
        FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id
        WHERE ci.cart_id = ? ORDER BY ci.created_at`,
-    )
-    .bind(cart.id)
-    .all<CartItemRow>();
+      )
+      .bind(cart.id)
+      .all<CartItemRow>(),
+    cart.restaurant_id
+      ? db
+          .prepare("SELECT id, name, delivery_mode FROM restaurants WHERE id = ?")
+          .bind(cart.restaurant_id)
+          .first<{ id: string; name: string; delivery_mode: string }>()
+      : Promise.resolve(null),
+    cart.promo_id
+      ? db.prepare("SELECT * FROM promos WHERE id = ?").bind(cart.promo_id).first<PromoRow>()
+      : Promise.resolve(null),
+  ]);
 
   const items: CartItemEnriched[] = (rows.results ?? []).map((r) => ({
     id: r.id,
@@ -142,16 +153,6 @@ export async function loadCartState(db: D1Database, userId: string): Promise<Car
     modifiers: parseModifiers(r.modifiers_json),
     lineTotalPoisha: r.unit_price_poisha * r.qty,
   }));
-
-  const restaurant = cart.restaurant_id
-    ? await db
-        .prepare("SELECT id, name, delivery_mode FROM restaurants WHERE id = ?")
-        .bind(cart.restaurant_id)
-        .first<{ id: string; name: string; delivery_mode: string }>()
-    : null;
-  const promo = cart.promo_id
-    ? await db.prepare("SELECT * FROM promos WHERE id = ?").bind(cart.promo_id).first<PromoRow>()
-    : null;
 
   return {
     cart,
