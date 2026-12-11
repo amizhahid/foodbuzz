@@ -21,6 +21,7 @@ import homeApp from "./routes/home";
 import profileApp, { usersApp } from "./routes/profile";
 import discoveryApp, { cuisinesByRestaurant, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
 import categoriesApp from "./routes/categories";
+import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
 
 export { OrderTracker } from "./lib/tracking";
@@ -67,6 +68,7 @@ app.route("/v1/profile", profileApp);
 app.route("/v1/users", usersApp);
 app.route("/v1/discovery", discoveryApp);
 app.route("/v1/categories", categoriesApp);
+app.route("/v1", remoteConfigApp);
 
 const nowMs = () => Date.now();
 const OTP_TTL_MS = 10 * 60 * 1000;
