@@ -270,7 +270,7 @@ fun RestaurantMobileScreen(
         } catch (e: ApiException) {
             if (e.code == "not_a_partner") notPartner = true else error = friendlyError(e.code)
         } catch (e: Exception) {
-            error = e.message ?: "Couldn't load your restaurant"
+            error = e.message ?: if (BuildConfig.IS_NEXT) "Couldn't load your business" else "Couldn't load your restaurant"
         } finally {
             loading = false
         }
@@ -844,7 +844,13 @@ fun RestaurantMobileScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("No restaurant linked", fontWeight = FontWeight.Bold)
-                        Text("This account isn't the owner of a FoodBuzz restaurant yet. Ask FoodBuzz ops to link your restaurant, then sign in again.")
+                        Text(
+                            if (BuildConfig.IS_NEXT) {
+                                "This account isn't linked to a FoodBuzz business yet. Ask FoodBuzz ops to link your restaurant or grocery shop, then sign in again."
+                            } else {
+                                "This account isn't the owner of a FoodBuzz restaurant yet. Ask FoodBuzz ops to link your restaurant, then sign in again."
+                            },
+                        )
                     }
                 }
             }

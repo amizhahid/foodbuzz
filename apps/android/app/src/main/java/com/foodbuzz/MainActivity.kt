@@ -592,9 +592,14 @@ private fun WorkspacePicker(
                         accent = Color(0xFFFFECBB),
                         illustrationRes = FoodBuzzIcons.Store,
                         badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
-                        title = "Restaurant Partner",
-                        subtitle = if (hasPartner) "Manage orders, menu, earnings and restaurant settings."
+                        title = if (BuildConfig.IS_NEXT) "Business Partner" else "Restaurant Partner",
+                        subtitle = if (BuildConfig.IS_NEXT) "Restaurant / Grocery Shop"
+                        else if (hasPartner) "Manage orders, menu, earnings and restaurant settings."
                         else "No restaurant linked to this account yet",
+                        description = if (BuildConfig.IS_NEXT) {
+                            if (hasPartner) "Manage your restaurant or grocery shop, products, orders and earnings."
+                            else "No business linked to this account yet"
+                        } else null,
                         onClick = { onOpen(Workspace.Partner) },
                     )
                     if (isAdmin) {
@@ -645,6 +650,7 @@ private fun WorkspaceChoiceCard(
     badgeTint: Color,
     title: String,
     subtitle: String,
+    description: String? = null,
     onClick: () -> Unit,
 ) {
     Box(
@@ -679,6 +685,10 @@ private fun WorkspaceChoiceCard(
                 Text(title, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
                 Spacer(Modifier.height(3.dp))
                 Text(subtitle, fontSize = 13.5.sp, color = Color(0xFF6B6159), lineHeight = 19.sp)
+                if (description != null) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(description, fontSize = 13.5.sp, color = Color(0xFF6B6159), lineHeight = 19.sp)
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier

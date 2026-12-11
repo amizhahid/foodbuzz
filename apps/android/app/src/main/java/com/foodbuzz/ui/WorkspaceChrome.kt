@@ -657,7 +657,7 @@ fun FoodBuzzHeader(
 )
 
 /**
- * Workspace (Admin / Rider / Restaurant Partner) header: the same global
+ * Workspace (Admin / Rider / Business Partner) header: the same global
  * branding with the workspace name as tagline and no avatar/second row.
  */
 @Composable
