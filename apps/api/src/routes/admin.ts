@@ -3,7 +3,7 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
-import { serializeOrder, serializeOrders } from "./orders";
+import { serializeOrder, serializeOrders, loadParentOrder, serializeParentAsOrder } from "./orders";
 import { cancelActiveOffer, createNextOffer, expireAndAdvance, getAssignmentView } from "../lib/assignment";
 import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
@@ -104,6 +104,13 @@ app.post("/payment-claims/:id/verify", async (c) => {
       .bind(now, String(claim.order_id)),
     eventStatement(c.env.DB, String(claim.order_id), "payment_verified", `${String(claim.method).toUpperCase()} payment verified (TrxID ${String(claim.trx_id)})`, "admin", user.id, now),
   ]);
+  const verifyParentId = (claim as { parent_order_id?: string | null }).parent_order_id;
+  if (verifyParentId) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, verifyParentId),
+      c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE parent_order_id = ?").bind(now, verifyParentId),
+    ]);
+  }
   const verifiedOrder = await c.env.DB.prepare("SELECT user_id FROM orders WHERE id = ?")
     .bind(String(claim.order_id))
     .first<{ user_id: string }>();
@@ -134,6 +141,13 @@ app.post("/payment-claims/:id/reject", async (c) => {
       .bind(now, String(claim.order_id)),
     eventStatement(c.env.DB, String(claim.order_id), "payment_rejected", reason, "admin", user.id, now),
   ]);
+  const rejectParentId = (claim as { parent_order_id?: string | null }).parent_order_id;
+  if (rejectParentId) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'unpaid', updated_at = ? WHERE id = ?").bind(now, rejectParentId),
+      c.env.DB.prepare("UPDATE orders SET payment_status = 'unpaid', updated_at = ? WHERE parent_order_id = ?").bind(now, rejectParentId),
+    ]);
+  }
   const rejectedOrder = await c.env.DB.prepare("SELECT user_id FROM orders WHERE id = ?")
     .bind(String(claim.order_id))
     .first<{ user_id: string }>();
@@ -181,6 +195,19 @@ async function assignRiderToOrder(
   note: string,
 ) {
   const now = Date.now();
+  const parent = await loadParentOrder(db, orderId);
+  if (parent) {
+    const anchor = await db
+      .prepare("SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC LIMIT 1")
+      .bind(orderId)
+      .first<{ id: string }>();
+    const stmts: D1PreparedStatement[] = [
+      db.prepare("UPDATE parent_orders SET rider_id = ?, updated_at = ? WHERE id = ?").bind(riderId, now, orderId),
+    ];
+    if (anchor) stmts.push(eventStatement(db, anchor.id, "rider_assigned", note, "admin", adminId, now));
+    await db.batch(stmts);
+    return;
+  }
   await db.batch([
     db.prepare("UPDATE orders SET rider_id = ?, updated_at = ? WHERE id = ?").bind(riderId, now, orderId),
     eventStatement(db, orderId, "rider_assigned", note, "admin", adminId, now),
@@ -191,6 +218,45 @@ app.post("/orders/:id/auto-dispatch", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const orderId = c.req.param("id");
+  const parentDispatch = await loadParentOrder(c.env.DB, orderId);
+  if (parentDispatch) {
+    if (!["accepted", "preparing", "ready"].includes(parentDispatch.status)) {
+      return c.json({ error: "order_not_ready_for_dispatch", status: parentDispatch.status }, 409);
+    }
+    if (parentDispatch.rider_id) return c.json({ error: "rider_already_assigned" }, 409);
+    const firstStop = await c.env.DB.prepare(
+      `SELECT r.lat AS r_lat, r.lng AS r_lng FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+       WHERE o.parent_order_id = ? ORDER BY o.pickup_sequence ASC, o.placed_at ASC LIMIT 1`,
+    ).bind(parentDispatch.id).first<{ r_lat: number | null; r_lng: number | null }>();
+    const pCandidates = await c.env.DB.prepare(
+      `SELECT rd.id, rd.user_id, rd.current_lat, rd.current_lng, rd.last_seen_at
+       FROM riders rd
+       WHERE rd.is_verified = 1 AND rd.is_active = 1 AND rd.is_online = 1
+         AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('picked_up','on_the_way'))
+         AND NOT EXISTS (SELECT 1 FROM parent_orders p2 WHERE p2.rider_id = rd.id AND p2.status IN ('picked_up','on_the_way'))`,
+    ).all<RiderCandidate>();
+    const pList = pCandidates.results ?? [];
+    if (pList.length === 0) return c.json({ error: "no_rider_available" }, 409);
+    let pChosen = pList[0];
+    let pDistance: number | null = null;
+    const prLat = firstStop?.r_lat ?? null;
+    const prLng = firstStop?.r_lng ?? null;
+    if (prLat != null && prLng != null) {
+      let best: number | null = null;
+      for (const rider of pList) {
+        if (rider.current_lat == null || rider.current_lng == null) continue;
+        const d = haversineKm({ lat: prLat, lng: prLng }, { lat: rider.current_lat, lng: rider.current_lng });
+        if (best == null || d < best) { best = d; pChosen = rider; pDistance = d; }
+      }
+    }
+    await cancelActiveOffer(c.env.DB, c.env, c, parentDispatch.id);
+    await assignRiderToOrder(c.env.DB, parentDispatch.id, pChosen.id, user.id, "Rider auto-assigned (nearest available)");
+    const updatedParent = await loadParentOrder(c.env.DB, parentDispatch.id);
+    return c.json({
+      order: updatedParent ? await serializeParentAsOrder(c.env.DB, updatedParent) : null,
+      rider: { id: pChosen.id, userId: pChosen.user_id, distanceKm: pDistance != null ? Math.round(pDistance * 100) / 100 : null },
+    });
+  }
   const order = await c.env.DB.prepare(
     "SELECT o.*, r.lat AS r_lat, r.lng AS r_lng FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
   ).bind(orderId).first<Record<string, unknown>>();
@@ -209,6 +275,10 @@ app.post("/orders/:id/auto-dispatch", async (c) => {
        AND NOT EXISTS (
          SELECT 1 FROM orders o2
          WHERE o2.rider_id = rd.id AND o2.status IN ('picked_up','on_the_way')
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM parent_orders p2
+         WHERE p2.rider_id = rd.id AND p2.status IN ('picked_up','on_the_way')
        )`,
   ).all<RiderCandidate>();
   const list = candidates.results ?? [];
@@ -241,6 +311,48 @@ app.post("/orders/:id/assign-rider", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const riderId = typeof (body as Record<string, unknown>).riderId === "string" ? (body as Record<string, unknown>).riderId as string : "";
   if (!riderId) return c.json({ error: "rider_id_required" }, 400);
+  const parentAssign = await loadParentOrder(c.env.DB, c.req.param("id"));
+  if (parentAssign) {
+    if (!["accepted", "preparing", "ready"].includes(parentAssign.status)) {
+      return c.json({ error: "order_not_ready_for_dispatch", status: parentAssign.status }, 409);
+    }
+    const parentRider = await c.env.DB.prepare(
+      "SELECT rd.id, rd.user_id, rd.is_verified, rd.is_active, u.display_name AS display_name FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?",
+    ).bind(riderId).first<{ id: string; user_id: string; is_verified: number; is_active: number; display_name: string | null }>();
+    if (!parentRider || parentRider.is_active !== 1) return c.json({ error: "rider_not_found" }, 404);
+    if (parentRider.is_verified !== 1) return c.json({ error: "rider_not_verified" }, 422);
+    const pForce = (body as Record<string, unknown>).force === true;
+    const pReason = typeof (body as Record<string, unknown>).reason === "string"
+      ? ((body as Record<string, unknown>).reason as string).trim().slice(0, 200) : "";
+    if (parentAssign.rider_id === riderId) {
+      const current = await loadParentOrder(c.env.DB, parentAssign.id);
+      return c.json({ order: current ? await serializeParentAsOrder(c.env.DB, current) : null });
+    }
+    let pNote = "Rider assigned by admin";
+    let pPreviousUserId: string | null = null;
+    if (parentAssign.rider_id) {
+      if (!pForce) return c.json({ error: "rider_already_assigned" }, 409);
+      const prev = await c.env.DB.prepare(
+        "SELECT u.display_name AS display_name, u.id AS user_id FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?",
+      ).bind(parentAssign.rider_id).first<{ display_name: string | null; user_id: string }>();
+      pPreviousUserId = prev?.user_id ?? null;
+      pNote = `Rider reassigned by admin: ${prev?.display_name ?? parentAssign.rider_id} -> ${parentRider.display_name ?? riderId}${pReason ? ` (${pReason})` : ""}`;
+    }
+    await cancelActiveOffer(c.env.DB, c.env, c, parentAssign.id);
+    await assignRiderToOrder(c.env.DB, parentAssign.id, riderId, user.id, pNote);
+    pushInBackground(
+      c,
+      sendPushToUser(c.env.DB, c.env, parentRider.user_id, "Delivery assigned", "An admin assigned a delivery order to you", { orderId: parentAssign.id, type: "rider_assigned" }),
+    );
+    if (pPreviousUserId) {
+      pushInBackground(
+        c,
+        sendPushToUser(c.env.DB, c.env, pPreviousUserId, "Assignment changed", "An admin reassigned this delivery to another rider", { orderId: parentAssign.id, type: "rider_reassigned" }),
+      );
+    }
+    const updatedParentAssign = await loadParentOrder(c.env.DB, parentAssign.id);
+    return c.json({ order: updatedParentAssign ? await serializeParentAsOrder(c.env.DB, updatedParentAssign) : null });
+  }
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(c.req.param("id")).first<Record<string, unknown>>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (order.delivery_type !== "platform") return c.json({ error: "restaurant_delivery_order" }, 409);
@@ -1233,9 +1345,19 @@ app.get("/orders/:id/assignment", async (c) => {
 app.get("/riders/available-for-order/:orderId", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
-  const order = await c.env.DB.prepare(
-    "SELECT o.id, o.delivery_type, r.lat AS r_lat, r.lng AS r_lng FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
-  ).bind(c.req.param("orderId")).first<Record<string, unknown>>();
+  const parentAvail = await loadParentOrder(c.env.DB, c.req.param("orderId"));
+  let order: Record<string, unknown> | null = null;
+  if (parentAvail) {
+    const firstStop = await c.env.DB.prepare(
+      `SELECT r.lat AS r_lat, r.lng AS r_lng FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+       WHERE o.parent_order_id = ? ORDER BY o.pickup_sequence ASC, o.placed_at ASC LIMIT 1`,
+    ).bind(parentAvail.id).first<{ r_lat: number | null; r_lng: number | null }>();
+    order = { id: parentAvail.id, delivery_type: "platform", r_lat: firstStop?.r_lat ?? null, r_lng: firstStop?.r_lng ?? null };
+  } else {
+    order = await c.env.DB.prepare(
+      "SELECT o.id, o.delivery_type, r.lat AS r_lat, r.lng AS r_lng FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
+    ).bind(c.req.param("orderId")).first<Record<string, unknown>>();
+  }
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (order.delivery_type !== "platform") return c.json({ error: "restaurant_delivery_order" }, 409);
   const now = Date.now();
@@ -1276,6 +1398,22 @@ app.post("/orders/:id/cancel-assignment-offer", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const orderId = c.req.param("id");
+  const parentCancel = await loadParentOrder(c.env.DB, orderId);
+  if (parentCancel) {
+    const cancelledP = await cancelActiveOffer(c.env.DB, c.env, c, parentCancel.id);
+    if (!cancelledP) return c.json({ error: "no_active_offer" }, 409);
+    const pbody = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const preason = typeof pbody.reason === "string" ? pbody.reason.trim().slice(0, 200) : "";
+    const anchorSub = await c.env.DB.prepare(
+      "SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC LIMIT 1",
+    ).bind(parentCancel.id).first<{ id: string }>();
+    if (anchorSub) {
+      await c.env.DB.prepare(
+        "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, ?, ?, 'admin', ?, ?)",
+      ).bind(randomId(), anchorSub.id, parentCancel.status, `assignment_offer_cancelled${preason ? `: ${preason}` : ""}`, user.id, Date.now()).run();
+    }
+    return c.json({ ok: true });
+  }
   const order = await c.env.DB.prepare("SELECT id, status FROM orders WHERE id = ?").bind(orderId).first<{ id: string; status: string }>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   const cancelled = await cancelActiveOffer(c.env.DB, c.env, c, orderId);
@@ -1292,6 +1430,23 @@ app.post("/orders/:id/retry-assignment", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const orderId = c.req.param("id");
+  const parentRetry = await loadParentOrder(c.env.DB, orderId);
+  if (parentRetry) {
+    if (parentRetry.rider_id) return c.json({ error: "rider_already_assigned" }, 409);
+    if (!["accepted", "preparing", "ready"].includes(parentRetry.status)) {
+      return c.json({ error: "order_not_ready_for_dispatch", status: parentRetry.status }, 409);
+    }
+    const anchorSub = await c.env.DB.prepare(
+      "SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC LIMIT 1",
+    ).bind(parentRetry.id).first<{ id: string }>();
+    if (anchorSub) {
+      await c.env.DB.prepare(
+        "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, ?, 'assignment_retry by admin', 'admin', ?, ?)",
+      ).bind(randomId(), anchorSub.id, parentRetry.status, user.id, Date.now()).run();
+    }
+    const result = await createNextOffer(c.env.DB, c.env, c, parentRetry.id, { force: true });
+    return c.json({ ok: true, assignmentStatus: result.status, offer: result.offer ?? null });
+  }
   const order = await c.env.DB.prepare("SELECT id, status, rider_id FROM orders WHERE id = ?").bind(orderId).first<{ id: string; status: string; rider_id: string | null }>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (order.rider_id) return c.json({ error: "rider_already_assigned" }, 409);
@@ -1304,6 +1459,46 @@ app.post("/orders/:id/retry-assignment", async (c) => {
   ).bind(randomId(), orderId, order.status, user.id, now).run();
   const result = await createNextOffer(c.env.DB, c.env, c, orderId, { force: true });
   return c.json({ ok: true, assignmentStatus: result.status, offer: result.offer ?? null });
+});
+
+// Admin exception: depart a parent delivery before every pickup is
+// confirmed. Remaining ready sub-orders are marked picked up by the system
+// (audited), so the delivery can proceed with one rider.
+app.post("/orders/:id/force-depart", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const parent = await loadParentOrder(c.env.DB, c.req.param("id"));
+  if (!parent) return c.json({ error: "not_parent_order" }, 409);
+  if (!["ready", "picked_up"].includes(parent.status)) {
+    return c.json({ error: "order_not_ready_for_dispatch", status: parent.status }, 409);
+  }
+  if (!parent.rider_id) return c.json({ error: "rider_not_assigned" }, 409);
+  const now = Date.now();
+  const subs = await c.env.DB.prepare(
+    "SELECT id, status FROM orders WHERE parent_order_id = ? AND status NOT IN ('rejected','cancelled','delivered')",
+  ).bind(parent.id).all<{ id: string; status: string }>();
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare("UPDATE parent_orders SET status = 'on_the_way', updated_at = ? WHERE id = ?").bind(now, parent.id),
+  ];
+  for (const sub of subs.results ?? []) {
+    if (sub.status !== "picked_up") {
+      stmts.push(
+        c.env.DB.prepare("UPDATE orders SET status = 'picked_up', updated_at = ? WHERE id = ?").bind(now, sub.id),
+        eventStatement(c.env.DB, sub.id, "picked_up", "Pickup force-confirmed by admin (departed without handover)", "admin", user.id, now),
+      );
+    }
+  }
+  const firstSub = (subs.results ?? [])[0];
+  if (firstSub) {
+    stmts.push(eventStatement(c.env.DB, firstSub.id, "on_the_way", "Admin force-departed the delivery", "admin", user.id, now));
+  }
+  await c.env.DB.batch(stmts);
+  pushInBackground(
+    c,
+    sendPushToUser(c.env.DB, c.env, parent.user_id, `Order ${parent.order_code} update`, "Rider is on the way", { orderId: parent.id, type: "order_status", status: "on_the_way" }),
+  );
+  const updated = await loadParentOrder(c.env.DB, parent.id);
+  return c.json({ order: updated ? await serializeParentAsOrder(c.env.DB, updated) : null });
 });
 
 // ── Branding images (admin-authorized; same shared image store) ─────────────

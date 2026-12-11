@@ -1,8 +1,9 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId } from "../lib/crypto";
 import {
+  computePromo,
   computeTotals,
   deliveryFeePoisha,
   haversineKm,
@@ -12,12 +13,20 @@ import {
 import { isValidLatLng, isValidPhone } from "../lib/validate";
 import {
   isPromoCurrentlyValid,
-  loadCartState,
+  loadCartState, promoBaseSubtotal,
   parseModifiers,
   validatePromoEligibility,
   type PromoRow,
 } from "./cart";
 import { getOrderLocation } from "../lib/tracking";
+import {
+  computeDeliveryFee,
+  getDeliveryPricing,
+  multiVendorGateError,
+  orderPickupStops,
+  routeDistanceKm,
+  type DeliveryPricingConfig,
+} from "../lib/deliveryPricing";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 
 interface OrderRow {
@@ -94,6 +103,7 @@ function composeOrder(
     riderName,
     riderAvatarUrl,
     assignmentStatus,
+    parentOrderId: (order as { parent_order_id?: string | null }).parent_order_id ?? null,
     restaurantRiderName: order.restaurant_rider_name,
     restaurantRiderPhone: order.restaurant_rider_phone,
     scheduledAt: order.scheduled_at,
@@ -352,15 +362,23 @@ app.post("/quote", async (c) => {
   const b = body as Record<string, unknown>;
 
   const state = await loadCartState(c.env.DB, user.id);
-  if (!state.cart || state.items.length === 0 || !state.restaurant) {
+  if (!state.cart || state.items.length === 0 || state.businesses.length === 0) {
     return c.json({ error: "cart_empty" }, 422);
   }
-  const restaurant = await c.env.DB.prepare(
-    "SELECT id, lat, lng, zone_id, delivery_mode FROM restaurants WHERE id = ?",
+  const pricing = await getDeliveryPricing(c.env.DB, c.env);
+  const gateError = multiVendorGateError(pricing, state.businesses.map((b) => b.businessType));
+  if (gateError) return c.json({ error: gateError }, 409);
+  const bizRows = await c.env.DB.prepare(
+    `SELECT id, lat, lng, zone_id, delivery_mode, is_open, is_active FROM restaurants
+     WHERE id IN (${state.businesses.map(() => "?").join(",")})`,
   )
-    .bind(state.restaurant.id)
-    .first<{ id: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string }>();
-  if (!restaurant) return c.json({ error: "restaurant_unavailable" }, 404);
+    .bind(...state.businesses.map((b) => b.restaurantId))
+    .all<{ id: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string; is_open: number; is_active: number }>();
+  const bizById = new Map((bizRows.results ?? []).map((r) => [r.id, r]));
+  if (bizById.size !== state.businesses.length || [...bizById.values()].some((r) => r.is_active !== 1)) {
+    return c.json({ error: "restaurant_unavailable" }, 404);
+  }
+  const restaurant = state.businesses.length === 1 ? bizById.get(state.businesses[0].restaurantId)! : null;
 
   let lat: number | null = null;
   let lng: number | null = null;
@@ -377,45 +395,382 @@ app.post("/quote", async (c) => {
   }
   if (lat == null || lng == null) return c.json({ error: "address_pin_required" }, 422);
 
-  const zoneFee = await findZoneAndFee(c.env.DB, restaurant, { lat, lng });
-  if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
-  if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
+  const destLat = lat as number;
+  const destLng = lng as number;
+  let deliveryFeePoisha: number;
+  let distanceKm: number;
+  let deliveryType: string;
+  let routeKmValue: number | null = null;
+  if (state.businesses.length === 1 && !pricing.enabled) {
+    const zoneFee = await findZoneAndFee(c.env.DB, restaurant!, { lat: destLat, lng: destLng });
+    if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+    if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
+    deliveryFeePoisha = zoneFee.feePoisha;
+    distanceKm = zoneFee.distanceKm;
+    deliveryType =
+      restaurant!.delivery_mode === "restaurant"
+        ? "restaurant"
+        : restaurant!.delivery_mode === "platform"
+          ? "platform"
+          : b.deliveryType === "restaurant"
+            ? "restaurant"
+            : "platform";
+  } else {
+    if (!isInBangladesh({ lat: destLat, lng: destLng })) {
+      return c.json({ error: "outside_bangladesh" }, 422);
+    }
+    if (
+      state.businesses.length > 1 &&
+      state.businesses.some((biz) => bizById.get(biz.restaurantId)?.delivery_mode === "restaurant")
+    ) {
+      return c.json({ error: "multi_vendor_platform_only" }, 422);
+    }
+    const stops = orderPickupStops(
+      state.businesses.map((biz) => {
+        const row = bizById.get(biz.restaurantId);
+        return { businessId: biz.restaurantId, lat: row?.lat ?? null, lng: row?.lng ?? null };
+      }),
+      { lat: destLat, lng: destLng },
+    );
+    routeKmValue = routeDistanceKm(stops, { lat: destLat, lng: destLng });
+    const restCount = state.businesses.filter((biz) => biz.businessType !== "grocery").length;
+    const grocCount = state.businesses.length - restCount;
+    deliveryFeePoisha = computeDeliveryFee(pricing, routeKmValue, restCount, grocCount);
+    distanceKm = routeKmValue;
+    deliveryType =
+      state.businesses.length === 1
+        ? restaurant!.delivery_mode === "restaurant"
+          ? "restaurant"
+          : restaurant!.delivery_mode === "platform"
+            ? "platform"
+            : b.deliveryType === "restaurant"
+              ? "restaurant"
+              : "platform"
+        : "platform";
+  }
 
   let promo: PromoRow | null = null;
   if (state.promo) {
-    const eligibilityError = await validatePromoEligibility(c.env.DB, state.promo, user.id, state.cart?.restaurant_id ?? null);
+    const eligibilityError = await validatePromoEligibility(c.env.DB, state.promo, user.id, state.businesses.map((b) => b.restaurantId));
     if (eligibilityError === "invalid_promo") return c.json({ error: "promo_no_longer_valid" }, 422);
     if (eligibilityError) return c.json({ error: eligibilityError }, 422);
     promo = state.promo;
   }
   const totals = computeTotals({
     subtotalPoisha: state.subtotalPoisha,
-    deliveryFeePoisha: zoneFee.feePoisha,
+    deliveryFeePoisha,
     promo,
+    promoBaseSubtotalPoisha: promo ? promoBaseSubtotal(state) : undefined,
   });
   if (promo && !totals.promoApplicable) {
     return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
   }
 
-  const deliveryType =
-    restaurant.delivery_mode === "restaurant"
-      ? "restaurant"
-      : restaurant.delivery_mode === "platform"
-        ? "platform"
-        : b.deliveryType === "restaurant"
-          ? "restaurant"
-          : "platform";
-
   return c.json({
     subtotalPoisha: state.subtotalPoisha,
     discountPoisha: totals.discountPoisha,
-    deliveryFeePoisha: zoneFee.feePoisha,
+    deliveryFeePoisha,
     totalPoisha: totals.totalPoisha,
-    distanceKm: Math.round(zoneFee.distanceKm * 100) / 100,
+    distanceKm: Math.round(distanceKm * 100) / 100,
+    routeDistanceKm: routeKmValue != null ? Math.round(routeKmValue * 100) / 100 : null,
+    isMultiVendor: state.businesses.length > 1,
+    businesses: state.businesses.map((biz) => ({
+      restaurantId: biz.restaurantId,
+      name: biz.name,
+      businessType: biz.businessType,
+      subtotalPoisha: biz.subtotalPoisha,
+    })),
     deliveryType,
     promoCode: promo?.code ?? null,
   });
 });
+
+
+/**
+ * Multi-vendor checkout: ONE parent delivery order + one vendor sub-order
+ * (existing orders row) per business, ONE delivery fee from the pricing
+ * engine, ONE rider assignment on the parent. Single-vendor checkout keeps
+ * the legacy path below byte-for-byte.
+ */
+async function handleMultiVendorCheckout(
+  c: Context<{ Bindings: Env }>,
+  user: UserRow,
+  b: Record<string, unknown>,
+  state: Awaited<ReturnType<typeof loadCartState>>,
+  opts: {
+    paymentMethod: string;
+    customerName: string | null;
+    customerPhone: string;
+    instructions: string | null;
+    scheduledAt: number | null;
+    idempotencyKey?: string;
+  },
+): Promise<Response> {
+  const { paymentMethod, customerPhone, instructions, scheduledAt, idempotencyKey } = opts;
+  const customerName = opts.customerName ?? user.display_name;
+  if (!state.cart) return c.json({ error: "cart_empty" }, 422);
+  const pricing = await getDeliveryPricing(c.env.DB, c.env);
+  const gateError = multiVendorGateError(pricing, state.businesses.map((x) => x.businessType));
+  if (gateError) return c.json({ error: gateError }, 409);
+
+  // Address resolution (mirrors the single-vendor flow).
+  let addressId: string | null = null;
+  let addressText = typeof b.addressText === "string" ? b.addressText.trim().slice(0, 300) : "";
+  let lat: number | null = null;
+  let lng: number | null = null;
+  if (typeof b.addressId === "string" && b.addressId) {
+    const saved = await c.env.DB.prepare("SELECT * FROM addresses WHERE id = ? AND user_id = ?")
+      .bind(b.addressId, user.id)
+      .first<{ id: string; address_text: string; lat: number | null; lng: number | null }>();
+    if (!saved) return c.json({ error: "address_not_found" }, 404);
+    addressId = saved.id;
+    addressText = saved.address_text;
+    lat = saved.lat;
+    lng = saved.lng;
+  } else {
+    if (!addressText) return c.json({ error: "address_text_required" }, 400);
+    if (isValidLatLng(b.lat, b.lng)) {
+      lat = b.lat as number;
+      lng = b.lng as number;
+    }
+  }
+  if (lat == null || lng == null) return c.json({ error: "address_pin_required" }, 422);
+  if (!isInBangladesh({ lat, lng })) return c.json({ error: "outside_bangladesh" }, 422);
+
+  // Every vendor must be active/open and platform-capable (one FoodBuzz rider).
+  const bizRows = await c.env.DB.prepare(
+    `SELECT id, name, lat, lng, delivery_mode, is_open, is_active, owner_user_id FROM restaurants
+     WHERE id IN (${state.businesses.map(() => "?").join(",")})`,
+  )
+    .bind(...state.businesses.map((x) => x.restaurantId))
+    .all<Record<string, unknown>>();
+  const bizById = new Map((bizRows.results ?? []).map((r) => [String(r.id), r]));
+  for (const biz of state.businesses) {
+    const row = bizById.get(biz.restaurantId);
+    if (!row || row.is_active !== 1) return c.json({ error: "restaurant_unavailable", businessId: biz.restaurantId }, 404);
+    if (row.is_open !== 1) return c.json({ error: "business_closed", businessId: biz.restaurantId }, 409);
+    if (row.delivery_mode === "restaurant") {
+      return c.json({ error: "multi_vendor_platform_only", businessId: biz.restaurantId }, 422);
+    }
+  }
+
+  // Stock revalidation (same semantics as single-vendor checkout).
+  const stockById = new Map<string, number | null>();
+  {
+    const ids = [...new Set(state.items.map((i) => i.menuItemId))];
+    const placeholders = ids.map(() => "?").join(",");
+    const availRows = await c.env.DB.prepare(
+      `SELECT id, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id IN (${placeholders})`,
+    ).bind(...ids).all<{ id: string; is_available: number; stock_status: string; is_hidden: number; stock_quantity: number | null }>();
+    const availById = new Map((availRows.results ?? []).map((r) => [r.id, r]));
+    const qtyById = new Map<string, number>();
+    for (const item of state.items) {
+      qtyById.set(item.menuItemId, (qtyById.get(item.menuItemId) ?? 0) + item.qty);
+    }
+    for (const item of state.items) {
+      const row = availById.get(item.menuItemId);
+      if (!row || row.is_available !== 1 || row.is_hidden === 1 || row.stock_status === "out_of_stock") {
+        return c.json({ error: "item_no_longer_available", itemName: item.name }, 422);
+      }
+      stockById.set(item.menuItemId, row.stock_quantity ?? null);
+      if (row.stock_quantity != null && (qtyById.get(item.menuItemId) ?? 0) > row.stock_quantity) {
+        return c.json({ error: "insufficient_stock", itemName: item.name }, 409);
+      }
+    }
+  }
+
+  // Route + authoritative delivery fee.
+  const dest = { lat: lat as number, lng: lng as number };
+  const stops = orderPickupStops(
+    state.businesses.map((biz) => ({
+      businessId: biz.restaurantId,
+      lat: (bizById.get(biz.restaurantId)?.lat as number | null) ?? null,
+      lng: (bizById.get(biz.restaurantId)?.lng as number | null) ?? null,
+    })),
+    dest,
+  );
+  const routeKm = routeDistanceKm(stops, dest);
+  const restCount = state.businesses.filter((x) => x.businessType !== "grocery").length;
+  const grocCount = state.businesses.length - restCount;
+  const deliveryFeePoisha = computeDeliveryFee(pricing, routeKm, restCount, grocCount);
+
+  // Promo: scoped eligibility + per-vendor/global allocation.
+  let promo: PromoRow | null = null;
+  let itemDiscountTotal = 0;
+  let feeWaived = 0;
+  const allocations = new Map<string, number>();
+  if (state.promo) {
+    const eligibilityError = await validatePromoEligibility(
+      c.env.DB, state.promo, user.id, state.businesses.map((x) => x.restaurantId),
+    );
+    if (eligibilityError === "invalid_promo") return c.json({ error: "promo_no_longer_valid" }, 422);
+    if (eligibilityError) return c.json({ error: eligibilityError }, 422);
+    promo = state.promo;
+    const result = computePromo(promo, promoBaseSubtotal(state), deliveryFeePoisha);
+    if (!result.applicable) {
+      return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
+    }
+    itemDiscountTotal = result.itemDiscountPoisha;
+    feeWaived = result.feeWaivedPoisha;
+    if (itemDiscountTotal > 0) {
+      if (promo.restaurant_id) {
+        allocations.set(promo.restaurant_id, itemDiscountTotal);
+      } else {
+        const grand = state.subtotalPoisha;
+        let assigned = 0;
+        for (const biz of state.businesses) {
+          const share = grand > 0
+            ? Math.min(biz.subtotalPoisha, Math.floor((itemDiscountTotal * biz.subtotalPoisha) / grand))
+            : 0;
+          allocations.set(biz.restaurantId, share);
+          assigned += share;
+        }
+        let remainder = itemDiscountTotal - assigned;
+        const bySize = [...state.businesses].sort((x, y) => y.subtotalPoisha - x.subtotalPoisha);
+        let guard = 0;
+        while (remainder > 0 && guard++ < 10000) {
+          let progressed = false;
+          for (const biz of bySize) {
+            if (remainder <= 0) break;
+            const cur = allocations.get(biz.restaurantId) ?? 0;
+            if (cur < biz.subtotalPoisha) {
+              allocations.set(biz.restaurantId, cur + 1);
+              remainder--;
+              progressed = true;
+            }
+          }
+          if (!progressed) break;
+        }
+      }
+    }
+  }
+  const grandSubtotal = state.subtotalPoisha;
+  const totalPoisha = grandSubtotal - itemDiscountTotal + (deliveryFeePoisha - feeWaived);
+  const discountPoisha = itemDiscountTotal + feeWaived;
+
+  const now = Date.now();
+  const parentId = randomId();
+  const parentCode = genOrderCode();
+  const paymentStatus = paymentMethod === "cod" ? "cod_due" : "unpaid";
+  const statements: D1PreparedStatement[] = [
+    c.env.DB.prepare(
+      `INSERT INTO parent_orders (id, order_code, user_id, customer_name, customer_phone, address_id, address_text, lat, lng,
+         delivery_instructions, subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
+         promo_id, promo_code, payment_method, payment_status, status, rider_id, route_distance_km,
+         scheduled_at, placed_at, updated_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', NULL, ?, ?, ?, ?, ?)`,
+    ).bind(
+      parentId, parentCode, user.id, customerName, customerPhone, addressId, addressText, lat, lng,
+      instructions, grandSubtotal, discountPoisha, deliveryFeePoisha, totalPoisha,
+      promo?.id ?? null, promo?.code ?? null, paymentMethod, paymentStatus,
+      Math.round(routeKm * 100) / 100, scheduledAt, now, now, now,
+    ),
+  ];
+
+  const seqByBiz = new Map(stops.map((s, idx) => [s.businessId, idx]));
+  const subIdByBiz = new Map<string, string>();
+  for (const biz of state.businesses) {
+    const seq = seqByBiz.get(biz.restaurantId) ?? 0;
+    const subId = randomId();
+    subIdByBiz.set(biz.restaurantId, subId);
+    const alloc = allocations.get(biz.restaurantId) ?? 0;
+    const isPromoVendor = promo?.restaurant_id === biz.restaurantId;
+    statements.push(
+      c.env.DB.prepare(
+        `INSERT INTO orders (id, order_code, user_id, restaurant_id, business_type, address_id, address_text, lat, lng,
+           customer_name, customer_phone, delivery_instructions,
+           subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
+           promo_id, promo_code, distance_km,
+           payment_method, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at, parent_order_id, pickup_sequence)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', 'platform', ?, ?, ?, ?, ?)`,
+      ).bind(
+        subId, `${parentCode}-${seq + 1}`, user.id, biz.restaurantId, biz.businessType,
+        addressId, addressText, lat, lng, customerName, customerPhone, instructions,
+        biz.subtotalPoisha, alloc, 0, biz.subtotalPoisha - alloc,
+        isPromoVendor ? promo!.id : null, isPromoVendor ? promo!.code : null,
+        Math.round(routeKm * 100) / 100,
+        paymentMethod, paymentStatus, scheduledAt, now, now, parentId, seq,
+      ),
+      c.env.DB.prepare(
+        "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'placed', ?, 'customer', ?, ?)",
+      ).bind(randomId(), subId, paymentMethod === "cod" ? "Cash on delivery" : "Awaiting bKash/Nagad payment", user.id, now),
+    );
+    for (const item of biz.items) {
+      statements.push(
+        c.env.DB.prepare(
+          "INSERT INTO order_items (id, order_id, menu_item_id, name, unit_price_poisha, qty, modifiers_json, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ).bind(
+          randomId(), subId, item.menuItemId, item.name, item.unitPricePoisha, item.qty,
+          JSON.stringify(item.modifiers), item.note,
+        ),
+      );
+      if (stockById.get(item.menuItemId) != null) {
+        statements.push(
+          c.env.DB.prepare(
+            `UPDATE menu_items SET stock_quantity = MAX(stock_quantity - ?, 0),
+               stock_status = CASE WHEN stock_quantity - ? <= 0 THEN 'out_of_stock' ELSE 'in_stock' END,
+               updated_at = ? WHERE id = ?`,
+          ).bind(item.qty, item.qty, now, item.menuItemId),
+        );
+      }
+    }
+  }
+
+  let promoIncrementedId: string | null = null;
+  if (promo) {
+    const firstSubId = subIdByBiz.get(stops[0]?.businessId ?? state.businesses[0].restaurantId)!;
+    const incr = await c.env.DB.prepare(
+      "UPDATE promos SET used_count = used_count + 1 WHERE id = ? AND (usage_limit IS NULL OR used_count < usage_limit)",
+    ).bind(promo.id).run();
+    if ((incr.meta?.changes ?? 0) === 0) return c.json({ error: "promo_usage_limit_reached" }, 422);
+    promoIncrementedId = promo.id;
+    statements.push(
+      c.env.DB.prepare(
+        "INSERT INTO promo_redemptions (id, promo_id, user_id, order_id, discount_poisha, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(randomId(), promo.id, user.id, firstSubId, discountPoisha, now),
+    );
+  }
+  statements.push(
+    c.env.DB.prepare("DELETE FROM cart_items WHERE cart_id = ?").bind(state.cart!.id),
+    c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
+      .bind(now, state.cart!.id),
+  );
+  if (idempotencyKey) {
+    statements.push(
+      c.env.DB.prepare("INSERT INTO idempotency_keys (key, user_id, order_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(idempotencyKey, user.id, parentId, now),
+    );
+  }
+
+  try {
+    await c.env.DB.batch(statements);
+  } catch (err) {
+    if (promoIncrementedId) {
+      await c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?")
+        .bind(promoIncrementedId).run().catch(() => undefined);
+    }
+    throw err;
+  }
+
+  const ownerIds = [...new Set(
+    state.businesses
+      .map((biz) => bizById.get(biz.restaurantId)?.owner_user_id as string | undefined)
+      .filter((v): v is string => !!v),
+  )];
+  for (const ownerId of ownerIds) {
+    pushInBackground(
+      c,
+      sendPushToUser(c.env.DB, c.env, ownerId, `New order ${parentCode}`, "A multi-store order was placed", { orderId: parentId, type: "order_placed" }),
+    );
+  }
+
+  const parent = await loadParentOrder(c.env.DB, parentId);
+  const bundle = parent ? await serializeParentBundle(c.env.DB, parent) : null;
+  return c.json(
+    bundle ? { order: bundle.order, parent: bundle.parent, subOrders: bundle.subOrders } : { order: null },
+    201,
+  );
+}
 
 // POST /v1/orders — checkout (server recomputes every price; client totals are never trusted)
 app.post("/", async (c) => {
@@ -460,13 +815,31 @@ app.post("/", async (c) => {
       .bind(user.id, idempotencyKey)
       .first<{ order_id: string }>();
     if (existing) {
+      const existingParent = await loadParentOrder(c.env.DB, existing.order_id);
+      if (existingParent) {
+        const bundle = await serializeParentBundle(c.env.DB, existingParent);
+        return c.json({ order: bundle.order, parent: bundle.parent, subOrders: bundle.subOrders, reused: true });
+      }
       const order = await serializeOrder(c.env.DB, existing.order_id);
       if (order) return c.json({ order, reused: true });
     }
   }
 
   const state = await loadCartState(c.env.DB, user.id);
-  if (!state.cart || state.items.length === 0 || !state.restaurant) {
+  if (!state.cart || state.items.length === 0 || state.businesses.length === 0) {
+    return c.json({ error: "cart_empty" }, 422);
+  }
+  if (state.businesses.length > 1) {
+    return handleMultiVendorCheckout(c, user, b, state, {
+      paymentMethod,
+      customerName,
+      customerPhone,
+      instructions,
+      scheduledAt,
+      idempotencyKey,
+    });
+  }
+  if (!state.restaurant) {
     return c.json({ error: "cart_empty" }, 422);
   }
   const restaurant = await c.env.DB.prepare(
@@ -506,9 +879,25 @@ app.post("/", async (c) => {
   }
   if (lat == null || lng == null) return c.json({ error: "address_pin_required" }, 422);
 
+  const pricing = await getDeliveryPricing(c.env.DB, c.env);
   const zoneFee = await findZoneAndFee(c.env.DB, restaurant, { lat, lng });
-  if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
-  if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
+  if (!pricing.enabled) {
+    if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+    if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
+  }
+  let checkoutFeePoisha = zoneFee && "feePoisha" in zoneFee ? zoneFee.feePoisha : 0;
+  let checkoutDistanceKm = zoneFee && "distanceKm" in zoneFee ? zoneFee.distanceKm : 0;
+  if (pricing.enabled) {
+    if (!isInBangladesh({ lat, lng })) return c.json({ error: "outside_bangladesh" }, 422);
+    const stops = orderPickupStops(
+      [{ businessId: restaurant.id, lat: restaurant.lat, lng: restaurant.lng }],
+      { lat, lng },
+    );
+    const routeKm = routeDistanceKm(stops, { lat, lng });
+    const isGroceryBiz = (restaurant as { business_type?: string | null }).business_type === "grocery";
+    checkoutFeePoisha = computeDeliveryFee(pricing, routeKm, isGroceryBiz ? 0 : 1, isGroceryBiz ? 1 : 0);
+    checkoutDistanceKm = routeKm;
+  }
 
   // Items revalidation at checkout: every cart item must still exist, be
   // available, in stock and not hidden (prices themselves were computed
@@ -542,15 +931,16 @@ app.post("/", async (c) => {
   // Promo revalidation at checkout (applicability + usage limits may have changed).
   let promo: PromoRow | null = null;
   if (state.promo) {
-    const eligibilityError = await validatePromoEligibility(c.env.DB, state.promo, user.id, state.cart?.restaurant_id ?? null);
+    const eligibilityError = await validatePromoEligibility(c.env.DB, state.promo, user.id, state.businesses.map((b) => b.restaurantId));
     if (eligibilityError === "invalid_promo") return c.json({ error: "promo_no_longer_valid" }, 422);
     if (eligibilityError) return c.json({ error: eligibilityError }, 422);
     promo = state.promo;
   }
   const totals = computeTotals({
     subtotalPoisha: state.subtotalPoisha,
-    deliveryFeePoisha: zoneFee.feePoisha,
+    deliveryFeePoisha: checkoutFeePoisha,
     promo,
+    promoBaseSubtotalPoisha: promo ? promoBaseSubtotal(state) : undefined,
   });
   if (promo && !totals.promoApplicable) {
     return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
@@ -575,8 +965,8 @@ app.post("/", async (c) => {
       (restaurant as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
       addressId, addressText, lat, lng,
       customerName, customerPhone, instructions,
-      state.subtotalPoisha, totals.discountPoisha, zoneFee.feePoisha, totals.totalPoisha,
-      promo?.id ?? null, promo?.code ?? null, Math.round(zoneFee.distanceKm * 100) / 100,
+      state.subtotalPoisha, totals.discountPoisha, checkoutFeePoisha, totals.totalPoisha,
+      promo?.id ?? null, promo?.code ?? null, Math.round(checkoutDistanceKm * 100) / 100,
       paymentMethod, paymentStatus, deliveryType, scheduledAt, now, now,
     ),
     c.env.DB.prepare(
@@ -674,18 +1064,42 @@ app.get("/", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "50", 10) || 50, 1), 100);
   const offset = Math.max(parseInt(c.req.query("offset") ?? "0", 10) || 0, 0);
-  const rows = await c.env.DB.prepare(
-    "SELECT id FROM orders WHERE user_id = ? ORDER BY placed_at DESC LIMIT ? OFFSET ?",
-  )
-    .bind(user.id, limit, offset)
-    .all<{ id: string }>();
-  const orders = await serializeOrders(c.env.DB, (rows.results ?? []).map((r) => r.id));
-  return c.json({ items: orders });
+  const window = limit + offset;
+  const [singleRows, parentRows] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT id FROM orders WHERE user_id = ? AND parent_order_id IS NULL ORDER BY placed_at DESC LIMIT ?",
+    )
+      .bind(user.id, window)
+      .all<{ id: string }>(),
+    c.env.DB.prepare(
+      "SELECT id FROM parent_orders WHERE user_id = ? ORDER BY placed_at DESC LIMIT ?",
+    )
+      .bind(user.id, window)
+      .all<{ id: string }>(),
+  ]);
+  const singles = await serializeOrders(c.env.DB, (singleRows.results ?? []).map((r) => r.id));
+  const parents = await Promise.all(
+    (parentRows.results ?? []).map(async (r) => {
+      const parent = await loadParentOrder(c.env.DB, r.id);
+      return parent ? serializeParentAsOrder(c.env.DB, parent) : null;
+    }),
+  );
+  const merged = [...singles, ...parents.filter((p): p is Record<string, unknown> => p != null)]
+    .sort((a, b) => (b.placedAt as number) - (a.placedAt as number))
+    .slice(offset, offset + limit);
+  return c.json({ items: merged });
 });
 
 app.get("/:id", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
+  const parentRow = await loadParentOrder(c.env.DB, c.req.param("id"));
+  if (parentRow) {
+    if (parentRow.user_id !== user.id && user.role !== "admin") {
+      return c.json({ error: "order_not_found" }, 404);
+    }
+    return c.json(await serializeParentBundle(c.env.DB, parentRow));
+  }
   const row = await c.env.DB.prepare("SELECT user_id FROM orders WHERE id = ?")
     .bind(c.req.param("id"))
     .first<{ user_id: string }>();
@@ -700,6 +1114,26 @@ app.get("/:id", async (c) => {
 app.get("/:id/track", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
+  const parentTrack = await loadParentOrder(c.env.DB, c.req.param("id"));
+  if (parentTrack) {
+    if (parentTrack.user_id !== user.id && user.role !== "admin") {
+      return c.json({ error: "order_not_found" }, 404);
+    }
+    const loc = await getOrderLocation(c.env, parentTrack.id);
+    if (!loc) return c.json({ available: false, status: parentTrack.status });
+    const distanceKm =
+      parentTrack.lat != null && parentTrack.lng != null
+        ? Math.round(haversineKm({ lat: parentTrack.lat, lng: parentTrack.lng }, loc) * 100) / 100
+        : null;
+    return c.json({
+      available: true,
+      status: parentTrack.status,
+      lat: loc.lat,
+      lng: loc.lng,
+      updatedAt: loc.updatedAt,
+      distanceKm,
+    });
+  }
   const order = await c.env.DB.prepare("SELECT user_id, status, lat, lng FROM orders WHERE id = ?")
     .bind(c.req.param("id"))
     .first<{ user_id: string; status: string; lat: number | null; lng: number | null }>();
@@ -727,6 +1161,55 @@ app.post("/:id/payment/claim", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const orderId = c.req.param("id");
+  const parentClaim = await loadParentOrder(c.env.DB, orderId);
+  if (parentClaim) {
+    if (parentClaim.user_id !== user.id) return c.json({ error: "order_not_found" }, 404);
+    if (parentClaim.status === "cancelled") return c.json({ error: "order_cancelled" }, 409);
+    if (parentClaim.payment_status !== "unpaid") {
+      return c.json({ error: "order_not_awaiting_manual_payment", paymentStatus: parentClaim.payment_status }, 409);
+    }
+    const pbody = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const pmethod = typeof pbody.method === "string" ? pbody.method : "";
+    const ptrxId = typeof pbody.trxId === "string" ? pbody.trxId.trim().toUpperCase() : "";
+    const psender = typeof pbody.senderNumber === "string" ? pbody.senderNumber.trim() : "";
+    if (pmethod !== parentClaim.payment_method || (pmethod !== "bkash" && pmethod !== "nagad")) {
+      return c.json({ error: "payment_method_mismatch" }, 422);
+    }
+    if (!/^[A-Z0-9]{6,20}$/.test(ptrxId)) return c.json({ error: "valid_trx_id_required" }, 400);
+    if (!isValidPhone(psender)) return c.json({ error: "valid_sender_number_required" }, 400);
+    if (pbody.amountPoisha !== undefined && pbody.amountPoisha !== parentClaim.total_poisha) {
+      return c.json({ error: "amount_mismatch", expectedPoisha: parentClaim.total_poisha }, 422);
+    }
+    const firstSub = await c.env.DB.prepare(
+      "SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC LIMIT 1",
+    ).bind(parentClaim.id).first<{ id: string }>();
+    if (!firstSub) return c.json({ error: "order_not_found" }, 404);
+    const pNow = Date.now();
+    const pClaimId = randomId();
+    try {
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          "INSERT INTO payment_claims (id, order_id, parent_order_id, method, trx_id, sender_number, amount_poisha, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+        ).bind(pClaimId, firstSub.id, parentClaim.id, pmethod, ptrxId, psender, parentClaim.total_poisha, pNow),
+        c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'pending_verification', updated_at = ? WHERE id = ?")
+          .bind(pNow, parentClaim.id),
+        c.env.DB.prepare("UPDATE orders SET payment_status = 'pending_verification', updated_at = ? WHERE parent_order_id = ?")
+          .bind(pNow, parentClaim.id),
+        c.env.DB.prepare(
+          "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'payment_claimed', ?, 'customer', ?, ?)",
+        ).bind(randomId(), firstSub.id, `${pmethod.toUpperCase()} TrxID submitted for verification`, user.id, pNow),
+      ]);
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("UNIQUE")) {
+        return c.json({ error: "trx_already_used" }, 409);
+      }
+      throw e;
+    }
+    return c.json({
+      claim: { id: pClaimId, method: pmethod, trxId: ptrxId, senderNumber: psender, amountPoisha: parentClaim.total_poisha, status: "pending" },
+      paymentStatus: "pending_verification",
+    }, 201);
+  }
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
     .bind(orderId, user.id)
     .first<{ id: string; payment_method: string; payment_status: string; total_poisha: number; status: string; restaurant_id: string }>();
@@ -792,6 +1275,268 @@ app.post("/:id/payment/claim", async (c) => {
   }, 201);
 });
 
+export interface ParentOrderRow {
+  id: string;
+  order_code: string;
+  user_id: string;
+  customer_name: string | null;
+  customer_phone: string | null;
+  address_id: string | null;
+  address_text: string;
+  lat: number | null;
+  lng: number | null;
+  delivery_instructions: string | null;
+  subtotal_poisha: number;
+  discount_poisha: number;
+  delivery_fee_poisha: number;
+  total_poisha: number;
+  promo_id: string | null;
+  promo_code: string | null;
+  payment_method: string;
+  payment_status: string;
+  status: string;
+  rider_id: string | null;
+  route_distance_km: number | null;
+  scheduled_at: number | null;
+  placed_at: number;
+  updated_at: number;
+}
+
+export async function loadParentOrder(db: D1Database, parentId: string): Promise<ParentOrderRow | null> {
+  return db
+    .prepare("SELECT * FROM parent_orders WHERE id = ?")
+    .bind(parentId)
+    .first<ParentOrderRow>();
+}
+
+const PARENT_TERMINAL = ["delivered", "cancelled"];
+
+/**
+ * Re-derives the parent status from its vendor sub-orders (pre-departure
+ * phases only; on_the_way/delivered are set explicitly by rider actions).
+ * All-active-rejected/cancelled collapses the parent to cancelled.
+ */
+export async function recomputeParentStatus(db: D1Database, parentId: string): Promise<void> {
+  const parent = await loadParentOrder(db, parentId);
+  if (!parent || parent.status === "on_the_way" || PARENT_TERMINAL.includes(parent.status)) return;
+  const rows = await db
+    .prepare("SELECT status FROM orders WHERE parent_order_id = ?")
+    .bind(parentId)
+    .all<{ status: string }>();
+  const subs = (rows.results ?? []).map((r) => r.status);
+  const active = subs.filter((st) => st !== "rejected" && st !== "cancelled");
+  let next: string;
+  if (active.length === 0) next = "cancelled";
+  else if (active.some((st) => st === "picked_up")) next = "picked_up";
+  else if (active.every((st) => st === "ready")) next = "ready";
+  else if (active.some((st) => st === "preparing" || st === "ready")) next = "preparing";
+  else if (active.some((st) => st === "accepted")) next = "accepted";
+  else next = "placed";
+  if (next !== parent.status) {
+    await db
+      .prepare("UPDATE parent_orders SET status = ?, updated_at = ? WHERE id = ?")
+      .bind(next, Date.now(), parentId)
+      .run();
+  }
+}
+
+/**
+ * Recomputes parent totals from remaining (non-rejected/cancelled)
+ * sub-orders after a vendor rejection. Delivery fee stays on the parent;
+ * free-delivery waiver is re-derived from the parent promo.
+ */
+export async function recomputeParentTotals(db: D1Database, parentId: string): Promise<void> {
+  const parent = await loadParentOrder(db, parentId);
+  if (!parent) return;
+  const rows = await db
+    .prepare(
+      "SELECT subtotal_poisha, discount_poisha, status FROM orders WHERE parent_order_id = ?",
+    )
+    .bind(parentId)
+    .all<{ subtotal_poisha: number; discount_poisha: number; status: string }>();
+  const active = (rows.results ?? []).filter((r) => r.status !== "rejected" && r.status !== "cancelled");
+  const subtotal = active.reduce((sum, r) => sum + r.subtotal_poisha, 0);
+  const itemDiscount = active.reduce((sum, r) => sum + r.discount_poisha, 0);
+  let feeWaived = 0;
+  if (parent.promo_id) {
+    const promo = await db
+      .prepare("SELECT type FROM promos WHERE id = ?")
+      .bind(parent.promo_id)
+      .first<{ type: string }>();
+    if (promo?.type === "free_delivery") feeWaived = parent.delivery_fee_poisha;
+  }
+  const total = subtotal - itemDiscount + (parent.delivery_fee_poisha - feeWaived);
+  await db
+    .prepare(
+      "UPDATE parent_orders SET subtotal_poisha = ?, discount_poisha = ?, total_poisha = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(subtotal, itemDiscount + feeWaived, total, Date.now(), parentId)
+    .run();
+}
+
+/** Serializes a parent delivery in the legacy order shape (old clients stay safe). */
+export async function serializeParentAsOrder(
+  db: D1Database,
+  parent: ParentOrderRow,
+): Promise<Record<string, unknown>> {
+  const subRows = await db
+    .prepare(
+      "SELECT id, restaurant_id, order_code, status, subtotal_poisha, discount_poisha, total_poisha, pickup_sequence FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC",
+    )
+    .bind(parent.id)
+    .all<{ id: string; restaurant_id: string; order_code: string; status: string; subtotal_poisha: number; discount_poisha: number; total_poisha: number; pickup_sequence: number | null }>();
+  const subs = await serializeOrders(db, (subRows.results ?? []).map((r) => r.id));
+  const bizRows = subs.length
+    ? await db
+        .prepare(
+          `SELECT id, business_type FROM restaurants WHERE id IN (${subs.map(() => "?").join(",")})`,
+        )
+        .bind(...subs.map((s) => s.restaurantId))
+        .all<{ id: string; business_type: string | null }>()
+    : null;
+  const bizTypeById = new Map((bizRows?.results ?? []).map((r) => [r.id, r.business_type]));
+  const allGrocery = subs.length > 0 && subs.every((s) => bizTypeById.get(s.restaurantId) === "grocery");
+
+  let riderAvatarUrl: string | null = null;
+  let riderName: string | null = null;
+  if (parent.rider_id) {
+    const riderRow = await db
+      .prepare("SELECT u.avatar_url AS avatar_url, u.display_name AS display_name FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?")
+      .bind(parent.rider_id)
+      .first<{ avatar_url: string | null; display_name: string | null }>();
+    riderAvatarUrl = riderRow?.avatar_url ?? null;
+    riderName = riderRow?.display_name ?? null;
+  }
+  let assignmentStatus = "none";
+  if (parent.rider_id) {
+    assignmentStatus = "assigned";
+  } else {
+    let latestOffer: { status: string } | null = null;
+    try {
+      latestOffer = await db
+        .prepare("SELECT status FROM rider_assignment_offers WHERE parent_order_id = ? ORDER BY created_at DESC LIMIT 1")
+        .bind(parent.id)
+        .first<{ status: string }>();
+    } catch {
+      latestOffer = null;
+    }
+    const dispatchable = ["accepted", "preparing", "ready"].includes(parent.status);
+    assignmentStatus =
+      latestOffer?.status === "offered" ? "offered" : dispatchable ? "waiting" : "none";
+  }
+  const claim = await db
+    .prepare(
+      "SELECT id, method, trx_id, sender_number, amount_poisha, status, created_at FROM payment_claims WHERE parent_order_id = ? ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(parent.id)
+    .first<Record<string, unknown>>();
+
+  const events = subs
+    .flatMap((s) => s.events)
+    .sort((a, b) => a.createdAt - b.createdAt);
+
+  return {
+    id: parent.id,
+    orderCode: parent.order_code,
+    status: parent.status,
+    paymentMethod: parent.payment_method,
+    paymentStatus: parent.payment_status,
+    deliveryType: "platform",
+    restaurantId: subs[0]?.restaurantId ?? null,
+    businessType: allGrocery ? "grocery" : "restaurant",
+    restaurantName:
+      subs.length === 1 ? (subs[0].restaurantName as string) : `${subs.length} stores`,
+    customerName: parent.customer_name,
+    customerPhone: parent.customer_phone,
+    addressText: parent.address_text,
+    lat: parent.lat,
+    lng: parent.lng,
+    deliveryInstructions: parent.delivery_instructions,
+    subtotalPoisha: parent.subtotal_poisha,
+    discountPoisha: parent.discount_poisha,
+    deliveryFeePoisha: parent.delivery_fee_poisha,
+    totalPoisha: parent.total_poisha,
+    promoCode: parent.promo_code,
+    distanceKm: parent.route_distance_km,
+    riderId: parent.rider_id,
+    riderName,
+    riderAvatarUrl,
+    assignmentStatus,
+    parentOrderId: parent.id,
+    restaurantRiderName: null,
+    restaurantRiderPhone: null,
+    scheduledAt: parent.scheduled_at,
+    placedAt: parent.placed_at,
+    updatedAt: parent.updated_at,
+    items: subs.flatMap((s) => s.items),
+    events,
+    paymentClaim: claim
+      ? {
+          id: claim.id,
+          method: claim.method,
+          trxId: claim.trx_id,
+          senderNumber: claim.sender_number,
+          amountPoisha: claim.amount_poisha,
+          status: claim.status,
+          createdAt: claim.created_at,
+        }
+      : null,
+  };
+}
+
+/** Full parent bundle for the customer order-detail screen. */
+export async function serializeParentBundle(db: D1Database, parent: ParentOrderRow) {
+  const subRows = await db
+    .prepare(
+      `SELECT o.id, o.order_code, o.status, o.subtotal_poisha, o.discount_poisha, o.total_poisha,
+              o.pickup_sequence, o.restaurant_id, o.business_type, o.payment_status,
+              r.name AS restaurant_name, r.address_text AS pickup_address, r.lat AS r_lat, r.lng AS r_lng
+       FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+       WHERE o.parent_order_id = ? ORDER BY o.pickup_sequence ASC, o.placed_at ASC`,
+    )
+    .bind(parent.id)
+    .all<Record<string, unknown>>();
+  const subs = await serializeOrders(db, (subRows.results ?? []).map((r) => String(r.id)));
+  const subById = new Map(subs.map((s) => [s.id, s]));
+  const asOrder = await serializeParentAsOrder(db, parent);
+  return {
+    order: asOrder,
+    parent: {
+      id: parent.id,
+      orderCode: parent.order_code,
+      status: parent.status,
+      subtotalPoisha: parent.subtotal_poisha,
+      discountPoisha: parent.discount_poisha,
+      deliveryFeePoisha: parent.delivery_fee_poisha,
+      totalPoisha: parent.total_poisha,
+      promoCode: parent.promo_code,
+      paymentMethod: parent.payment_method,
+      paymentStatus: parent.payment_status,
+      riderId: parent.rider_id,
+      routeDistanceKm: parent.route_distance_km,
+      placedAt: parent.placed_at,
+      subOrders: (subRows.results ?? []).map((r) => ({
+        id: r.id,
+        orderCode: r.order_code,
+        businessId: r.restaurant_id,
+        businessType: r.business_type,
+        businessName: r.restaurant_name,
+        pickupAddress: r.pickup_address,
+        pickupLat: r.r_lat,
+        pickupLng: r.r_lng,
+        pickupSequence: r.pickup_sequence,
+        status: r.status,
+        subtotalPoisha: r.subtotal_poisha,
+        discountPoisha: r.discount_poisha,
+        totalPoisha: r.total_poisha,
+        paymentStatus: r.payment_status,
+        items: subById.get(String(r.id))?.items ?? [],
+      })),
+    },
+    subOrders: subs,
+  };
+}
+
 /**
  * Returns reserved stock for a cancelled/rejected order (tracked items only).
  * Status is re-derived from the restored quantity.
@@ -825,6 +1570,44 @@ app.post("/:id/cancel", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const orderId = c.req.param("id");
+  const parentCancel = await loadParentOrder(c.env.DB, orderId);
+  if (parentCancel) {
+    if (parentCancel.user_id !== user.id) return c.json({ error: "order_not_found" }, 404);
+    if (parentCancel.status !== "placed") return c.json({ error: "order_cannot_be_cancelled" }, 409);
+    if (parentCancel.payment_status === "paid") return c.json({ error: "paid_order_needs_support" }, 409);
+    const subRows = await c.env.DB.prepare(
+      "SELECT id FROM orders WHERE parent_order_id = ?",
+    ).bind(parentCancel.id).all<{ id: string }>();
+    const nowC = Date.now();
+    const stmts: D1PreparedStatement[] = [
+      c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', payment_status = 'unpaid', updated_at = ? WHERE id = ?")
+        .bind(nowC, parentCancel.id),
+    ];
+    for (const sub of subRows.results ?? []) {
+      stmts.push(
+        c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'unpaid', updated_at = ? WHERE id = ? AND status = 'placed'")
+          .bind(nowC, sub.id),
+        c.env.DB.prepare(
+          "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'cancelled', 'Cancelled by customer', 'customer', ?, ?)",
+        ).bind(randomId(), sub.id, user.id, nowC),
+      );
+    }
+    await c.env.DB.batch(stmts);
+    for (const sub of subRows.results ?? []) {
+      await restockOrderStock(c.env.DB, sub.id).catch(() => undefined);
+    }
+    const ownerRows = await c.env.DB.prepare(
+      "SELECT DISTINCT r.owner_user_id AS owner_id FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.parent_order_id = ? AND r.owner_user_id IS NOT NULL",
+    ).bind(parentCancel.id).all<{ owner_id: string }>();
+    for (const ow of ownerRows.results ?? []) {
+      pushInBackground(
+        c,
+        sendPushToUser(c.env.DB, c.env, ow.owner_id, "Order cancelled", "The customer cancelled a multi-store order", { orderId: parentCancel.id, type: "order_cancelled" }),
+      );
+    }
+    const updatedParent = await loadParentOrder(c.env.DB, parentCancel.id);
+    return c.json({ order: updatedParent ? await serializeParentAsOrder(c.env.DB, updatedParent) : null });
+  }
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
     .bind(orderId, user.id)
     .first<{ id: string; status: string; payment_status: string; restaurant_id: string }>();

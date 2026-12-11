@@ -3,7 +3,7 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
-import { serializeOrder, serializeOrders, restockOrderStock } from "./orders";
+import { serializeOrder, serializeOrders, recomputeParentStatus, recomputeParentTotals, restockOrderStock } from "./orders";
 import { createNextOffer } from "../lib/assignment";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { purgePublicCaches } from "../lib/cache";
@@ -735,6 +735,12 @@ app.post("/orders/:id/transition", async (c) => {
     // Rejected orders return reserved stock to the shelves.
     await restockOrderStock(c.env.DB, orderId).catch(() => undefined);
   }
+  if (order.parent_order_id) {
+    await recomputeParentStatus(c.env.DB, String(order.parent_order_id)).catch(() => undefined);
+    if (action === "reject") {
+      await recomputeParentTotals(c.env.DB, String(order.parent_order_id)).catch(() => undefined);
+    }
+  }
   pushInBackground(
     c,
     sendPushToUser(
@@ -748,12 +754,18 @@ app.post("/orders/:id/transition", async (c) => {
   );
   // Hybrid assignment: accepting a platform order kicks the offer chain.
   // Best-effort — assignment problems never fail the restaurant's accept.
-  if (action === "accept" && String(order.delivery_type) === "platform") {
+  if (String(order.delivery_type) === "platform" && (action === "accept" || action === "preparing" || action === "ready")) {
     pushInBackground(
       c,
       (async () => {
         try {
-          await createNextOffer(c.env.DB, c.env, c, orderId);
+          if (order.parent_order_id) {
+            // Parent delivery: offer once every vendor sub-order is accepted+.
+            await recomputeParentStatus(c.env.DB, String(order.parent_order_id));
+            await createNextOffer(c.env.DB, c.env, c, String(order.parent_order_id));
+          } else if (action === "accept") {
+            await createNextOffer(c.env.DB, c.env, c, orderId);
+          }
         } catch (e) {
           console.error("assignment kickoff failed", orderId, e);
         }

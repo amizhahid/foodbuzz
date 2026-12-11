@@ -33,6 +33,7 @@ interface CartRow {
 interface CartItemRow {
   id: string;
   menu_item_id: string;
+  restaurant_id: string;
   qty: number;
   note: string | null;
   modifiers_json: string | null;
@@ -72,13 +73,14 @@ export async function validatePromoEligibility(
   db: D1Database,
   promo: PromoRow,
   userId: string,
-  cartRestaurantId: string | null,
+  cartRestaurantIds: string[],
 ): Promise<string | null> {
   if (!isPromoCurrentlyValid(promo)) return "invalid_promo";
-  if (promo.restaurant_id != null && cartRestaurantId != null && promo.restaurant_id !== cartRestaurantId) {
+  // Restaurant-scoped promos apply only when that business is in the cart
+  // (multi-vendor carts: discount base is that vendor's subtotal only).
+  if (promo.restaurant_id != null && !cartRestaurantIds.includes(promo.restaurant_id)) {
     return "promo_wrong_restaurant";
   }
-  if (promo.restaurant_id != null && cartRestaurantId == null) return "promo_wrong_restaurant";
   if (promo.max_per_customer != null) {
     const used = await countUserRedemptions(db, promo.id, userId);
     if (used >= promo.max_per_customer) return "promo_limit_reached_for_you";
@@ -107,24 +109,63 @@ export function parseModifiers(json: string | null): ModifierSnapshot[] {
   }
 }
 
+export interface CartBusiness {
+  restaurantId: string;
+  name: string;
+  deliveryMode: string;
+  businessType: string;
+  logoImageId: string | null;
+  imageUrl: string | null;
+  addressText: string | null;
+  lat: number | null;
+  lng: number | null;
+  items: CartItemEnriched[];
+  subtotalPoisha: number;
+}
+
 export interface CartState {
   cart: CartRow | null;
   items: CartItemEnriched[];
+  businesses: CartBusiness[];
   subtotalPoisha: number;
   itemCount: number;
   restaurant: { id: string; name: string; delivery_mode: string; logo_image_id?: string | null; image_url?: string | null } | null;
   promo: PromoRow | null;
 }
 
+/** Keeps carts.restaurant_id meaningful for legacy single-business clients:
+ * the sole business id, or NULL when the cart spans multiple businesses. */
+export async function syncCartRestaurant(db: D1Database, cartId: string): Promise<void> {
+  const rows = await db
+    .prepare(
+      "SELECT DISTINCT mi.restaurant_id AS rid FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id WHERE ci.cart_id = ?",
+    )
+    .bind(cartId)
+    .all<{ rid: string }>();
+  const list = rows.results ?? [];
+  await db
+    .prepare("UPDATE carts SET restaurant_id = ?, updated_at = ? WHERE id = ?")
+    .bind(list.length === 1 ? list[0].rid : null, Date.now(), cartId)
+    .run();
+}
+
+/** Subtotal a promo applies to: its own vendor's subtotal, else the grand subtotal. */
+export function promoBaseSubtotal(state: CartState): number {
+  if (state.promo?.restaurant_id != null) {
+    return state.businesses.find((b) => b.restaurantId === state.promo!.restaurant_id)?.subtotalPoisha ?? 0;
+  }
+  return state.subtotalPoisha;
+}
+
 export async function loadCartState(db: D1Database, userId: string): Promise<CartState> {
   const cart = await db.prepare("SELECT * FROM carts WHERE user_id = ?").bind(userId).first<CartRow>();
   if (!cart) {
-    return { cart: null, items: [], subtotalPoisha: 0, itemCount: 0, restaurant: null, promo: null };
+    return { cart: null, items: [], businesses: [], subtotalPoisha: 0, itemCount: 0, restaurant: null, promo: null };
   }
   const [rows, restaurant, promo] = await Promise.all([
     db
       .prepare(
-        `SELECT ci.id, ci.menu_item_id, ci.qty, ci.note, ci.modifiers_json, ci.unit_price_poisha,
+        `SELECT ci.id, ci.menu_item_id, mi.restaurant_id, ci.qty, ci.note, ci.modifiers_json, ci.unit_price_poisha,
               mi.name, mi.image_url
        FROM cart_items ci JOIN menu_items mi ON mi.id = ci.menu_item_id
        WHERE ci.cart_id = ? ORDER BY ci.created_at`,
@@ -154,9 +195,43 @@ export async function loadCartState(db: D1Database, userId: string): Promise<Car
     lineTotalPoisha: r.unit_price_poisha * r.qty,
   }));
 
+  // Group items by business (first-seen order) for multi-vendor carts.
+  const bizIds: string[] = [];
+  for (const r of rows.results ?? []) {
+    if (!bizIds.includes(r.restaurant_id)) bizIds.push(r.restaurant_id);
+  }
+  const bizRows = bizIds.length
+    ? await db
+        .prepare(
+          `SELECT id, name, delivery_mode, business_type, logo_image_id, image_url, address_text, lat, lng
+           FROM restaurants WHERE id IN (${bizIds.map(() => "?").join(",")})`,
+        )
+        .bind(...bizIds)
+        .all<{ id: string; name: string; delivery_mode: string; business_type: string | null; logo_image_id: string | null; image_url: string | null; address_text: string | null; lat: number | null; lng: number | null }>()
+    : null;
+  const bizById = new Map((bizRows?.results ?? []).map((b) => [b.id, b]));
+  const businesses: CartBusiness[] = bizIds.map((id) => {
+    const meta = bizById.get(id);
+    const bizItems = items.filter((i) => (rows.results ?? []).find((r) => r.id === i.id)?.restaurant_id === id);
+    return {
+      restaurantId: id,
+      name: meta?.name ?? "Store",
+      deliveryMode: meta?.delivery_mode ?? "both",
+      businessType: meta?.business_type === "grocery" ? "grocery" : "restaurant",
+      logoImageId: meta?.logo_image_id ?? null,
+      imageUrl: meta?.image_url ?? null,
+      addressText: meta?.address_text ?? null,
+      lat: meta?.lat ?? null,
+      lng: meta?.lng ?? null,
+      items: bizItems,
+      subtotalPoisha: bizItems.reduce((sum, i) => sum + i.lineTotalPoisha, 0),
+    };
+  });
+
   return {
     cart,
     items,
+    businesses,
     subtotalPoisha: items.reduce((s, i) => s + i.lineTotalPoisha, 0),
     itemCount: items.reduce((s, i) => s + i.qty, 0),
     restaurant,
@@ -166,8 +241,9 @@ export async function loadCartState(db: D1Database, userId: string): Promise<Car
 
 export function serializeCart(state: CartState) {
   // Preview discount: free_delivery needs the fee (known only at checkout) so it previews as 0 here.
+  // Restaurant-scoped promos preview against that vendor's subtotal only.
   const preview = state.promo
-    ? computePromo(state.promo, state.subtotalPoisha, 0)
+    ? computePromo(state.promo, promoBaseSubtotal(state), 0)
     : { applicable: false, itemDiscountPoisha: 0 };
   return {
     restaurant: state.restaurant
@@ -181,6 +257,19 @@ export function serializeCart(state: CartState) {
       ? { code: state.promo.code, type: state.promo.type, value: state.promo.value }
       : null,
     items: state.items,
+    businesses: state.businesses.map((b) => ({
+      id: b.restaurantId,
+      name: b.name,
+      deliveryMode: b.deliveryMode,
+      businessType: b.businessType,
+      logoImageId: b.logoImageId,
+      imageUrl: b.imageUrl,
+      addressText: b.addressText,
+      lat: b.lat,
+      lng: b.lng,
+      items: b.items,
+      subtotalPoisha: b.subtotalPoisha,
+    })),
     itemCount: state.itemCount,
     subtotalPoisha: state.subtotalPoisha,
     discountPoisha: preview.applicable ? preview.itemDiscountPoisha : 0,
@@ -284,9 +373,8 @@ app.post("/items", async (c) => {
   }
 
   const cart = await ensureCart(c.env.DB, user.id);
-  if (cart.restaurant_id && cart.restaurant_id !== item.restaurant_id) {
-    return c.json({ error: "cart_has_other_restaurant", cartRestaurantId: cart.restaurant_id }, 409);
-  }
+  // Multi-vendor carts are supported: items from many businesses coexist and
+  // are grouped at checkout into one parent delivery (see orders.ts).
 
   const unitPrice = item.price_poisha + snapshot.reduce((s, m) => s + m.priceDeltaPoisha, 0);
   const modifiersJson = JSON.stringify(snapshot);
@@ -312,9 +400,7 @@ app.post("/items", async (c) => {
       .bind(randomId(), cart.id, menuItemId, qty, note, modifiersJson, unitPrice, now)
       .run();
   }
-  await c.env.DB.prepare("UPDATE carts SET restaurant_id = ?, updated_at = ? WHERE id = ?")
-    .bind(item.restaurant_id, now, cart.id)
-    .run();
+  await syncCartRestaurant(c.env.DB, cart.id);
 
   return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
 });
@@ -363,6 +449,8 @@ app.patch("/items/:itemId", async (c) => {
     await c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
       .bind(Date.now(), cart.id)
       .run();
+  } else {
+    await syncCartRestaurant(c.env.DB, cart.id);
   }
   return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
 });
@@ -381,6 +469,8 @@ app.delete("/items/:itemId", async (c) => {
     await c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
       .bind(Date.now(), cart.id)
       .run();
+  } else {
+    await syncCartRestaurant(c.env.DB, cart.id);
   }
   return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
 });
@@ -399,9 +489,11 @@ app.post("/promo", async (c) => {
 
   const state = await loadCartState(c.env.DB, user.id);
   if (!state.cart || state.items.length === 0) return c.json({ error: "cart_empty" }, 422);
-  const eligibilityError = await validatePromoEligibility(c.env.DB, promo, user.id, state.cart.restaurant_id);
+  const eligibilityError = await validatePromoEligibility(
+    c.env.DB, promo, user.id, state.businesses.map((b) => b.restaurantId),
+  );
   if (eligibilityError) return c.json({ error: eligibilityError }, 422);
-  const check = computePromo(promo, state.subtotalPoisha, 0);
+  const check = computePromo(promo, promoBaseSubtotal(state), 0);
   if (!check.applicable) return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
 
   await c.env.DB.prepare("UPDATE carts SET promo_id = ?, updated_at = ? WHERE id = ?")
