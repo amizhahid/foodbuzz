@@ -168,3 +168,55 @@ without a deploy, and the app cannot disable a section type without a release.
 
 Backend (migration 0013 + Worker) is **not deployed**; staging deploy needs separate
 approval. Until then Next falls back to bundled defaults/last-known-good by design.
+
+## Phase 7 — Advanced remote UI control & dynamic design system
+
+Audit conclusion: visibility/order/title/limit/announcement/feature gates were already
+remote in v6. Grid presentation, per-card variants (aspect/height/density/meta toggles),
+see-all/empty behavior, category ordering/limits/icon styles, applied theme tokens, and
+the featured_products/promotions/explore_filters gates require new *rendering branches*
+inside existing Kotlin components — server JSON cannot create Compose code. Those
+branches were added natively (below); everything they render remains data-only and
+validated. No second config system, no new tables (config_json text), no new category DB
+(existing global registry + homepage chips), no duplicated promo/collection logic
+(existing validity/redemption + collections engine unchanged).
+
+### Schema additions (additive; v6 clients ignore unknown fields)
+- Features: + `featured_products`, `promotions`, `explore_filters` (all default true).
+- Section: `layout` carousel|grid (grid only for restaurant/list/product/promo types),
+  `see_all`, `empty_behavior` hide|placeholder, `show_more`, `icon_style`
+  tile|circle|plain, `order` (unique slugs ≤24, category display order), `imageUrl`
+  (collection/banner override), `card` object.
+- Card: `variant` standard|compact|wide, `density` comfortable|compact,
+  `image_aspect` standard|wide|square|portrait, `image_height_dp` 72..240,
+  `radius_dp` 4..32, `show_review_count/show_delivery_time/show_min_order/show_offer`
+  booleans. `show_rating` accepted but normalized always `true` — the rating row
+  (incl. `★ 0.0 (0 reviews)`) can never be hidden remotely.
+- Theme tokens: `primary_color #780020`, `secondary_color #390014`,
+  `orange_color #FF7100`, `gold_color #FFB629`, `cream_color #FFF9F2`,
+  `announcement_color`, optional `accent_color` (all #RRGGBB);
+  `card_radius_dp` 4..32 (18), `section_spacing_dp` 4..40 (12),
+  `card_spacing_dp` 4..24 (12); `typography` section_title_sp 12..24 (17),
+  card_title_sp 12..20 (15). Defaults equal current branding exactly.
+
+### Android application of tokens (Next only)
+Card radius/spacing, section spacing, title sizes, gold star/badge tint, cream home
+background, announcement colors; uniform card heights per variant (208/248/288dp
+carousel widths, grid cells fill). Collection titles stay per-campaign (engine-owned);
+remote config controls their visibility/order/banner/presentation. Standard flavor:
+all defaults equal current design and every consumption path is IS_NEXT-gated.
+
+### Verification (local; staging deploy + v7 APK pending approval)
+- Backend: 23-check suite green (validation rejections for grid-on-collection,
+  card ranges/unknown fields, theme ranges/colors/typography, empty_behavior, duplicate
+  order; normalization incl. forced show_rating=true; publish visibility; rollback to
+  v1-shaped config for older clients).
+- Android: both variants compile; Next Paparazzi render inspected (promo first,
+  renamed Nearby 2-col grid of compact cards — rating shown without count, no ETA/
+  min-order, no See All — Featured placeholder). No APK assembled/staged for Phase 7.
+- Web: dashboard builds; manager screenshot captured against local API showing theme
+  editor, per-section controls, live mobile preview on real discovery data, history,
+  rollback buttons, audit trail.
+- On-device staging tests (order/card/promo/category/theme/feature changes on the
+  installed app, restart persistence, offline) remain **unverified** until the v7
+  native build is approved, staged, and installed on a device/emulator.
