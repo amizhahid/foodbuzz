@@ -141,6 +141,33 @@ export default function AdminConsole() {
     });
   }
 
+  function toLocalInput(ms: unknown): string {
+    if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function fromLocalInput(v: string): number | null {
+    if (!v) return null;
+    const ms = Date.parse(v);
+    return Number.isNaN(ms) ? null : ms;
+  }
+
+  async function uploadAnnouncementImage(file: File): Promise<string> {
+    const token = localStorage.getItem("fb_access");
+    const form = new FormData();
+    form.append("image", file);
+    const res = await fetch(`${API_BASE}/v1/admin/images`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    const data = (await res.json().catch(() => ({}))) as AnyRow;
+    if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "upload_failed");
+    return String(data.url ?? "");
+  }
+
   function rcImage(url: string | null | undefined): string | null {
     if (!url) return null;
     return url.startsWith("http") ? url : API_BASE + url;
@@ -577,6 +604,178 @@ export default function AdminConsole() {
           </tbody>
         </table></div>
       </div>
+
+      <div className="card">
+        <h3>Home Announcement</h3>
+        <p className="muted">
+          Homepage banner for the installed FoodBuzz app. Message, icon image, background
+          color and schedule publish remotely (no APK). Text color, icon background color
+          and native icon names are stored now and apply with the next approved app
+          release — the installed app currently uses white text and the bell (or your
+          uploaded icon image).
+        </p>
+        {!rcData && <p className="muted">Loading configuration…</p>}
+        {rcData && (
+          <>
+            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input
+                type="checkbox"
+                checked={draftObj?.homepage?.announcement?.visible === true}
+                onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), visible: e.target.checked }; })}
+              />
+              Announce visible on homepage
+            </label>
+
+            <label style={{ display: "block", marginTop: 12, fontSize: 12 }}>
+              Message ({String(draftObj?.homepage?.announcement?.message ?? "").length}/200)
+              <input
+                type="text"
+                placeholder="e.g. Welcome to FoodBuzz"
+                value={draftObj?.homepage?.announcement?.message ?? ""}
+                onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), message: e.target.value.slice(0, 200) }; })}
+                style={{ display: "block", width: "100%", maxWidth: 560, marginTop: 4 }}
+              />
+            </label>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "end", marginTop: 12 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Background color
+                <input
+                  type="color"
+                  value={String(draftObj?.theme?.announcement_color ?? "#780020").toLowerCase()}
+                  onChange={(e) => updateDraft((cfg) => { cfg.theme = { ...(cfg.theme ?? {}), announcement_color: e.target.value }; })}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Text color (next app release)
+                <input
+                  type="color"
+                  value={String(draftObj?.homepage?.announcement?.textColor ?? "#FFFFFF").toLowerCase()}
+                  onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), textColor: e.target.value }; })}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Icon background (next app release)
+                <input
+                  type="color"
+                  value={String(draftObj?.homepage?.announcement?.iconBgColor ?? "#FFFFFF").toLowerCase()}
+                  onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), iconBgColor: e.target.value }; })}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Icon (next app release; installed app shows uploaded image or bell)
+                <select
+                  value={draftObj?.homepage?.announcement?.icon ?? "bell"}
+                  onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), icon: e.target.value }; })}
+                >
+                  <option value="bell">Bell</option>
+                  <option value="star">Star</option>
+                  <option value="tag">Tag</option>
+                  <option value="gift">Gift</option>
+                  <option value="clock">Clock</option>
+                  <option value="percent">Percent</option>
+                </select>
+              </label>
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginTop: 12 }}>
+              <span style={{ fontSize: 12 }}>Icon image (optional — replaces bell in installed app):</span>
+              {rcImage(draftObj?.homepage?.announcement?.imageUrl) && (
+                <img src={rcImage(draftObj?.homepage?.announcement?.imageUrl) ?? ""} alt="" style={{ width: 36, height: 36, borderRadius: 10, objectFit: "cover" }} />
+              )}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  void act("announce-image", async () => {
+                    const url = await uploadAnnouncementImage(file);
+                    updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), imageUrl: url }; });
+                  }, "Icon image uploaded — Save draft or Publish to apply");
+                }}
+              />
+              <input
+                type="text"
+                placeholder="…or paste image URL"
+                value={draftObj?.homepage?.announcement?.imageUrl ?? ""}
+                onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), imageUrl: e.target.value || null }; })}
+                style={{ width: 260 }}
+              />
+              {draftObj?.homepage?.announcement?.imageUrl && (
+                <button
+                  className="secondary small"
+                  onClick={() => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), imageUrl: null }; })}
+                >
+                  Clear image (use bell)
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 12 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Start (optional)
+                <input
+                  type="datetime-local"
+                  value={toLocalInput(draftObj?.homepage?.announcement?.startAt)}
+                  onChange={(e) => updateDraft((cfg) => {
+                    const v = fromLocalInput(e.target.value);
+                    cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}) };
+                    if (v === null) delete cfg.homepage.announcement.startAt; else cfg.homepage.announcement.startAt = v;
+                  })}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+                Expiry (optional)
+                <input
+                  type="datetime-local"
+                  value={toLocalInput(draftObj?.homepage?.announcement?.endAt)}
+                  onChange={(e) => updateDraft((cfg) => {
+                    const v = fromLocalInput(e.target.value);
+                    cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}) };
+                    if (v === null) delete cfg.homepage.announcement.endAt; else cfg.homepage.announcement.endAt = v;
+                  })}
+                />
+              </label>
+            </div>
+            <p className="muted">Times are interpreted in your browser’s timezone and enforced by the server — outside the window the app automatically hides the announcement. Leave empty for no schedule.</p>
+
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <button
+                className="secondary small"
+                disabled={busyId === "announce"}
+                onClick={() => updateDraft((cfg) => {
+                  const pub = rcData.current?.config;
+                  cfg.homepage.announcement = JSON.parse(JSON.stringify(pub?.homepage?.announcement ?? { visible: false, message: "", imageUrl: null }));
+                  cfg.theme = { ...(cfg.theme ?? {}), announcement_color: pub?.theme?.announcement_color ?? "#780020" };
+                })}
+              >
+                Restore published announcement to draft
+              </button>
+              <button
+                className="secondary small"
+                disabled={busyId === "announce" || !draftObj}
+                onClick={() => { const cfg = parseDraftOrFail(); if (cfg) void act("announce", async () => { await api.put("/v1/admin/config/draft", { config: cfg, note: "home announcement draft" }); await loadRemoteConfig(); }, "Announcement draft saved"); }}
+              >
+                Save draft
+              </button>
+              <button
+                className="small"
+                disabled={busyId === "announce" || !rcData.draft}
+                onClick={() => void act("announce", async () => { await api.post("/v1/admin/config/publish", {}); await loadRemoteConfig(); }, "Published — installed apps pick it up on next refresh")}
+              >
+                Publish announcement
+              </button>
+            </div>
+            <p className="muted" style={{ marginTop: 6 }}>
+              Publishing applies the whole configuration draft. Use the live mobile preview
+              in Remote Configuration below to check the result before publishing.
+            </p>
+          </>
+        )}
+      </div>
+
       <div className="card">
         <h3>Remote Configuration (FoodBuzz Next)</h3>
         <p className="muted">
@@ -609,22 +808,7 @@ export default function AdminConsole() {
               ))}
             </div>
 
-            <h4 style={{ marginTop: 16 }}>Announcement</h4>
-            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <input
-                type="checkbox"
-                checked={draftObj?.homepage?.announcement?.visible === true}
-                onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), visible: e.target.checked }; })}
-              />
-              Visible
-            </label>
-            <input
-              type="text"
-              placeholder="Announcement message (max 200 chars)"
-              value={draftObj?.homepage?.announcement?.message ?? ""}
-              onChange={(e) => updateDraft((cfg) => { cfg.homepage.announcement = { ...(cfg.homepage.announcement ?? {}), message: e.target.value }; })}
-              style={{ display: "block", width: "100%", maxWidth: 560, marginTop: 8 }}
-            />
+            <p className="muted">The homepage announcement is managed in the <strong>Home Announcement</strong> section above.</p>
 
             <h4 style={{ marginTop: 16 }}>Design tokens (theme)</h4>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "end" }}>

@@ -68,6 +68,7 @@ const THEME_DEFAULTS: Record<string, string> = {
   announcement_color: "#780020",
 };
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+const ANNOUNCEMENT_ICONS = new Set(["bell", "star", "tag", "gift", "clock", "percent"]);
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 function environmentOf(c: Context<{ Bindings: Env }>): string {
@@ -256,16 +257,32 @@ export function validateRemoteConfig(input: unknown):
   });
 
   for (const k of Object.keys(announcement)) {
-    if (!["visible", "message", "imageUrl"].includes(k)) errors.push(`announcement: unknown field ${k}`);
+    if (!["visible", "message", "imageUrl", "textColor", "iconBgColor", "icon", "startAt", "endAt"].includes(k)) errors.push(`announcement: unknown field ${k}`);
   }
   if (announcement.visible !== undefined && typeof announcement.visible !== "boolean") errors.push("announcement.visible must be boolean");
   if (announcement.message !== undefined && (typeof announcement.message !== "string" || announcement.message.length > 200)) errors.push("announcement.message max 200 chars");
   if (announcement.imageUrl !== undefined && !validImageUrl(announcement.imageUrl)) errors.push("announcement.imageUrl invalid");
-  const normAnnouncement = {
+  // Appearance fields beyond the installed v8 renderer (native icon names,
+  // text/icon-background colors) are validated + stored now so a future
+  // approved app build can honor them; v8 safely ignores unknown fields.
+  if (announcement.textColor !== undefined && (typeof announcement.textColor !== "string" || !HEX_COLOR.test(announcement.textColor))) errors.push("announcement.textColor must be #RRGGBB");
+  if (announcement.iconBgColor !== undefined && (typeof announcement.iconBgColor !== "string" || !HEX_COLOR.test(announcement.iconBgColor))) errors.push("announcement.iconBgColor must be #RRGGBB");
+  if (announcement.icon !== undefined && (typeof announcement.icon !== "string" || !ANNOUNCEMENT_ICONS.has(announcement.icon))) errors.push("announcement.icon not supported");
+  const startAt = announcement.startAt;
+  const endAt = announcement.endAt;
+  if (startAt !== undefined && startAt !== null && (!Number.isInteger(startAt) || (startAt as number) < 0)) errors.push("announcement.startAt must be epoch ms or null");
+  if (endAt !== undefined && endAt !== null && (!Number.isInteger(endAt) || (endAt as number) < 0)) errors.push("announcement.endAt must be epoch ms or null");
+  if (typeof startAt === "number" && typeof endAt === "number" && endAt <= startAt) errors.push("announcement.endAt must be after startAt");
+  const normAnnouncement: Record<string, unknown> = {
     visible: announcement.visible === true,
     message: typeof announcement.message === "string" ? announcement.message : "",
     imageUrl: validImageUrl(announcement.imageUrl) && announcement.imageUrl ? announcement.imageUrl : null,
   };
+  if (typeof announcement.textColor === "string") normAnnouncement.textColor = announcement.textColor;
+  if (typeof announcement.iconBgColor === "string") normAnnouncement.iconBgColor = announcement.iconBgColor;
+  if (typeof announcement.icon === "string" && ANNOUNCEMENT_ICONS.has(announcement.icon)) normAnnouncement.icon = announcement.icon;
+  if (typeof startAt === "number") normAnnouncement.startAt = startAt;
+  if (typeof endAt === "number") normAnnouncement.endAt = endAt;
 
   const theme: Record<string, unknown> = { ...THEME_DEFAULTS };
   for (const [k, spec] of Object.entries(THEME_NUMBER_TOKENS)) theme[k] = spec.def;
@@ -351,11 +368,28 @@ app.get("/config", async (c) => {
   const env = environmentOf(c);
   const row = await currentPublished(c, env);
   const version = row?.version ?? 1;
-  const etag = row?.etag ?? etagFor(env, version);
+  const baseEtag = row?.etag ?? etagFor(env, version);
+  const config = row ? (JSON.parse(row.config_json) as Record<string, unknown>) : structuredClone(DEFAULT_REMOTE_CONFIG);
+  // Server-side announcement schedule (startAt/endAt epoch ms): outside the
+  // window the announcement is served hidden, without mutating the stored
+  // published config. The installed v8 app needs no schedule support. The
+  // ETag gains a suffix while hidden so conditional requests flip correctly
+  // at window boundaries instead of serving a stale 304.
+  let etag = baseEtag;
+  const homepage = config.homepage as Record<string, unknown> | undefined;
+  const ann = homepage?.announcement as Record<string, unknown> | undefined;
+  if (ann && ann.visible === true) {
+    const now = Date.now();
+    const startAt = typeof ann.startAt === "number" ? ann.startAt : null;
+    const endAt = typeof ann.endAt === "number" ? ann.endAt : null;
+    if ((startAt !== null && now < startAt) || (endAt !== null && now >= endAt)) {
+      ann.visible = false;
+      etag = `${baseEtag.slice(0, -1)}-sched-hidden"`;
+    }
+  }
   if ((c.req.header("If-None-Match") ?? "").trim() === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag } });
   }
-  const config = row ? (JSON.parse(row.config_json) as Record<string, unknown>) : DEFAULT_REMOTE_CONFIG;
   return c.json(
     { environment: env, version, etag, publishedAt: row?.published_at ?? 0, config },
     200,
