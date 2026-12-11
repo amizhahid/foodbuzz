@@ -456,79 +456,7 @@ fun AdminMobileScreen(
 
         Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) {
 
-        if (bottomTab == 0) {
-            stats?.let { s ->
-                Spacer(Modifier.height(12.dp))
-                SectionHeading(FoodBuzzIcons.Bag, "Workspaces")
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Carts, value = "${s.ordersToday}", label = "Orders today", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Wallet, value = "${s.pendingClaims}", label = "Payments to verify", background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Bag, value = "${s.activeOrders}", label = "Active orders", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Scooter, value = "${s.ridersOnline}", label = "Riders online", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaroonGradient)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FoodBuzzIcon(FoodBuzzIcons.Cash, tint = BrandGold, size = 32.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Box(modifier = Modifier.width(1.dp).height(38.dp).background(Color.White.copy(alpha = 0.25f)))
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Paid revenue", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
-                        Text(formatTaka(s.paidRevenuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("COD outstanding", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
-                        Text(formatTaka(s.codDuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    }
-                    FoodBuzzIcon(FoodBuzzIcons.Food, tint = Color.White.copy(alpha = 0.3f), size = 30.dp)
-                }
-            }
-
-            if (orders.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        SectionHeading(FoodBuzzIcons.Chart, "Recent orders by status")
-                        Spacer(Modifier.height(10.dp))
-                        for ((status, group) in orders.groupBy { it.status }.entries.sortedByDescending { it.value.size }) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xFFFDECEC))
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(orderStatusLabel(status), modifier = Modifier.weight(1f), fontSize = 13.5.sp)
-                                Box(
-                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF8CDD2)).padding(horizontal = 10.dp, vertical = 2.dp),
-                                ) {
-                                    Text("${group.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFFB4232E))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
+        // Dashboard stats live inside the LazyColumn below (single scroll surface).
         Spacer(Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(AdminTab.entries.filter { it != AdminTab.Announcement || BuildConfig.IS_NEXT }, key = { it.name }) { t ->
@@ -617,6 +545,82 @@ fun AdminMobileScreen(
             }
 
         LazyColumn(state = headerListState, modifier = Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (bottomTab == 0) {
+                item(key = "admin-dashboard") {
+                    Column {
+            stats?.let { s ->
+                Spacer(Modifier.height(12.dp))
+                SectionHeading(FoodBuzzIcons.Bag, "Workspaces")
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Carts, value = "${s.ordersToday}", label = "Orders today", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Wallet, value = "${s.pendingClaims}", label = "Payments to verify", background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Bag, value = "${s.activeOrders}", label = "Active orders", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Scooter, value = "${s.ridersOnline}", label = "Riders online", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaroonGradient)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FoodBuzzIcon(FoodBuzzIcons.Cash, tint = BrandGold, size = 32.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Box(modifier = Modifier.width(1.dp).height(38.dp).background(Color.White.copy(alpha = 0.25f)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Paid revenue", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
+                        Text(formatTaka(s.paidRevenuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("COD outstanding", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
+                        Text(formatTaka(s.codDuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    }
+                    FoodBuzzIcon(FoodBuzzIcons.Food, tint = Color.White.copy(alpha = 0.3f), size = 30.dp)
+                }
+            }
+
+            if (orders.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        SectionHeading(FoodBuzzIcons.Chart, "Recent orders by status")
+                        Spacer(Modifier.height(10.dp))
+                        for ((status, group) in orders.groupBy { it.status }.entries.sortedByDescending { it.value.size }) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFFDECEC))
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(orderStatusLabel(status), modifier = Modifier.weight(1f), fontSize = 13.5.sp)
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF8CDD2)).padding(horizontal = 10.dp, vertical = 2.dp),
+                                ) {
+                                    Text("${group.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFFB4232E))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+                    }
+                }
+            }
             when (tab) {
                 AdminTab.Payments -> {
                     if (claims.isEmpty()) {
