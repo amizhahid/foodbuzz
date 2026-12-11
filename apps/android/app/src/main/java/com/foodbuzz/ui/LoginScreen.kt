@@ -264,7 +264,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 .fillMaxSize()
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(Color(0xFF780020).copy(alpha = 0.85f), Color.Transparent),
+                                        listOf(Color(0xFF780020).copy(alpha = 0.45f), Color.Transparent),
                                     ),
                                 ),
                         )
