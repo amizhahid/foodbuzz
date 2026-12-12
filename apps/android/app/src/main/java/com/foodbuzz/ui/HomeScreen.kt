@@ -546,6 +546,9 @@ fun HomeScreen(
                 PullToRefreshDefaults.Indicator(
                     state = ptrState,
                     isRefreshing = refreshing,
+                    // Custom indicator content is placed at the Box default
+                    // (top-start) unless aligned — center it explicitly.
+                    modifier = Modifier.align(Alignment.TopCenter),
                     containerColor = Color.White,
                     color = Maroon,
                 )
