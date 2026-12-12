@@ -142,10 +142,12 @@ app.post("/register", async (c) => {
     const r = (b.restaurant ?? {}) as Record<string, unknown>;
     const rName = typeof r.name === "string" && r.name.trim() ? r.name.trim().slice(0, 120) : name;
     const rAddress = typeof r.addressText === "string" ? r.addressText.trim().slice(0, 300) : "";
-    const mode = typeof r.deliveryMode === "string" ? r.deliveryMode : "both";
-    if (!["platform", "restaurant", "both"].includes(mode)) {
-      return c.json({ error: "invalid_delivery_mode" }, 400);
-    }
+    // Self-registered businesses are FoodBuzz-managed delivery only. The
+    // registration UI no longer offers a choice; enforce "platform" here
+    // regardless of any legacy/client-sent value so new accounts can never
+    // be created with own-rider/both delivery. (Admin PATCH of existing
+    // businesses is untouched.)
+    const mode = "platform";
     const businessType = r.businessType === undefined ? "restaurant" : r.businessType;
     if (businessType !== "restaurant" && businessType !== "grocery") {
       return c.json({ error: "invalid_business_type" }, 400);
