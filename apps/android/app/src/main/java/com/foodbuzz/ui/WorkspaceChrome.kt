@@ -911,7 +911,7 @@ fun FoodBuzzTextField(
             unfocusedBorderColor = Color(0xFFEFE3D8),
         ),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().bringFocusedIntoView(),
     )
 }
 
@@ -956,7 +956,7 @@ fun FoodBuzzPasswordField(
         ),
         visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().bringFocusedIntoView(),
     )
 }
 

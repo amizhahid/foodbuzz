@@ -2325,7 +2325,7 @@ internal fun PartnerOrderCard(
                     onValueChange = { onRiderChange(it, riderPhone) },
                     label = { Text("Your rider's name") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
@@ -2333,7 +2333,7 @@ internal fun PartnerOrderCard(
                     onValueChange = { onRiderChange(riderName, it) },
                     label = { Text("Rider phone") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
@@ -2542,7 +2542,7 @@ internal fun FormTextField(
             singleLine = singleLine,
             minLines = minLines,
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
         )
     }
 }

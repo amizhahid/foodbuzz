@@ -2,6 +2,14 @@ package com.foodbuzz.ui
 
 import com.foodbuzz.data.ApiException
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Offset
@@ -100,6 +108,31 @@ fun friendlyNetworkError(e: Throwable): String = when (e) {
         "Couldn't reach the server — check your connection and try again."
     else -> e.message?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
         ?: "Something went wrong. Please try again."
+}
+
+/**
+ * IME strategy (app-wide, see MainActivity): the window is `adjustResize`, so
+ * scroll containers shrink when the keyboard opens. Apply this to text
+ * fields so the focused field is scrolled into the visible area above the
+ * keyboard (bring-into-view in LazyColumn/verticalScroll parents). Never
+ * combine with imePadding (double-counts keyboard height).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.bringFocusedIntoView(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    return this
+        .bringIntoViewRequester(requester)
+        .onFocusEvent { state ->
+            if (state.isFocused) {
+                scope.launch {
+                    // Let the IME-driven resize settle before measuring.
+                    delay(120)
+                    runCatching { requester.bringIntoView() }
+                }
+            }
+        }
 }
 
 fun friendlyError(code: String): String = when (code) {
