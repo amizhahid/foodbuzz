@@ -208,11 +208,6 @@ fun GroceryDashboardScreen(
     onOrderAction: (String, String) -> Unit = { _, _ -> },
     onAssignRider: (String, String, String) -> Unit = { _, _, _ -> },
     onRefresh: () -> Unit = {},
-    // Non-null makes the profile photo tappable (photo change lives on Home).
-    onPhotoClick: (() -> Unit)? = null,
-    // Store-details editing (name/description/address/hours) rendered at the
-    // end of the dashboard — relocated from Settings, same card + handler.
-    storeDetailsCard: (@Composable () -> Unit)? = null,
 ) {
     var showHistory by remember { mutableStateOf(false) }
     val riderInputs = remember { mutableStateMapOf<String, Pair<String, String>>() }
@@ -252,8 +247,7 @@ fun GroceryDashboardScreen(
                     modifier = Modifier
                         .size(92.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF7C2D12), Color(0xFF9A3412))))
-                        .then(if (onPhotoClick != null) Modifier.clickable(onClick = onPhotoClick) else Modifier),
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF7C2D12), Color(0xFF9A3412)))),
                     contentAlignment = Alignment.Center,
                 ) {
                     FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Color.White, size = 44.dp)
@@ -264,19 +258,6 @@ fun GroceryDashboardScreen(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    }
-                    if (onPhotoClick != null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(6.dp)
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(Maroon),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            FoodBuzzIcon(FoodBuzzIcons.Camera, tint = Color.White, size = 14.dp)
-                        }
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -477,8 +458,6 @@ fun GroceryDashboardScreen(
                 groceryStyle = true,
             )
         }
-        // Store-details editing lives on Home (relocated from Settings).
-        storeDetailsCard?.invoke()
     }
 }
 
@@ -1466,9 +1445,13 @@ fun GroceryReportsScreen(
 // ── Grocery store settings card ──────────────────────────────────────────────
 
 @Composable
-fun GroceryStoreSettingsCard(
+fun BusinessStoreSettingsCard(
     rest: PartnerRestaurant,
-    onSaveFields: (JSONObject) -> Unit,
+    onSaveFields: (JSONObject, (String?) -> Unit) -> Unit,
+    title: String = "Store details",
+    nameLabel: String = "Store name",
+    saveLabel: String = "Save store details",
+    hoursHint: String = "Leave hours blank if your shop has no fixed hours. Contact details and logo are managed in Profile settings above.",
 ) {
     var name by remember(rest.id) { mutableStateOf(rest.name) }
     var description by remember(rest.id) { mutableStateOf(rest.description ?: "") }
@@ -1476,11 +1459,19 @@ fun GroceryStoreSettingsCard(
     var opensAt by remember(rest.id) { mutableStateOf(rest.opensAt ?: "") }
     var closesAt by remember(rest.id) { mutableStateOf(rest.closesAt ?: "") }
     var saving by remember { mutableStateOf(false) }
+    var savedMsg by remember { mutableStateOf<String?>(null) }
+    var fieldError by remember { mutableStateOf<String?>(null) }
+
+    fun validHours(v: String): Boolean {
+        val t = v.trim()
+        // Mirrors the backend PATCH validation exactly (blank clears hours).
+        return t.isEmpty() || Regex("^([01]\\d|2[0-3]):[0-5]\\d$").matches(t)
+    }
 
     GroceryWhiteCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeading(FoodBuzzIcons.Store, "Store details")
-            FormTextField(label = "Store name", value = name, onValue = { name = it })
+            SectionHeading(FoodBuzzIcons.Store, title)
+            FormTextField(label = nameLabel, value = name, onValue = { name = it })
             FormTextField(label = "Description", value = description, onValue = { description = it }, singleLine = false, minLines = 2)
             FormTextField(label = "Address", value = address, onValue = { address = it }, singleLine = false, minLines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1488,29 +1479,55 @@ fun GroceryStoreSettingsCard(
                 FormTextField(label = "Closes at (HH:mm)", value = closesAt, onValue = { closesAt = it }, modifier = Modifier.weight(1f), placeholder = "21:00")
             }
             Text(
-                "Leave hours blank if your shop has no fixed hours. Contact details and logo are managed in Profile settings above.",
+                hoursHint,
                 fontSize = 12.sp,
                 color = Color(0xFF756B78),
                 lineHeight = 16.sp,
             )
+            fieldError?.let { msg ->
+                Text(msg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB4232E))
+            }
             Button(
                 onClick = {
-                    saving = true
-                    val fields = JSONObject()
-                        .put("name", name.trim())
-                        .put("description", description.trim())
-                        .put("addressText", address.trim())
-                        .put("opensAt", opensAt.trim().ifBlank { null })
-                        .put("closesAt", closesAt.trim().ifBlank { null })
-                    onSaveFields(fields)
-                    saving = false
+                    if (saving) return@Button
+                    val opens = opensAt.trim()
+                    val closes = closesAt.trim()
+                    if (!validHours(opens) || !validHours(closes)) {
+                        fieldError = "Use HH:mm format for opening hours (e.g. 09:00), or leave blank."
+                        savedMsg = null
+                    } else {
+                        fieldError = null
+                        savedMsg = null
+                        saving = true
+                        val fields = JSONObject()
+                            .put("name", name.trim())
+                            .put("description", description.trim())
+                            .put("addressText", address.trim())
+                            .put("opensAt", opens.ifBlank { null })
+                            .put("closesAt", closes.ifBlank { null })
+                        onSaveFields(fields) { err ->
+                            saving = false
+                            if (err == null) savedMsg = "Details saved" else fieldError = err
+                        }
+                    }
                 },
                 enabled = !saving && name.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
             ) {
-                Text(if (saving) "Saving…" else "Save store details", fontWeight = FontWeight.Bold)
+                if (saving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(17.dp),
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                    )
+                    Spacer(Modifier.width(9.dp))
+                }
+                Text(if (saving) "Saving…" else saveLabel, fontWeight = FontWeight.Bold)
+            }
+            savedMsg?.let { msg ->
+                Text("✓ $msg", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
             }
         }
     }
