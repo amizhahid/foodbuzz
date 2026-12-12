@@ -44,8 +44,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -132,6 +136,7 @@ internal fun dishIconRes(dishName: String): Int = categoryIconResForText(dishNam
  * Customer home (foodpanda-style): premium plum location/search header, promo hero,
  * quick-action circles, category circles, offer tiles, restaurant cards.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     email: String,
@@ -211,6 +216,12 @@ fun HomeScreen(
     var discoveryLoading by remember { mutableStateOf(true) }
     // Generation guard: only the newest discovery fetch may apply its result.
     var discoveryGen by remember { mutableStateOf(0) }
+    // Pull-to-refresh (gesture only engages at scroll top; see PullToRefreshBox
+    // around the LazyColumn). Separate from `loading`: refresh never swaps
+    // existing content for the full-screen loader.
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshError by remember { mutableStateOf<String?>(null) }
+    val ptrState = rememberPullToRefreshState()
 
     fun discoveryKeyOf(state: DeliveryLocationState): String =
         "${state.effectiveLat},${state.effectiveLng},${state.effectiveArea}"
@@ -225,45 +236,61 @@ fun HomeScreen(
         android.widget.Toast.makeText(context, "Code $code copied — apply it in your cart", android.widget.Toast.LENGTH_LONG).show()
     }
 
-    fun load() {
-        scope.launch {
+    /**
+     * Homepage data load. With [isRefresh] = false this is the initial load
+     * (drives the full-screen loading state); with true (pull-to-refresh) the
+     * initial-loading flag is untouched, existing content stays visible, and
+     * a restaurants failure is reported via the return value instead of the
+     * section error state. Returns false when the restaurants fetch failed.
+     * Each section is independent: a failure never cancels siblings, and
+     * discovery is owned solely by refreshDiscovery() below.
+     */
+    suspend fun loadData(isRefresh: Boolean): Boolean {
+        var restaurantsOk = true
+        if (!isRefresh) {
             loading = true
             error = null
-            try {
-                // Each homepage section is independent: a restaurants failure
-                // must not cancel banners/coupons/favourites (or vice versa),
-                // and discovery is owned solely by refreshDiscovery() below
-                // (driven by delivery-state changes), so load() never races it.
-                coroutineScope {
-                    val bannersD = async { runCatching { ApiClient.fetchHomeBanners() } }
-                    val couponsD = async { runCatching { ApiClient.fetchHomeCoupons() } }
-                    val favsD = async { runCatching { ApiClient.fetchFavourites() } }
-                    val restaurantsD = async { ApiClient.fetchRestaurants(query.trim()) }
-                    runCatching { restaurantsD.await() }
-                        .onSuccess { restaurants = it; restaurantsLoaded = true }
-                        .onFailure { e ->
-                            // Cancellation is lifecycle, not a section failure.
-                            if (e is kotlinx.coroutines.CancellationException) throw e
+        }
+        try {
+            coroutineScope {
+                val bannersD = async { runCatching { ApiClient.fetchHomeBanners() } }
+                val couponsD = async { runCatching { ApiClient.fetchHomeCoupons() } }
+                val favsD = async { runCatching { ApiClient.fetchFavourites() } }
+                val restaurantsD = async { ApiClient.fetchRestaurants(query.trim()) }
+                runCatching { restaurantsD.await() }
+                    .onSuccess { restaurants = it; restaurantsLoaded = true }
+                    .onFailure { e ->
+                        // Cancellation is lifecycle, not a section failure.
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        restaurantsOk = false
+                        if (!(isRefresh && restaurantsLoaded)) {
                             error = if (e is ApiException) friendlyError(e.code)
                             else e.message ?: "Couldn't load restaurants"
                         }
-                    bannersD.await().onSuccess { banners = it }
-                    couponsD.await().onSuccess { coupons = it }
-                    // Resolve the shared delivery location; the resulting state
-                    // change drives refreshDiscovery() with saved-address coords.
-                    DeliveryLocationStore.refreshFromBackend()
-                    favsD.await().onSuccess { favIds = it.map { f -> f.id }.toSet() }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: ApiException) {
-                error = friendlyError(e.code)
-            } catch (e: Exception) {
-                error = e.message ?: "Couldn't load restaurants"
-            } finally {
-                loading = false
+                    }
+                bannersD.await().onSuccess { banners = it }
+                couponsD.await().onSuccess { coupons = it }
+                // Resolve the shared delivery location; the resulting state
+                // change drives refreshDiscovery() with saved-address coords.
+                DeliveryLocationStore.refreshFromBackend()
+                favsD.await().onSuccess { favIds = it.map { f -> f.id }.toSet() }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            restaurantsOk = false
+            if (!(isRefresh && restaurantsLoaded)) error = friendlyError(e.code)
+        } catch (e: Exception) {
+            restaurantsOk = false
+            if (!(isRefresh && restaurantsLoaded)) error = e.message ?: "Couldn't load restaurants"
+        } finally {
+            if (!isRefresh) loading = false
         }
+        return restaurantsOk
+    }
+
+    fun load() {
+        scope.launch { loadData(isRefresh = false) }
     }
 
     /**
@@ -273,15 +300,22 @@ fun HomeScreen(
      * sections nor record a cancellation as an error. Existing sections stay
      * visible during refresh; errors only surface when nothing is loaded.
      */
-    fun refreshDiscovery(force: Boolean = false) {
+    fun refreshDiscovery(
+        force: Boolean = false,
+        onSettled: ((Boolean) -> Unit)? = null,
+    ): kotlinx.coroutines.Job? {
         val st = DeliveryLocationStore.state.value
         val key = discoveryKeyOf(st)
-        if (!force && key == lastDiscoveryKey) return
+        if (!force && key == lastDiscoveryKey) {
+            onSettled?.invoke(discoveryError == null)
+            return discoveryJob
+        }
         lastDiscoveryKey = key
         val gen = ++discoveryGen
         discoveryLoading = true
         discoveryJob?.cancel()
-        discoveryJob = scope.launch {
+        val job = scope.launch {
+            var ok = false
             try {
                 val sections = ApiClient.fetchDiscoveryHome(
                     lat = st.effectiveLat,
@@ -292,6 +326,7 @@ fun HomeScreen(
                     discoverySections = sections
                     discoveryError = null
                     discoveryLoading = false
+                    ok = true
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // Superseded by a newer fetch: never an error, never applied.
@@ -300,6 +335,44 @@ fun HomeScreen(
                 if (gen == discoveryGen) {
                     discoveryError = e.message ?: "discovery_failed"
                     discoveryLoading = false
+                }
+            }
+            if (gen == discoveryGen) onSettled?.invoke(ok)
+        }
+        discoveryJob = job
+        return job
+    }
+
+    /**
+     * Pull-to-refresh: reloads remote config (categories/announcement/themes,
+     * force — ETag keeps it cheap), restaurants/banners/coupons/favourites,
+     * and featured discovery, keeping all existing content visible. Guarded
+     * against concurrent runs (and the initial load). Failures preserve
+     * content and surface one small dismissible message.
+     */
+    fun pullToRefresh() {
+        if (refreshing || loading) return
+        refreshing = true
+        refreshError = null
+        scope.launch {
+            var failed = false
+            try {
+                if (BuildConfig.IS_NEXT) {
+                    runCatching { com.foodbuzz.data.RemoteConfigRepository.refresh(force = true) }
+                        .onFailure { e ->
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                        }
+                }
+                if (!loadData(isRefresh = true)) failed = true
+                var discOk = true
+                refreshDiscovery(force = true) { ok -> discOk = ok }?.join()
+                if (!discOk) failed = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } finally {
+                refreshing = false
+                if (failed && (restaurantsLoaded || discoverySections.isNotEmpty())) {
+                    refreshError = "Couldn't refresh — showing previous results"
                 }
             }
         }
@@ -341,8 +414,21 @@ fun HomeScreen(
 
     val headerCollapse = rememberHeaderCollapseProgress(listState)
 
+    // Transient pull-to-refresh failure note: auto-dismisses, manual dismiss
+    // also available. Content is preserved either way.
+    LaunchedEffect(refreshError) {
+        val msg = refreshError ?: return@LaunchedEffect
+        delay(4_000)
+        if (refreshError == msg) refreshError = null
+    }
+
+    // Visibility predicates shared by rendering and pillsIndex accounting.
+    val skeletonVisible = discoveryLoading && displaySections.isEmpty()
+    val discoveryErrorVisible = BuildConfig.IS_NEXT && discoveryError != null &&
+        displaySections.isEmpty() && !loading && !discoveryLoading
+
     // Index of the filter-pills row in the LazyColumn (for the search filter button).
-    val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + (if (showCategories) 1 else 0) + (if (coupons.isNotEmpty()) 1 else 0) + (if (announcementVisible) 1 else 0) + displaySections.size
+    val pillsIndex = 1 + (if (refreshError != null) 1 else 0) + (if (copiedCode != null) 1 else 0) + (if (showCategories) 1 else 0) + (if (coupons.isNotEmpty()) 1 else 0) + (if (announcementVisible) 1 else 0) + (if (skeletonVisible) 1 else 0) + (if (discoveryErrorVisible) 1 else 0) + displaySections.size
 
     // Time-based collections flip at schedule boundaries: refresh discovery
     // on foreground and every minute while Home is composed (the endpoint
@@ -450,12 +536,57 @@ fun HomeScreen(
             },
         )
 
+        // Pull-to-refresh engages only on downward overscroll at the very
+        // top (nested-scroll contract); normal vertical scrolling and the
+        // horizontal category/filter rows are unaffected.
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { pullToRefresh() },
+            state = ptrState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = ptrState,
+                    isRefreshing = refreshing,
+                    containerColor = Color.White,
+                    color = Maroon,
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // ── Pull-to-refresh failure note (content preserved) ─────
+            refreshError?.let { msg ->
+                item(key = "refresh-error") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFFFF3D9))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            msg,
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF756B78),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "Dismiss",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Maroon,
+                            modifier = Modifier.clickable { refreshError = null }.padding(6.dp),
+                        )
+                    }
+                }
+            }
+
             // ── Homepage slider (admin-managed banners) ──────────────
             item {
                 BannerSlider(
@@ -674,7 +805,7 @@ fun HomeScreen(
 
             // ── Featured skeleton while the first discovery fetch runs ──
             // (never an error state: a pending request is not a failure)
-            if (discoveryLoading && displaySections.isEmpty()) {
+            if (skeletonVisible) {
                 item(key = "discovery-skeleton") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         repeat(2) {
@@ -693,7 +824,7 @@ fun HomeScreen(
             // ── Discovery failure state (Next only): never silently omit ──
             // Genuine failures only: never while any homepage/discovery
             // request is still in flight.
-            if (BuildConfig.IS_NEXT && discoveryError != null && displaySections.isEmpty() && !loading && !discoveryLoading) {
+            if (discoveryErrorVisible) {
                 item(key = "discovery-error") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -832,6 +963,7 @@ fun HomeScreen(
                     )
                 }
             }
+        }
         }
     }
 }
