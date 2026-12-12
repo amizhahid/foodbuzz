@@ -131,7 +131,6 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var businessKind by remember { mutableStateOf<String?>(null) }
     var restaurantName by remember { mutableStateOf("") }
     var restaurantAddress by remember { mutableStateOf("") }
-    var deliveryMode by remember { mutableStateOf("both") }
     var restLat by remember { mutableStateOf("") }
     var restLng by remember { mutableStateOf("") }
 
@@ -613,14 +612,6 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             label = if (isGrocery) "Shop address" else "Restaurant address",
                         )
                         Spacer(Modifier.height(12.dp))
-                        Text("How will orders be delivered?", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DeliveryChip("FoodBuzz riders", deliveryMode == "platform") { deliveryMode = "platform" }
-                            DeliveryChip("My own riders", deliveryMode == "restaurant") { deliveryMode = "restaurant" }
-                            DeliveryChip("Both", deliveryMode == "both") { deliveryMode = "both" }
-                        }
-                        Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = restLat,
@@ -724,7 +715,9 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                                 restaurantAddress = restaurantAddress.ifBlank { null },
                                                 restaurantLat = restLat.trim().toDoubleOrNull(),
                                                 restaurantLng = restLng.trim().toDoubleOrNull(),
-                                                deliveryMode = deliveryMode,
+                                                // FoodBuzz-managed delivery only:
+                                                // no delivery choice at registration.
+                                                deliveryMode = "platform",
                                                 businessType = businessKind,
                                                 vehicleType = vehicleType.ifBlank { null },
                                                 vehicleNumber = vehicleNumber.ifBlank { null },
@@ -994,25 +987,3 @@ private fun PasswordField(label: String, value: String, onChange: (String) -> Un
     FoodBuzzPasswordField(value = value, onValueChange = onChange, placeholder = label)
 }
 
-@Composable
-private fun DeliveryChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) Maroon else Color.White)
-            .border(
-                1.dp,
-                if (selected) Maroon else Color(0xFFF0E2D6),
-                RoundedCornerShape(999.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 9.dp),
-    ) {
-        Text(
-            label,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (selected) Color.White else Color(0xFF4A4450),
-        )
-    }
-}

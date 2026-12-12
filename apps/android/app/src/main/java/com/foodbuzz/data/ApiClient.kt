@@ -1109,7 +1109,8 @@ object ApiClient {
             val restaurant = JSONObject()
                 .put("name", restaurantName.orEmpty())
                 .put("addressText", restaurantAddress.orEmpty())
-                .put("deliveryMode", deliveryMode ?: "both")
+                // New businesses are FoodBuzz-managed delivery only.
+                .put("deliveryMode", deliveryMode ?: "platform")
             businessType?.let { restaurant.put("businessType", it) }
             if (restaurantLat != null && restaurantLng != null) {
                 restaurant.put("lat", restaurantLat)
