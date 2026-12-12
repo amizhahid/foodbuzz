@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.data.ApiException
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -83,6 +84,22 @@ fun ErrorText(message: String?) {
     if (!message.isNullOrBlank()) {
         Text(text = friendlyError(message))
     }
+}
+
+/**
+ * User-facing message for any thrown error: API codes map through
+ * [friendlyError]; transient network failures (DNS resolution, timeouts,
+ * connection resets) become one calm sentence — raw exception text such as
+ * "Unable to resolve host …" is never shown to users.
+ */
+fun friendlyNetworkError(e: Throwable): String = when (e) {
+    is ApiException -> friendlyError(e.code)
+    is java.net.UnknownHostException,
+    is java.net.SocketTimeoutException,
+    is java.io.IOException ->
+        "Couldn't reach the server — check your connection and try again."
+    else -> e.message?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        ?: "Something went wrong. Please try again."
 }
 
 fun friendlyError(code: String): String = when (code) {

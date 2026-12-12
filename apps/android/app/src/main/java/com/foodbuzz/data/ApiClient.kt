@@ -6,6 +6,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -952,11 +953,29 @@ object ApiClient {
                 return parse(Raw(hit.status, hit.body, hit.etag))
             }
         }
+        // Bounded retry for idempotent GETs on transient network failures
+        // (DNS UnknownHostException flaps, connection resets): 350ms, 900ms.
+        // Non-GETs never retry here (no idempotency key on writes); the 401
+        // refresh retry below is unchanged.
+        suspend fun executeWithRetry(build: () -> Request): Raw {
+            var attempt = 0
+            while (true) {
+                try {
+                    return execute(build())
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    if (method != "GET" || attempt >= 2) throw e
+                    delay(if (attempt == 0) 350 else 900)
+                    attempt++
+                }
+            }
+        }
         val raw = withContext(Dispatchers.IO) {
-            var r = execute(buildRequest(path, method, body, auth))
+            var r = executeWithRetry { buildRequest(path, method, body, auth) }
             if (auth && r.status == 401 && !refreshToken.isNullOrBlank() && path != "/v1/auth/refresh") {
                 if (tryRefresh()) {
-                    r = execute(buildRequest(path, method, body, auth))
+                    r = executeWithRetry { buildRequest(path, method, body, auth) }
                 }
             }
             r
@@ -1680,8 +1699,10 @@ object ApiClient {
 
     private fun parseAddress(json: JSONObject): Address = Address(
         id = json.optString("id"),
-        label = json.optString("label").ifBlank { null },
-        addressText = json.optString("addressText"),
+        // optStr (not optString): a JSON-null label must become Kotlin null,
+        // never the literal string "null" the header would display verbatim.
+        label = json.optStr("label"),
+        addressText = json.optStr("addressText") ?: "",
         area = json.optStr("area"),
         lat = if (json.isNull("lat")) null else json.optDouble("lat"),
         lng = if (json.isNull("lng")) null else json.optDouble("lng"),

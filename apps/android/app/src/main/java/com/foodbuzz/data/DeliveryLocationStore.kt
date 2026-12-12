@@ -42,18 +42,28 @@ data class DeliveryLocationState(
     val effectiveLat: Double? get() = selectedAddress?.lat ?: deviceLat
     val effectiveLng: Double? get() = selectedAddress?.lng ?: deviceLng
 
+    /** Null-ish literals ("null"/"undefined" from JSON round-trips) count as absent — never displayable. */
+    private fun String?.clean(): String? = this?.takeIf {
+        it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("undefined", ignoreCase = true)
+    }
+
     val effectiveArea: String?
         get() = selectedAddress?.let {
-            it.area?.takeIf { a -> a.isNotBlank() }
-                ?: it.addressText.substringBefore(",").trim().take(28).ifBlank { null }
+            it.area.clean()
+                ?: it.addressText.clean()?.substringBefore(",")?.trim()?.take(28)?.ifBlank { null }
         }
 
+    /**
+     * Header location text. Saved label → saved area → saved address text;
+     * device fix → "Current location"; nothing yet → an explicit prompt.
+     * Never a literal "null"/"undefined" and never a guessed city.
+     */
     val label: String
         get() = selectedAddress?.let {
-            it.label?.takeIf { l -> l.isNotBlank() }
-                ?: it.area?.takeIf { a -> a.isNotBlank() }
-                ?: it.addressText.take(28)
-        } ?: if (deviceLat != null) "Current location" else "Chandpur"
+            it.label.clean()
+                ?: it.area.clean()
+                ?: it.addressText.clean()?.take(28)
+        } ?: if (deviceLat != null && deviceLng != null) "Current location" else "Select your location"
 }
 
 object DeliveryLocationStore {
