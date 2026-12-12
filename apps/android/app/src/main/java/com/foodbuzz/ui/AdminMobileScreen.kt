@@ -555,7 +555,7 @@ fun AdminMobileScreen(
                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
                     singleLine = true,
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).bringFocusedIntoView(),
                 )
                 Box(
                     modifier = Modifier
@@ -846,7 +846,7 @@ fun AdminMobileScreen(
                                                     value = reassignReason,
                                                     onValueChange = { reassignReason = it },
                                                     label = { Text("Reason (recorded)") },
-                                                    modifier = Modifier.fillMaxWidth(),
+                                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                                     singleLine = true,
                                                 )
                                                 Spacer(Modifier.height(6.dp))
@@ -957,10 +957,10 @@ fun AdminMobileScreen(
                                     if (editingBannerId == null) "New slider banner" else "Editing banner",
                                     fontWeight = FontWeight.Bold,
                                 )
-                                OutlinedTextField(value = bTitle, onValueChange = { bTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = bSubtitle, onValueChange = { bSubtitle = it }, label = { Text("Subtitle") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = bImageUrl, onValueChange = { bImageUrl = it }, label = { Text("Photo URL (https://…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = bCta, onValueChange = { bCta = it }, label = { Text("Button text (e.g. Order now)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = bTitle, onValueChange = { bTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = bSubtitle, onValueChange = { bSubtitle = it }, label = { Text("Subtitle") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = bImageUrl, onValueChange = { bImageUrl = it }, label = { Text("Photo URL (https://…)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = bCta, onValueChange = { bCta = it }, label = { Text("Button text (e.g. Order now)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("Tap opens:", fontSize = 13.sp)
                                     TextButton(onClick = {
@@ -978,10 +978,10 @@ fun AdminMobileScreen(
                                         onValueChange = { bTargetValue = it },
                                         label = { Text(when (bTargetType) { "category" -> "Category keyword (e.g. biryani, kebab)"; "restaurant" -> "Restaurant ID"; else -> "Promo code" }) },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                 }
-                                OutlinedTextField(value = bSort, onValueChange = { bSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Order (lower = first)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = bSort, onValueChange = { bSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Order (lower = first)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         enabled = bTitle.isNotBlank() && busyId != "save-banner",
@@ -1071,8 +1071,8 @@ fun AdminMobileScreen(
                                     if (editingPromoId == null) "New coupon code" else "Editing coupon",
                                     fontWeight = FontWeight.Bold,
                                 )
-                                OutlinedTextField(value = cCode, onValueChange = { cCode = it.uppercase() }, label = { Text("Code * (e.g. EID50)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = cDesc, onValueChange = { cDesc = it }, label = { Text("Description shown on homepage") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = cCode, onValueChange = { cCode = it.uppercase() }, label = { Text("Code * (e.g. EID50)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = cDesc, onValueChange = { cDesc = it }, label = { Text("Description shown on homepage") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("Type:", fontSize = 13.sp)
                                     TextButton(onClick = {
@@ -1090,13 +1090,13 @@ fun AdminMobileScreen(
                                         onValueChange = { cValue = it.filter { ch -> ch.isDigit() } },
                                         label = { Text(if (cType == "percent") "Discount % * (e.g. 10)" else "Discount ৳ * (e.g. 100)") },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                 }
                                 if (cType == "percent") {
-                                    OutlinedTextField(value = cMaxDisc, onValueChange = { cMaxDisc = it.filter { ch -> ch.isDigit() } }, label = { Text("Max discount ৳ (blank = no cap)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(value = cMaxDisc, onValueChange = { cMaxDisc = it.filter { ch -> ch.isDigit() } }, label = { Text("Max discount ৳ (blank = no cap)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 }
-                                OutlinedTextField(value = cMinOrder, onValueChange = { cMinOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Minimum order ৳ (blank = 0)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = cMinOrder, onValueChange = { cMinOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Minimum order ৳ (blank = 0)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         enabled = cCode.isNotBlank() && (cType == "free_delivery" || cValue.isNotBlank()) && busyId != "save-coupon",
@@ -1222,7 +1222,7 @@ fun AdminMobileScreen(
                                     onValueChange = { merchRestaurantQuery = it },
                                     label = { Text("Search restaurant") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 restaurants
                                     .filter { merchRestaurantQuery.isBlank() || it.name.contains(merchRestaurantQuery, ignoreCase = true) }
@@ -1261,7 +1261,7 @@ fun AdminMobileScreen(
                                         onValueChange = { merchItemQuery = it },
                                         label = { Text("Search menu item in selected restaurant") },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                     if (merchSelectedRestaurantId != null) {
                                         merchItems.take(6).forEach { opt ->
@@ -1297,7 +1297,7 @@ fun AdminMobileScreen(
                                     onValueChange = { merchSort = it.filter { ch -> ch.isDigit() } },
                                     label = { Text("Display order") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 FoodBuzzPrimaryButton(
                                     text = "Add placement",
@@ -1370,11 +1370,11 @@ fun AdminMobileScreen(
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("New time-based collection", fontWeight = FontWeight.Bold)
                                 Text("Asia/Dhaka schedule. Empty days = every day. Overnight windows (e.g. 22:00–06:00) wrap midnight.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
-                                OutlinedTextField(value = collTitle, onValueChange = { collTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = collDesc, onValueChange = { collDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = collTitle, onValueChange = { collTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = collDesc, onValueChange = { collDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(value = collStart, onValueChange = { collStart = it }, label = { Text("Start HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f))
-                                    OutlinedTextField(value = collEnd, onValueChange = { collEnd = it }, label = { Text("End HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(value = collStart, onValueChange = { collStart = it }, label = { Text("Start HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                                    OutlinedTextField(value = collEnd, onValueChange = { collEnd = it }, label = { Text("End HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
                                 }
                                 Text("Days of week", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1435,7 +1435,7 @@ fun AdminMobileScreen(
                                         modifier = Modifier.clickable { collBannerId = null },
                                     )
                                 }
-                                OutlinedTextField(value = collOrder, onValueChange = { collOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = collOrder, onValueChange = { collOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 FoodBuzzPrimaryButton(
                                     text = "Create collection",
                                     enabled = busyId == null && collTitle.isNotBlank() && collStart.length == 5 && collEnd.length == 5,
@@ -1539,7 +1539,7 @@ fun AdminMobileScreen(
                                             }
                                         }
                                     }
-                                    OutlinedTextField(value = pinRestaurantQuery, onValueChange = { pinRestaurantQuery = it }, label = { Text("Search restaurant") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(value = pinRestaurantQuery, onValueChange = { pinRestaurantQuery = it }, label = { Text("Search restaurant") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                     restaurants
                                         .filter { pinRestaurantQuery.isBlank() || it.name.contains(pinRestaurantQuery, ignoreCase = true) }
                                         .take(6)
@@ -1565,7 +1565,7 @@ fun AdminMobileScreen(
                                             }
                                         }
                                     if (pinType == "product") {
-                                        OutlinedTextField(value = pinItemQuery, onValueChange = { pinItemQuery = it }, label = { Text("Search menu item") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = pinItemQuery, onValueChange = { pinItemQuery = it }, label = { Text("Search menu item") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                         pinItems.take(6).forEach { opt ->
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1586,7 +1586,7 @@ fun AdminMobileScreen(
                                             }
                                         }
                                     }
-                                    OutlinedTextField(value = pinSort, onValueChange = { pinSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(value = pinSort, onValueChange = { pinSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                     FoodBuzzPrimaryButton(
                                         text = "Add pin",
                                         enabled = busyId == null && pinCollectionId != null && pinRestaurantId != null &&
@@ -1648,9 +1648,9 @@ fun AdminMobileScreen(
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(if (editCategoryId == null) "New global category" else "Edit global category", fontWeight = FontWeight.Bold)
                                 Text("One shared definition for every restaurant. Renaming updates it everywhere; deactivating hides it from new selections but preserves existing menu items.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
-                                OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = catDesc, onValueChange = { catDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = catSort, onValueChange = { catSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = catDesc, onValueChange = { catDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = catSort, onValueChange = { catSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (catImageId != null) {
                                         AsyncImage(
@@ -1810,7 +1810,7 @@ fun AdminMobileScreen(
                                     label = { Text("Message (${annMessage.length}/200)") },
                                     placeholder = { Text("Welcome to FoodBuzz") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(
@@ -1825,7 +1825,7 @@ fun AdminMobileScreen(
                                         onValueChange = { annBgColor = it },
                                         label = { Text("Background #RRGGBB") },
                                         singleLine = true,
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.weight(1f).bringFocusedIntoView(),
                                     )
                                 }
                                 OutlinedTextField(
@@ -1833,14 +1833,14 @@ fun AdminMobileScreen(
                                     onValueChange = { annTextColor = it },
                                     label = { Text("Text color #RRGGBB (next app release)") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 OutlinedTextField(
                                     value = annIconBgColor,
                                     onValueChange = { annIconBgColor = it },
                                     label = { Text("Icon background #RRGGBB (next app release)") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 Text("Icon (next app release; installed app shows uploaded image or bell):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1887,21 +1887,21 @@ fun AdminMobileScreen(
                                     onValueChange = { annImageUrl = it },
                                     label = { Text("Icon image URL (blank = bell)") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 OutlinedTextField(
                                     value = annStartText,
                                     onValueChange = { annStartText = it },
                                     label = { Text("Start (yyyy-MM-dd HH:mm, Asia/Dhaka, optional)") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 OutlinedTextField(
                                     value = annEndText,
                                     onValueChange = { annEndText = it },
                                     label = { Text("Expiry (yyyy-MM-dd HH:mm, Asia/Dhaka, optional)") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 Text("Preview (exact customer component):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
                                 AnnouncementBanner(
@@ -2011,7 +2011,7 @@ fun AdminMobileScreen(
                                         onValueChange = { moderationReason = it },
                                         label = { Text("Moderation reason *") },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         TextButton(onClick = { moderationForId = null; moderationReason = "" }) {
@@ -2138,7 +2138,7 @@ fun AdminMobileScreen(
                                             onValueChange = { nameDraft = it },
                                             label = { Text("Restaurant name") },
                                             singleLine = true,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.weight(1f).bringFocusedIntoView(),
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         TextButton(
@@ -2242,7 +2242,7 @@ fun AdminMobileScreen(
                             onValueChange = { bizConfirmName = it },
                             label = { Text("Type company name exactly") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
                     }
                 },
@@ -2460,23 +2460,23 @@ internal fun DeliveryPricingCard() {
                 fontSize = 12.sp, color = Color(0xFF9A909D), lineHeight = 16.sp,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = dpBase, onValueChange = { dpBase = it }, label = { Text("Base fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = dpPerKm, onValueChange = { dpPerKm = it }, label = { Text("Per km (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = dpBase, onValueChange = { dpBase = it }, label = { Text("Base fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpPerKm, onValueChange = { dpPerKm = it }, label = { Text("Per km (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = dpRestFee, onValueChange = { dpRestFee = it }, label = { Text("Extra restaurant pickup (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = dpGrocFee, onValueChange = { dpGrocFee = it }, label = { Text("Extra grocery pickup (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = dpRestFee, onValueChange = { dpRestFee = it }, label = { Text("Extra restaurant pickup (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpGrocFee, onValueChange = { dpGrocFee = it }, label = { Text("Extra grocery pickup (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = dpMixedFee, onValueChange = { dpMixedFee = it }, label = { Text("Mixed-order fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = dpMin, onValueChange = { dpMin = it }, label = { Text("Minimum fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = dpMixedFee, onValueChange = { dpMixedFee = it }, label = { Text("Mixed-order fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpMin, onValueChange = { dpMin = it }, label = { Text("Minimum fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
             }
             OutlinedTextField(
                 value = dpMax,
                 onValueChange = { dpMax = it },
                 label = { Text("Maximum fee (৳) — blank = no maximum") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
             )
             listOf(
                 Triple("Multi-vendor checkout", dpMulti, { v: Boolean -> dpMulti = v }),

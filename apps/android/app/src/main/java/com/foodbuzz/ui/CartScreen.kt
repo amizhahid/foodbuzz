@@ -325,7 +325,7 @@ fun CartScreen(
                             leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Tag, tint = BrandOrange, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).bringFocusedIntoView(),
                         )
                         Box(
                             modifier = Modifier
@@ -390,7 +390,7 @@ fun CartScreen(
                         label = { Text("Special instructions (${noteDraft.length}/200)") },
                         placeholder = { Text("Less spicy, no onion, extra sauce…") },
                         minLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
                 }
             },

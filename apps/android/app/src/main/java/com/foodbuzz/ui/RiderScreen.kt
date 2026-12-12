@@ -341,7 +341,7 @@ fun RiderScreen(
                             onValueChange = { vehicleType = it },
                             label = { Text("Vehicle type") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
@@ -349,7 +349,7 @@ fun RiderScreen(
                             onValueChange = { vehicleNumber = it },
                             label = { Text("Vehicle number") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
                         Spacer(Modifier.height(12.dp))
                         Button(

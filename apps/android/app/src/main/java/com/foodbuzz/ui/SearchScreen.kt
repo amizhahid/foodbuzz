@@ -188,7 +188,7 @@ fun SearchScreen(
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { doSearch(query) }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester).bringFocusedIntoView(),
                 )
                     Spacer(Modifier.height(14.dp))
                 }

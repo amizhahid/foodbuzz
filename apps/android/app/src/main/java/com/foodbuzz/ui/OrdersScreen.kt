@@ -863,7 +863,7 @@ fun OrderDetailScreen(
                                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 19.dp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 OutlinedTextField(
@@ -873,7 +873,7 @@ fun OrderDetailScreen(
                                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 18.dp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Button(
@@ -955,7 +955,7 @@ fun OrderDetailScreen(
                                         singleLine = false,
                                         minLines = 2,
                                         shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                     Spacer(Modifier.height(12.dp))
                                     Button(

@@ -1256,7 +1256,7 @@ internal fun ModifierDialog(
                     onValueChange = { note = it },
                     label = { Text("Note (optional)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
                 if (!selectionValid) {
                     Spacer(Modifier.height(8.dp))

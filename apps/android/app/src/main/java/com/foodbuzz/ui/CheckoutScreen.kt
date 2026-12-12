@@ -288,7 +288,7 @@ fun CheckoutScreen(
                 value = newAddressText,
                 onValueChange = { newAddressText = it },
                 label = { Text("House / flat, road, landmark") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
@@ -296,7 +296,7 @@ fun CheckoutScreen(
                 onValueChange = { area = it },
                 label = { Text("Area (e.g. Chandpur)") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -305,14 +305,14 @@ fun CheckoutScreen(
                     onValueChange = { latText = it },
                     label = { Text("Latitude") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).bringFocusedIntoView(),
                 )
                 OutlinedTextField(
                     value = lngText,
                     onValueChange = { lngText = it },
                     label = { Text("Longitude") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).bringFocusedIntoView(),
                 )
             }
             TextButton(onClick = { useMyLocation() }) { Text("Use my current location") }
@@ -338,14 +338,14 @@ fun CheckoutScreen(
             onValueChange = { phone = it },
             label = { Text("Phone (rider will call)") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
         )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = instructions,
             onValueChange = { instructions = it },
             label = { Text("Delivery instructions (optional)") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
         )
 
         Spacer(Modifier.height(16.dp))

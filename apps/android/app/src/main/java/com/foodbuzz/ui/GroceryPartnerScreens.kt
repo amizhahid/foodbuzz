@@ -505,7 +505,7 @@ fun GroceryProductsScreen(
                 leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 18.dp) },
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).bringFocusedIntoView(),
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -690,7 +690,7 @@ fun GroceryProductsScreen(
                         onValueChange = { stockDraft = it; stockError = null },
                         label = { Text("Stock quantity") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
                     stockError?.let {
                         Spacer(Modifier.height(6.dp))
@@ -864,7 +864,7 @@ fun GroceryProductFormScreen(
                             placeholder = { Text("৳ 0.00") },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -889,7 +889,7 @@ fun GroceryProductFormScreen(
                             placeholder = { Text("0") },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -1097,7 +1097,7 @@ fun GroceryCategoriesScreen(
                         onValueChange = { dialogName = it; dialogError = null },
                         label = { Text("Category name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = { galleryLauncher.launch("image/*") }) {
@@ -1210,7 +1210,7 @@ fun GroceryOrdersScreen(
                 leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 18.dp) },
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).bringFocusedIntoView(),
             )
             Spacer(Modifier.width(8.dp))
             TextButton(onClick = onRefresh) { Text("↻ Refresh", fontWeight = FontWeight.Bold, color = Color(0xFFD97706)) }

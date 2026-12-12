@@ -308,7 +308,7 @@ fun AccountScreen(
                             label = { Text("Verification code") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
                         Spacer(Modifier.height(10.dp))
                         Box(
@@ -740,7 +740,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Home, tint = Maroon, size = 19.dp) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
@@ -750,7 +750,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 18.dp) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -761,7 +761,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                             leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).bringFocusedIntoView(),
                         )
                         OutlinedTextField(
                             value = lngText,
@@ -770,7 +770,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                             leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).bringFocusedIntoView(),
                         )
                     }
                     Spacer(Modifier.height(12.dp))
