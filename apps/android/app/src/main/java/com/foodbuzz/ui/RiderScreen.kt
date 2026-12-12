@@ -553,8 +553,12 @@ fun RiderScreen(
                             orders.forEach { order ->
                                 Card(
                                     modifier = Modifier.fillMaxWidth().clickable {
-                                        if (order.parentOrderId != null) selectedParentId = order.id
-                                        else selectedOrderId = order.id
+                                        // Multi-vendor entries route by PARENT id
+                                        // (parentOrderId), never the sub-order's own
+                                        // id — opening a sub id in the parent detail
+                                        // screen 404s ("Order not found").
+                                        order.parentOrderId?.let { selectedParentId = it }
+                                            ?: run { selectedOrderId = order.id }
                                     },
                                     shape = RoundedCornerShape(20.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color.White),
