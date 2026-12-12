@@ -103,6 +103,7 @@ internal val HOME_CATEGORIES = listOf(
     CategoryChip(R.drawable.ic_cat_beef, "Beef", "beef"),
     CategoryChip(R.drawable.ic_cat_fish, "Fish", "fish"),
     CategoryChip(R.drawable.ic_cat_snacks, "Snacks", "snacks"),
+    CategoryChip(R.drawable.ic_cat_street, "Street Foods", "street"),
 )
 
 /** Maps free text (restaurant/dish name + description) to a custom category illustration. */
@@ -112,6 +113,7 @@ internal fun categoryIconResForText(text: String): Int {
         "kebab" in t || "grill" in t -> R.drawable.ic_cat_kebab
         "burger" in t -> R.drawable.ic_cat_burger
         "pizza" in t -> R.drawable.ic_cat_pizza
+        "street" in t -> R.drawable.ic_cat_street
         "biryani" in t || "kacchi" in t -> R.drawable.ic_cat_biryani
         "haleem" in t -> R.drawable.ic_cat_haleem
         "bengali" in t || "thali" in t -> R.drawable.ic_cat_bengali
@@ -699,30 +701,35 @@ fun HomeScreen(
                             }
                         }
                     } else {
+                        // Same 6-across geometry as the collapsed row above:
+                        // identical tile size, padding and icon size in every
+                        // row (previously 4-across made later rows' cards
+                        // larger and their icons look smaller/inconsistent).
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            val tiles = orderedCategories.chunked(4)
-                            tiles.forEach { rowTiles ->
+                            val expandedTiles: List<Triple<Int, String, () -> Unit>> =
+                                orderedCategories.map { category ->
+                                    Triple(category.iconRes, category.label) {
+                                        query = category.keyword
+                                        load()
+                                        expandedCategories = false
+                                    }
+                                } + if (onOpenGrocery != null) {
+                                    listOf(
+                                        Triple(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() },
+                                    )
+                                } else {
+                                    emptyList()
+                                }
+                            expandedTiles.chunked(6).forEach { rowTiles ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    rowTiles.forEach { category ->
+                                    rowTiles.forEach { (iconRes, label, onClick) ->
                                         Box(modifier = Modifier.weight(1f)) {
-                                            CategoryTile(category.iconRes, category.label) {
-                                                query = category.keyword
-                                                load()
-                                                expandedCategories = false
-                                            }
+                                            CategoryTile(iconRes, label, onClick)
                                         }
                                     }
-                                    if (rowTiles.size < 4) {
-                                        repeat(4 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
+                                    if (rowTiles.size < 6) {
+                                        repeat(6 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
                                     }
-                                }
-                            }
-                            if (onOpenGrocery != null) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        CategoryTile(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() }
-                                    }
-                                    repeat(3) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
