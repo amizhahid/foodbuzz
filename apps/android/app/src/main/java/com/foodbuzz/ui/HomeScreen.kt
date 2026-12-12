@@ -203,6 +203,14 @@ fun HomeScreen(
     }
     var lastDiscoveryKey by remember { mutableStateOf<String?>(null) }
     var discoveryJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // True until the first successful restaurants fetch: filter-pill counts
+    // must never render as 0 from the initial empty list.
+    var restaurantsLoaded by remember { mutableStateOf(false) }
+    // True while a discovery fetch is in flight: the featured-sections error
+    // card and skeleton key off this so a pending request never looks failed.
+    var discoveryLoading by remember { mutableStateOf(true) }
+    // Generation guard: only the newest discovery fetch may apply its result.
+    var discoveryGen by remember { mutableStateOf(0) }
 
     fun discoveryKeyOf(state: DeliveryLocationState): String =
         "${state.effectiveLat},${state.effectiveLng},${state.effectiveArea}"
@@ -222,37 +230,77 @@ fun HomeScreen(
             loading = true
             error = null
             try {
-                // Independent secondary fetches run concurrently; the address
-                // lookup still completes before discovery (it supplies lat/lng).
+                // Each homepage section is independent: a restaurants failure
+                // must not cancel banners/coupons/favourites (or vice versa),
+                // and discovery is owned solely by refreshDiscovery() below
+                // (driven by delivery-state changes), so load() never races it.
                 coroutineScope {
                     val bannersD = async { runCatching { ApiClient.fetchHomeBanners() } }
                     val couponsD = async { runCatching { ApiClient.fetchHomeCoupons() } }
                     val favsD = async { runCatching { ApiClient.fetchFavourites() } }
                     val restaurantsD = async { ApiClient.fetchRestaurants(query.trim()) }
-                    restaurants = restaurantsD.await()
+                    runCatching { restaurantsD.await() }
+                        .onSuccess { restaurants = it; restaurantsLoaded = true }
+                        .onFailure { e ->
+                            // Cancellation is lifecycle, not a section failure.
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            error = if (e is ApiException) friendlyError(e.code)
+                            else e.message ?: "Couldn't load restaurants"
+                        }
                     bannersD.await().onSuccess { banners = it }
                     couponsD.await().onSuccess { coupons = it }
-                    // Resolve the shared delivery location before discovery so
-                    // the first fetch already uses the saved address coords.
+                    // Resolve the shared delivery location; the resulting state
+                    // change drives refreshDiscovery() with saved-address coords.
                     DeliveryLocationStore.refreshFromBackend()
-                    runCatching {
-                        val st = DeliveryLocationStore.state.value
-                        discoverySections = ApiClient.fetchDiscoveryHome(
-                            lat = st.effectiveLat,
-                            lng = st.effectiveLng,
-                            area = st.effectiveArea,
-                        )
-                        lastDiscoveryKey = discoveryKeyOf(st)
-                        discoveryError = null
-                    }.onFailure { discoveryError = it.message ?: "discovery_failed" }
                     favsD.await().onSuccess { favIds = it.map { f -> f.id }.toSet() }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: Exception) {
                 error = e.message ?: "Couldn't load restaurants"
             } finally {
                 loading = false
+            }
+        }
+    }
+
+    /**
+     * Single discovery fetcher (featured sections). Key-deduped against the
+     * effective delivery location and generation-guarded: a superseded fetch
+     * — including one cancelled by a newer key — can neither overwrite newer
+     * sections nor record a cancellation as an error. Existing sections stay
+     * visible during refresh; errors only surface when nothing is loaded.
+     */
+    fun refreshDiscovery(force: Boolean = false) {
+        val st = DeliveryLocationStore.state.value
+        val key = discoveryKeyOf(st)
+        if (!force && key == lastDiscoveryKey) return
+        lastDiscoveryKey = key
+        val gen = ++discoveryGen
+        discoveryLoading = true
+        discoveryJob?.cancel()
+        discoveryJob = scope.launch {
+            try {
+                val sections = ApiClient.fetchDiscoveryHome(
+                    lat = st.effectiveLat,
+                    lng = st.effectiveLng,
+                    area = st.effectiveArea,
+                )
+                if (gen == discoveryGen) {
+                    discoverySections = sections
+                    discoveryError = null
+                    discoveryLoading = false
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Superseded by a newer fetch: never an error, never applied.
+                throw e
+            } catch (e: Exception) {
+                if (gen == discoveryGen) {
+                    discoveryError = e.message ?: "discovery_failed"
+                    discoveryLoading = false
+                }
             }
         }
     }
@@ -317,37 +365,24 @@ fun HomeScreen(
     }
 
     // Refresh location-dependent discovery immediately when the effective
-    // delivery location changes, cancelling obsolete in-flight fetches.
-    // Key-deduped against load()/resume so identical coords never double-fetch.
+    // delivery location changes. refreshDiscovery() cancels + supersedes any
+    // obsolete in-flight fetch and dedupes identical keys.
     LaunchedEffect(deliveryState.effectiveLat, deliveryState.effectiveLng, deliveryState.effectiveArea) {
-        val key = discoveryKeyOf(deliveryState)
-        if (key == lastDiscoveryKey) return@LaunchedEffect
-        lastDiscoveryKey = key
-        discoveryJob?.cancel()
-        discoveryJob = scope.launch {
-            runCatching {
-                discoverySections = ApiClient.fetchDiscoveryHome(
-                    lat = deliveryState.effectiveLat,
-                    lng = deliveryState.effectiveLng,
-                    area = deliveryState.effectiveArea,
-                )
-                discoveryError = null
-            }.onFailure { discoveryError = it.message ?: "discovery_failed" }
-        }
+        refreshDiscovery()
     }
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000)
             if (!isActiveNow.value) continue
-            runCatching {
-                val st = DeliveryLocationStore.state.value
-                discoverySections = ApiClient.fetchDiscoveryHome(st.effectiveLat, st.effectiveLng, st.effectiveArea)
-                lastDiscoveryKey = discoveryKeyOf(st)
-                discoveryError = null
-            }.onFailure { discoveryError = it.message ?: "discovery_failed" }
+            // Periodic refresh goes through the same generation-guarded path
+            // (forced, since the key is unchanged) so responses can't race.
+            refreshDiscovery(force = true)
             // Both variants: keep the browse list fresh on the same cadence
             // as discovery so renames/ETA/open changes appear without reopening.
-            runCatching { restaurants = ApiClient.fetchRestaurants(query.trim()) }
+            runCatching {
+                restaurants = ApiClient.fetchRestaurants(query.trim())
+                restaurantsLoaded = true
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             if (BuildConfig.IS_NEXT) {
                 Log.d("FBNextHome", "discovery refreshed sections=${discoverySections.map { it.key }}")
             }
@@ -637,8 +672,28 @@ fun HomeScreen(
                 }
             }
 
+            // ── Featured skeleton while the first discovery fetch runs ──
+            // (never an error state: a pending request is not a failure)
+            if (discoveryLoading && displaySections.isEmpty()) {
+                item(key = "discovery-skeleton") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        repeat(2) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(128.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFFF3E9DC)),
+                            )
+                        }
+                    }
+                }
+            }
+
             // ── Discovery failure state (Next only): never silently omit ──
-            if (BuildConfig.IS_NEXT && discoveryError != null && displaySections.isEmpty()) {
+            // Genuine failures only: never while any homepage/discovery
+            // request is still in flight.
+            if (BuildConfig.IS_NEXT && discoveryError != null && displaySections.isEmpty() && !loading && !discoveryLoading) {
                 item(key = "discovery-error") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -667,7 +722,10 @@ fun HomeScreen(
                             Spacer(Modifier.height(10.dp))
                             FoodBuzzPrimaryButton(
                                 text = "Retry",
-                                onClick = { load() },
+                                onClick = {
+                                    load()
+                                    refreshDiscovery(force = true)
+                                },
                                 modifier = Modifier.width(160.dp),
                             )
                         }
@@ -693,21 +751,21 @@ fun HomeScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterPill(
-                            label = "All · ${restaurants.size}",
+                            label = if (restaurantsLoaded) "All · ${restaurants.size}" else "All",
                             selected = filterMode == "all",
                             onClick = { applyFilter("all") },
                         )
                     }
                     item {
                         FilterPill(
-                            label = "☆ Top rated · ${restaurants.count { it.ratingAvg >= 4.5 }}",
+                            label = if (restaurantsLoaded) "☆ Top rated · ${restaurants.count { it.ratingAvg >= 4.5 }}" else "☆ Top rated",
                             selected = filterMode == "top",
                             onClick = { applyFilter("top") },
                         )
                     }
                     item {
                         FilterPill(
-                            label = "％ Low minimum · ${restaurants.count { it.minOrderPoisha <= 20_000 }}",
+                            label = if (restaurantsLoaded) "％ Low minimum · ${restaurants.count { it.minOrderPoisha <= 20_000 }}" else "％ Low minimum",
                             selected = filterMode == "lowmin",
                             onClick = { applyFilter("lowmin") },
                         )
@@ -738,7 +796,7 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("All Restaurants", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.weight(1f))
-                    if (!loading) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF756B78))
+                    if (!loading && restaurantsLoaded) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF756B78))
                 }
             }
 
