@@ -31,6 +31,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,8 +48,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -970,16 +973,21 @@ fun RestaurantMobileScreen(
                         isGroceryShop && tab == 0 -> item {
                             GroceryDashboardScreen(
                                 shopName = rest.name,
-                                accountLabel = "Grocery shop partner",
+                                shopImageUrl = rest.imageUrl,
+                                isOpen = rest.isOpen,
+                                onToggleOpen = { setOpen(it) },
+                                commissionPercent = rest.commissionPercent,
+                                deliveryMode = rest.deliveryMode,
+                                ratingAvg = rest.ratingAvg,
+                                ratingCount = rest.ratingCount,
                                 totalProducts = menuItems.size,
-                                availableCount = menuItems.count { groceryStockStatus(it) == "available" },
-                                lowStockCount = menuItems.count { groceryStockStatus(it) == "low_stock" },
-                                outOfStockCount = menuItems.count { groceryStockStatus(it) == "out_of_stock" },
-                                todayOrders = groceryToday?.completedOrders ?: 0,
-                                todaySalesPoisha = groceryToday?.totalSalesPoisha ?: 0,
-                                todayEarningsPoisha = groceryToday?.earningsPoisha ?: 0,
-                                onSwitchWorkspace = onSwitchWorkspace,
-                                onViewReports = { tab = 3 },
+                                orders = groceryOrders,
+                                busyId = busyId,
+                                onOrderAction = { orderId, action -> transition(orderId, action) },
+                                onAssignRider = { orderId, name, phone -> transition(orderId, "assign-rider", name, phone) },
+                                // Reload everything without the full-screen
+                                // loader so current content stays visible.
+                                onRefresh = { scope.launch { loadAll() } },
                             )
                         }
                         isGroceryShop && tab == 1 -> item {
@@ -1889,9 +1897,9 @@ fun RestaurantMobileScreen(
 
                 WorkspaceBottomNav(
                     items = listOf(
-                        BottomNavItem(FoodBuzzIcons.Food, "Home"),
+                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Home else FoodBuzzIcons.Food, "Home"),
                         BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
-                        BottomNavItem(FoodBuzzIcons.Fork, if (BuildConfig.IS_NEXT && restaurant?.businessType == "grocery") "Products" else "Menu"),
+                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Package else FoodBuzzIcons.Fork, if (BuildConfig.IS_NEXT && restaurant?.businessType == "grocery") "Products" else "Menu"),
                         BottomNavItem(FoodBuzzIcons.Chart, "Reports"),
                         BottomNavItem(FoodBuzzIcons.Gear, "Settings"),
                     ),
@@ -2030,7 +2038,13 @@ internal fun PartnerOrderCard(
     onAssignRider: (String, String) -> Unit,
     onTrackingLink: () -> Unit,
     showItemThumbs: Boolean = false,
+    // Grocery Shop presentation (reference design): header multi-store chip,
+    // inset item rows with thumbnails, address+navigation row, rider note
+    // strip, View Details + primary action buttons. Default false keeps the
+    // Restaurant Partner card rendering unchanged.
+    groceryStyle: Boolean = false,
 ) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -2038,9 +2052,58 @@ internal fun PartnerOrderCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(order.orderCode, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold, color = Maroon)
+            // Header: code (+ grocery multi-store chip) left, total right.
+            // On narrow grocery cards code+chip+total exceed the width, so
+            // the chip drops to its own line under the code row.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val compactHeader = groceryStyle && maxWidth < 340.dp
+
+                @Composable
+                fun MultiStoreChip() {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFFEDE9FE))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Grid, tint = Color(0xFF6D28D9), size = 12.dp)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Multi-store Order", fontSize = 11.5.sp, color = Color(0xFF6D28D9), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                Column {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = if (groceryStyle) Modifier.weight(1f) else Modifier) {
+                            Text(
+                                order.orderCode,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (groceryStyle) Modifier.weight(1f, fill = false) else Modifier,
+                            )
+                            if (groceryStyle && !compactHeader && order.parentOrderId != null) {
+                                Spacer(Modifier.width(8.dp))
+                                MultiStoreChip()
+                            }
+                        }
+                        Text(
+                            formatTaka(order.totalPoisha),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Maroon,
+                            fontSize = if (groceryStyle) 17.sp else 14.sp,
+                            maxLines = if (groceryStyle) 1 else Int.MAX_VALUE,
+                            softWrap = !groceryStyle,
+                        )
+                    }
+                    if (compactHeader && order.parentOrderId != null) {
+                        Spacer(Modifier.height(6.dp))
+                        MultiStoreChip()
+                    }
+                }
             }
             Spacer(Modifier.height(3.dp))
             Text("${order.customerName ?: "Customer"} • ${order.customerPhone ?: ""}", fontSize = 13.sp)
@@ -2055,7 +2118,7 @@ internal fun PartnerOrderCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(paymentStatusLabel(order.paymentStatus), fontSize = 12.sp, color = Color(0xFF756B78))
-                if (order.parentOrderId != null) {
+                if (order.parentOrderId != null && !groceryStyle) {
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
@@ -2069,6 +2132,58 @@ internal fun PartnerOrderCard(
                 }
             }
             Text(formatTime(order.placedAt), fontSize = 12.sp, color = Color(0xFF9A909D))
+            if (groceryStyle) {
+                // Grocery items: inset rows with thumbnail, qty × unit price, line total.
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFFFF9F2))
+                        .padding(10.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        order.items.forEach { item ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF8EFD9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (!item.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = ApiClient.absoluteImageUrl(item.imageUrl),
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        FoodBuzzIcon(FoodBuzzIcons.GroceryCat, tint = Maroon, size = 24.dp)
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.name, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${item.qty} × ${formatTaka(item.unitPricePoisha)}",
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFF756B78),
+                                    )
+                                    if (item.modifiers.isNotEmpty()) {
+                                        Text(
+                                            item.modifiers.joinToString(", ") { m ->
+                                                m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
+                                            },
+                                            fontSize = 11.5.sp,
+                                            color = Color(0xFF9A909D),
+                                        )
+                                    }
+                                }
+                                Text(formatTaka(item.lineTotalPoisha), fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                            }
+                        }
+                    }
+                }
+            } else {
             for (item in order.items) {
                 Text("${item.qty} × ${item.name} — ${formatTaka(item.lineTotalPoisha)}", fontSize = 14.sp)
             }
@@ -2098,7 +2213,58 @@ internal fun PartnerOrderCard(
                     }
                 }
             }
-            order.addressText?.let { Text(it, fontSize = 13.sp) }
+            }
+            if (groceryStyle) {
+                order.addressText?.let { address ->
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFFDECEC)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 19.dp)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(address, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                            // distanceKm is the shop→customer distance for
+                            // single-vendor orders; omit it for multi-store
+                            // subs where it holds the whole route distance.
+                            if (order.parentOrderId == null) {
+                                order.distanceKm?.let { dist ->
+                                    Text("Approx. ${"%.1f".format(dist)} km", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                }
+                            }
+                        }
+                        val navLat = order.lat
+                        val navLng = order.lng
+                        if (navLat != null && navLng != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFDECEC))
+                                    .clickable {
+                                        val navUri = Uri.parse("google.navigation:q=$navLat,$navLng&mode=driving")
+                                        val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$navLat,$navLng")
+                                        runCatching {
+                                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, navUri))
+                                        }.onFailure {
+                                            runCatching {
+                                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, webUri))
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 19.dp)
+                            }
+                        }
+                    }
+                }
+            } else {
+                order.addressText?.let { Text(it, fontSize = 13.sp) }
+            }
 
             if (order.status == "ready" && order.deliveryType == "restaurant") {
                 Spacer(Modifier.height(8.dp))
@@ -2130,14 +2296,143 @@ internal fun PartnerOrderCard(
                 }
             }
             if (order.status == "ready" && order.deliveryType == "platform") {
-                Text(
-                    if (order.riderId != null) "FoodBuzz rider assigned — they'll pick up from you."
-                    else "Waiting for FoodBuzz dispatch…",
-                    fontSize = 13.sp,
-                )
+                if (groceryStyle) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFFF9F2))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 20.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (order.riderId != null) "FoodBuzz rider assigned — they'll pick up from you."
+                            else "Waiting for FoodBuzz dispatch…",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF4A4450),
+                        )
+                    }
+                } else {
+                    Text(
+                        if (order.riderId != null) "FoodBuzz rider assigned — they'll pick up from you."
+                        else "Waiting for FoodBuzz dispatch…",
+                        fontSize = 13.sp,
+                    )
+                }
             }
 
             val awaitingPayment = order.paymentMethod != "cod" && order.paymentStatus != "paid"
+            if (groceryStyle) {
+                var expanded by remember { mutableStateOf(false) }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White)
+                            .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                            .clickable { expanded = !expanded },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 18.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                if (expanded) "Hide Details" else "View Details",
+                                color = Maroon,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                            )
+                        }
+                    }
+                    val btnColors = ButtonDefaults.buttonColors(containerColor = Maroon)
+                    @Composable
+                    fun GroceryPrimary(text: String, iconRes: Int, enabled: Boolean, onClick: () -> Unit) {
+                        Button(
+                            modifier = Modifier.weight(1f).height(52.dp),
+                            enabled = enabled,
+                            onClick = onClick,
+                            colors = btnColors,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp,
+                                )
+                            } else {
+                                FoodBuzzIcon(iconRes, tint = Color.White, size = 18.dp)
+                                Spacer(Modifier.width(7.dp))
+                                Text(text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                            }
+                        }
+                    }
+                    when (order.status) {
+                        "placed" -> GroceryPrimary("Accept", FoodBuzzIcons.Check, !busy && !awaitingPayment) { onAction("accept") }
+                        "accepted" -> GroceryPrimary("Start Preparing", FoodBuzzIcons.Package, !busy) { onAction("preparing") }
+                        "preparing" -> GroceryPrimary("Mark Ready", FoodBuzzIcons.Package, !busy) { onAction("ready") }
+                        "ready" -> if (order.deliveryType == "restaurant") {
+                            GroceryPrimary("Hand Over to Rider", FoodBuzzIcons.Scooter, !busy && order.restaurantRiderName != null) { onAction("handover") }
+                        }
+                        "picked_up" -> GroceryPrimary("On the way", FoodBuzzIcons.Scooter, !busy) { onAction("on-the-way") }
+                        "on_the_way" -> GroceryPrimary("Mark Delivered", FoodBuzzIcons.Check, !busy) { onAction("delivered") }
+                    }
+                }
+                if (order.status == "placed") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(enabled = !busy, onClick = { onAction("reject") }) {
+                            Text("Reject order", color = Color(0xFFB4232E), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (expanded) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFFF9F2))
+                            .padding(12.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Order ${order.orderCode} · Placed ${formatTime(order.placedAt)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF24152A),
+                            )
+                            Text(
+                                "Payment: ${if (order.paymentMethod == "cod") "Cash on delivery" else order.paymentMethod.uppercase()} · ${paymentStatusLabel(order.paymentStatus)}",
+                                fontSize = 13.sp,
+                                color = Color(0xFF4A4450),
+                            )
+                            Text(
+                                "Delivery: ${if (order.deliveryType == "platform") "FoodBuzz rider pick-up" else "Shop rider"}",
+                                fontSize = 13.sp,
+                                color = Color(0xFF4A4450),
+                            )
+                            order.promoCode?.let {
+                                Text("Promo: $it", fontSize = 13.sp, color = Color(0xFF4A4450))
+                            }
+                            order.deliveryInstructions?.takeIf { it.isNotBlank() }?.let {
+                                Text("Instructions: $it", fontSize = 13.sp, color = Color(0xFF4A4450))
+                            }
+                            Text(
+                                "Customer: ${order.customerName ?: "Customer"}${order.customerPhone?.let { " · $it" } ?: ""}",
+                                fontSize = 13.sp,
+                                color = Color(0xFF4A4450),
+                            )
+                        }
+                    }
+                }
+            } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 val btnColors = ButtonDefaults.buttonColors(containerColor = Maroon)
                 when (order.status) {
@@ -2157,6 +2452,7 @@ internal fun PartnerOrderCard(
                     "picked_up" -> Button(enabled = !busy, onClick = { onAction("on-the-way") }, colors = btnColors) { Text("On the way") }
                     "on_the_way" -> Button(enabled = !busy, onClick = { onAction("delivered") }, colors = btnColors) { Text("Mark delivered") }
                 }
+            }
             }
             if (order.status == "placed" && awaitingPayment) {
                 Text("Waiting for admin to verify the customer's ${order.paymentMethod.uppercase()} payment.", fontSize = 13.sp)

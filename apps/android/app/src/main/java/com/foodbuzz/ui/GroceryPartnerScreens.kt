@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -129,166 +130,334 @@ private fun GroceryStatusPill(status: String) {
 
 // ── Screen 1: Dashboard ──────────────────────────────────────────────────────
 
+/** Pastel reference-style stat tile (icon circle + value + two-line label). */
 @Composable
-fun GroceryDashboardScreen(
-    shopName: String,
-    accountLabel: String,
-    totalProducts: Int,
-    availableCount: Int,
-    lowStockCount: Int,
-    outOfStockCount: Int,
-    todayOrders: Int,
-    todaySalesPoisha: Int,
-    todayEarningsPoisha: Int,
-    onSwitchWorkspace: (() -> Unit)?,
-    onViewReports: () -> Unit,
+private fun GroceryRefStat(
+    modifier: Modifier,
+    iconRes: Int,
+    iconTint: Color,
+    value: String,
+    label: String,
+    background: Color,
+    iconBackground: Color,
+    shortLabel: String = label,
 ) {
-    val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-        in 0..11 -> "Good Morning!"
-        in 12..16 -> "Good Afternoon!"
-        else -> "Good Evening!"
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Account strip
-        GroceryWhiteCard {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(background)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(iconBackground),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier.size(42.dp).clip(CircleShape).background(Maroon),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        shopName.trim().firstOrNull()?.uppercase() ?: "G",
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 17.sp,
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(shopName, fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp, color = Color(0xFF24152A), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(accountLabel, fontSize = 12.sp, color = Color(0xFF756B78))
-                }
-                if (onSwitchWorkspace != null) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xFFFDECEC))
-                            .clickable(onClick = onSwitchWorkspace)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = Maroon, size = 14.dp)
-                        Spacer(Modifier.width(5.dp))
-                        Text("Switch Workspace", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Maroon)
-                    }
-                }
+                FoodBuzzIcon(iconRes, tint = iconTint, size = 19.dp)
             }
-        }
-
-        // Welcome card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(MaroonGradient)
-                .padding(18.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(greeting, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        "Manage your grocery shop, products and orders easily.",
-                        fontSize = 13.sp,
-                        color = Color.White.copy(alpha = 0.88f),
-                        lineHeight = 18.sp,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(Brush.radialGradient(listOf(Color(0xFFFFB629), Color(0xFFFF7100)))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Color.White, size = 42.dp)
-                }
-            }
-        }
-
-        // Product statistics
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            StatTile(
-                modifier = Modifier.weight(1f),
-                iconRes = FoodBuzzIcons.Receipt,
-                value = "$totalProducts",
-                label = "Total Products",
-                background = Color(0xFFFDECEC),
-                iconBackground = Color(0xFFF8CDD2),
-            )
-            StatTile(
-                modifier = Modifier.weight(1f),
-                iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D),
-                value = "$availableCount",
-                label = "Available",
-                background = Color(0xFFE3F7EC),
-                iconBackground = Color(0xFFBDEBCB),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            StatTile(
-                modifier = Modifier.weight(1f),
-                iconRes = FoodBuzzIcons.Info, iconTint = Color(0xFFD97706),
-                value = "$lowStockCount",
-                label = "Low Stock",
-                background = Color(0xFFFFFBEB),
-                iconBackground = Color(0xFFFDE8B0),
-            )
-            StatTile(
-                modifier = Modifier.weight(1f),
-                iconRes = FoodBuzzIcons.Blocked, iconTint = Color(0xFFB4232E),
-                value = "$outOfStockCount",
-                label = "Out of Stock",
-                background = Color(0xFFFDECEC),
-                iconBackground = Color(0xFFF8CDD2),
-            )
-        }
-
-        // Today's summary
-        GroceryWhiteCard {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Today's Summary", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A), modifier = Modifier.weight(1f))
-                    Text(
-                        "View Reports ›",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Maroon,
-                        modifier = Modifier.clickable(onClick = onViewReports),
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    GrocerySummaryStat(Modifier.weight(1f), FoodBuzzIcons.Bag, "$todayOrders", "Orders")
-                    GrocerySummaryStat(Modifier.weight(1f), FoodBuzzIcons.Coins, formatTaka(todaySalesPoisha), "Sales")
-                    GrocerySummaryStat(Modifier.weight(1f), FoodBuzzIcons.Wallet, formatTaka(todayEarningsPoisha), "Earnings")
-                }
+            Spacer(Modifier.height(8.dp))
+            Text(value, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Narrow tiles (small screens) use the single-word label so
+            // nothing breaks mid-word; normal widths show the full label.
+            BoxWithConstraints {
+                val compact = maxWidth < 72.dp
+                Text(
+                    if (compact) shortLabel else label,
+                    fontSize = 10.5.sp,
+                    color = Color(0xFF756B78),
+                    lineHeight = 13.sp,
+                    maxLines = if (compact) 1 else 2,
+                    softWrap = !compact,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun GrocerySummaryStat(modifier: Modifier, iconRes: Int, value: String, label: String) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        FoodBuzzIcon(iconRes, tint = Maroon, size = 24.dp)
-        Spacer(Modifier.height(5.dp))
-        Text(value, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A), maxLines = 1)
-        Text(label, fontSize = 12.sp, color = Color(0xFF756B78))
+private fun GroceryProfileRow(iconRes: Int, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FoodBuzzIcon(iconRes, tint = BrandOrange, size = 17.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontSize = 13.sp, color = Color.White.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Grocery Shop dashboard (reference design): burgundy shop profile card
+ * (photo, open toggle + status pill, delivery/commission/mode rows),
+ * four pastel statistics, Active Orders / History / Refresh tabs, and the
+ * grocery order list — mirroring the Restaurant Partner dashboard pattern
+ * with grocery labels, icons and product rows. Presentation only: all data
+ * and actions come from the caller (existing partner APIs/handlers).
+ */
+@Composable
+fun GroceryDashboardScreen(
+    shopName: String,
+    shopImageUrl: String? = null,
+    isOpen: Boolean = true,
+    onToggleOpen: (Boolean) -> Unit = {},
+    commissionPercent: Double = 0.0,
+    deliveryMode: String = "both",
+    ratingAvg: Double = 0.0,
+    ratingCount: Int = 0,
+    totalProducts: Int = 0,
+    orders: List<Order> = emptyList(),
+    busyId: String? = null,
+    onOrderAction: (String, String) -> Unit = { _, _ -> },
+    onAssignRider: (String, String, String) -> Unit = { _, _, _ -> },
+    onRefresh: () -> Unit = {},
+) {
+    var showHistory by remember { mutableStateOf(false) }
+    val riderInputs = remember { mutableStateMapOf<String, Pair<String, String>>() }
+    val trackingLinks = remember { mutableStateMapOf<String, String>() }
+    val scope = rememberCoroutineScope()
+
+    val activeOrders = orders.filter { it.status !in setOf("delivered", "cancelled", "rejected") }
+    val historyOrders = orders.filter { it.status in setOf("delivered", "cancelled", "rejected") }
+    val deliveredToday = remember(orders) {
+        val now = Calendar.getInstance()
+        orders.count { order ->
+            order.status == "delivered" && Calendar.getInstance().apply { timeInMillis = order.placedAt }.let { cal ->
+                cal.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+                    cal.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+            }
+        }
+    }
+    val visibleOrders = if (showHistory) historyOrders else activeOrders
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // ── Shop profile card ────────────────────────────────────────
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaroonGradient)
+                .padding(14.dp),
+        ) {
+            FoodBuzzIcon(
+                FoodBuzzIcons.Grocery,
+                tint = Color.White.copy(alpha = 0.16f),
+                size = 96.dp,
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
+            Row(verticalAlignment = Alignment.Top) {
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF7C2D12), Color(0xFF9A3412)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Color.White, size = 44.dp)
+                    if (!shopImageUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ApiClient.absoluteImageUrl(shopImageUrl),
+                            contentDescription = shopName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            shopName,
+                            modifier = Modifier.weight(1f),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Switch(
+                            checked = isOpen,
+                            onCheckedChange = onToggleOpen,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = Color(0xFF22C55E),
+                                checkedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0xFF9A909D),
+                                uncheckedThumbColor = Color.White,
+                            ),
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Grocery Shop · essentials & daily goods",
+                        fontSize = 12.5.sp,
+                        color = Color.White.copy(alpha = 0.78f),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (isOpen) Color(0xFFDCFCE7) else Color(0xFFFDECEC))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isOpen) Color(0xFF16A34A) else Color(0xFFB4232E)),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (isOpen) "Open" else "Closed",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isOpen) Color(0xFF15803D) else Color(0xFFB4232E),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    GroceryProfileRow(
+                        FoodBuzzIcons.Scooter,
+                        if (deliveryMode == "restaurant") "Delivery: Off" else "Delivery: On",
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    GroceryProfileRow(
+                        FoodBuzzIcons.Percent,
+                        "Commission: ${"%.1f".format(commissionPercent)}%",
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    GroceryProfileRow(
+                        FoodBuzzIcons.Store,
+                        when (deliveryMode) {
+                            "platform" -> "FoodBuzz Delivery"
+                            "restaurant" -> "Takeaway only"
+                            else -> "Both (Delivery & Takeaway)"
+                        },
+                    )
+                }
+            }
+        }
+
+        // ── Statistics ───────────────────────────────────────────────
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            GroceryRefStat(
+                Modifier.weight(1f), FoodBuzzIcons.Carts, Maroon,
+                "${activeOrders.size}", "Active Orders",
+                Color(0xFFFDECEC), Color(0xFFF8CDD2),
+                shortLabel = "Active",
+            )
+            GroceryRefStat(
+                Modifier.weight(1f), FoodBuzzIcons.Check, Color(0xFF15803D),
+                "$deliveredToday", "Delivered Today",
+                Color(0xFFE3F7EC), Color(0xFFBDEBCB),
+                shortLabel = "Delivered",
+            )
+            GroceryRefStat(
+                Modifier.weight(1f), FoodBuzzIcons.Package, Color(0xFFD97706),
+                "$totalProducts", "Products",
+                Color(0xFFFFFBEB), Color(0xFFFDE8B0),
+            )
+            GroceryRefStat(
+                Modifier.weight(1f), FoodBuzzIcons.Star, Color(0xFF6D28D9),
+                if (ratingCount > 0) "%.1f".format(ratingAvg) else "—", "Rating",
+                Color(0xFFEDE9FE), Color(0xFFDDD6FE),
+            )
+        }
+
+        // ── Active Orders / History / Refresh tabs ───────────────────
+        // Below ~360dp the full "Active Orders (n)" label can't fit beside
+        // History + Refresh, so the active tab shortens to "Active (n)".
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compactTabs = maxWidth < 360.dp
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .weight(1.15f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (!showHistory) Maroon else Color.White)
+                    .clickable { showHistory = false }
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = if (!showHistory) Color.White else Color(0xFF4A4450), size = 15.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (compactTabs) "Active (${activeOrders.size})" else "Active Orders (${activeOrders.size})",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!showHistory) Color.White else Color(0xFF4A4450),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (showHistory) Maroon else Color.White)
+                    .clickable { showHistory = true }
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Clock, tint = if (showHistory) Color.White else Color(0xFF4A4450), size = 15.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "History",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (showHistory) Color.White else Color(0xFF4A4450),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White)
+                    .clickable(onClick = onRefresh)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = Color(0xFFD97706), size = 15.dp)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Refresh", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                }
+            }
+        }
+        }
+
+        // ── Orders list ──────────────────────────────────────────────
+        if (visibleOrders.isEmpty()) {
+            GroceryWhiteCard {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        if (showHistory) "No past orders yet — completed and cancelled orders will show up here."
+                        else "No active orders right now — new grocery orders will appear here.",
+                        fontSize = 14.sp,
+                        color = Color(0xFF756B78),
+                    )
+                }
+            }
+        }
+        visibleOrders.forEach { order ->
+            PartnerOrderCard(
+                order = order,
+                busy = busyId == order.id,
+                riderName = riderInputs[order.id]?.first ?: order.restaurantRiderName.orEmpty(),
+                riderPhone = riderInputs[order.id]?.second ?: order.restaurantRiderPhone.orEmpty(),
+                onRiderChange = { name, phone -> riderInputs[order.id] = name to phone },
+                trackingLink = trackingLinks[order.id],
+                onAction = { action -> onOrderAction(order.id, action) },
+                onAssignRider = { name, phone -> onAssignRider(order.id, name, phone) },
+                onTrackingLink = {
+                    scope.launch {
+                        runCatching { ApiClient.generateTrackingLink(order.id) }
+                            .onSuccess { path -> trackingLinks[order.id] = path }
+                    }
+                },
+                showItemThumbs = true,
+                groceryStyle = true,
+            )
+        }
     }
 }
 
@@ -1095,6 +1264,7 @@ fun GroceryOrdersScreen(
                     }
                 },
                 showItemThumbs = true,
+                groceryStyle = true,
             )
         }
     }
