@@ -25,6 +25,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -60,6 +64,7 @@ private val GROCERY_CATEGORIES = listOf("All", "Grocery", "Convenience", "Health
  * restaurants act as shops and their menu items as products, added to the
  * shared cart. Category chips filter by keywords in shop names/descriptions.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroceryScreen(
     onOpenRestaurant: (RestaurantSummary) -> Unit,
@@ -77,14 +82,29 @@ fun GroceryScreen(
     var busyItemId by remember { mutableStateOf<String?>(null) }
     var addedNote by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // Pull-to-refresh (same pattern as the Food homepage): separate from the
+    // initial `loading` flag so refreshing never hides existing content.
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshError by remember { mutableStateOf<String?>(null) }
+    val ptrState = rememberPullToRefreshState()
 
-    LaunchedEffect(groceryCuisine) {
-        // New attempt: clear any stale error (a cancelled previous fetch must
-        // never leave one behind); show the loader only when there is no
-        // content yet, so category switches keep current shops visible.
-        // CancellationException is rethrown below (never an error state).
-        error = null
-        if (shops.isEmpty()) loading = true
+    /**
+     * Grocery data load. With [isRefresh] = false this is the initial/category
+     * load (drives the full-screen loader only while no content exists);
+     * with true (pull-to-refresh) existing shops/products/category stay
+     * visible and a failure is reported via the return value instead of the
+     * section error state. Returns false when the fetch failed.
+     * CancellationException is always rethrown (never an error state).
+     */
+    suspend fun loadGrocery(isRefresh: Boolean): Boolean {
+        var ok = true
+        if (!isRefresh) {
+            // New attempt: clear any stale error (a cancelled previous fetch
+            // must never leave one behind); show the loader only when there
+            // is no content yet, so category switches keep shops visible.
+            error = null
+            if (shops.isEmpty()) loading = true
+        }
         try {
             if (com.foodbuzz.BuildConfig.IS_NEXT) {
                 // Typed grocery experience: backend-enforced grocery shops +
@@ -106,14 +126,52 @@ fun GroceryScreen(
                 }
             }
         } catch (e: ApiException) {
-            error = friendlyError(e.code)
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            error = e.message ?: "Couldn't load shops"
+            ok = false
+            if (!(isRefresh && shops.isNotEmpty())) error = friendlyError(e.code)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ok = false
+            if (!(isRefresh && shops.isNotEmpty())) error = e.message ?: "Couldn't load shops"
         } finally {
             // A superseded effect must not clear the loader owned by its
             // replacement (rapid category switching).
-            if (currentCoroutineContext().isActive) loading = false
+            if (!isRefresh && currentCoroutineContext().isActive) loading = false
         }
+        return ok
+    }
+
+    LaunchedEffect(groceryCuisine) { loadGrocery(isRefresh = false) }
+
+    /**
+     * Pull-to-refresh for the Grocery tab only: reloads shops + featured
+     * products for the currently selected category, keeping content and
+     * scroll position visible. Guarded against concurrent runs and the
+     * initial load; failures preserve content with one small note.
+     */
+    fun pullToRefresh() {
+        if (refreshing || loading) return
+        refreshing = true
+        refreshError = null
+        scope.launch {
+            var failed = false
+            try {
+                failed = !loadGrocery(isRefresh = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } finally {
+                refreshing = false
+                if (failed && shops.isNotEmpty()) {
+                    refreshError = "Couldn't refresh — showing previous results"
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(refreshError) {
+        val msg = refreshError ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(4_000)
+        if (refreshError == msg) refreshError = null
     }
 
     val listState = rememberLazyListState()
@@ -144,12 +202,54 @@ fun GroceryScreen(
             collapseProgress = headerCollapse,
         )
 
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { pullToRefresh() },
+            state = ptrState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = ptrState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = Color.White,
+                    color = Maroon,
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            refreshError?.let { msg ->
+                item(key = "grocery-refresh-error") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFFFF3D9))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            msg,
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF756B78),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "Dismiss",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Maroon,
+                            modifier = Modifier.clickable { refreshError = null }.padding(6.dp),
+                        )
+                    }
+                }
+            }
+
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (com.foodbuzz.BuildConfig.IS_NEXT) {
@@ -432,6 +532,7 @@ fun GroceryScreen(
                 }
             }
             item { Spacer(Modifier.height(8.dp)) }
+        }
         }
     }
 }
