@@ -262,6 +262,8 @@ data class PartnerRestaurant(
     val deliveryMode: String,
     val businessType: String = "restaurant",
     val commissionPercent: Double,
+    val ratingAvg: Double = 0.0,
+    val ratingCount: Int = 0,
     val isOpen: Boolean,
     val isActive: Boolean,
     val minOrderPoisha: Int,
@@ -764,6 +766,8 @@ data class Order(
     val riderAvatarUrl: String? = null,
     val assignmentStatus: String = "none",
     val parentOrderId: String? = null,
+    val distanceKm: Double? = null,
+    val deliveryInstructions: String? = null,
 )
 
 /**
@@ -1826,6 +1830,8 @@ object ApiClient {
             riderName = json.optStr("riderName"),
             assignmentStatus = json.optString("assignmentStatus", "none").ifBlank { "none" },
             parentOrderId = json.optString("parentOrderId").ifBlank { null },
+            distanceKm = if (json.isNull("distanceKm")) null else json.optDouble("distanceKm"),
+            deliveryInstructions = json.optStr("deliveryInstructions"),
             restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
             restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
             items = items,
@@ -2112,6 +2118,8 @@ object ApiClient {
         deliveryMode = json.optString("deliveryMode", "both"),
         businessType = json.optString("businessType").takeIf { it == "grocery" } ?: "restaurant",
         commissionPercent = json.optDouble("commissionPercent"),
+        ratingAvg = json.optDouble("ratingAvg"),
+        ratingCount = json.optInt("ratingCount"),
         isOpen = json.optBoolean("isOpen"),
         isActive = json.optBoolean("isActive"),
         minOrderPoisha = json.optInt("minOrderPoisha"),
