@@ -16,9 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -152,10 +150,11 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var info by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    // IME visibility (read-only observation; the window already resizes via
-    // adjustResize — no imePadding): collapse the tall branded header while
-    // typing so the form sheet keeps a usable viewport on small screens.
-    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // Collapse the tall branded header while any form field is focused (the
+    // keyboard is open) so the sheet keeps a usable viewport on small
+    // screens. Focus-based, not inset-based: reliable regardless of how the
+    // platform dispatches IME insets under edge-to-edge.
+    var formFocused by remember { mutableStateOf(false) }
 
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -221,7 +220,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         )
                     }
                 }
-                if (!keyboardOpen) {
+                if (!formFocused) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 34.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -303,7 +302,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .background(CreamBg)
                 .navigationBarsPadding()
-                
+                .onFocusChanged { formFocused = it.hasFocus }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 20.dp),
         ) {

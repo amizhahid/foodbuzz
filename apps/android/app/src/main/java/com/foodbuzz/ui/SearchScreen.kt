@@ -251,10 +251,9 @@ fun SearchScreen(
 
         LazyColumn(
             state = listState,
-            // No imePadding here: the activity window is adjustResize, so the
-            // window already shrinks for the keyboard and weight(1f) fills
-            // exactly the space above it. Padding again for IME insets would
-            // double-count the keyboard height and leave a blank block.
+            // No imePadding here: IME insets are consumed once at the activity
+            // root (MainActivity), so weight(1f) fills exactly the space above
+            // the keyboard. Padding again here would double-count.
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
