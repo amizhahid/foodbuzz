@@ -278,17 +278,6 @@ fun RiderScreen(
     }
 
     val selectedParent = selectedParentId
-    if (selectedParent != null) {
-        RiderParentDetailScreen(
-            parentId = selectedParent,
-            onBack = {
-                selectedParentId = null
-                scope.launch { loadAll() }
-            },
-            isActive = isActive,
-        )
-        return
-    }
     val selectedId = selectedOrderId
     if (selectedId != null) {
         RiderOrderDetail(
@@ -323,6 +312,16 @@ fun RiderScreen(
         Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorText(error) }
 
         when {
+            selectedParent != null -> Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                RiderParentDetailScreen(
+                    parentId = selectedParent,
+                    onBack = {
+                        selectedParentId = null
+                        scope.launch { loadAll() }
+                    },
+                    isActive = isActive,
+                )
+            }
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 BrandLoader()
             }
@@ -786,7 +785,10 @@ fun RiderScreen(
                         BottomNavItem(FoodBuzzIcons.More, "More"),
                     ),
                     selected = tab,
-                    onSelect = { tab = it },
+                    onSelect = { idx ->
+                        if (selectedParentId != null) selectedParentId = null
+                        tab = idx
+                    },
                 )
             }
         }

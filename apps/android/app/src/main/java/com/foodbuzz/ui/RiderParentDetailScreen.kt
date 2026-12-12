@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -83,6 +84,7 @@ fun RiderParentDetailContent(
 ) {
     val parent = bundle.parent
     val activeSubs = parent.subs.filter { it.status != "rejected" && it.status != "cancelled" }
+    val cancelledCount = parent.subs.size - activeSubs.size
     val pickedCount = activeSubs.count { it.status == "picked_up" || it.status == "delivered" }
     val allPicked = activeSubs.isNotEmpty() && pickedCount == activeSubs.size
     val order = bundle.order
@@ -90,52 +92,103 @@ fun RiderParentDetailContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(CreamBg)
-            .navigationBarsPadding(),
+            .background(CreamBg),
     ) {
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
         ) {
-            // Burgundy header band
-            Box(
-                modifier = Modifier.fillMaxWidth().background(MaroonGradient).padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Column {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color.White)
-                            .clickable(onClick = onBack)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Text("←  Back", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Text(parent.orderCode, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Multi-store delivery · ${order.restaurantName}",
-                        fontSize = 14.sp,
-                        color = CreamBg,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusPill(orderStatusLabel(parent.status), parent.status)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "Pickups $pickedCount of ${activeSubs.size} completed",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                        )
-                    }
-                }
-            }
-
             Column(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // Back affordance (the unified header above has no back
+                // action; system Back and the bottom nav also exit detail).
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(onClick = onBack).padding(vertical = 2.dp),
+                ) {
+                    Text("←", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Back to assigned orders", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                }
+
+                // ── Multi-store summary card ──
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaroonGradient)
+                        .padding(16.dp),
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Grid, tint = Color.White, size = 22.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        parent.orderCode,
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Multi-store delivery · ${parent.subs.size} stores",
+                                    fontSize = 13.sp,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(44.dp)
+                                    .background(Color.White.copy(alpha = 0.25f)),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = BrandOrange, size = 20.dp)
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        "${activeSubs.size} active pickup${if (activeSubs.size == 1) "" else "s"}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        softWrap = false,
+                                    )
+                                }
+                                if (cancelledCount > 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Spacer(Modifier.width(27.dp))
+                                        Text(
+                                            "$cancelledCount cancelled",
+                                            fontSize = 13.sp,
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusPill(orderStatusLabel(parent.status), parent.status)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "Pickups $pickedCount of ${activeSubs.size} completed",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
                 // Live tracking panel (same states as single-order detail)
                 Box(
                     modifier = Modifier
@@ -176,12 +229,16 @@ fun RiderParentDetailContent(
                     }
                 }
 
-                // Pickup stops
+                // Pickup stops (sequence order preserved; cancelled vendors
+                // are shown muted and never count as pending pickups)
                 parent.subs.forEachIndexed { index, sub ->
+                    val inactive = sub.status == "rejected" || sub.status == "cancelled"
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (inactive) Color(0xFFFBF6EF) else Color.White,
+                        ),
                         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
@@ -199,43 +256,102 @@ fun RiderParentDetailContent(
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(sub.businessName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 20.dp)
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            sub.businessName,
+                                            modifier = Modifier.weight(1f),
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF24152A),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     sub.pickupAddress?.let {
-                                        Text(it, fontSize = 13.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            it,
+                                            fontSize = 13.sp,
+                                            color = Color(0xFF756B78),
+                                            lineHeight = 17.sp,
+                                            modifier = Modifier.padding(start = 27.dp),
+                                        )
                                     }
                                 }
-                                StatusPill(orderStatusLabel(sub.status), sub.status)
+                                Spacer(Modifier.width(8.dp))
+                                if (inactive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xFFFDECEC))
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
+                                        Text("Cancelled", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E), maxLines = 1, softWrap = false)
+                                    }
+                                } else {
+                                    StatusPill(orderStatusLabel(sub.status), sub.status)
+                                }
                             }
                             Spacer(Modifier.height(8.dp))
                             sub.items.forEach { item ->
-                                Text("${item.qty} × ${item.name}", fontSize = 13.5.sp, color = Color(0xFF24152A))
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (sub.status == "ready") {
-                                    Button(
-                                        onClick = { onConfirmPickup(sub.id) },
-                                        enabled = busyAction == null,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
-                                        shape = RoundedCornerShape(999.dp),
-                                    ) {
-                                        Text(if (busyAction == "pickup-${sub.id}") "Confirming…" else "Confirm pickup", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                if (sub.pickupLat != null && sub.pickupLng != null &&
-                                    sub.status !in listOf("rejected", "cancelled")
-                                ) {
-                                    OutlinedButtonCompat(
-                                        label = "Navigate",
-                                        onClick = { onNavigateStop(sub) },
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(
+                                        FoodBuzzIcons.Fork,
+                                        tint = Color(0xFF756B78),
+                                        size = 14.dp,
                                     )
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        "${item.qty} × ${item.name}",
+                                        fontSize = 14.sp,
+                                        color = if (inactive) Color(0xFF9A909D) else Color(0xFF24152A),
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                            }
+                            if (!inactive) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (sub.status == "ready") {
+                                        Button(
+                                            onClick = { onConfirmPickup(sub.id) },
+                                            enabled = busyAction == null,
+                                            modifier = Modifier.weight(1.15f).height(48.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                                            shape = RoundedCornerShape(999.dp),
+                                        ) {
+                                            if (busyAction == "pickup-${sub.id}") {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(17.dp),
+                                                    color = Color.White,
+                                                    strokeWidth = 2.5.dp,
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Confirming…", fontWeight = FontWeight.Bold)
+                                            } else {
+                                                FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 18.dp)
+                                                Spacer(Modifier.width(7.dp))
+                                                Text("Confirm pickup", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    if (sub.pickupLat != null && sub.pickupLng != null) {
+                                        OutlinedButtonCompat(
+                                            label = "Navigate",
+                                            iconRes = FoodBuzzIcons.Target,
+                                            onClick = { onNavigateStop(sub) },
+                                            modifier = Modifier.weight(1f).height(48.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Customer card
+                // Customer delivery card (COD collect box on the right)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
@@ -253,39 +369,80 @@ fun RiderParentDetailContent(
                             Spacer(Modifier.width(10.dp))
                             Text("Customer delivery", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(order.customerName ?: "Customer", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24152A))
-                        order.customerPhone?.let {
-                            Spacer(Modifier.height(3.dp))
-                            Text(it, fontSize = 14.sp, color = Color(0xFF24152A))
-                        }
-                        order.addressText?.let {
-                            Spacer(Modifier.height(3.dp))
-                            Text(it, fontSize = 13.5.sp, color = Color(0xFF756B78), lineHeight = 18.sp)
-                        }
                         Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(order.customerName ?: "Customer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                                order.customerPhone?.let { phone ->
+                                    Spacer(Modifier.height(5.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 15.dp)
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(phone, fontSize = 14.sp, color = Color(0xFF24152A))
+                                    }
+                                }
+                                order.addressText?.let { address ->
+                                    Spacer(Modifier.height(5.dp))
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 15.dp)
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(address, fontSize = 13.5.sp, color = Color(0xFF756B78), lineHeight = 18.sp, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                            if (order.paymentMethod == "cod") {
+                                Spacer(Modifier.width(10.dp))
+                                Box(
+                                    modifier = Modifier.width(1.dp).height(72.dp).background(Color(0xFFF3E9DC)),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFFE3F7EC))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Color(0xFF15803D), size = 22.dp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text("Collect", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF166534), softWrap = false)
+                                            Text(
+                                                formatTaka(parent.totalPoisha),
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF15803D),
+                                                softWrap = false,
+                                            )
+                                            Text("Cash on delivery", fontSize = 11.5.sp, color = Color(0xFF4A4450), softWrap = false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             order.customerPhone?.let {
                                 Button(
                                     onClick = onCallCustomer,
                                     modifier = Modifier.weight(1f).height(48.dp),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
-                                ) { Text("Call", fontWeight = FontWeight.Bold) }
+                                ) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Color.White, size = 17.dp)
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("Call", fontWeight = FontWeight.Bold)
+                                }
                             }
                             if (order.lat != null && order.lng != null) {
                                 OutlinedButtonCompat(
                                     label = "Navigate",
+                                    iconRes = FoodBuzzIcons.Target,
                                     onClick = onNavigateCustomer,
                                     modifier = Modifier.weight(1f).height(48.dp),
                                 )
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "Collect ${formatTaka(parent.totalPoisha)} cash on delivery",
-                            fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D),
-                        )
                     }
                 }
 
@@ -328,23 +485,35 @@ fun RiderParentDetailContent(
             }
         }
 
-        // Pinned actions
+        // Pinned actions (above the shell bottom navigation)
         when (parent.status) {
             "ready", "picked_up" -> {
                 Column(modifier = Modifier.fillMaxWidth().background(CreamBg).padding(horizontal = 16.dp, vertical = 10.dp)) {
                     if (!allPicked) {
-                        Text(
-                            "Pick up from all stores first ($pickedCount of ${activeSubs.size} done)",
-                            fontSize = 13.sp, color = Color(0xFF756B78),
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFFC2410C), size = 16.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "Confirm pickup before starting delivery.",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFC2410C),
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(58.dp)
+                            .height(56.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Brush.verticalGradient(listOf(Color(0xFFFF9A1F), BrandOrangeSolid)))
+                            .background(
+                                if (allPicked) Brush.verticalGradient(listOf(Color(0xFFFF9A1F), BrandOrangeSolid))
+                                else Brush.verticalGradient(listOf(Color(0xFFFDBA74), Color(0xFFFDBA74))),
+                            )
                             .clickable(enabled = allPicked && busyAction == null, onClick = onDepart),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -356,7 +525,7 @@ fun RiderParentDetailContent(
                             }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color.White, size = 28.dp)
+                                FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color.White, size = 26.dp)
                                 Spacer(Modifier.width(10.dp))
                                 Text("Start delivery (on the way)", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                             }
@@ -371,7 +540,7 @@ fun RiderParentDetailContent(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(58.dp)
+                            .height(56.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Brush.verticalGradient(listOf(Color(0xFFFF9A1F), BrandOrangeSolid)))
                             .clickable(enabled = busyAction == null, onClick = onDeliver),
@@ -411,17 +580,26 @@ private fun OutlinedButtonCompat(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconRes: Int? = null,
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(999.dp))
             .background(Color.White)
-            .border(1.5.dp, Maroon, RoundedCornerShape(14.dp))
+            .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+        if (iconRes != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FoodBuzzIcon(iconRes, tint = Maroon, size = 17.dp)
+                Spacer(Modifier.width(7.dp))
+                Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+            }
+        } else {
+            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+        }
     }
 }
 
