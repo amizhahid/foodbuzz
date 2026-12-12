@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -78,7 +80,7 @@ import kotlinx.coroutines.launch
 
 private enum class AuthMode { Login, Register, Forgot }
 
-private enum class RegisterRole(val apiValue: String, val label: String) {
+internal enum class RegisterRole(val apiValue: String, val label: String) {
     Customer("customer", "Customer"),
     Restaurant("restaurant", "Restaurant / Grocery"),
     Rider("rider", "Rider"),
@@ -530,69 +532,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
             AuthMode.Register -> {
                 Text("I'm joining as", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    for (option in RegisterRole.entries) {
-                        val selected = role == option
-                        val iconRes = when (option) {
-                            RegisterRole.Customer -> FoodBuzzIcons.Customers
-                            RegisterRole.Restaurant -> FoodBuzzIcons.Store
-                            RegisterRole.Rider -> FoodBuzzIcons.Scooter
-                        }
-                        val subtitle = when (option) {
-                            RegisterRole.Customer -> "Order food &\nshop easily"
-                            RegisterRole.Restaurant -> "Manage your restaurant or grocery shop."
-                            RegisterRole.Rider -> "Deliver orders\n& earn"
-                        }
-                        Box(modifier = Modifier.weight(1f)) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(if (selected) Color(0xFFFFF3D9) else Color.White)
-                                    .border(
-                                        if (selected) 2.dp else 1.dp,
-                                        if (selected) BrandOrange else Color(0xFFF0E2D6),
-                                        RoundedCornerShape(20.dp),
-                                    )
-                                    .clickable { role = option }
-                                    .padding(horizontal = 6.dp, vertical = 16.dp),
-                            ) {
-                                FoodBuzzIcon(iconRes, tint = Maroon, size = 38.dp)
-                                Spacer(Modifier.height(7.dp))
-                                Text(
-                                    option.label,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (selected) Maroon else Color(0xFF24132F),
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    subtitle,
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF756B78),
-                                    textAlign = TextAlign.Center,
-                                    lineHeight = 14.sp,
-                                )
-                            }
-                            if (selected) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 5.dp, y = (-6).dp)
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(Maroon)
-                                        .border(2.dp, Color.White, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 13.dp)
-                                }
-                            }
-                        }
-                    }
-                }
+                RegisterRoleCards(role = role, onRole = { role = it })
                 Spacer(Modifier.height(16.dp))
                 AuthTextField(value = name, onValueChange = { name = it }, label = "Full name", iconRes = FoodBuzzIcons.Person)
                 Spacer(Modifier.height(12.dp))
@@ -952,6 +892,84 @@ private fun SegmentButton(
             )
         }
     }
+}
+
+
+/** "I'm joining as" account-type cards: equal width (weight) and equal
+ * height (IntrinsicSize.Max + fillMaxHeight), content centered. */
+@Composable
+internal fun RegisterRoleCards(role: RegisterRole, onRole: (RegisterRole) -> Unit) {
+                // Equal-width (weight) AND equal-height (IntrinsicSize.Max +
+                // fillMaxHeight): every card stretches to the tallest
+                // intrinsic height, so differing subtitle wraps never change
+                // card heights or misalign the row's top/bottom edges.
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                ) {
+                    for (option in RegisterRole.entries) {
+                        val selected = role == option
+                        val iconRes = when (option) {
+                            RegisterRole.Customer -> FoodBuzzIcons.Customers
+                            RegisterRole.Restaurant -> FoodBuzzIcons.Store
+                            RegisterRole.Rider -> FoodBuzzIcons.Scooter
+                        }
+                        val subtitle = when (option) {
+                            RegisterRole.Customer -> "Order food &\nshop easily"
+                            RegisterRole.Restaurant -> "Manage your restaurant or grocery shop."
+                            RegisterRole.Rider -> "Deliver orders\n& earn"
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (selected) Color(0xFFFFF3D9) else Color.White)
+                                    .border(
+                                        if (selected) 2.dp else 1.dp,
+                                        if (selected) BrandOrange else Color(0xFFF0E2D6),
+                                        RoundedCornerShape(20.dp),
+                                    )
+                                    .clickable { onRole(option) }
+                                    .padding(horizontal = 6.dp, vertical = 16.dp),
+                            ) {
+                                FoodBuzzIcon(iconRes, tint = Maroon, size = 38.dp)
+                                Spacer(Modifier.height(7.dp))
+                                Text(
+                                    option.label,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (selected) Maroon else Color(0xFF24132F),
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    subtitle,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF756B78),
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 14.sp,
+                                )
+                            }
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 5.dp, y = (-6).dp)
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(Maroon)
+                                        .border(2.dp, Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 13.dp)
+                                }
+                            }
+                        }
+                    }
+                }
 }
 
 @Composable
