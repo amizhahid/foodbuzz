@@ -491,6 +491,10 @@ fun AddressesScreen(onBack: () -> Unit) {
     var addresses by remember { mutableStateOf<List<Address>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    // List LOAD failed (vs. genuinely empty): drives the Retry card and
+    // suppresses the misleading "No saved addresses yet" text.
+    var loadFailed by remember { mutableStateOf(false) }
+    var saveSuccess by remember { mutableStateOf<String?>(null) }
     var addressText by remember { mutableStateOf("") }
     var area by remember { mutableStateOf("") }
     var latText by remember { mutableStateOf("") }
@@ -515,10 +519,13 @@ fun AddressesScreen(onBack: () -> Unit) {
         scope.launch {
             try {
                 addresses = ApiClient.fetchAddresses()
-            } catch (e: ApiException) {
-                error = friendlyError(e.code)
+                loadFailed = false
+                error = null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                error = e.message ?: "Couldn't load addresses"
+                loadFailed = true
+                error = friendlyNetworkError(e)
             } finally {
                 loading = false
             }
@@ -532,7 +539,10 @@ fun AddressesScreen(onBack: () -> Unit) {
                     com.foodbuzz.data.DeliveryLocationStore.refreshFromBackend()
                     reload()
                 }
-                .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
+                .onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    error = friendlyNetworkError(e)
+                }
         }
     }
 
@@ -556,10 +566,49 @@ fun AddressesScreen(onBack: () -> Unit) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { ErrorText(error) }
+        if (!loading && loadFailed && addresses.isEmpty()) {
+            // Load failure is NOT an empty address book: say so, keep any
+            // previously loaded list intact, and offer a direct Retry.
+            item(key = "addresses-load-error") {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "Couldn't load your saved addresses",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp,
+                            color = Color(0xFF24132F),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            error ?: "Couldn't reach the server — check your connection and try again.",
+                            color = Color(0xFF756B78),
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                loadFailed = false
+                                error = null
+                                loading = true
+                                reload()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                            shape = RoundedCornerShape(999.dp),
+                        ) { Text("Retry", fontWeight = FontWeight.Bold, color = Color.White) }
+                    }
+                }
+            }
+        } else if (error != null) {
+            item { ErrorText(error) }
+        }
         if (loading) {
             item { Box(modifier = Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
-        } else if (addresses.isEmpty()) {
+        } else if (!loadFailed && addresses.isEmpty()) {
             item { Text("No saved addresses yet. Add your home or office below.", color = Color(0xFF756B78)) }
         }
         items(addresses, key = { it.id }) { address ->
@@ -647,7 +696,10 @@ fun AddressesScreen(onBack: () -> Unit) {
                                                 com.foodbuzz.data.DeliveryLocationStore.onAddressDeleted(address.id)
                                                 reload()
                                             }
-                                            .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
+                                            .onFailure { e ->
+                                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                                error = friendlyNetworkError(e)
+                                            }
                                     }
                                 },
                             )
@@ -683,7 +735,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
                         value = addressText,
-                        onValueChange = { addressText = it },
+                        onValueChange = { addressText = it; saveSuccess = null },
                         placeholder = { Text("House / flat, road, landmark", color = Color(0xFF9A909D)) },
                         leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Home, tint = Maroon, size = 19.dp) },
                         singleLine = true,
@@ -752,32 +804,68 @@ fun AddressesScreen(onBack: () -> Unit) {
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         onClick = {
-                            busy = true
-                            error = null
-                            scope.launch {
-                                try {
-                                    val created = ApiClient.createAddress(
-                                        addressText.trim(),
-                                        area.ifBlank { null },
-                                        latText.trim().toDoubleOrNull(),
-                                        lngText.trim().toDoubleOrNull(),
-                                    )
-                                    com.foodbuzz.data.DeliveryLocationStore.onAddressSaved(created)
-                                    addressText = ""
-                                    area = ""
-                                    latText = ""
-                                    lngText = ""
-                                    reload()
-                                } catch (e: ApiException) {
-                                    error = friendlyError(e.code)
-                                } catch (e: Exception) {
-                                    error = e.message ?: "Couldn't save address"
-                                } finally {
-                                    busy = false
+                            val lat = latText.trim().toDoubleOrNull()
+                            val lng = lngText.trim().toDoubleOrNull()
+                            val coordsInvalid = (latText.isNotBlank() != lngText.isNotBlank()) ||
+                                (latText.isNotBlank() && (lat == null || lng == null || lat !in -90.0..90.0 || lng !in -180.0..180.0))
+                            if (coordsInvalid) {
+                                error = "Enter both latitude and longitude correctly, or use your current location."
+                                saveSuccess = null
+                            } else {
+                                busy = true
+                                error = null
+                                saveSuccess = null
+                                scope.launch {
+                                    try {
+                                        val created = ApiClient.createAddress(
+                                            addressText.trim(),
+                                            area.ifBlank { null },
+                                            lat,
+                                            lng,
+                                        )
+                                        com.foodbuzz.data.DeliveryLocationStore.onAddressSaved(created)
+                                        addressText = ""
+                                        area = ""
+                                        latText = ""
+                                        lngText = ""
+                                        saveSuccess = "Address saved"
+                                        reload()
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        error = friendlyNetworkError(e)
+                                    } finally {
+                                        busy = false
+                                    }
                                 }
                             }
                         },
-                    ) { Text("+ Add address", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White) }
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.5.dp,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Saving…", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
+                        } else {
+                            Text("+ Add address", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
+                        }
+                    }
+                    saveSuccess?.let { msg ->
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFDCFCE7))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Text("✓ $msg", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                        }
+                    }
                 }
             }
         }

@@ -264,8 +264,7 @@ fun HomeScreen(
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         restaurantsOk = false
                         if (!(isRefresh && restaurantsLoaded)) {
-                            error = if (e is ApiException) friendlyError(e.code)
-                            else e.message ?: "Couldn't load restaurants"
+                            error = friendlyNetworkError(e)
                         }
                     }
                 bannersD.await().onSuccess { banners = it }
@@ -282,7 +281,7 @@ fun HomeScreen(
             if (!(isRefresh && restaurantsLoaded)) error = friendlyError(e.code)
         } catch (e: Exception) {
             restaurantsOk = false
-            if (!(isRefresh && restaurantsLoaded)) error = e.message ?: "Couldn't load restaurants"
+            if (!(isRefresh && restaurantsLoaded)) error = friendlyNetworkError(e)
         } finally {
             if (!isRefresh) loading = false
         }
