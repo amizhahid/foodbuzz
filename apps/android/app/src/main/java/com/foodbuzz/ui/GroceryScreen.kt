@@ -49,6 +49,8 @@ import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.MenuItem
 import com.foodbuzz.data.RestaurantSummary
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private val GROCERY_CATEGORIES = listOf("All", "Grocery", "Convenience", "Health & Beauty", "Pet Shop", "Fresh Mart")
@@ -77,6 +79,12 @@ fun GroceryScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(groceryCuisine) {
+        // New attempt: clear any stale error (a cancelled previous fetch must
+        // never leave one behind); show the loader only when there is no
+        // content yet, so category switches keep current shops visible.
+        // CancellationException is rethrown below (never an error state).
+        error = null
+        if (shops.isEmpty()) loading = true
         try {
             if (com.foodbuzz.BuildConfig.IS_NEXT) {
                 // Typed grocery experience: backend-enforced grocery shops +
@@ -99,10 +107,12 @@ fun GroceryScreen(
             }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load shops"
         } finally {
-            loading = false
+            // A superseded effect must not clear the loader owned by its
+            // replacement (rapid category switching).
+            if (currentCoroutineContext().isActive) loading = false
         }
     }
 
@@ -328,7 +338,7 @@ fun GroceryScreen(
                                                                 addedNote = "${item.name} added — tap Carts to check out"
                                                             } catch (e: ApiException) {
                                                                 addedNote = friendlyError(e.code)
-                                                            } catch (e: Exception) {
+                                                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                                                 addedNote = e.message ?: "Couldn't add item"
                                                             } finally {
                                                                 busyItemId = null
