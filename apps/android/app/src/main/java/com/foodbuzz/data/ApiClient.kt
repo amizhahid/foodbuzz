@@ -784,6 +784,10 @@ object ApiClient {
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        // Bound the WHOLE call (connect+write+read) so a stalled connection
+        // can never hang a request indefinitely; coroutine-level timeouts
+        // in screens bound total wait across retries on top of this.
+        .callTimeout(60, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
