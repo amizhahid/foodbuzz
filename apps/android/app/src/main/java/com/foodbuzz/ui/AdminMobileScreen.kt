@@ -1,6 +1,7 @@
 package com.foodbuzz.ui
 
 import com.foodbuzz.BuildConfig
+import androidx.activity.compose.BackHandler
 
 import com.foodbuzz.ui.profile.ProfileUi
 
@@ -100,6 +101,7 @@ fun AdminMobileScreen(
     email: String,
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
+    isActive: Boolean = true,
 ) {
     var stats by remember { mutableStateOf<AdminStats?>(null) }
     var claims by remember { mutableStateOf<List<AdminPaymentClaim>>(emptyList()) }
@@ -439,6 +441,16 @@ fun AdminMobileScreen(
                 )
             }
         }
+    }
+
+    // System Back for the admin workspace (active layer only), registered
+    // BEFORE the profile early-return below: profile first, then back to
+    // the Payments (root) tab; at the root tab Back follows the system
+    // default. Dialogs compose later and win via LIFO.
+    BackHandler(
+        enabled = isActive && (showAdminProfile || tab != AdminTab.Payments),
+    ) {
+        if (showAdminProfile) showAdminProfile = false else tab = AdminTab.Payments
     }
 
     if (showAdminProfile) {

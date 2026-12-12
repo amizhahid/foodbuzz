@@ -137,7 +137,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
-private sealed interface CustomerScreen {
+internal sealed interface CustomerScreen {
     object Home : CustomerScreen
     data class Restaurant(val id: String, val name: String) : CustomerScreen
     object Cart : CustomerScreen
@@ -150,6 +150,31 @@ private sealed interface CustomerScreen {
     object Addresses : CustomerScreen
     object Favourites : CustomerScreen
     data class Explore(val presetSort: String = "") : CustomerScreen
+}
+
+/**
+ * Customer back-stack transition for a forward `screen` change (call sites
+ * assign `screen` directly; CustomerShell derives history with this):
+ * tab roots reset to [Home, root], Home resets to [Home], detail screens
+ * push, and a post-checkout OrderDetail replaces Checkout with an
+ * Orders-based stack (so Back after ordering lands on Orders, not the
+ * now-empty checkout form). Pure + unit-tested (BackStackTest).
+ */
+internal fun customerBackStackAfter(
+    stack: List<CustomerScreen>,
+    next: CustomerScreen,
+): List<CustomerScreen> {
+    val cur = stack.lastOrNull() ?: CustomerScreen.Home
+    if (next == cur) return stack
+    return when {
+        next == CustomerScreen.Home -> listOf(CustomerScreen.Home)
+        next is CustomerScreen.OrderDetail && cur is CustomerScreen.Checkout ->
+            listOf(CustomerScreen.Home, CustomerScreen.Orders, next)
+        next == CustomerScreen.Grocery || next == CustomerScreen.Search ||
+            next == CustomerScreen.Cart || next == CustomerScreen.Account ->
+            listOf(CustomerScreen.Home, next)
+        else -> stack + next
+    }
 }
 
 private enum class Workspace { Picker, Customer, Rider, Partner, Admin }
@@ -375,6 +400,7 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
                 email = session.email,
                 onLogout = onLogout,
                 onSwitchWorkspace = backToPicker,
+                isActive = active,
             )
             Workspace.Picker -> Unit
         }
@@ -729,6 +755,13 @@ private fun CustomerShell(
     isActive: Boolean = true,
 ) {
     var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
+    // Back stack derived from forward `screen` changes (see
+    // customerBackStackAfter). System Back pops it; in-app back arrows keep
+    // their existing callbacks (they assign `screen`, which re-derives).
+    var backStack by remember { mutableStateOf(listOf<CustomerScreen>(CustomerScreen.Home)) }
+    LaunchedEffect(screen) {
+        backStack = customerBackStackAfter(backStack, screen)
+    }
     // Home search-bar handoff: (text, tick) consumed by SearchScreen on arrival.
     var searchHandoff by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var searchHandoffTick by remember { mutableStateOf(0) }
@@ -807,18 +840,25 @@ private fun CustomerShell(
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
 
-    BackHandler(enabled = screen !is CustomerScreen.Home) {
-        screen = when (val s = screen) {
-            is CustomerScreen.Restaurant -> CustomerScreen.Home
-            is CustomerScreen.Cart -> CustomerScreen.Home
-            is CustomerScreen.Checkout -> CustomerScreen.Cart
-            is CustomerScreen.Orders -> CustomerScreen.Home
-            is CustomerScreen.OrderDetail -> CustomerScreen.Orders
-            else -> CustomerScreen.Home
-        }
+    // System Back for the customer workspace. Gated on isActive: visited
+    // workspaces stay composed (hidden preserved layers), and their handlers
+    // must never steal Back from the visible workspace's detail screens.
+    // Enabled only when this shell has somewhere to pop back to; at the
+    // workspace root ([Home] only) the system default (exit) applies.
+    // Dialogs registered later (promo popup etc.) win via LIFO ordering.
+    BackHandler(enabled = isActive && backStack.size > 1) {
+        val popped = backStack.dropLast(1)
+        backStack = popped
+        screen = popped.last()
     }
 
     if (showExplainer) {
+        // Explainer overlay dismisses on Back before any stack navigation.
+        BackHandler {
+            context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
+                .edit().putBoolean("loc_explained", true).apply()
+            showExplainer = false
+        }
         LocationExplainer(
             onContinue = {
                 if (com.foodbuzz.ui.hasLocationPermission(context)) {
