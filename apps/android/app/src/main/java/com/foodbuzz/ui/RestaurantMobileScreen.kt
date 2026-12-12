@@ -10,6 +10,7 @@ import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.layout.ContentScale
@@ -716,6 +717,28 @@ fun RestaurantMobileScreen(
         cameraUri = uri
         runCatching { cameraLauncher.launch(uri) }
             .onFailure { formError = "Camera is unavailable on this device — use Gallery instead" }
+    }
+
+    // System Back for the partner workspace (active layer only — hidden
+    // preserved workspaces must not steal it). Registered BEFORE the
+    // full-screen overlay returns below so those screens are covered:
+    // topmost overlay first, then back to the dashboard tab; at the
+    // dashboard root Back follows the system default. Confirmation
+    // dialogs compose later and win via LIFO (they dismiss themselves).
+    BackHandler(
+        enabled = isActive && (showGroceryCategories || showGroceryForm || showItemForm || showCouponForm || tab != 0),
+    ) {
+        when {
+            showGroceryCategories -> showGroceryCategories = false
+            showGroceryForm -> {
+                showGroceryForm = false
+                groceryEditingItem = null
+                groceryFormError = null
+            }
+            showItemForm -> showItemForm = false
+            showCouponForm -> showCouponForm = false
+            else -> tab = 0
+        }
     }
 
     if (showGroceryCategories) {

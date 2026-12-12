@@ -15,6 +15,7 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -259,6 +260,21 @@ fun RiderScreen(
     LaunchedEffect(Unit) { loadAll() }
     LaunchedEffect(showHistory) {
         if (rider != null) loadOrders()
+    }
+
+    // System Back for the rider workspace (active layer only), registered
+    // BEFORE the detail early-returns below: parent/single order detail
+    // first, then back to the Home tab; at the Home root Back follows the
+    // system default. Detail dialogs (location prompts) compose later and
+    // win via LIFO (they dismiss themselves first).
+    BackHandler(
+        enabled = isActive && (selectedParentId != null || selectedOrderId != null || tab != 0),
+    ) {
+        when {
+            selectedParentId != null -> selectedParentId = null
+            selectedOrderId != null -> selectedOrderId = null
+            else -> tab = 0
+        }
     }
 
     val selectedParent = selectedParentId
