@@ -121,11 +121,7 @@ function offerColumn(kind: TargetKind): string {
 }
 
 async function loadTarget(db: D1Database, id: string): Promise<DeliveryTarget | null> {
-  const parent = await db
-    .prepare("SELECT * FROM parent_orders WHERE id = ?")
-    .bind(id)
-    .first<Record<string, unknown>>();
-  if (parent) {
+  const toParentTarget = async (parent: Record<string, unknown>): Promise<DeliveryTarget> => {
     const first = await db
       .prepare(
         `SELECT o.id AS sub_id, r.name AS r_name, r.lat AS r_lat, r.lng AS r_lng
@@ -133,12 +129,12 @@ async function loadTarget(db: D1Database, id: string): Promise<DeliveryTarget | 
          WHERE o.parent_order_id = ?
          ORDER BY CASE WHEN o.status IN ('rejected','cancelled') THEN 1 ELSE 0 END, o.pickup_sequence ASC, o.placed_at ASC LIMIT 1`,
       )
-      .bind(id)
+      .bind(parent.id as string)
       .first<{ sub_id: string; r_name: string; r_lat: number | null; r_lng: number | null }>();
     return {
       kind: "parent",
       id: parent.id as string,
-      anchorOrderId: first?.sub_id ?? id,
+      anchorOrderId: first?.sub_id ?? (parent.id as string),
       orderCode: parent.order_code as string,
       status: parent.status as string,
       deliveryType: "platform",
@@ -148,14 +144,31 @@ async function loadTarget(db: D1Database, id: string): Promise<DeliveryTarget | 
       firstLng: first?.r_lng ?? null,
       firstName: first?.r_name ?? "store",
     };
-  }
+  };
+  const parent = await db
+    .prepare("SELECT * FROM parent_orders WHERE id = ?")
+    .bind(id)
+    .first<Record<string, unknown>>();
+  if (parent) return toParentTarget(parent);
   const order = await db
     .prepare(
-      "SELECT o.id, o.order_code, o.status, o.delivery_type, o.rider_id, o.user_id, r.lat AS r_lat, r.lng AS r_lng, r.name AS r_name FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
+      "SELECT o.id, o.order_code, o.status, o.delivery_type, o.rider_id, o.user_id, o.parent_order_id, r.lat AS r_lat, r.lng AS r_lng, r.name AS r_name FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
     )
     .bind(id)
     .first<Record<string, unknown>>();
   if (!order) return null;
+  // A sub-order id must always resolve to its PARENT delivery target
+  // (one rider per parent). Without this, callers passing a sub id (admin
+  // panels list subs individually) created/accepted offers against the sub,
+  // stranding the rider with a sub-only assignment the parent flow rejects.
+  const subParentId = order.parent_order_id as string | null;
+  if (subParentId) {
+    const subParent = await db
+      .prepare("SELECT * FROM parent_orders WHERE id = ?")
+      .bind(subParentId)
+      .first<Record<string, unknown>>();
+    if (subParent) return toParentTarget(subParent);
+  }
   return {
     kind: "order",
     id: order.id as string,

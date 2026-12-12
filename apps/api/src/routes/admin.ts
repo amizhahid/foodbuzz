@@ -216,6 +216,17 @@ interface RiderCandidate {
   last_seen_at: number | null;
 }
 
+/** Resolve a sub-order id to its parent delivery id (parent/legacy ids pass through). */
+async function resolveDeliveryTargetId(db: D1Database, id: string): Promise<string> {
+  const parent = await loadParentOrder(db, id);
+  if (parent) return id;
+  const sub = await db
+    .prepare("SELECT parent_order_id FROM orders WHERE id = ?")
+    .bind(id)
+    .first<{ parent_order_id: string | null }>();
+  return sub?.parent_order_id ?? id;
+}
+
 async function assignRiderToOrder(
   db: D1Database,
   orderId: string,
@@ -224,14 +235,15 @@ async function assignRiderToOrder(
   note: string,
 ) {
   const now = Date.now();
-  const parent = await loadParentOrder(db, orderId);
+  const resolvedId = await resolveDeliveryTargetId(db, orderId);
+  const parent = await loadParentOrder(db, resolvedId);
   if (parent) {
     const anchor = await db
       .prepare("SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC LIMIT 1")
-      .bind(orderId)
+      .bind(resolvedId)
       .first<{ id: string }>();
     const stmts: D1PreparedStatement[] = [
-      db.prepare("UPDATE parent_orders SET rider_id = ?, updated_at = ? WHERE id = ?").bind(riderId, now, orderId),
+      db.prepare("UPDATE parent_orders SET rider_id = ?, updated_at = ? WHERE id = ?").bind(riderId, now, resolvedId),
     ];
     if (anchor) stmts.push(eventStatement(db, anchor.id, "rider_assigned", note, "admin", adminId, now));
     await db.batch(stmts);
@@ -246,7 +258,7 @@ async function assignRiderToOrder(
 app.post("/orders/:id/auto-dispatch", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
-  const orderId = c.req.param("id");
+  const orderId = await resolveDeliveryTargetId(c.env.DB, c.req.param("id"));
   const parentDispatch = await loadParentOrder(c.env.DB, orderId);
   if (parentDispatch) {
     if (!["accepted", "preparing", "ready"].includes(parentDispatch.status)) {
@@ -340,7 +352,7 @@ app.post("/orders/:id/assign-rider", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const riderId = typeof (body as Record<string, unknown>).riderId === "string" ? (body as Record<string, unknown>).riderId as string : "";
   if (!riderId) return c.json({ error: "rider_id_required" }, 400);
-  const parentAssign = await loadParentOrder(c.env.DB, c.req.param("id"));
+  const parentAssign = await loadParentOrder(c.env.DB, await resolveDeliveryTargetId(c.env.DB, c.req.param("id")));
   if (parentAssign) {
     if (!["accepted", "preparing", "ready"].includes(parentAssign.status)) {
       return c.json({ error: "order_not_ready_for_dispatch", status: parentAssign.status }, 409);
@@ -505,7 +517,7 @@ app.post("/orders/:id/cancel", async (c) => {
 app.post("/orders/:id/refund-complete", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
-  const parent = await loadParentOrder(c.env.DB, c.req.param("id"));
+  const parent = await loadParentOrder(c.env.DB, await resolveDeliveryTargetId(c.env.DB, c.req.param("id")));
   if (!parent) {
     const legacy = await c.env.DB.prepare("SELECT id FROM orders WHERE id = ?").bind(c.req.param("id")).first<{ id: string }>();
     return c.json({ error: legacy ? "not_parent_order" : "order_not_found" }, legacy ? 409 : 404);
@@ -1467,7 +1479,7 @@ app.get("/orders/:id/assignment", async (c) => {
 app.get("/riders/available-for-order/:orderId", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
-  const parentAvail = await loadParentOrder(c.env.DB, c.req.param("orderId"));
+  const parentAvail = await loadParentOrder(c.env.DB, await resolveDeliveryTargetId(c.env.DB, c.req.param("orderId")));
   let order: Record<string, unknown> | null = null;
   if (parentAvail) {
     const firstStop = await c.env.DB.prepare(
@@ -1520,7 +1532,7 @@ app.get("/riders/available-for-order/:orderId", async (c) => {
 app.post("/orders/:id/cancel-assignment-offer", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
-  const orderId = c.req.param("id");
+  const orderId = await resolveDeliveryTargetId(c.env.DB, c.req.param("id"));
   const parentCancel = await loadParentOrder(c.env.DB, orderId);
   if (parentCancel) {
     const cancelledP = await cancelActiveOffer(c.env.DB, c.env, c, parentCancel.id);
@@ -1552,7 +1564,7 @@ app.post("/orders/:id/cancel-assignment-offer", async (c) => {
 app.post("/orders/:id/retry-assignment", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
-  const orderId = c.req.param("id");
+  const orderId = await resolveDeliveryTargetId(c.env.DB, c.req.param("id"));
   const parentRetry = await loadParentOrder(c.env.DB, orderId);
   if (parentRetry) {
     if (parentRetry.rider_id) return c.json({ error: "rider_already_assigned" }, 409);
@@ -1590,7 +1602,7 @@ app.post("/orders/:id/retry-assignment", async (c) => {
 app.post("/orders/:id/force-depart", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
-  const parent = await loadParentOrder(c.env.DB, c.req.param("id"));
+  const parent = await loadParentOrder(c.env.DB, await resolveDeliveryTargetId(c.env.DB, c.req.param("id")));
   if (!parent) return c.json({ error: "not_parent_order" }, 409);
   if (!["ready", "picked_up"].includes(parent.status)) {
     return c.json({ error: "order_not_ready_for_dispatch", status: parent.status }, 409);
