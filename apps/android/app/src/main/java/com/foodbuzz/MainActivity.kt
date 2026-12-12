@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
@@ -221,13 +222,16 @@ class MainActivity : ComponentActivity() {
         // via statusBarsPadding/navigationBarsPadding applied exactly once
         // at the shell level (UnifiedShell / LoginScreen / bottom bars).
         //
-        // KEYBOARD STRATEGY (app-wide, do not reintroduce imePadding):
-        // windowSoftInputMode=adjustResize shrinks the window by the IME, so
-        // scroll containers (weight/fillMaxSize) resize naturally and focused
-        // fields scroll into view. Applying Modifier.imePadding() anywhere
-        // double-counts the keyboard height and leaves a blank block above
-        // the keyboard — that was the recurring blank-space bug (Search,
-        // Addresses, all forms). Status/nav paddings stay (they are not IME).
+        // KEYBOARD STRATEGY (app-wide): targetSdk 35 edge-to-edge means the
+        // window does NOT auto-resize for the IME (adjustResize alone leaves
+        // content extending behind the keyboard — the registration bug).
+        // IME insets are consumed EXACTLY ONCE at the root Surface below via
+        // imePadding(), shrinking every screen's viewport above the keyboard
+        // consistently. Per-screen imePadding() is forbidden (double-counts
+        // into a blank block above the keyboard). Scroll containers +
+        // bringFocusedIntoView() (Common.kt) handle focused-field visibility
+        // inside the shrunk viewport. Status/nav paddings are separate insets
+        // and stay as they are.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
@@ -237,7 +241,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = FoodBuzzColors, shapes = FoodBuzzShapes) {
                 Surface(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().imePadding(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     // Restore a persisted session (if any) as the initial state,

@@ -111,11 +111,12 @@ fun friendlyNetworkError(e: Throwable): String = when (e) {
 }
 
 /**
- * IME strategy (app-wide, see MainActivity): the window is `adjustResize`, so
- * scroll containers shrink when the keyboard opens. Apply this to text
- * fields so the focused field is scrolled into the visible area above the
- * keyboard (bring-into-view in LazyColumn/verticalScroll parents). Never
- * combine with imePadding (double-counts keyboard height).
+ * IME strategy (app-wide, see MainActivity): IME insets are consumed exactly
+ * once at the root (imePadding on the activity Surface), shrinking every
+ * screen's viewport above the keyboard. Apply this to text fields so the
+ * focused field scrolls into that visible area (bring-into-view in
+ * LazyColumn/verticalScroll parents). Never add per-screen imePadding
+ * (double-counts keyboard height into a blank block).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
