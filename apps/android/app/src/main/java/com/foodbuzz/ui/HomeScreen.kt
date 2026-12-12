@@ -279,7 +279,7 @@ fun HomeScreen(
         } catch (e: ApiException) {
             restaurantsOk = false
             if (!(isRefresh && restaurantsLoaded)) error = friendlyError(e.code)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             restaurantsOk = false
             if (!(isRefresh && restaurantsLoaded)) error = friendlyNetworkError(e)
         } finally {
@@ -330,7 +330,7 @@ fun HomeScreen(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // Superseded by a newer fetch: never an error, never applied.
                 throw e
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 if (gen == discoveryGen) {
                     discoveryError = e.message ?: "discovery_failed"
                     discoveryLoading = false
@@ -394,7 +394,7 @@ fun HomeScreen(
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update favourite"
             }
         }

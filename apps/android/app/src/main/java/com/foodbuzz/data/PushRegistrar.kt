@@ -38,7 +38,7 @@ object PushRegistrar {
                 )
             }
             true
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             false
         }
     }

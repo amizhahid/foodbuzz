@@ -266,7 +266,7 @@ fun AdminMobileScreen(
                     text.trim(),
                     java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
                 ).atZone(java.time.ZoneId.of("Asia/Dhaka")).toInstant().toEpochMilli()
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 annError = "$label must look like 2027-01-10 23:59 (Asia/Dhaka)."
                 -1L
             }
@@ -347,7 +347,7 @@ fun AdminMobileScreen(
             } else {
                 friendlyError(e.code)
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load admin data"
         } finally {
             loading = false
@@ -371,7 +371,7 @@ fun AdminMobileScreen(
                 availableRiders = ApiClient.fetchAvailableRidersForOrder(orderId)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't load rider assignment"
             } finally {
                 assignmentLoading = false
@@ -388,7 +388,7 @@ fun AdminMobileScreen(
                 loadAll()
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Action failed"
             } finally {
                 busyId = null
@@ -2341,7 +2341,7 @@ internal fun DeliveryPricingCard() {
                 ApiClient.rollbackAdminConfig(version)
                 loadFrom(ApiClient.fetchAdminRemoteConfig())
                 dpStatus = "Rolled back to v$version — published as a new version."
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 dpStatus = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Couldn't roll back"
             } finally {
                 dpBusy = false
@@ -2428,7 +2428,7 @@ internal fun DeliveryPricingCard() {
                 } else {
                     dpStatus = "Draft saved — not live until you Publish."
                 }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 dpStatus = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Couldn't save pricing"
             } finally {
                 dpBusy = false

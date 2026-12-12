@@ -89,7 +89,7 @@ fun OrdersScreen(
             }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load orders"
         } finally {
             loading = false
@@ -338,7 +338,7 @@ fun OrderDetailScreen(
                 runCatching { ownReview = ApiClient.fetchOwnReview(orderId) }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't load order"
             } finally {
                 loading = false
@@ -897,7 +897,7 @@ fun OrderDetailScreen(
                                                 reload()
                                             } catch (e: ApiException) {
                                                 error = friendlyError(e.code)
-                                            } catch (e: Exception) {
+                                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                                 error = e.message ?: "Couldn't submit TrxID"
                                             } finally {
                                                 busy = false
@@ -971,7 +971,7 @@ fun OrderDetailScreen(
                                                     reload()
                                                 } catch (e: ApiException) {
                                                     error = friendlyError(e.code)
-                                                } catch (e: Exception) {
+                                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                                     error = e.message ?: "Couldn't submit review"
                                                 } finally {
                                                     reviewBusy = false

@@ -146,7 +146,7 @@ fun RestaurantExploreScreen(
                 if (page.cuisines.isNotEmpty()) cuisines = page.cuisines
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't load restaurants"
             } finally {
                 loading = false

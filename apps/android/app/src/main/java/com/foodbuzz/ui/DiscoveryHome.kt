@@ -125,7 +125,7 @@ fun DiscoverySectionBlock(
                 } else {
                     Toast.makeText(context, friendlyError(e.code), Toast.LENGTH_LONG).show()
                 }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 Toast.makeText(context, e.message ?: "Couldn't add item", Toast.LENGTH_LONG).show()
             }
         }

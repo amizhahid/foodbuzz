@@ -104,7 +104,7 @@ fun AccountScreen(
             me = ApiClient.fetchMe()
         } catch (e: ApiException) {
             error = friendlyError(e.code)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load profile"
         }
     }
@@ -280,7 +280,7 @@ fun AccountScreen(
                                         verifySent = true
                                     } catch (e: ApiException) {
                                         error = friendlyError(e.code)
-                                    } catch (e: Exception) {
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                         error = e.message ?: "Couldn't send verification code"
                                     } finally {
                                         verifyBusy = false
@@ -329,7 +329,7 @@ fun AccountScreen(
                                         verifyCode = ""
                                     } catch (e: ApiException) {
                                         error = friendlyError(e.code)
-                                    } catch (e: Exception) {
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                         error = e.message ?: "Couldn't verify email"
                                     } finally {
                                         verifyBusy = false
@@ -523,7 +523,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                 error = null
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 loadFailed = true
                 error = friendlyNetworkError(e)
             } finally {
@@ -832,7 +832,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                                         reload()
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
-                                    } catch (e: Exception) {
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                         error = friendlyNetworkError(e)
                                     } finally {
                                         busy = false

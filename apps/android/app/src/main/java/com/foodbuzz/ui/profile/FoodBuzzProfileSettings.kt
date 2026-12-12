@@ -90,7 +90,7 @@ fun FoodBuzzProfileSettings(
                 block()
                 status = success
                 onProfileChanged()
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Something went wrong"
             } finally {
                 busy = false

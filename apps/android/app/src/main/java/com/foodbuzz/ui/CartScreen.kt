@@ -105,7 +105,7 @@ fun CartScreen(
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't load cart"
             } finally {
                 loading = false
@@ -121,7 +121,7 @@ fun CartScreen(
                 cart = block()
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Something went wrong"
             } finally {
                 busy = false

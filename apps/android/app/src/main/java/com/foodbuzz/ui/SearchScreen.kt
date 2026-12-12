@@ -108,7 +108,7 @@ fun SearchScreen(
                 lastSearchKey = key
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Search failed"
             } finally {
                 loading = false

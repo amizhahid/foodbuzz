@@ -140,7 +140,7 @@ fun RestaurantScreen(
             } else {
                 error = friendlyError(e.code)
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't add item"
         }
     }
@@ -168,7 +168,7 @@ fun RestaurantScreen(
                 } else {
                     error = friendlyError(e.code)
                 }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update cart"
             }
         }
@@ -186,7 +186,7 @@ fun RestaurantScreen(
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update favourite"
             }
         }
@@ -214,7 +214,7 @@ fun RestaurantScreen(
             runCatching { restaurantCoupons = ApiClient.fetchRestaurantCoupons(restaurantId) }
         } catch (e: ApiException) {
             error = friendlyError(e.code)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load menu"
         } finally {
             loading = false
@@ -789,7 +789,7 @@ fun RestaurantScreen(
                         refreshReviews()
                     } catch (e: ApiException) {
                         error = reviewErrorText(e.code)
-                    } catch (e: Exception) {
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                         error = e.message ?: "Couldn't submit review"
                     }
                 }
@@ -812,7 +812,7 @@ fun RestaurantScreen(
                         refreshReviews()
                     } catch (e: ApiException) {
                         error = reviewErrorText(e.code)
-                    } catch (e: Exception) {
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                         error = e.message ?: "Couldn't update review"
                     }
                 }
@@ -833,7 +833,7 @@ fun RestaurantScreen(
                             ApiClient.deleteOwnReview(review.id)
                             status = "Review deleted"
                             refreshReviews()
-                        } catch (e: Exception) {
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                             error = e.message ?: "Couldn't delete review"
                         }
                     }

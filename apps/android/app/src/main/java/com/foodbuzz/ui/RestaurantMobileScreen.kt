@@ -272,7 +272,7 @@ fun RestaurantMobileScreen(
             }
         } catch (e: ApiException) {
             if (e.code == "not_a_partner") notPartner = true else error = friendlyError(e.code)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: if (BuildConfig.IS_NEXT) "Couldn't load your business" else "Couldn't load your restaurant"
         } finally {
             loading = false
@@ -318,7 +318,7 @@ fun RestaurantMobileScreen(
                     "payment_not_verified" -> "Waiting for the customer's bKash/Nagad payment to be verified by admin."
                     else -> friendlyError(e.code)
                 }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Action failed"
             } finally {
                 busyId = null
@@ -466,7 +466,7 @@ fun RestaurantMobileScreen(
                     "valid_name_and_price_required" -> "Please enter a product name and a valid price."
                     else -> friendlyError(e.code)
                 }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 groceryFormError = e.message ?: "Couldn't save the product"
             } finally {
                 groceryFormSaving = false
@@ -612,7 +612,7 @@ fun RestaurantMobileScreen(
                 refreshMenu()
             } catch (e: ApiException) {
                 formError = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 formError = e.message ?: "Couldn't save food"
             } finally {
                 formSaving = false
@@ -679,8 +679,8 @@ fun RestaurantMobileScreen(
         } else {
             Math.round(rawValue * 100).toInt()
         }
-        val startsAt = try { parseDateTime(cStarts) } catch (e: Exception) { formError = "Start date must look like 2026-12-20 18:00"; return }
-        val endsAt = try { parseDateTime(cEnds) } catch (e: Exception) { formError = "Expiry date must look like 2026-12-20 18:00"; return }
+        val startsAt = try { parseDateTime(cStarts) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { formError = "Start date must look like 2026-12-20 18:00"; return }
+        val endsAt = try { parseDateTime(cEnds) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { formError = "Expiry date must look like 2026-12-20 18:00"; return }
         if (startsAt != null && endsAt != null && endsAt <= startsAt) { formError = "Expiry must be after start"; return }
         formSaving = true
         formError = null
@@ -710,7 +710,7 @@ fun RestaurantMobileScreen(
                 refreshMenu()
             } catch (e: ApiException) {
                 formError = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 formError = e.message ?: "Couldn't save coupon"
             } finally {
                 formSaving = false
@@ -1992,7 +1992,7 @@ fun RestaurantMobileScreen(
                                 menuItems = ApiClient.fetchPartnerMenu().items
                             } catch (e: ApiException) {
                                 error = friendlyError(e.code)
-                            } catch (e: Exception) {
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                 error = e.message ?: "Couldn't update price"
                             }
                         }

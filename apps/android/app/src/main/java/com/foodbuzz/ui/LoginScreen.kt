@@ -399,7 +399,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                     val session = ApiClient.loginPassword(email.trim(), password)
                                     onLoginSuccess(session)
                                     if (!keepSignedIn) runCatching { SessionStore(context).clear() }
-                                } catch (e: Exception) {
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                     failWith(e)
                                 } finally {
                                     busy = false
@@ -460,7 +460,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                         val session = ApiClient.verifyOtp(email.trim(), otpCode.trim())
                                         onLoginSuccess(session)
                                         if (!keepSignedIn) runCatching { SessionStore(context).clear() }
-                                    } catch (e: Exception) {
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                         failWith(e)
                                     } finally {
                                         busy = false
@@ -480,7 +480,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                     try {
                                         devCodeHint = ApiClient.requestOtp(email.trim())
                                         otpSent = true
-                                    } catch (e: Exception) {
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                         failWith(e)
                                     } finally {
                                         busy = false
@@ -723,7 +723,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                                 vehicleNumber = vehicleNumber.ifBlank { null },
                                             )
                                             onLoginSuccess(session)
-                                        } catch (e: Exception) {
+                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                             failWith(e)
                                         } finally {
                                             busy = false
@@ -775,7 +775,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 try {
                                     devCodeHint = ApiClient.requestPasswordReset(email.trim())
                                     resetSent = true
-                                } catch (e: Exception) {
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                     failWith(e)
                                 } finally {
                                     busy = false
@@ -821,7 +821,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                             confirmNewPassword = ""
                                             password = ""
                                             switchMode(AuthMode.Login)
-                                        } catch (e: Exception) {
+                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                             failWith(e)
                                         } finally {
                                             busy = false

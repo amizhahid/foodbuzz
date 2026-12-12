@@ -121,7 +121,7 @@ fun CheckoutScreen(
             } catch (e: ApiException) {
                 quote = null
                 quoteError = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 quote = null
                 quoteError = e.message ?: "Couldn't calculate delivery"
             }
@@ -217,7 +217,7 @@ fun CheckoutScreen(
                         onOrderPlaced(order.id)
                     } catch (e: ApiException) {
                         error = friendlyError(e.code)
-                    } catch (e: Exception) {
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                         error = e.message ?: "Couldn't place order"
                     } finally {
                         busy = false

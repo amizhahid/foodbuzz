@@ -481,7 +481,7 @@ fun RiderParentDetailScreen(
             try {
                 ApiClient.riderTransition(parentId, "on-the-way")
                 reload()
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
             } finally {
                 busyAction = null
@@ -557,7 +557,7 @@ fun RiderParentDetailScreen(
                         try {
                             ApiClient.riderTransition(subId, "pickup")
                             reload()
-                        } catch (e: Exception) {
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                             error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
                         } finally {
                             busyAction = null
@@ -573,7 +573,7 @@ fun RiderParentDetailScreen(
                         try {
                             ApiClient.riderTransition(parentId, "deliver")
                             reload()
-                        } catch (e: Exception) {
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                             error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
                         } finally {
                             busyAction = null

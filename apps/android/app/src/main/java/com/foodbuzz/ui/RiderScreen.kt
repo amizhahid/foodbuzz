@@ -198,7 +198,7 @@ fun RiderScreen(
             } else {
                 error = friendlyError(e.code)
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load rider profile"
         } finally {
             loading = false
@@ -212,7 +212,7 @@ fun RiderScreen(
                 rider = ApiClient.setRiderStatus(checked, loc?.first, loc?.second)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update status"
             }
         }
@@ -235,7 +235,7 @@ fun RiderScreen(
                     else -> friendlyError(e.code)
                 }
                 runCatching { offers = ApiClient.fetchRiderOffers() }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't respond to the offer"
             } finally {
                 respondingOfferId = null
@@ -362,7 +362,7 @@ fun RiderScreen(
                                         loadAll()
                                     } catch (e: ApiException) {
                                         error = friendlyError(e.code)
-                                    } catch (e: Exception) {
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                         error = e.message ?: "Registration failed"
                                     }
                                 }
@@ -895,7 +895,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                 order = ApiClient.fetchRiderOrder(orderId)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't load order"
             } finally {
                 loading = false
@@ -953,7 +953,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                 order = ApiClient.riderTransition(orderId, action)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update order"
             } finally {
                 busy = false
