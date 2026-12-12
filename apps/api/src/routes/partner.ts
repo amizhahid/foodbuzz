@@ -253,6 +253,10 @@ app.patch("/restaurant", async (c) => {
   if (typeof b.isOpen === "boolean") { updates.push("is_open = ?"); values.push(b.isOpen ? 1 : 0); }
   if (typeof b.name === "string" && b.name.trim()) { updates.push("name = ?"); values.push(b.name.trim().slice(0, 120)); }
   if (typeof b.description === "string") { updates.push("description = ?"); values.push(b.description.slice(0, 500)); }
+  // Address was already sent by the partner settings forms but silently
+  // ignored here; accept it (existing column, additive — no behavior change
+  // for clients that don't send it).
+  if (typeof b.addressText === "string") { updates.push("address_text = ?"); values.push(b.addressText.trim().slice(0, 300)); }
   if (b.imageUrl !== undefined) {
     updates.push("image_url = ?");
     values.push(typeof b.imageUrl === "string" && b.imageUrl.trim() ? b.imageUrl.trim().slice(0, 2000) : null);
