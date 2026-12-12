@@ -177,7 +177,7 @@ internal fun customerBackStackAfter(
     }
 }
 
-private enum class Workspace { Picker, Customer, Rider, Partner, Admin }
+internal enum class Workspace { Picker, Customer, Rider, Partner, Admin }
 
 /**
  * One unified FoodBuzz app: after email-OTP login, the workspace picker shows
@@ -466,7 +466,7 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
 }
 
 @Composable
-private fun WorkspacePicker(
+internal fun WorkspacePicker(
     email: String,
     probing: Boolean,
     hasRider: Boolean,
@@ -606,37 +606,44 @@ private fun WorkspacePicker(
                         subtitle = "Browse restaurants, add to cart and track your order live.",
                         onClick = { onOpen(Workspace.Customer) },
                     )
-                    Spacer(Modifier.height(14.dp))
-                    WorkspaceChoiceCard(
-                        iconRes = FoodBuzzIcons.Scooter,
-                        tileBackground = Color(0xFFE3DCFA),
-                        cardBackground = Color(0xFFF2EEFD),
-                        accent = Color(0xFFDDD2F7),
-                        illustrationRes = FoodBuzzIcons.Scooter,
-                        badgeRes = FoodBuzzIcons.Pin, badgeTint = Maroon,
-                        title = if (hasRider) "Deliver – Rider" else "Become a rider",
-                        subtitle = if (hasRider) "Assigned deliveries, navigation and track your earnings."
-                        else "Register your vehicle to start delivering",
-                        onClick = { onOpen(Workspace.Rider) },
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    WorkspaceChoiceCard(
-                        iconRes = FoodBuzzIcons.Store,
-                        tileBackground = Color(0xFFFFEDBE),
-                        cardBackground = Color(0xFFFFF8E8),
-                        accent = Color(0xFFFFECBB),
-                        illustrationRes = FoodBuzzIcons.Store,
-                        badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
-                        title = if (BuildConfig.IS_NEXT) "Business Partner" else "Restaurant Partner",
-                        subtitle = if (BuildConfig.IS_NEXT) "Restaurant / Grocery Shop"
-                        else if (hasPartner) "Manage orders, menu, earnings and restaurant settings."
-                        else "No restaurant linked to this account yet",
-                        description = if (BuildConfig.IS_NEXT) {
-                            if (hasPartner) "Manage your restaurant or grocery shop, products, orders and earnings."
-                            else "No business linked to this account yet"
-                        } else null,
-                        onClick = { onOpen(Workspace.Partner) },
-                    )
+                    // Rider Panel: registered riders only (backend probe).
+                    // Never route non-riders here (no rider-registration upsell
+                    // from the picker).
+                    if (hasRider) {
+                        Spacer(Modifier.height(14.dp))
+                        WorkspaceChoiceCard(
+                            iconRes = FoodBuzzIcons.Scooter,
+                            tileBackground = Color(0xFFE3DCFA),
+                            cardBackground = Color(0xFFF2EEFD),
+                            accent = Color(0xFFDDD2F7),
+                            illustrationRes = FoodBuzzIcons.Scooter,
+                            badgeRes = FoodBuzzIcons.Pin, badgeTint = Maroon,
+                            title = "Rider Panel",
+                            subtitle = "Assigned deliveries, navigation and track your earnings.",
+                            onClick = { onOpen(Workspace.Rider) },
+                        )
+                    }
+                    // Business Partner: linked business owners only (backend
+                    // probe). The shared partner workspace routes to the
+                    // correct Restaurant/Grocery dashboard by business type.
+                    if (hasPartner) {
+                        Spacer(Modifier.height(14.dp))
+                        WorkspaceChoiceCard(
+                            iconRes = FoodBuzzIcons.Store,
+                            tileBackground = Color(0xFFFFEDBE),
+                            cardBackground = Color(0xFFFFF8E8),
+                            accent = Color(0xFFFFECBB),
+                            illustrationRes = FoodBuzzIcons.Store,
+                            badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
+                            title = if (BuildConfig.IS_NEXT) "Business Partner" else "Restaurant Partner",
+                            subtitle = if (BuildConfig.IS_NEXT) "Restaurant / Grocery Shop"
+                            else "Manage orders, menu, earnings and restaurant settings.",
+                            description = if (BuildConfig.IS_NEXT) {
+                                "Manage your restaurant or grocery shop, products, orders and earnings."
+                            } else null,
+                            onClick = { onOpen(Workspace.Partner) },
+                        )
+                    }
                     if (isAdmin) {
                         Spacer(Modifier.height(14.dp))
                         WorkspaceChoiceCard(
