@@ -335,6 +335,28 @@ fun RestaurantMobileScreen(
         }
     }
 
+    // Business photo editing lives on the Home profile card (tap the photo);
+    // Settings no longer duplicates business management.
+    var showBusinessPhotoDialog by remember { mutableStateOf(false) }
+
+    fun changeBusinessPhoto(bytes: ByteArray, mime: String) {
+        scope.launch {
+            runCatching {
+                val url = ApiClient.uploadMenuImage(bytes, mime)
+                restaurant = ApiClient.patchPartnerRestaurantImage(url)
+            }.onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
+            showBusinessPhotoDialog = false
+        }
+    }
+
+    fun removeBusinessPhoto() {
+        scope.launch {
+            runCatching { restaurant = ApiClient.patchPartnerRestaurantImage(null) }
+                .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
+            showBusinessPhotoDialog = false
+        }
+    }
+
 
     // ── Menu/coupon management helpers ──────────────────────────────────────
     fun refreshMenu() {
@@ -1011,6 +1033,18 @@ fun RestaurantMobileScreen(
                                 // Reload everything without the full-screen
                                 // loader so current content stays visible.
                                 onRefresh = { scope.launch { loadAll() } },
+                                onPhotoClick = if (BuildConfig.IS_NEXT) ({ showBusinessPhotoDialog = true }) else null,
+                                storeDetailsCard = {
+                                    GroceryStoreSettingsCard(
+                                        rest = rest,
+                                        onSaveFields = { fields ->
+                                            scope.launch {
+                                                runCatching { restaurant = ApiClient.patchPartnerRestaurantFields(fields) }
+                                                    .onFailure { e -> groceryCategoryError(e) }
+                                            }
+                                        },
+                                    )
+                                },
                             )
                         }
                         isGroceryShop && tab == 1 -> item {
@@ -1087,7 +1121,11 @@ fun RestaurantMobileScreen(
                                             modifier = Modifier
                                                 .size(92.dp)
                                                 .clip(RoundedCornerShape(16.dp))
-                                                .background(Brush.horizontalGradient(listOf(Color(0xFF5B21B6), Color(0xFF7C2D12)))),
+                                                .background(Brush.horizontalGradient(listOf(Color(0xFF5B21B6), Color(0xFF7C2D12))))
+                                                .then(
+                                                    if (BuildConfig.IS_NEXT) Modifier.clickable { showBusinessPhotoDialog = true }
+                                                    else Modifier,
+                                                ),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             FoodBuzzIcon(FoodBuzzIcons.Food, tint = Color.White, size = 44.dp)
@@ -1098,6 +1136,19 @@ fun RestaurantMobileScreen(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
                                                 )
+                                            }
+                                            if (BuildConfig.IS_NEXT) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(6.dp)
+                                                        .size(26.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Maroon),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    FoodBuzzIcon(FoodBuzzIcons.Camera, tint = Color.White, size = 14.dp)
+                                                }
                                             }
                                         }
                                         Spacer(Modifier.width(12.dp))
@@ -1800,88 +1851,15 @@ fun RestaurantMobileScreen(
                         else -> {
                             unifiedProfile?.let { prof ->
                                 item {
+                                    // Account-only settings (profile, security,
+                                    // notifications). Business management —
+                                    // photo, open status, delivery, commission,
+                                    // store details — lives on the Home tab.
                                     FoodBuzzProfileSettings(
                                         profile = prof,
                                         showHeader = !BuildConfig.IS_NEXT,
-                                        brandingRestaurants = listOfNotNull(prof.ownBrandingTarget()),
+                                        brandingRestaurants = emptyList(),
                                         onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } },
-                                    )
-                                }
-                            }
-                            item {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        SectionHeading(FoodBuzzIcons.Gear, "Settings")
-                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(rest.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                                Text(partnerModeLabel(rest.deliveryMode), fontSize = 13.sp, color = Color(0xFF756B78))
-                                                Text("Commission ${rest.commissionPercent}%", fontSize = 13.sp, color = Color(0xFF756B78))
-                                                if (BuildConfig.IS_NEXT) {
-                                                    Spacer(Modifier.height(8.dp))
-                                                    Text("Restaurant photo", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
-                                                    com.foodbuzz.ui.profile.FoodBuzzImagePicker(
-                                                        onImage = { bytes, mime ->
-                                                            scope.launch {
-                                                                runCatching {
-                                                                    val url = ApiClient.uploadMenuImage(bytes, mime)
-                                                                    restaurant = ApiClient.patchPartnerRestaurantImage(url)
-                                                                }
-                                                            }
-                                                        },
-                                                        galleryLabel = "Change photo",
-                                                        cameraLabel = "Camera",
-                                                    )
-                                                    if (!rest.imageUrl.isNullOrBlank()) {
-                                                        Text(
-                                                            "Remove photo",
-                                                            fontSize = 12.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = Color(0xFFB91C1C),
-                                                            modifier = Modifier.clickable {
-                                                                scope.launch {
-                                                                    runCatching { restaurant = ApiClient.patchPartnerRestaurantImage(null) }
-                                                                }
-                                                            },
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Switch(
-                                                checked = rest.isOpen,
-                                                onCheckedChange = { setOpen(it) },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedTrackColor = Color(0xFF22C55E),
-                                                    uncheckedTrackColor = Color(0xFFE5E0DC),
-                                                ),
-                                            )
-                                        }
-                                                Text(
-                                                    if (isGroceryShop) {
-                                                        if (rest.isOpen) "Your shop is open — customers can place orders." else "Your shop is closed — it won't appear as orderable."
-                                                    } else if (rest.isOpen) "Your restaurant is open — customers can place orders."
-                                                    else "Your restaurant is closed — it won't appear as orderable.",
-                                                    fontSize = 13.sp,
-                                                    color = Color(0xFF756B78),
-                                                )
-                                    }
-                                }
-                            }
-                            if (isGroceryShop) {
-                                item {
-                                    GroceryStoreSettingsCard(
-                                        rest = rest,
-                                        onSaveFields = { fields ->
-                                            scope.launch {
-                                                runCatching { restaurant = ApiClient.patchPartnerRestaurantFields(fields) }
-                                                    .onFailure { e -> groceryCategoryError(e) }
-                                            }
-                                        },
                                     )
                                 }
                             }
@@ -1975,6 +1953,50 @@ fun RestaurantMobileScreen(
             },
         )
     }
+    // Business photo picker (opened from the Home profile card image).
+    if (showBusinessPhotoDialog) {
+        AlertDialog(
+            onDismissRequest = { showBusinessPhotoDialog = false },
+            containerColor = Color.White,
+            title = {
+                Text(
+                    if (restaurant?.businessType == "grocery") "Shop photo" else "Restaurant photo",
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF24152A),
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        "This photo is shown to customers on your Home profile card.",
+                        fontSize = 13.sp,
+                        color = Color(0xFF756B78),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    com.foodbuzz.ui.profile.FoodBuzzImagePicker(
+                        onImage = { bytes, mime -> changeBusinessPhoto(bytes, mime) },
+                        galleryLabel = "Change photo",
+                        cameraLabel = "Camera",
+                    )
+                    if (!restaurant?.imageUrl.isNullOrBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Remove photo",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.clickable { removeBusinessPhoto() },
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showBusinessPhotoDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
     confirmDeleteItem?.let { item ->
         AlertDialog(
             onDismissRequest = { confirmDeleteItem = null },

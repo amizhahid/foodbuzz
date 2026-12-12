@@ -208,6 +208,11 @@ fun GroceryDashboardScreen(
     onOrderAction: (String, String) -> Unit = { _, _ -> },
     onAssignRider: (String, String, String) -> Unit = { _, _, _ -> },
     onRefresh: () -> Unit = {},
+    // Non-null makes the profile photo tappable (photo change lives on Home).
+    onPhotoClick: (() -> Unit)? = null,
+    // Store-details editing (name/description/address/hours) rendered at the
+    // end of the dashboard — relocated from Settings, same card + handler.
+    storeDetailsCard: (@Composable () -> Unit)? = null,
 ) {
     var showHistory by remember { mutableStateOf(false) }
     val riderInputs = remember { mutableStateMapOf<String, Pair<String, String>>() }
@@ -247,7 +252,8 @@ fun GroceryDashboardScreen(
                     modifier = Modifier
                         .size(92.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF7C2D12), Color(0xFF9A3412)))),
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF7C2D12), Color(0xFF9A3412))))
+                        .then(if (onPhotoClick != null) Modifier.clickable(onClick = onPhotoClick) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Color.White, size = 44.dp)
@@ -258,6 +264,19 @@ fun GroceryDashboardScreen(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
+                    }
+                    if (onPhotoClick != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Maroon),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FoodBuzzIcon(FoodBuzzIcons.Camera, tint = Color.White, size = 14.dp)
+                        }
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -458,6 +477,8 @@ fun GroceryDashboardScreen(
                 groceryStyle = true,
             )
         }
+        // Store-details editing lives on Home (relocated from Settings).
+        storeDetailsCard?.invoke()
     }
 }
 
