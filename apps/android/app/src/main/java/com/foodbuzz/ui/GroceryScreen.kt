@@ -56,6 +56,7 @@ import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val GROCERY_CATEGORIES = listOf("All", "Grocery", "Convenience", "Health & Beauty", "Pet Shop", "Fresh Mart")
 
@@ -141,7 +142,18 @@ fun GroceryScreen(
         return ok
     }
 
-    LaunchedEffect(groceryCuisine) { loadGrocery(isRefresh = false) }
+    LaunchedEffect(groceryCuisine) {
+        // Bound the load: a stalled connection must never leave the loader
+        // spinning (loadGrocery's finally is skipped when its block times
+        // out, so reset loader/error here; outer cancellation still throws).
+        val ok = withTimeoutOrNull(30_000) { loadGrocery(isRefresh = false) }
+        if (ok == null) {
+            if (shops.isEmpty()) {
+                error = "Couldn't reach the server — check your connection and try again."
+            }
+            loading = false
+        }
+    }
 
     /**
      * Pull-to-refresh for the Grocery tab only: reloads shops + featured
@@ -156,7 +168,12 @@ fun GroceryScreen(
         scope.launch {
             var failed = false
             try {
-                failed = !loadGrocery(isRefresh = true)
+                // Hard bound: a hung request must never leave `refreshing`
+                // stuck true (indicator forever). withTimeoutOrNull returns
+                // null on timeout (outer coroutine stays active, so the
+                // finally below always runs and resets the indicator).
+                val completed = withTimeoutOrNull(20_000) { loadGrocery(isRefresh = true) }
+                if (completed == null || !completed) failed = true
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } finally {

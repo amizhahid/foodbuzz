@@ -85,6 +85,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class CategoryChip(val iconRes: Int, val label: String, val keyword: String)
 
@@ -295,7 +296,18 @@ fun HomeScreen(
     }
 
     fun load() {
-        scope.launch { loadData(isRefresh = false) }
+        scope.launch {
+            // Bound the whole load: a stalled connection must never leave
+            // the full-screen loader spinning (loadData's finally is skipped
+            // when its block is timed out, so reset loader/error here).
+            val ok = withTimeoutOrNull(30_000) { loadData(isRefresh = false) }
+            if (ok == null) {
+                if (!restaurantsLoaded) {
+                    error = "Couldn't reach the server — check your connection and try again."
+                }
+                loading = false
+            }
+        }
     }
 
     /**
@@ -362,16 +374,24 @@ fun HomeScreen(
         scope.launch {
             var failed = false
             try {
-                if (BuildConfig.IS_NEXT) {
-                    runCatching { com.foodbuzz.data.RemoteConfigRepository.refresh(force = true) }
-                        .onFailure { e ->
-                            if (e is kotlinx.coroutines.CancellationException) throw e
-                        }
+                // Hard bound: a hung request must never leave `refreshing`
+                // stuck true (indicator forever). withTimeoutOrNull returns
+                // null on timeout (outer coroutine stays active, so the
+                // finally below always runs and resets the indicator).
+                val completed = withTimeoutOrNull(20_000) {
+                    if (BuildConfig.IS_NEXT) {
+                        runCatching { com.foodbuzz.data.RemoteConfigRepository.refresh(force = true) }
+                            .onFailure { e ->
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                            }
+                    }
+                    if (!loadData(isRefresh = true)) failed = true
+                    var discOk = true
+                    refreshDiscovery(force = true) { ok -> discOk = ok }?.join()
+                    if (!discOk) failed = true
+                    true
                 }
-                if (!loadData(isRefresh = true)) failed = true
-                var discOk = true
-                refreshDiscovery(force = true) { ok -> discOk = ok }?.join()
-                if (!discOk) failed = true
+                if (completed == null) failed = true
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } finally {
