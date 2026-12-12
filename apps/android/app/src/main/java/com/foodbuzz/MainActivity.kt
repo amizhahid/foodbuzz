@@ -337,20 +337,30 @@ private val Modifier.hiddenPreserved: Modifier
 
 @Composable
 private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
-    var workspace by remember { mutableStateOf(Workspace.Picker) }
+    // Pure customer sessions (role known synchronously from login) land in
+    // Customer immediately — capability probes still run in the background
+    // and light up workspace switching when they resolve. Other roles keep
+    // the probe-gated picker.
+    var workspace by remember {
+        mutableStateOf(if (session.role == "customer") Workspace.Customer else Workspace.Picker)
+    }
     var hasRider by remember { mutableStateOf(false) }
     var hasPartner by remember { mutableStateOf(false) }
     var isAdmin by remember { mutableStateOf(session.role == "admin") }
-    var probing by remember { mutableStateOf(true) }
+    var probing by remember { mutableStateOf(session.role != "customer") }
 
     LaunchedEffect(session.email) {
+        // Background role refresh for the picker (admin flag) — never gates
+        // first landing; session.role already carries it from login.
+        launch {
+            runCatching { ApiClient.fetchMe() }
+                .onSuccess { me -> if (me.role.isNotBlank()) isAdmin = me.role == "admin" }
+        }
         // Capability probes are independent — run concurrently (one round-trip
-        // of latency instead of three) before showing the picker/destination.
+        // of latency instead of two) before showing the picker/destination.
         coroutineScope {
-            val meD = async { runCatching { ApiClient.fetchMe() } }
             val riderD = async { runCatching { ApiClient.fetchRiderMe() } }
             val partnerD = async { runCatching { ApiClient.fetchPartnerRestaurant() } }
-            meD.await().onSuccess { me -> if (me.role.isNotBlank()) isAdmin = me.role == "admin" }
             hasRider = riderD.await().isSuccess
             hasPartner = partnerD.await().isSuccess
         }
@@ -809,8 +819,17 @@ private fun CustomerShell(
         showExplainer = false
     }
 
+    // Cart badge: fetch on first composition, whenever the cart changed
+    // (tick), or when entering Cart/Checkout — NOT on every tab switch
+    // (cart is deliberately uncached for freshness; tab switches reuse the
+    // last known count, which add-to-cart ticks keep current).
+    var lastCartTick by remember { mutableStateOf(-1) }
     LaunchedEffect(screen, cartRefreshTick) {
-        runCatching { cartCount = ApiClient.fetchCart().itemCount }
+        val tickChanged = cartRefreshTick != lastCartTick
+        lastCartTick = cartRefreshTick
+        if (tickChanged || screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout) {
+            runCatching { cartCount = ApiClient.fetchCart().itemCount }
+        }
     }
 
     // Load the unified profile once so the shared header avatar (and later

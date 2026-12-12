@@ -258,6 +258,9 @@ fun HomeScreen(
                 val bannersD = async { runCatching { ApiClient.fetchHomeBanners() } }
                 val couponsD = async { runCatching { ApiClient.fetchHomeCoupons() } }
                 val favsD = async { runCatching { ApiClient.fetchFavourites() } }
+                // Address refresh starts concurrently (not after the awaits
+                // below) so its state change can drive discovery earlier.
+                val locD = async { DeliveryLocationStore.refreshFromBackend() }
                 val restaurantsD = async { ApiClient.fetchRestaurants(query.trim()) }
                 runCatching { restaurantsD.await() }
                     .onSuccess { restaurants = it; restaurantsLoaded = true }
@@ -271,9 +274,10 @@ fun HomeScreen(
                     }
                 bannersD.await().onSuccess { banners = it }
                 couponsD.await().onSuccess { coupons = it }
-                // Resolve the shared delivery location; the resulting state
-                // change drives refreshDiscovery() with saved-address coords.
-                DeliveryLocationStore.refreshFromBackend()
+                // Resolve the shared delivery location (started concurrently
+                // above); the resulting state change drives
+                // refreshDiscovery() with saved-address coords.
+                locD.await()
                 favsD.await().onSuccess { favIds = it.map { f -> f.id }.toSet() }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
