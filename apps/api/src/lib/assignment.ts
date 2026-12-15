@@ -243,7 +243,7 @@ export async function createNextOffer(
   env: Env,
   ctx: PushCtx,
   orderId: string,
-  opts?: { force?: boolean },
+  opts?: { force?: boolean; allowPlaced?: boolean },
 ): Promise<CreateOfferResult> {
   const cfg = await getAssignmentConfig(db, env);
   const target = await loadTarget(db, orderId);
@@ -257,7 +257,10 @@ export async function createNextOffer(
     await cancelActiveOffer(db, env, ctx, orderId);
     return { status: "assigned" };
   }
-  if (!["accepted", "preparing", "ready"].includes(target.status)) return { status: "not_ready" };
+  // Placement kickoff passes allowPlaced: matching starts alongside the
+  // restaurant notification instead of waiting for vendor acceptance.
+  // Pickup/departure remain gated by the order state machine downstream.
+  if (!opts?.allowPlaced && !["accepted", "preparing", "ready"].includes(target.status)) return { status: "not_ready" };
   const col = offerColumn(target.kind);
   if (!cfg.enabled && !opts?.force) return { status: "disabled" };
 
@@ -273,7 +276,7 @@ export async function createNextOffer(
   // accepted+ (a single vendor accepting must not dispatch the rider
   // while others may still reject). Parent status alone is too weak:
   // it reads 'accepted' after any one vendor accepts.
-  if (target.kind === "parent") {
+  if (target.kind === "parent" && !opts?.allowPlaced) {
     const subRows = await db
       .prepare(
         "SELECT status FROM orders WHERE parent_order_id = ? AND status NOT IN ('rejected','cancelled')",
@@ -462,7 +465,7 @@ export async function acceptOffer(
     ? await db
         .prepare(
           `UPDATE parent_orders SET rider_id = ?, updated_at = ?
-           WHERE id = ? AND rider_id IS NULL AND status IN ('accepted','preparing','ready')
+           WHERE id = ? AND rider_id IS NULL AND status IN ('placed','accepted','preparing','ready')
              AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = ? AND o2.status IN ('picked_up','on_the_way'))
              AND NOT EXISTS (SELECT 1 FROM parent_orders p2 WHERE p2.rider_id = ? AND p2.status IN ('picked_up','on_the_way'))`,
         )
@@ -471,7 +474,7 @@ export async function acceptOffer(
     : await db
         .prepare(
           `UPDATE orders SET rider_id = ?, updated_at = ?
-           WHERE id = ? AND rider_id IS NULL AND status IN ('accepted','preparing','ready')
+           WHERE id = ? AND rider_id IS NULL AND status IN ('placed','accepted','preparing','ready')
              AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = ? AND o2.status IN ('picked_up','on_the_way'))`,
         )
         .bind(riderId, now, targetId, riderId)

@@ -234,6 +234,12 @@ app.get("/earnings", async (c) => {
 });
 
 const ACTION_TO_STATUS: Record<string, string> = {
+  // Shared preparation processing: the ASSIGNED rider may confirm and
+  // advance preparation alongside the restaurant (server enforces the
+  // assignment match before this map is consulted).
+  accept: "accepted",
+  preparing: "preparing",
+  ready: "ready",
   pickup: "picked_up",
   "on-the-way": "on_the_way",
   deliver: "delivered",
@@ -252,6 +258,9 @@ app.post("/orders/:id/transition", async (c) => {
     const pAction = typeof pBody.action === "string" ? pBody.action : "";
     const pNow = Date.now();
     if (pAction === "on-the-way") {
+      if (parentRow.status === "on_the_way") {
+        return c.json({ order: await serializeParentAsOrder(c.env.DB, parentRow) });
+      }
       if (!["ready", "picked_up"].includes(parentRow.status)) {
         return c.json({ error: "invalid_status_transition", from: parentRow.status, to: "on_the_way" }, 409);
       }
@@ -264,24 +273,43 @@ app.post("/orders/:id/transition", async (c) => {
       const firstSub = await c.env.DB.prepare(
         "SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC LIMIT 1",
       ).bind(parentRow.id).first<{ id: string }>();
-      const stmtsP: D1PreparedStatement[] = [
-        c.env.DB.prepare("UPDATE parent_orders SET status = 'on_the_way', updated_at = ? WHERE id = ?").bind(pNow, parentRow.id),
-      ];
+      const claimP = await c.env.DB.prepare(
+        "UPDATE parent_orders SET status = 'on_the_way', updated_at = ? WHERE id = ? AND status IN ('ready', 'picked_up')",
+      ).bind(pNow, parentRow.id).run();
+      if ((claimP.meta?.changes ?? 0) === 0) {
+        const freshP = await loadParentOrder(c.env.DB, parentRow.id);
+        if (freshP?.status === "on_the_way") {
+          return c.json({ order: await serializeParentAsOrder(c.env.DB, freshP) });
+        }
+        return c.json({ error: "invalid_status_transition", from: freshP?.status ?? parentRow.status, to: "on_the_way" }, 409);
+      }
+      const stmtsP: D1PreparedStatement[] = [];
       if (firstSub) {
         stmtsP.push(eventStatement(c.env.DB, firstSub.id, "on_the_way", "Rider started the delivery", "rider", user.id, pNow));
       }
-      await c.env.DB.batch(stmtsP);
+      if (stmtsP.length > 0) await c.env.DB.batch(stmtsP);
       pushInBackground(c, sendPushToUser(c.env.DB, c.env, parentRow.user_id, `Order ${parentRow.order_code} update`, "Rider is on the way", { orderId: parentRow.id, type: "order_status", status: "on_the_way" }));
       const updatedParent = await loadParentOrder(c.env.DB, parentRow.id);
       return c.json({ order: updatedParent ? await serializeParentAsOrder(c.env.DB, updatedParent) : null });
     }
     if (pAction === "deliver") {
+      if (parentRow.status === "delivered") {
+        return c.json({ order: await serializeParentAsOrder(c.env.DB, parentRow) });
+      }
       if (parentRow.status !== "on_the_way") {
         return c.json({ error: "invalid_status_transition", from: parentRow.status, to: "delivered" }, 409);
       }
-      const stmtsP: D1PreparedStatement[] = [
-        c.env.DB.prepare("UPDATE parent_orders SET status = 'delivered', updated_at = ? WHERE id = ?").bind(pNow, parentRow.id),
-      ];
+      const claimP = await c.env.DB.prepare(
+        "UPDATE parent_orders SET status = 'delivered', updated_at = ? WHERE id = ? AND status = 'on_the_way'",
+      ).bind(pNow, parentRow.id).run();
+      if ((claimP.meta?.changes ?? 0) === 0) {
+        const freshP = await loadParentOrder(c.env.DB, parentRow.id);
+        if (freshP?.status === "delivered") {
+          return c.json({ order: await serializeParentAsOrder(c.env.DB, freshP) });
+        }
+        return c.json({ error: "invalid_status_transition", from: freshP?.status ?? parentRow.status, to: "delivered" }, 409);
+      }
+      const stmtsP: D1PreparedStatement[] = [];
       if (parentRow.payment_method === "cod" && parentRow.payment_status === "cod_due") {
         stmtsP.push(c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'paid' WHERE id = ?").bind(parentRow.id));
         stmtsP.push(c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE parent_order_id = ? AND payment_status = 'cod_due'").bind(pNow, parentRow.id));
@@ -337,18 +365,42 @@ app.post("/orders/:id/transition", async (c) => {
       409,
     );
   }
-  if (!canTransition(String(order.status), toStatus)) {
-    return c.json({ error: "invalid_status_transition", from: order.status, to: toStatus }, 409);
+  // Prepaid orders must be verified paid before anyone accepts (mirrors
+  // the partner gate; a rider action never marks an order paid).
+  if (action === "accept" && order.payment_method !== "cod" && order.payment_status !== "paid") {
+    return c.json({ error: "payment_not_verified" }, 409);
+  }
+  const fromStatus = String(order.status);
+  if (fromStatus === toStatus) {
+    return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+  }
+  if (!canTransition(fromStatus, toStatus)) {
+    return c.json({ error: "invalid_status_transition", from: fromStatus, to: toStatus }, 409);
   }
 
   const now = Date.now();
+  // Atomic claim on the validated from-status (see partner handler): a
+  // simultaneous restaurant transition wins or loses exactly once, and
+  // the loser is classified idempotent-vs-invalid from fresh state.
+  const claim = await c.env.DB.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?")
+    .bind(toStatus, now, orderId, fromStatus).run();
+  if ((claim.meta?.changes ?? 0) === 0) {
+    const fresh = await c.env.DB.prepare("SELECT status FROM orders WHERE id = ?")
+      .bind(orderId).first<{ status: string }>();
+    if (fresh?.status === toStatus) {
+      return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+    }
+    return c.json({ error: "invalid_status_transition", from: fresh?.status ?? fromStatus, to: toStatus }, 409);
+  }
   const notes: Record<string, string> = {
+    accept: "Rider confirmed the order",
+    preparing: "Rider started preparing",
+    ready: "Rider marked the order ready",
     pickup: "Rider picked up the order",
     "on-the-way": "Rider is on the way",
     deliver: "Delivered by rider",
   };
   const statements: D1PreparedStatement[] = [
-    c.env.DB.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").bind(toStatus, now, orderId),
     eventStatement(c.env.DB, orderId, toStatus, notes[action], "rider", user.id, now),
   ];
   // COD cash changes hands at the door: mark collected (platform reconciliation is Phase 3).

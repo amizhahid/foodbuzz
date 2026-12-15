@@ -728,8 +728,27 @@ app.post("/orders/:id/transition", async (c) => {
   if (action === "handover" && !order.restaurant_rider_name) {
     return c.json({ error: "assign_rider_first" }, 422);
   }
-  if (!canTransition(String(order.status), toStatus)) {
-    return c.json({ error: "invalid_status_transition", from: order.status, to: toStatus }, 409);
+  const fromStatus = String(order.status);
+  // Idempotent replay: already at target (duplicate tap/retry/concurrent
+  // twin) — return current state without a second event or push.
+  if (fromStatus === toStatus) {
+    return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+  }
+  if (!canTransition(fromStatus, toStatus)) {
+    return c.json({ error: "invalid_status_transition", from: fromStatus, to: toStatus }, 409);
+  }
+  // Atomic claim: conditional update on the validated from-status, so a
+  // simultaneous rider/partner transition cannot be overwritten by a
+  // stale one. The loser re-reads and classifies (idempotent or 409).
+  const claim = await c.env.DB.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?")
+    .bind(toStatus, now, orderId, fromStatus).run();
+  if ((claim.meta?.changes ?? 0) === 0) {
+    const fresh = await c.env.DB.prepare("SELECT status FROM orders WHERE id = ?")
+      .bind(orderId).first<{ status: string }>();
+    if (fresh?.status === toStatus) {
+      return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+    }
+    return c.json({ error: "invalid_status_transition", from: fresh?.status ?? fromStatus, to: toStatus }, 409);
   }
 
   const notes: Record<string, string | null> = {
@@ -743,7 +762,6 @@ app.post("/orders/:id/transition", async (c) => {
   };
 
   const statements: D1PreparedStatement[] = [
-    c.env.DB.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").bind(toStatus, now, orderId),
     eventStatement(c.env.DB, orderId, toStatus, notes[action] ?? null, "restaurant", user.id, now),
   ];
   if (action === "accept" && typeof b.prepTimeMin === "number") {

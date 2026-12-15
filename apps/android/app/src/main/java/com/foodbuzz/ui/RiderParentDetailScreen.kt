@@ -76,6 +76,7 @@ fun RiderParentDetailContent(
     busyAction: String?,
     onBack: () -> Unit,
     onConfirmPickup: (String) -> Unit,
+    onSubPrep: (String, String) -> Unit,
     onDepart: () -> Unit,
     onDeliver: () -> Unit,
     onNavigateStop: (ParentSubMeta) -> Unit,
@@ -314,6 +315,20 @@ fun RiderParentDetailContent(
                             if (!inactive) {
                                 Spacer(Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val prepAction = when (sub.status) {
+                                        "placed" -> "accept" to "Accept"
+                                        "accepted" -> "preparing" to "Start preparing"
+                                        "preparing" -> "ready" to "Mark ready"
+                                        else -> null
+                                    }
+                                    if (prepAction != null) {
+                                        OutlinedButtonCompat(
+                                            label = if (busyAction == "prep-${prepAction.first}-${sub.id}") "Working\u2026" else prepAction.second,
+                                            iconRes = FoodBuzzIcons.Check,
+                                            onClick = { onSubPrep(sub.id, prepAction.first) },
+                                            modifier = Modifier.weight(1f).height(48.dp),
+                                        )
+                                    }
                                     if (sub.status == "ready") {
                                         Button(
                                             onClick = { onConfirmPickup(sub.id) },
@@ -734,6 +749,21 @@ fun RiderParentDetailScreen(
                     scope.launch {
                         try {
                             ApiClient.riderTransition(subId, "pickup")
+                            reload()
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                            error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+                        } finally {
+                            busyAction = null
+                        }
+                    }
+                }
+            },
+            onSubPrep = { subId, action ->
+                if (busyAction == null) {
+                    busyAction = "prep-$action-$subId"
+                    scope.launch {
+                        try {
+                            ApiClient.riderTransition(subId, action)
                             reload()
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                             error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message

@@ -35,6 +35,7 @@ import {
   type ReorderVendorRow,
 } from "../lib/reorder";
 import { getOrderLocation } from "../lib/tracking";
+import { createNextOffer } from "../lib/assignment";
 import {
   computeDeliveryFee,
   getDeliveryPricing,
@@ -800,6 +801,17 @@ async function handleMultiVendorCheckout(
     );
   }
 
+  // Parallel assignment: rider matching starts now, alongside the vendor
+  // notifications above — vendors accept/prepare independently and the
+  // assigned rider shares preparation transitions (see rider.ts).
+  pushInBackground(c, (async () => {
+    try {
+      await createNextOffer(c.env.DB, c.env, c, parentId, { allowPlaced: true });
+    } catch (e) {
+      console.error("placement assignment kickoff failed", parentId, e);
+    }
+  })());
+
   const parent = await loadParentOrder(c.env.DB, parentId);
   const bundle = parent ? await serializeParentBundle(c.env.DB, parent) : null;
   return c.json(
@@ -1111,6 +1123,19 @@ app.post("/", async (c) => {
         { orderId, type: "order_placed" },
       ),
     );
+  }
+
+  // Parallel assignment at placement (platform only; restaurant-owned
+  // delivery keeps the partner lifecycle). Fire-and-forget: checkout
+  // never blocks on rider matching.
+  if (deliveryType === "platform") {
+    pushInBackground(c, (async () => {
+      try {
+        await createNextOffer(c.env.DB, c.env, c, orderId, { allowPlaced: true });
+      } catch (e) {
+        console.error("placement assignment kickoff failed", orderId, e);
+      }
+    })());
   }
 
   const order = await serializeOrder(c.env.DB, orderId);

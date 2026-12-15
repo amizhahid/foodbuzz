@@ -2140,6 +2140,18 @@ private fun ReportRow(label: String, value: String) {
 }
 
 @Composable
+private fun AssignmentStatusLine(order: com.foodbuzz.data.Order) {
+    if (order.deliveryType != "platform") return
+    val text = when {
+        order.assignmentStatus == "assigned" ->
+            order.riderName?.takeIf { it.isNotBlank() }?.let { "Rider assigned: $it" } ?: "Rider assigned"
+        order.status in listOf("placed", "accepted", "preparing", "ready") -> "Finding a rider\u2026"
+        else -> return
+    }
+    Text(text, fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(top = 6.dp))
+}
+
+@Composable
 internal fun PartnerOrderCard(
     order: Order,
     busy: Boolean,
@@ -2487,6 +2499,7 @@ internal fun PartnerOrderCard(
                             }
                         }
                     }
+                    AssignmentStatusLine(order)
                     when (order.status) {
                         "placed" -> GroceryPrimary("Accept", FoodBuzzIcons.Check, !busy && !awaitingPayment) { onAction("accept") }
                         "accepted" -> GroceryPrimary("Start Preparing", FoodBuzzIcons.Package, !busy) { onAction("preparing") }
@@ -2548,6 +2561,7 @@ internal fun PartnerOrderCard(
             } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 val btnColors = ButtonDefaults.buttonColors(containerColor = Maroon)
+                AssignmentStatusLine(order)
                 when (order.status) {
                     "placed" -> {
                         Button(enabled = !busy && !awaitingPayment, onClick = { onAction("accept") }, colors = btnColors) { Text("Accept") }

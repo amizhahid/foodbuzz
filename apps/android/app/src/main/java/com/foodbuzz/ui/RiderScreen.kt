@@ -867,6 +867,24 @@ private fun RiderDetailActionButton(
     }
 }
 
+/**
+ * Primary transition for the assigned rider at each order status, shared
+ * preparation included: placed→accept, accepted→preparing,
+ * preparing→ready, ready→pickup, picked_up→on-the-way,
+ * on_the_way→deliver. Null when no rider action applies (terminal or
+ * unknown states). The server enforces assignment + state machine; this
+ * only drives button visibility.
+ */
+internal fun riderPrimaryAction(status: String): String? = when (status) {
+    "placed" -> "accept"
+    "accepted" -> "preparing"
+    "preparing" -> "ready"
+    "ready" -> "pickup"
+    "picked_up" -> "on-the-way"
+    "on_the_way" -> "deliver"
+    else -> null
+}
+
 @Composable
 private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Boolean = true) {
     val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
@@ -1428,7 +1446,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 fontWeight = FontWeight.Bold,
                                 color = Maroon,
                             )
-                            "ready", "picked_up", "on_the_way" -> {
+                            "placed", "accepted", "preparing", "ready", "picked_up", "on_the_way" -> {
                                 // Primary action is pinned below the scroll content.
                             }
                             else -> Text(
@@ -1443,13 +1461,13 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
         }
 
         // ── Pinned orange primary action (same lifecycle transitions) ──
-        if (current != null && !loading && current.status in listOf("ready", "picked_up", "on_the_way")) {
-            val action = when (current.status) {
-                "ready" -> "pickup"
-                "picked_up" -> "on-the-way"
-                else -> "deliver"
-            }
+        val primaryAction = current?.let { riderPrimaryAction(it.status) }
+        if (current != null && !loading && primaryAction != null) {
+            val action = primaryAction
             val label = when (current.status) {
+                "placed" -> "Accept order"
+                "accepted" -> "Start preparing"
+                "preparing" -> "Mark ready"
                 "ready" -> "Picked up from restaurant"
                 "picked_up" -> "Start delivery (on the way)"
                 else -> if (current.paymentMethod == "cod") {
