@@ -384,7 +384,9 @@ fun OrderDetailScreen(
         if (reorderBusy) return
         val currentOrder = order ?: return
         // Parent orders reorder as a whole bundle; single orders directly.
-        val targetId = currentOrder.parentOrderId ?: currentOrder.id
+        // Normalized: a legacy "null"-string parentOrderId must never be
+        // sent as the target (that was the on-device 404 bug).
+        val targetId = reorderTargetId(currentOrder)
         val key = java.util.UUID.randomUUID().toString()
         reorderBusy = true
         scope.launch {
@@ -1324,6 +1326,19 @@ private fun paymentPillLabel(status: String): String = when (status) {
 
 
 /** Multi-store progress: per-vendor pickup/delivery status for a parent order. */
+/**
+ * Database id to send to POST /v1/orders/:id/reorder: the parent bundle id
+ * for sub-orders (and parent pseudo-orders, whose parentOrderId is their
+ * own id), else the order's own id. Defensive against blank/"null"/
+ * "undefined" artifacts from JSON parsing. Never the display order code.
+ */
+internal fun reorderTargetId(order: com.foodbuzz.data.Order): String {
+    val parent = order.parentOrderId?.trim()?.takeIf {
+        it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("undefined", ignoreCase = true)
+    }
+    return parent ?: order.id
+}
+
 internal fun reorderReasonLabel(reason: String): String = when (reason) {
     "product_deleted" -> "no longer available"
     "product_unavailable" -> "currently unavailable"

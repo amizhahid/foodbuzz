@@ -1875,8 +1875,8 @@ object ApiClient {
             paymentStatus = json.optString("paymentStatus"),
             deliveryType = json.optString("deliveryType"),
             restaurantName = json.optString("restaurantName"),
-            customerName = json.optString("customerName").ifBlank { null },
-            customerPhone = json.optString("customerPhone").ifBlank { null },
+            customerName = json.optStr("customerName"),
+            customerPhone = json.optStr("customerPhone"),
             addressText = json.optStr("addressText"),
             lat = if (json.isNull("lat")) null else json.optDouble("lat"),
             lng = if (json.isNull("lng")) null else json.optDouble("lng"),
@@ -1884,17 +1884,20 @@ object ApiClient {
             discountPoisha = json.optInt("discountPoisha"),
             deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
             totalPoisha = json.optInt("totalPoisha"),
-            promoCode = json.optString("promoCode").ifBlank { null },
+            promoCode = json.optStr("promoCode"),
             scheduledAt = if (json.isNull("scheduledAt")) null else json.optLong("scheduledAt"),
-            riderId = json.optString("riderId").ifBlank { null },
-            riderAvatarUrl = json.optString("riderAvatarUrl").ifBlank { null },
+            riderId = json.optStr("riderId"),
+            riderAvatarUrl = json.optStr("riderAvatarUrl"),
             riderName = json.optStr("riderName"),
-            assignmentStatus = json.optString("assignmentStatus", "none").ifBlank { "none" },
-            parentOrderId = json.optString("parentOrderId").ifBlank { null },
+            assignmentStatus = json.optStr("assignmentStatus") ?: "none",
+            // optStr, not optString: single orders carry JSON-null here and
+            // optString surfaces it as the literal string "null", which
+            // Buy Again then sent as the reorder target id (404 bug).
+            parentOrderId = json.optStr("parentOrderId"),
             distanceKm = if (json.isNull("distanceKm")) null else json.optDouble("distanceKm"),
             deliveryInstructions = json.optStr("deliveryInstructions"),
-            restaurantRiderName = json.optString("restaurantRiderName").ifBlank { null },
-            restaurantRiderPhone = json.optString("restaurantRiderPhone").ifBlank { null },
+            restaurantRiderName = json.optStr("restaurantRiderName"),
+            restaurantRiderPhone = json.optStr("restaurantRiderPhone"),
             items = items,
             events = events,
             paymentClaim = claim,
@@ -1955,10 +1958,20 @@ object ApiClient {
      * result instead of double-adding.
      */
     suspend fun reorderOrder(orderId: String, idempotencyKey: String): ReorderResult {
-        val json = request(
-            "/v1/orders/$orderId/reorder", "POST",
-            JSONObject().put("idempotencyKey", idempotencyKey), auth = true,
+        // Sanitized diagnostics: id kind + prefix only (never tokens/PII).
+        android.util.Log.d(
+            "FBReorder",
+            "POST /v1/orders/${if (orderId.length == 36) "db-uuid" else "other"}:${orderId.take(8)}/reorder",
         )
+        val json = try {
+            request(
+                "/v1/orders/$orderId/reorder", "POST",
+                JSONObject().put("idempotencyKey", idempotencyKey), auth = true,
+            )
+        } catch (e: ApiException) {
+            android.util.Log.d("FBReorder", "reorder failed id=${orderId.take(8)} code=${e.code}")
+            throw e
+        }
         val addedJson = json.optJSONArray("added") ?: JSONArray()
         val added = List(addedJson.length()) { i ->
             val o = addedJson.optJSONObject(i) ?: JSONObject()
