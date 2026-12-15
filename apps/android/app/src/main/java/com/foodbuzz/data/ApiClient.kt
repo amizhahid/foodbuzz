@@ -824,6 +824,20 @@ object ApiClient {
         return if (path.startsWith("http")) path else url(path)
     }
 
+    /**
+     * Cover/hero image for a business card or detail header: the wide cover
+     * branding first, then the legacy photo, then the logo. Businesses that
+     * only configured Store Details branding have image_url = null (e.g.
+     * FoodBuzz Mart), so customer cards must never key off imageUrl alone.
+     * Blank values count as absent.
+     */
+    fun shopCoverImageUrl(shop: RestaurantSummary): String? =
+        listOf(shop.coverUrl, shop.imageUrl, shop.logoUrl).firstOrNull { !it.isNullOrBlank() }
+
+    /** Small avatar/thumbnail image for a business: logo first, then legacy photo, then cover. */
+    fun shopLogoImageUrl(shop: RestaurantSummary): String? =
+        listOf(shop.logoUrl, shop.imageUrl, shop.coverUrl).firstOrNull { !it.isNullOrBlank() }
+
     private data class Raw(val status: Int, val body: String, val etag: String? = null)
 
     /**

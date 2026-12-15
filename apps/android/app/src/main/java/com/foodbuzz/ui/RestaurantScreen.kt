@@ -267,9 +267,10 @@ fun RestaurantScreen(
                 // Illustration fallback stays behind the photo (slow/failed loads never go blank).
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 32.dp)
             }
-            if (!restaurant?.imageUrl.isNullOrBlank()) {
+            val coverUrl = restaurant?.let { ApiClient.shopCoverImageUrl(it) }
+            if (!coverUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = ApiClient.absoluteImageUrl(restaurant?.coverUrl ?: restaurant?.imageUrl),
+                    model = ApiClient.absoluteImageUrl(coverUrl),
                     contentDescription = restaurant?.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -320,6 +321,15 @@ fun RestaurantScreen(
                             fontWeight = FontWeight.ExtraBold,
                             color = PandaPinkDark,
                         )
+                        val avatarUrl = restaurant?.let { ApiClient.shopLogoImageUrl(it) }
+                        if (!avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ApiClient.absoluteImageUrl(avatarUrl),
+                                contentDescription = restaurant?.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                            )
+                        }
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {

@@ -446,9 +446,10 @@ fun SearchScreen(
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 48.dp)
-                                                    if (!restaurant.imageUrl.isNullOrBlank()) {
+                                                    val cardUrl = com.foodbuzz.data.ApiClient.shopCoverImageUrl(restaurant)
+                                                    if (!cardUrl.isNullOrBlank()) {
                                                         AsyncImage(
-                                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
+                                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(cardUrl),
                                                             contentDescription = restaurant.name,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize(),
@@ -579,9 +580,10 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
             contentAlignment = Alignment.Center,
         ) {
             FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 32.dp)
-            if (!restaurant.imageUrl.isNullOrBlank()) {
+            val thumbUrl = com.foodbuzz.data.ApiClient.shopLogoImageUrl(restaurant)
+            if (!thumbUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
+                    model = com.foodbuzz.data.ApiClient.absoluteImageUrl(thumbUrl),
                     contentDescription = restaurant.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),

@@ -75,6 +75,7 @@ fun GroceryScreen(
 ) {
     var shops by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var featuredShop by remember { mutableStateOf<RestaurantSummary?>(null) }
+    var productsShop by remember { mutableStateOf<RestaurantSummary?>(null) }
     var products by remember { mutableStateOf<List<MenuItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -107,24 +108,49 @@ fun GroceryScreen(
             if (shops.isEmpty()) loading = true
         }
         try {
-            if (com.foodbuzz.BuildConfig.IS_NEXT) {
+            val all = if (com.foodbuzz.BuildConfig.IS_NEXT) {
                 // Typed grocery experience: backend-enforced grocery shops +
                 // their products (same cart/checkout/order pipeline).
-                val all = ApiClient.fetchGroceryShops(groceryCuisine)
-                shops = all
-                val featured = all.firstOrNull()
-                featuredShop = featured
-                if (featured != null) {
-                    products = ApiClient.fetchGroceryShop(featured.id).items.filter { it.isAvailable }.take(12)
-                }
+                ApiClient.fetchGroceryShops(groceryCuisine)
             } else {
-                val all = ApiClient.fetchRestaurants("")
-                shops = all
-                val featured = all.firstOrNull()
-                featuredShop = featured
-                if (featured != null) {
-                    products = ApiClient.fetchMenu(featured.id).items.filter { it.isAvailable }.take(12)
+                ApiClient.fetchRestaurants("")
+            }
+            shops = all
+            featuredShop = all.firstOrNull()
+            // Featured products come from the first shop in list order that
+            // actually has available items. The first shop may be an empty
+            // storefront (categories but no products yet — e.g. FoodBuzz
+            // Mart on staging), which must not hide the section when later
+            // shops have products. Probing is bounded; if every probe
+            // fails, the first failure surfaces as the screen error (the
+            // previous behavior for the featured shop).
+            var firstError: Exception? = null
+            var anySuccess = false
+            var loaded: Pair<RestaurantSummary, List<MenuItem>>? = null
+            for (candidate in all.take(10)) {
+                val items = try {
+                    if (com.foodbuzz.BuildConfig.IS_NEXT) ApiClient.fetchGroceryShop(candidate.id).items
+                    else ApiClient.fetchMenu(candidate.id).items
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (firstError == null) firstError = e
+                    continue
                 }
+                anySuccess = true
+                val available = items.filter { it.isAvailable }
+                if (available.isNotEmpty()) {
+                    loaded = candidate to available.take(12)
+                    break
+                }
+            }
+            if (loaded != null) {
+                productsShop = loaded.first
+                products = loaded.second
+            } else {
+                productsShop = null
+                products = emptyList()
+                if (!anySuccess) firstError?.let { throw it }
             }
         } catch (e: ApiException) {
             ok = false
@@ -364,9 +390,10 @@ fun GroceryScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Color.White, size = 52.dp)
-                                    if (!shop.imageUrl.isNullOrBlank()) {
+                                    val heroUrl = com.foodbuzz.data.ApiClient.shopCoverImageUrl(shop)
+                                    if (!heroUrl.isNullOrBlank()) {
                                         AsyncImage(
-                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(shop.imageUrl),
+                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(heroUrl),
                                             contentDescription = shop.name,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
@@ -402,7 +429,7 @@ fun GroceryScreen(
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = BrandOrange,
-                                        modifier = Modifier.clickable { featuredShop?.let { onOpenRestaurant(it) } }.padding(4.dp),
+                                        modifier = Modifier.clickable { (productsShop ?: featuredShop)?.let { onOpenRestaurant(it) } }.padding(4.dp),
                                     )
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -423,7 +450,7 @@ fun GroceryScreen(
                                                 FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Color.White, size = 44.dp)
                                                 if (!item.imageUrl.isNullOrBlank()) {
                                                     AsyncImage(
-                                                        model = item.imageUrl,
+                                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
                                                         contentDescription = item.name,
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize(),
@@ -525,9 +552,10 @@ fun GroceryScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Maroon, size = 30.dp)
-                                if (!shop.imageUrl.isNullOrBlank()) {
+                                val thumbUrl = com.foodbuzz.data.ApiClient.shopLogoImageUrl(shop)
+                                if (!thumbUrl.isNullOrBlank()) {
                                     AsyncImage(
-                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(shop.imageUrl),
+                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(thumbUrl),
                                         contentDescription = shop.name,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),

@@ -9,6 +9,20 @@ import { RESTAURANT_SELECT, slimRestaurants, type DiscoveryRestaurantRow } from 
  */
 const app = new Hono<{ Bindings: Env }>();
 
+/**
+ * Customer-facing shop image for search results: the shop's legacy photo
+ * (absolutized when server-relative), falling back to its Store Details
+ * logo when no legacy photo exists. Shops that only configured branding
+ * (e.g. FoodBuzz Mart) have image_url = null, so keying off it alone made
+ * their search thumbnails blank.
+ */
+export function groceryShopImageUrl(origin: string, imageUrl: unknown, logoImageId: unknown): string | null {
+  if (typeof imageUrl === "string" && imageUrl.startsWith("/")) return `${origin}${imageUrl}`;
+  if (typeof imageUrl === "string" && imageUrl) return imageUrl;
+  if (typeof logoImageId === "string" && logoImageId) return `${origin}/v1/partner/images/${logoImageId}`;
+  return null;
+}
+
 app.get("/shops", async (c) => {
   const q = (c.req.query("q") ?? "").trim();
   const limit = Math.min(50, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
@@ -91,7 +105,8 @@ app.get("/search", async (c) => {
     ).bind(like, like, like, like, like, like, like).all<DiscoveryRestaurantRow>(),
     c.env.DB.prepare(
       `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.image_url,
-              r.id AS shop_id, r.name AS shop_name, r.image_url AS shop_image_url
+              r.id AS shop_id, r.name AS shop_name, r.image_url AS shop_image_url,
+              r.logo_image_id AS shop_logo_image_id
        FROM menu_items mi JOIN restaurants r ON r.id = mi.restaurant_id
        LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
        LEFT JOIN categories cat ON cat.id = mi.category_id
@@ -111,7 +126,7 @@ app.get("/search", async (c) => {
     imageUrl: typeof i.image_url === "string" && i.image_url.startsWith("/") ? `${origin}${i.image_url}` : (i.image_url ?? null),
     shopId: i.shop_id,
     shopName: i.shop_name,
-    shopImageUrl: typeof i.shop_image_url === "string" && i.shop_image_url.startsWith("/") ? `${origin}${i.shop_image_url}` : (i.shop_image_url ?? null),
+    shopImageUrl: groceryShopImageUrl(origin, i.shop_image_url, i.shop_logo_image_id),
   }));
   return c.json({ shops, products });
 });
