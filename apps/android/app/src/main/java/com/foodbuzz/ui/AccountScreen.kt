@@ -83,8 +83,13 @@ fun AccountScreen(
     onOpenFavourites: () -> Unit,
     onOpenAddresses: () -> Unit,
     onLogout: () -> Unit,
+    onOpenWallet: () -> Unit = {},
 ) {
     var me by remember { mutableStateOf<Me?>(null) }
+    var walletAvailable by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) {
+        runCatching { walletAvailable = ApiClient.fetchWallet().availablePoisha }
+    }
     var error by remember { mutableStateOf<String?>(null) }
     var showPro by remember { mutableStateOf(false) }
     var showVouchers by remember { mutableStateOf(false) }
@@ -225,16 +230,21 @@ fun AccountScreen(
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().clickable { onOpenWallet() },
             ) {
                 Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 28.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("Refund account — wallet top-up & refunds are coming in the next release.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                        Text(
+                            walletAvailable?.let { "Available ${formatTaka(it)} — tap to view history" } ?: "Tap to view balance & history",
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF756B78),
+                            lineHeight = 17.sp,
+                        )
                     }
-                    Text("৳0", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BrandOrange)
+                    Text(walletAvailable?.let { formatTaka(it) } ?: "—", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BrandOrange)
                 }
             }
         }

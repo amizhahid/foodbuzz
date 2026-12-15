@@ -22,6 +22,7 @@ import profileApp, { usersApp } from "./routes/profile";
 import discoveryApp, { cuisinesByRestaurant, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
 import categoriesApp from "./routes/categories";
 import groceryApp from "./routes/grocery";
+import walletApp from "./routes/wallet";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
 
@@ -76,6 +77,7 @@ app.route("/v1/users", usersApp);
 app.route("/v1/discovery", discoveryApp);
 app.route("/v1/categories", categoriesApp);
 app.route("/v1/grocery", groceryApp);
+app.route("/v1/wallet", walletApp);
 app.route("/v1", remoteConfigApp);
 
 const nowMs = () => Date.now();

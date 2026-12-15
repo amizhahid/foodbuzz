@@ -70,6 +70,7 @@ fun CheckoutScreen(
     var phone by remember { mutableStateOf("") }
     var instructions by remember { mutableStateOf("") }
     var paymentMethod by remember { mutableStateOf("cod") }
+    var walletAvailable by remember { mutableStateOf<Int?>(null) }
     var scheduledAtMs by remember { mutableStateOf<Long?>(null) }
     var config by remember { mutableStateOf<PaymentConfig?>(null) }
     var quote by remember { mutableStateOf<Quote?>(null) }
@@ -177,6 +178,7 @@ fun CheckoutScreen(
         val addrR = async { runCatching { ApiClient.fetchAddresses() } }
         val configR = async { runCatching { ApiClient.fetchPaymentConfig() } }
         val phoneR = async { runCatching { ApiClient.fetchMe().phone } }
+        val walletR = async { runCatching { ApiClient.fetchWallet() } }
         coroutineScope {
             cartR.await().fold(
                 onSuccess = { cart = it },
@@ -193,6 +195,7 @@ fun CheckoutScreen(
             }
             configR.await().onSuccess { config = it }
             phoneR.await().onSuccess { phone = it.orEmpty() }
+            walletR.await().onSuccess { walletAvailable = it.availablePoisha }
         }
     }
 
@@ -208,6 +211,8 @@ fun CheckoutScreen(
             useNewAddress && newAddressText.isBlank() -> error = "Enter your delivery address."
             useNewAddress && (lat == null || lng == null) -> error = "Set the location pin (coordinates) for this address."
             !useNewAddress && selectedAddressId == null -> error = "Choose a saved address or add a new one."
+            paymentMethod == "wallet" && (walletAvailable == null || walletAvailable!! < (quote?.totalPoisha ?: Int.MAX_VALUE)) ->
+                error = "Insufficient wallet balance for this order. Choose another payment method."
             else -> {
                 busy = true
                 error = null
@@ -393,6 +398,17 @@ fun CheckoutScreen(
         PaymentOption("cod", "Cash on Delivery", "Pay cash when your food arrives", paymentMethod) { paymentMethod = it }
         PaymentOption("bkash", "bKash", config?.bkashNumber?.let { "Send money to $it, then enter the TrxID" } ?: "Pay with bKash, then enter the TrxID", paymentMethod) { paymentMethod = it }
         PaymentOption("nagad", "Nagad", config?.nagadNumber?.let { "Send money to $it, then enter the TrxID" } ?: "Pay with Nagad, then enter the TrxID", paymentMethod) { paymentMethod = it }
+        PaymentOption(
+            "wallet",
+            "FoodBuzz Wallet",
+            when {
+                walletAvailable == null -> "Loading balance\u2026"
+                quote != null && walletAvailable!! < quote!!.totalPoisha ->
+                    "Insufficient balance (${formatTaka(walletAvailable!!)} available) \u2014 choose another method"
+                else -> "${formatTaka(walletAvailable!!)} available \u2014 pays in full from wallet"
+            },
+            paymentMethod,
+        ) { paymentMethod = it }
 
         Spacer(Modifier.height(16.dp))
         Card(modifier = Modifier.fillMaxWidth()) {

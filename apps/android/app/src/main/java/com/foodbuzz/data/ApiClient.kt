@@ -233,6 +233,34 @@ data class ReorderResult(
     val replayed: Boolean = false,
 )
 
+data class WalletSummary(
+    val availablePoisha: Int,
+    val reservedPoisha: Int,
+)
+
+data class WalletTransaction(
+    val id: String,
+    val kind: String,
+    val amountPoisha: Int,
+    val status: String,
+    val orderId: String?,
+    val orderCode: String?,
+    val parentOrderId: String?,
+    val reservationId: String?,
+    val refundId: String?,
+    val reason: String?,
+    val balanceAfterPoisha: Int,
+    val createdAt: Long,
+)
+
+data class WalletTransactionDetail(
+    val transaction: WalletTransaction,
+    val chain: List<WalletTransaction>,
+    val refundMethod: String?,
+    val refundAmountPoisha: Int?,
+    val refundStatus: String?,
+)
+
 data class PaymentClaim(
     val method: String,
     val trxId: String,
@@ -1998,6 +2026,48 @@ object ApiClient {
         }
         return ReorderResult(added, skipped, json.optJSONObject("cart")?.let { parseCart(it) }, json.optBoolean("replayed"))
     }
+
+    suspend fun fetchWallet(): WalletSummary {
+        val json = request("/v1/wallet", auth = true)
+        return WalletSummary(
+            availablePoisha = json.optInt("availablePoisha"),
+            reservedPoisha = json.optInt("reservedPoisha"),
+        )
+    }
+
+    suspend fun fetchWalletTransactions(limit: Int = 50, offset: Int = 0): List<WalletTransaction> {
+        val items = request("/v1/wallet/transactions?limit=$limit&offset=$offset", auth = true)
+            .optJSONArray("transactions") ?: JSONArray()
+        return List(items.length()) { i -> parseWalletTransaction(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun fetchWalletTransaction(id: String): WalletTransactionDetail {
+        val json = request("/v1/wallet/transactions/$id", auth = true)
+        val refund = json.optJSONObject("refund")
+        val chainJson = json.optJSONArray("chain") ?: JSONArray()
+        return WalletTransactionDetail(
+            transaction = parseWalletTransaction(json.optJSONObject("transaction") ?: JSONObject()),
+            chain = List(chainJson.length()) { i -> parseWalletTransaction(chainJson.optJSONObject(i) ?: JSONObject()) },
+            refundMethod = refund?.optStr("method"),
+            refundAmountPoisha = refund?.optInt("amountPoisha"),
+            refundStatus = refund?.optStr("status"),
+        )
+    }
+
+    private fun parseWalletTransaction(json: JSONObject): WalletTransaction = WalletTransaction(
+        id = json.optString("id"),
+        kind = json.optString("kind"),
+        amountPoisha = json.optInt("amountPoisha"),
+        status = json.optStr("status") ?: "pending",
+        orderId = json.optStr("orderId"),
+        orderCode = json.optStr("orderCode"),
+        parentOrderId = json.optStr("parentOrderId"),
+        reservationId = json.optStr("reservationId"),
+        refundId = json.optStr("refundId"),
+        reason = json.optStr("reason"),
+        balanceAfterPoisha = json.optInt("balanceAfterPoisha"),
+        createdAt = json.optLong("createdAt"),
+    )
 
     suspend fun claimPayment(orderId: String, method: String, trxId: String, senderNumber: String) {
         val body = JSONObject()

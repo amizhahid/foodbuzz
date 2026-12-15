@@ -155,6 +155,8 @@ fun friendlyError(code: String): String = when (code) {
     "category_not_empty" -> "This category still has items. Move or delete them first."
     "expiry_must_be_after_start" -> "Expiry date must be after the start date."
     "promo_min_order_not_met" -> "Order doesn't meet the minimum for this promo."
+    "insufficient_wallet_balance" -> "Insufficient wallet balance for this order. Choose another payment method."
+    "wallet_idempotency_key_required" -> "Wallet checkout couldn't be verified. Please try again."
     "cart_empty" -> "Your cart is empty."
     "item_unavailable" -> "That item is no longer available."
     "unauthorized" -> "Session expired — please sign in again."

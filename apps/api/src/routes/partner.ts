@@ -5,6 +5,7 @@ import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { serializeOrder, serializeOrders, recomputeParentStatus, recomputeParentTotals, restockOrderStock } from "./orders";
 import { createNextOffer } from "../lib/assignment";
+import { creditEntryStatement, debitAmountForOrder, ensureWalletAccount } from "../lib/wallet";
 import {
   clampPixabaySearch,
   isAllowedPixabayImageUrl,
@@ -777,6 +778,21 @@ app.post("/orders/:id/transition", async (c) => {
     statements.push(
       c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, orderId),
     );
+  }
+  if (action === "reject" && (order.tender_type ?? order.payment_method) === "wallet" && !order.parent_order_id) {
+    // Single-order wallet reversal (parent subs settle via the
+    // recomputeParentTotals wallet hook in orders.ts).
+    const debitAmt = await debitAmountForOrder(c.env.DB, orderId);
+    if (debitAmt > 0) {
+      await ensureWalletAccount(c.env.DB, String(order.user_id));
+      statements.push(creditEntryStatement(c.env.DB, String(order.user_id), {
+        kind: "reversal", amountPoisha: debitAmt,
+        sourceKey: `wallet-reversal:order:${orderId}`, orderId,
+      }));
+      statements.push(
+        c.env.DB.prepare("UPDATE orders SET payment_status = 'refunded', updated_at = ? WHERE id = ?").bind(now, orderId),
+      );
+    }
   }
   await c.env.DB.batch(statements);
   if (action === "reject") {

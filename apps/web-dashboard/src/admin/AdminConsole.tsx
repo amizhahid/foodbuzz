@@ -29,6 +29,12 @@ export default function AdminConsole() {
   const [bizDeleteFor, setBizDeleteFor] = useState<AnyRow>(null);
   const [bizConfirmName, setBizConfirmName] = useState("");
   const [rcPreviewSource, setRcPreviewSource] = useState<"draft" | "published">("draft");
+  const [walletQuery, setWalletQuery] = useState("");
+  const [walletData, setWalletData] = useState<AnyRow>(null);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [adjAmount, setAdjAmount] = useState("");
+  const [adjSign, setAdjSign] = useState<"credit" | "debit">("credit");
+  const [adjReason, setAdjReason] = useState("");
   const [rcDiscovery, setRcDiscovery] = useState<AnyRow[]>([]);
 
   const loadOrders = useCallback(async () => {
@@ -346,7 +352,7 @@ export default function AdminConsole() {
           <div style={{ marginTop: 14 }}>
             <h4 style={{ margin: "8px 0 4px" }}>Refunds due (multi-store overpayment)</h4>
             <p className="muted">
-              A vendor left a prepaid multi-store order after payment was verified, so the customer paid more than the adjusted total. Return the delta via bKash/Nagad send-back, then mark it refunded.
+              A vendor left a prepaid multi-store order after payment was verified, so the customer paid more than the adjusted total. The delta is credited to the customer's FoodBuzz Wallet when you complete the refund.
             </p>
             {refundClaims.map((claim) => (
               <div key={claim.id} style={{ borderTop: "1px solid var(--border)", padding: "10px 0" }}>
@@ -359,9 +365,9 @@ export default function AdminConsole() {
                   <button
                     className="secondary small"
                     disabled={busyId === claim.id}
-                    onClick={() => { if (window.confirm("Confirm the manual refund was sent?")) void act(claim.id, async () => { await api.post(`/v1/admin/orders/${claim.parentOrderId}/refund-complete`, { note: "manual send-back done" }); await loadAll(); }, "Refund marked complete."); }}
+                    onClick={() => { if (window.confirm("Credit the refund delta to the customer's wallet?")) void act(claim.id, async () => { await api.post(`/v1/admin/orders/${claim.parentOrderId}/refund-complete`, { note: "credited to wallet" }); await loadAll(); }, "Refund credited to wallet."); }}
                   >
-                    Mark refunded
+                    Credit wallet refund
                   </button>
                 </div>
               </div>
@@ -582,6 +588,125 @@ export default function AdminConsole() {
           </table></div>
         </div>
         {users.length === 0 && <p className="muted">No customers found.</p>}
+      </div>
+
+      <div className="card">
+        <h3>Customer Wallets</h3>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Search by name, email, phone or user ID. Balances come from the immutable wallet ledger; corrections are new adjustment entries with a mandatory reason — balances are never edited directly.
+        </p>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <input
+            value={walletQuery}
+            onChange={(e) => setWalletQuery(e.target.value)}
+            placeholder="Customer name, email, phone or user ID"
+            style={{ flex: 1, minWidth: 220 }}
+          />
+          <button
+            className="secondary small"
+            disabled={walletBusy}
+            onClick={() =>
+              void (async () => {
+                setWalletBusy(true);
+                setError(null);
+                try {
+                  let userId = walletQuery.trim();
+                  if (!/^[0-9a-f-]{36}$/i.test(userId)) {
+                    const u = await api.get(`/v1/admin/users${userId ? `?q=${encodeURIComponent(userId)}` : ""}`);
+                    const first = (u.items ?? [])[0];
+                    if (!first) { setError("No customer found for that search."); setWalletBusy(false); return; }
+                    userId = first.id;
+                  }
+                  const w = await api.get(`/v1/admin/wallet/${userId}`);
+                  setWalletData(w);
+                } catch (e) {
+                  setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
+                } finally {
+                  setWalletBusy(false);
+                }
+              })()
+            }
+          >
+            Load wallet
+          </button>
+        </div>
+        {walletData && (
+          <div>
+            <p style={{ margin: "4px 0" }}>
+              <strong>{walletData.user?.email}</strong> ({walletData.user?.role}) — available{" "}
+              <strong>{formatTaka(walletData.availablePoisha ?? 0)}</strong>
+              {walletData.reservedPoisha > 0 && <> · reserved {formatTaka(walletData.reservedPoisha)}</>}
+            </p>
+            <div className="table-scroll"><table>
+              <thead><tr><th>Type</th><th>Amount</th><th>Status</th><th>Order</th><th>When</th></tr></thead>
+              <tbody>
+                {(walletData.transactions ?? []).map((t: AnyRow) => (
+                  <tr key={t.id}>
+                    <td>{t.kind}</td>
+                    <td>{t.amountPoisha >= 0 ? "+" : "−"}{formatTaka(Math.abs(t.amountPoisha))}</td>
+                    <td><span className="pill neutral">{t.status}</span></td>
+                    <td>{t.orderCode ?? (t.parentOrderId ? "multi-store" : "—")}</td>
+                    <td>{formatTime(t.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+            {(walletData.transactions ?? []).length === 0 && <p className="muted">No wallet activity yet.</p>}
+            <div className="row" style={{ marginTop: 12, flexWrap: "wrap" }}>
+              <select value={adjSign} onChange={(e) => setAdjSign(e.target.value as "credit" | "debit")}>
+                <option value="credit">Credit</option>
+                <option value="debit">Debit</option>
+              </select>
+              <input
+                value={adjAmount}
+                onChange={(e) => setAdjAmount(e.target.value)}
+                placeholder="Amount (৳)"
+                inputMode="decimal"
+                style={{ width: 130 }}
+              />
+              <input
+                value={adjReason}
+                onChange={(e) => setAdjReason(e.target.value)}
+                placeholder="Reason (required)"
+                style={{ flex: 1, minWidth: 200 }}
+              />
+              <button
+                className="secondary small"
+                disabled={walletBusy}
+                onClick={() =>
+                  void (async () => {
+                    const taka = Number.parseFloat(adjAmount);
+                    if (!Number.isFinite(taka) || taka <= 0 || adjReason.trim().length < 3) {
+                      setError("Enter a positive amount and a reason (at least 3 characters).");
+                      return;
+                    }
+                    setWalletBusy(true);
+                    setError(null);
+                    try {
+                      const amountPoisha = Math.round(taka * 100) * (adjSign === "credit" ? 1 : -1);
+                      await api.post(`/v1/admin/wallet/${walletData.user.id}/adjustments`, {
+                        amountPoisha,
+                        reason: adjReason.trim(),
+                        idempotencyKey: crypto.randomUUID(),
+                      });
+                      setSuccess("Wallet adjustment applied.");
+                      setAdjAmount("");
+                      setAdjReason("");
+                      const w = await api.get(`/v1/admin/wallet/${walletData.user.id}`);
+                      setWalletData(w);
+                    } catch (e) {
+                      setError(friendlyError(e instanceof Error ? e.message : "adjustment_failed"));
+                    } finally {
+                      setWalletBusy(false);
+                    }
+                  })()
+                }
+              >
+                Apply adjustment
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="card">

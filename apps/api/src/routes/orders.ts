@@ -35,6 +35,16 @@ import {
   type ReorderVendorRow,
 } from "../lib/reorder";
 import { getOrderLocation } from "../lib/tracking";
+import {
+  creditEntryStatement,
+  debitAmountForOrder,
+  debitAmountForParent,
+  debitStatement,
+  ensureWalletAccount,
+  releaseReservation,
+  reserveWalletFunds,
+  reverseParentWalletOverpayment,
+} from "../lib/wallet";
 import { createNextOffer } from "../lib/assignment";
 import {
   computeDeliveryFee,
@@ -65,6 +75,7 @@ interface OrderRow {
   promo_code: string | null;
   distance_km: number | null;
   payment_method: string;
+  tender_type: string | null;
   payment_status: string;
   status: string;
   delivery_type: string;
@@ -98,7 +109,7 @@ function composeOrder(
     id: order.id,
     orderCode: order.order_code,
     status: order.status,
-    paymentMethod: order.payment_method,
+    paymentMethod: order.tender_type ?? order.payment_method,
     paymentStatus: order.payment_status,
     deliveryType: order.delivery_type,
     restaurantId: order.restaurant_id,
@@ -668,18 +679,19 @@ async function handleMultiVendorCheckout(
   const now = Date.now();
   const parentId = randomId();
   const parentCode = genOrderCode();
-  const paymentStatus = paymentMethod === "cod" ? "cod_due" : "unpaid";
+  const paymentStatus = paymentMethod === "cod" ? "cod_due" : paymentMethod === "wallet" ? "paid" : "unpaid";
+  const legacyPaymentMethod = paymentMethod === "wallet" ? "cod" : paymentMethod;
   const statements: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `INSERT INTO parent_orders (id, order_code, user_id, customer_name, customer_phone, address_id, address_text, lat, lng,
          delivery_instructions, subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
-         promo_id, promo_code, payment_method, payment_status, status, rider_id, route_distance_km,
+         promo_id, promo_code, payment_method, tender_type, payment_status, status, rider_id, route_distance_km,
          scheduled_at, placed_at, updated_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', NULL, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', NULL, ?, ?, ?, ?, ?)`,
     ).bind(
       parentId, parentCode, user.id, customerName, customerPhone, addressId, addressText, lat, lng,
       instructions, grandSubtotal, discountPoisha, deliveryFeePoisha, totalPoisha,
-      promo?.id ?? null, promo?.code ?? null, paymentMethod, paymentStatus,
+      promo?.id ?? null, promo?.code ?? null, legacyPaymentMethod, paymentMethod, paymentStatus,
       Math.round(routeKm * 100) / 100, scheduledAt, now, now, now,
     ),
   ];
@@ -698,19 +710,19 @@ async function handleMultiVendorCheckout(
            customer_name, customer_phone, delivery_instructions,
            subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
            promo_id, promo_code, distance_km,
-           payment_method, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at, parent_order_id, pickup_sequence)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', 'platform', ?, ?, ?, ?, ?)`,
+           payment_method, tender_type, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at, parent_order_id, pickup_sequence)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', 'platform', ?, ?, ?, ?, ?)`,
       ).bind(
         subId, `${parentCode}-${seq + 1}`, user.id, biz.restaurantId, biz.businessType,
         addressId, addressText, lat, lng, customerName, customerPhone, instructions,
         biz.subtotalPoisha, alloc, 0, biz.subtotalPoisha - alloc,
         isPromoVendor ? promo!.id : null, isPromoVendor ? promo!.code : null,
         Math.round(routeKm * 100) / 100,
-        paymentMethod, paymentStatus, scheduledAt, now, now, parentId, seq,
+        legacyPaymentMethod, paymentMethod, paymentStatus, scheduledAt, now, now, parentId, seq,
       ),
       c.env.DB.prepare(
         "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'placed', ?, 'customer', ?, ?)",
-      ).bind(randomId(), subId, paymentMethod === "cod" ? "Cash on delivery" : "Awaiting bKash/Nagad payment", user.id, now),
+      ).bind(randomId(), subId, paymentMethod === "cod" ? "Cash on delivery" : paymentMethod === "wallet" ? "Paid with FoodBuzz Wallet" : "Awaiting bKash/Nagad payment", user.id, now),
     );
     for (const item of biz.items) {
       statements.push(
@@ -762,12 +774,36 @@ async function handleMultiVendorCheckout(
     );
   }
 
+  // Wallet: reserve before the batch (funds gate), debit inside it so
+  // the debit commits atomically with the order rows.
+  let walletReservationId: string | null = null;
+  let walletReservationFresh = false;
+  if (paymentMethod === "wallet") {
+    if (!idempotencyKey) return c.json({ error: "wallet_idempotency_key_required" }, 400);
+    const res = await reserveWalletFunds(c.env.DB, user.id, totalPoisha, {
+      orderId: parentId, parentOrderId: parentId, idempotencyKey,
+    });
+    if (!res.ok) {
+      if (promoIncrementedId) {
+        await c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?")
+          .bind(promoIncrementedId).run().catch(() => undefined);
+      }
+      return c.json({ error: res.error }, res.status as 409);
+    }
+    walletReservationId = res.reservationId;
+    walletReservationFresh = !res.alreadyExisted;
+    statements.push(debitStatement(c.env.DB, user.id, res.reservationId, totalPoisha, { parentOrderId: parentId }));
+  }
+
   try {
     await c.env.DB.batch(statements);
   } catch (err) {
     if (promoIncrementedId) {
       await c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?")
         .bind(promoIncrementedId).run().catch(() => undefined);
+    }
+    if (walletReservationFresh && walletReservationId) {
+      await releaseReservation(c.env.DB, user.id, walletReservationId, "Order placement failed").catch(() => undefined);
     }
     // Lost a concurrent same-key race: the winner's batch committed; return
     // its bundle instead of surfacing the PK violation as a 500.
@@ -828,7 +864,7 @@ app.post("/", async (c) => {
   const b = body as Record<string, unknown>;
 
   const paymentMethod = typeof b.paymentMethod === "string" ? b.paymentMethod : "";
-  if (!["cod", "bkash", "nagad"].includes(paymentMethod)) {
+  if (!["cod", "bkash", "nagad", "wallet"].includes(paymentMethod)) {
     return c.json({ error: "valid_payment_method_required" }, 400);
   }
   const customerPhone = typeof b.customerPhone === "string" ? b.customerPhone.trim() : "";
@@ -1009,7 +1045,8 @@ app.post("/", async (c) => {
   const now = Date.now();
   const orderId = randomId();
   const orderCode = genOrderCode();
-  const paymentStatus = paymentMethod === "cod" ? "cod_due" : "unpaid";
+  const paymentStatus = paymentMethod === "cod" ? "cod_due" : paymentMethod === "wallet" ? "paid" : "unpaid";
+  const legacyPaymentMethod = paymentMethod === "wallet" ? "cod" : paymentMethod;
 
   let promoIncrementedId: string | null = null;
   const statements: D1PreparedStatement[] = [
@@ -1018,8 +1055,8 @@ app.post("/", async (c) => {
          customer_name, customer_phone, delivery_instructions,
          subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
          promo_id, promo_code, distance_km,
-         payment_method, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?)`,
+         payment_method, tender_type, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?)`,
     ).bind(
       orderId, orderCode, user.id, restaurant.id,
       (restaurant as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
@@ -1027,11 +1064,11 @@ app.post("/", async (c) => {
       customerName, customerPhone, instructions,
       state.subtotalPoisha, totals.discountPoisha, checkoutFeePoisha, totals.totalPoisha,
       promo?.id ?? null, promo?.code ?? null, Math.round(checkoutDistanceKm * 100) / 100,
-      paymentMethod, paymentStatus, deliveryType, scheduledAt, now, now,
+      legacyPaymentMethod, paymentMethod, paymentStatus, deliveryType, scheduledAt, now, now,
     ),
     c.env.DB.prepare(
       "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'placed', ?, 'customer', ?, ?)",
-    ).bind(randomId(), orderId, paymentMethod === "cod" ? "Cash on delivery" : "Awaiting bKash/Nagad payment", user.id, now),
+    ).bind(randomId(), orderId, paymentMethod === "cod" ? "Cash on delivery" : paymentMethod === "wallet" ? "Paid with FoodBuzz Wallet" : "Awaiting bKash/Nagad payment", user.id, now),
   ];
 
   for (const item of state.items) {
@@ -1082,6 +1119,26 @@ app.post("/", async (c) => {
     );
   }
 
+  // Wallet: reserve before the batch (funds gate), debit inside it.
+  let walletReservationId: string | null = null;
+  let walletReservationFresh = false;
+  if (paymentMethod === "wallet") {
+    if (!idempotencyKey) return c.json({ error: "wallet_idempotency_key_required" }, 400);
+    const res = await reserveWalletFunds(c.env.DB, user.id, totals.totalPoisha, {
+      orderId, idempotencyKey,
+    });
+    if (!res.ok) {
+      if (promoIncrementedId) {
+        await c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?")
+          .bind(promoIncrementedId).run().catch(() => undefined);
+      }
+      return c.json({ error: res.error }, res.status as 409);
+    }
+    walletReservationId = res.reservationId;
+    walletReservationFresh = !res.alreadyExisted;
+    statements.push(debitStatement(c.env.DB, user.id, res.reservationId, totals.totalPoisha, { orderId }));
+  }
+
   try {
     await c.env.DB.batch(statements);
   } catch (err) {
@@ -1090,6 +1147,9 @@ app.post("/", async (c) => {
         .bind(promoIncrementedId)
         .run()
         .catch(() => undefined);
+    }
+    if (walletReservationFresh && walletReservationId) {
+      await releaseReservation(c.env.DB, user.id, walletReservationId, "Order placement failed").catch(() => undefined);
     }
     // Concurrent same-key race: return the winner's order instead of a 500.
     if (idempotencyKey) {
@@ -1706,6 +1766,7 @@ export interface ParentOrderRow {
   promo_id: string | null;
   promo_code: string | null;
   payment_method: string;
+  tender_type: string | null;
   payment_status: string;
   status: string;
   rider_id: string | null;
@@ -1865,6 +1926,12 @@ async function flagPrepaidRefundDue(
   parent: ParentOrderRow,
   newTotalPoisha: number,
 ): Promise<void> {
+  // Wallet-paid parents settle overpayments automatically via reversal
+  // credits (below) — they never enter the manual refund_due queue.
+  if ((parent.tender_type ?? parent.payment_method) === "wallet") {
+    await reverseParentWalletOverpayment(db, parent, newTotalPoisha);
+    return;
+  }
   if (parent.payment_method === "cod" || parent.payment_status !== "paid") return;
   const claim = await db
     .prepare(
@@ -1967,7 +2034,7 @@ export async function serializeParentAsOrder(
     id: parent.id,
     orderCode: parent.order_code,
     status: parent.status,
-    paymentMethod: parent.payment_method,
+    paymentMethod: parent.tender_type ?? parent.payment_method,
     paymentStatus: parent.payment_status,
     deliveryType: "platform",
     restaurantId: subs[0]?.restaurantId ?? null,
@@ -2038,7 +2105,7 @@ export async function serializeParentBundle(db: D1Database, parent: ParentOrderR
       deliveryFeePoisha: parent.delivery_fee_poisha,
       totalPoisha: parent.total_poisha,
       promoCode: parent.promo_code,
-      paymentMethod: parent.payment_method,
+      paymentMethod: parent.tender_type ?? parent.payment_method,
       paymentStatus: parent.payment_status,
       riderId: parent.rider_id,
       routeDistanceKm: parent.route_distance_km,
@@ -2102,7 +2169,8 @@ app.post("/:id/cancel", async (c) => {
   if (parentCancel) {
     if (parentCancel.user_id !== user.id) return c.json({ error: "order_not_found" }, 404);
     if (parentCancel.status !== "placed") return c.json({ error: "order_cannot_be_cancelled" }, 409);
-    if (parentCancel.payment_status === "paid") return c.json({ error: "paid_order_needs_support" }, 409);
+    const walletParent = (parentCancel.tender_type ?? parentCancel.payment_method) === "wallet" && parentCancel.payment_status === "paid";
+    if (parentCancel.payment_status === "paid" && !walletParent) return c.json({ error: "paid_order_needs_support" }, 409);
     const subRows = await c.env.DB.prepare(
       "SELECT id, status FROM orders WHERE parent_order_id = ?",
     ).bind(parentCancel.id).all<{ id: string; status: string }>();
@@ -2111,8 +2179,8 @@ app.post("/:id/cancel", async (c) => {
     const transitionable = (subRows.results ?? []).filter((r) => r.status === "placed");
     const nowC = Date.now();
     const stmts: D1PreparedStatement[] = [
-      c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', payment_status = 'unpaid', updated_at = ? WHERE id = ?")
-        .bind(nowC, parentCancel.id),
+      c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', payment_status = ?, updated_at = ? WHERE id = ?")
+        .bind(walletParent ? "refunded" : "unpaid", nowC, parentCancel.id),
       // A pending claim on a cancelled parent must never become verifiable:
       // reject it like the single-order cancel path does.
       c.env.DB.prepare(
@@ -2121,12 +2189,22 @@ app.post("/:id/cancel", async (c) => {
     ];
     for (const sub of transitionable) {
       stmts.push(
-        c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'unpaid', updated_at = ? WHERE id = ? AND status = 'placed'")
-          .bind(nowC, sub.id),
+        c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = ?, updated_at = ? WHERE id = ? AND status = 'placed'")
+          .bind(walletParent ? "refunded" : "unpaid", nowC, sub.id),
         c.env.DB.prepare(
           "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'cancelled', 'Cancelled by customer', 'customer', ?, ?)",
         ).bind(randomId(), sub.id, user.id, nowC),
       );
+    }
+    if (walletParent) {
+      const debitAmt = await debitAmountForParent(c.env.DB, parentCancel.id);
+      if (debitAmt > 0) {
+        await ensureWalletAccount(c.env.DB, user.id);
+        stmts.push(creditEntryStatement(c.env.DB, user.id, {
+          kind: "reversal", amountPoisha: debitAmt,
+          sourceKey: `wallet-reversal:parent:${parentCancel.id}:full`, parentOrderId: parentCancel.id,
+        }));
+      }
     }
     const batchResults = await c.env.DB.batch(stmts);
     for (let i = 0; i < transitionable.length; i++) {
@@ -2151,23 +2229,35 @@ app.post("/:id/cancel", async (c) => {
   }
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
     .bind(orderId, user.id)
-    .first<{ id: string; status: string; payment_status: string; restaurant_id: string }>();
+    .first<{ id: string; status: string; payment_status: string; payment_method: string; tender_type: string | null; restaurant_id: string }>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (order.status !== "placed") return c.json({ error: "order_cannot_be_cancelled" }, 409);
-  if (order.payment_status === "paid") {
+  const walletSingle = (order.tender_type ?? order.payment_method) === "wallet" && order.payment_status === "paid";
+  if (order.payment_status === "paid" && !walletSingle) {
     return c.json({ error: "paid_order_needs_support" }, 409);
   }
   const now = Date.now();
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = 'unpaid', updated_at = ? WHERE id = ?")
-      .bind(now, orderId),
+  const cancelStmts: D1PreparedStatement[] = [
+    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = ?, updated_at = ? WHERE id = ?")
+      .bind(walletSingle ? "refunded" : "unpaid", now, orderId),
     c.env.DB.prepare(
       "UPDATE payment_claims SET status = 'rejected', reject_reason = 'cancelled_by_customer' WHERE order_id = ? AND status = 'pending'",
     ).bind(orderId),
     c.env.DB.prepare(
       "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'cancelled', 'Cancelled by customer', 'customer', ?, ?)",
     ).bind(randomId(), orderId, user.id, now),
-  ]);
+  ];
+  if (walletSingle) {
+    const debitAmt = await debitAmountForOrder(c.env.DB, orderId);
+    if (debitAmt > 0) {
+      await ensureWalletAccount(c.env.DB, user.id);
+      cancelStmts.push(creditEntryStatement(c.env.DB, user.id, {
+        kind: "reversal", amountPoisha: debitAmt,
+        sourceKey: `wallet-reversal:order:${orderId}`, orderId,
+      }));
+    }
+  }
+  await c.env.DB.batch(cancelStmts);
   await restockOrderStock(c.env.DB, orderId).catch(() => undefined);
   const cancelOwner = await c.env.DB.prepare("SELECT owner_user_id FROM restaurants WHERE id = ?")
     .bind(order.restaurant_id)

@@ -10,6 +10,17 @@ import { pushInBackground, sendPushToUser } from "../lib/push";
 import { serializeGlobalCategory, slugifyCategory } from "./categories";
 import { purgePublicCaches } from "../lib/cache";
 import { parseCuisineIds } from "./discovery";
+import {
+  applyManualAdjustment,
+  creditEntryStatement,
+  debitAmountForOrder,
+  debitAmountForParent,
+  ensureWalletAccount,
+  expireStaleReservations,
+  walletBalances,
+  WALLET_EFFECT_SQL,
+} from "../lib/wallet";
+import { walletTxnStatus, type WalletTxnRow } from "./wallet";
 import { recomputeRestaurantRating } from "./social";
 import {
   IMAGE_TYPES,
@@ -471,6 +482,21 @@ app.post("/orders/:id/cancel", async (c) => {
     ];
     // Unpaid/pending parents reset to unpaid; PAID money stays marked paid
     // (manual send-back) — refund-complete clears a refund_due flag only.
+    // Wallet-paid parents instead reverse in full to the wallet (below).
+    if ((parent.tender_type ?? parent.payment_method) === "wallet" && parent.payment_status === "paid") {
+      const debitAmt = await debitAmountForParent(c.env.DB, parent.id);
+      if (debitAmt > 0) {
+        await ensureWalletAccount(c.env.DB, parent.user_id);
+        stmts.push(creditEntryStatement(c.env.DB, parent.user_id, {
+          kind: "reversal", amountPoisha: debitAmt,
+          sourceKey: `wallet-reversal:parent:${parent.id}:admin-cancel`, parentOrderId: parent.id,
+        }));
+      }
+      stmts.push(c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'refunded', updated_at = ? WHERE id = ?").bind(now, parent.id));
+      for (const sub of transitionable) {
+        stmts.push(c.env.DB.prepare("UPDATE orders SET payment_status = 'refunded', updated_at = ? WHERE id = ?").bind(now, sub.id));
+      }
+    }
     if (!["paid", "refund_due"].includes(parent.payment_status)) {
       stmts.push(c.env.DB.prepare("UPDATE parent_orders SET payment_status = 'unpaid', updated_at = ? WHERE id = ?").bind(now, parent.id));
     }
@@ -497,10 +523,24 @@ app.post("/orders/:id/cancel", async (c) => {
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (!canTransition(String(order.status), "cancelled")) return c.json({ error: "order_cannot_be_cancelled" }, 409);
   const parentOrderId = (order.parent_order_id as string | null) ?? null;
-  await c.env.DB.batch([
+  const cancelStmts: D1PreparedStatement[] = [
     c.env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, targetId),
     eventStatement(c.env.DB, targetId, "cancelled", reason, "admin", user.id, now),
-  ]);
+  ];
+  if (!parentOrderId && (order.tender_type ?? order.payment_method) === "wallet" && order.payment_status === "paid") {
+    const debitAmt = await debitAmountForOrder(c.env.DB, targetId);
+    if (debitAmt > 0) {
+      await ensureWalletAccount(c.env.DB, String(order.user_id));
+      cancelStmts.push(creditEntryStatement(c.env.DB, String(order.user_id), {
+        kind: "reversal", amountPoisha: debitAmt,
+        sourceKey: `wallet-reversal:order:${targetId}`, orderId: targetId,
+      }));
+      cancelStmts.push(
+        c.env.DB.prepare("UPDATE orders SET payment_status = 'refunded', updated_at = ? WHERE id = ?").bind(now, targetId),
+      );
+    }
+  }
+  await c.env.DB.batch(cancelStmts);
   await restockOrderStock(c.env.DB, targetId).catch(() => undefined);
   if (parentOrderId) {
     await recomputeParentStatus(c.env.DB, parentOrderId).catch(() => undefined);
@@ -511,9 +551,11 @@ app.post("/orders/:id/cancel", async (c) => {
   return c.json({ order: await serializeOrder(c.env.DB, targetId) });
 });
 
-// Manual-refund completion for a prepaid parent flagged refund_due (a vendor
+// Refund completion for a prepaid parent flagged refund_due (a vendor
 // rejection after verified payment dropped the total below the amount paid).
-// The bKash/Nagad send-back itself happens off-platform; this records it.
+// The delta is credited to the customer's FoodBuzz Wallet (refunds row +
+// wallet ledger entry, exactly once per parent) instead of an off-platform
+// send-back — see lib/wallet.ts.
 app.post("/orders/:id/refund-complete", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
@@ -526,11 +568,11 @@ app.post("/orders/:id/refund-complete", async (c) => {
     return c.json({ error: "payment_not_refund_due", paymentStatus: parent.payment_status }, 409);
   }
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-  const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 200) : "Manual refund completed";
+  const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 200) : "Refund credited to FoodBuzz Wallet";
   const now = Date.now();
   const claim = await c.env.DB.prepare(
-    "SELECT amount_poisha FROM payment_claims WHERE parent_order_id = ? AND status = 'verified' ORDER BY created_at DESC LIMIT 1",
-  ).bind(parent.id).first<{ amount_poisha: number }>();
+    "SELECT id, amount_poisha FROM payment_claims WHERE parent_order_id = ? AND status = 'verified' ORDER BY created_at DESC LIMIT 1",
+  ).bind(parent.id).first<{ id: string; amount_poisha: number }>();
   const delta = claim ? claim.amount_poisha - parent.total_poisha : 0;
   const res = await c.env.DB.prepare(
     "UPDATE parent_orders SET payment_status = 'paid', updated_at = ? WHERE id = ? AND payment_status = 'refund_due'",
@@ -539,13 +581,98 @@ app.post("/orders/:id/refund-complete", async (c) => {
   const anchor = await c.env.DB.prepare(
     "SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC LIMIT 1",
   ).bind(parent.id).first<{ id: string }>();
+  let walletCredited = 0;
   if (anchor) {
-    await eventStatement(c.env.DB, anchor.id, parent.status, `Refund completed by admin: ${note}${delta > 0 ? ` (returned ${delta} poisha)` : ""}`, "admin", user.id, now).run();
+    const stmts: D1PreparedStatement[] = [];
+    if (delta > 0) {
+      await ensureWalletAccount(c.env.DB, parent.user_id);
+      const refundId = randomId();
+      stmts.push(c.env.DB.prepare(
+        "INSERT INTO refunds (id, order_id, payment_claim_id, method, amount_poisha, trx_id, status, processed_by, created_at) VALUES (?, ?, ?, 'wallet', ?, NULL, 'completed', ?, ?)",
+      ).bind(refundId, anchor.id, claim?.id ?? null, delta, user.id, now));
+      stmts.push(creditEntryStatement(c.env.DB, parent.user_id, {
+        kind: "refund_credit", amountPoisha: delta,
+        sourceKey: `refund:parent:${parent.id}`,
+        orderId: anchor.id, parentOrderId: parent.id, refundId,
+      }));
+      walletCredited = delta;
+    }
+    stmts.push(eventStatement(c.env.DB, anchor.id, parent.status, `Refund credited to FoodBuzz Wallet: ${note}${delta > 0 ? ` (credited ${delta} poisha)` : ""}`, "admin", user.id, now));
+    await c.env.DB.batch(stmts);
   }
   pushInBackground(c, sendPushToUser(c.env.DB, c.env, parent.user_id, "Refund completed", "The overpaid amount for your multi-store order has been returned", { orderId: parent.id, type: "refund_completed" }));
   const updated = await loadParentOrder(c.env.DB, parent.id);
-  return c.json({ order: updated ? await serializeParentAsOrder(c.env.DB, updated) : null, refundDeltaPoisha: delta });
+  return c.json({ order: updated ? await serializeParentAsOrder(c.env.DB, updated) : null, refundDeltaPoisha: delta, walletCreditedPoisha: walletCredited });
 });
+
+// ── Wallet admin (lookup + audited manual adjustments) ─────────────────────
+// Adjustments are ledger entries with mandatory reason + idempotency key;
+// balances are derived from the ledger, never edited directly.
+app.get("/wallet/:userId", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const userId = c.req.param("userId");
+  const target = await c.env.DB.prepare("SELECT id, email, display_name, role FROM users WHERE id = ?")
+    .bind(userId).first<{ id: string; email: string; display_name: string | null; role: string }>();
+  if (!target) return c.json({ error: "user_not_found" }, 404);
+  await expireStaleReservations(c.env.DB, userId);
+  const balances = await walletBalances(c.env.DB, userId);
+  const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
+  const offset = Math.max(0, Number(c.req.query("offset") ?? 0) || 0);
+  const [rows, totalRow] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT * FROM (
+         SELECT l.id, l.kind, l.amount_poisha, l.source_key, l.order_id, o.order_code,
+                l.parent_order_id, l.reservation_id, l.refund_id, l.admin_id, l.reason,
+                l.idempotency_key, l.created_at,
+                COALESCE(SUM(${WALLET_EFFECT_SQL}) OVER (ORDER BY l.created_at ASC, l.id ASC), 0) AS balance_after_poisha,
+                EXISTS (SELECT 1 FROM wallet_ledger d WHERE d.reservation_id = l.id AND d.kind = 'debit') AS has_debit,
+                EXISTS (SELECT 1 FROM wallet_ledger r WHERE r.reservation_id = l.id AND r.kind = 'release') AS has_release
+         FROM wallet_ledger l LEFT JOIN orders o ON o.id = l.order_id WHERE l.user_id = ?
+       ) ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    ).bind(userId, limit, offset).all<WalletTxnRow>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM wallet_ledger WHERE user_id = ?")
+      .bind(userId).first<{ n: number }>(),
+  ]);
+  return c.json({
+    user: target,
+    availablePoisha: balances.availablePoisha,
+    reservedPoisha: balances.reservedPoisha,
+    transactions: (rows.results ?? []).map((r) => ({
+      id: r.id, kind: r.kind, amountPoisha: r.amount_poisha, status: walletTxnStatus(r),
+      orderId: r.order_id, orderCode: r.order_code, parentOrderId: r.parent_order_id,
+      reservationId: r.reservation_id, refundId: r.refund_id, adminId: r.admin_id,
+      reason: r.reason, balanceAfterPoisha: r.balance_after_poisha, createdAt: r.created_at,
+    })),
+    total: totalRow?.n ?? 0,
+  });
+});
+
+app.post("/wallet/:userId/adjustments", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) {
+    return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  }
+  const userId = c.req.param("userId");
+  const target = await c.env.DB.prepare("SELECT id FROM users WHERE id = ?")
+    .bind(userId).first<{ id: string }>();
+  if (!target) return c.json({ error: "user_not_found" }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const result = await applyManualAdjustment(c.env.DB, user.id, userId, {
+    amountPoisha: typeof body.amountPoisha === "number" ? body.amountPoisha : Number.NaN,
+    reason: typeof body.reason === "string" ? body.reason : "",
+    idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : "",
+  });
+  if (!result.ok) return c.json({ error: result.error }, result.status as 400 | 409);
+  const balances = await walletBalances(c.env.DB, userId);
+  return c.json({
+    entryId: result.entryId,
+    replayed: result.replayed,
+    availablePoisha: balances.availablePoisha,
+    reservedPoisha: balances.reservedPoisha,
+  });
+});
+
 
 // ── Customers / users ───────────────────────────────────────────────────────
 

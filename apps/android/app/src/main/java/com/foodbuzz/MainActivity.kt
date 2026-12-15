@@ -149,6 +149,7 @@ internal sealed interface CustomerScreen {
     object Grocery : CustomerScreen
     object Account : CustomerScreen
     object Addresses : CustomerScreen
+    object Wallet : CustomerScreen
     object Favourites : CustomerScreen
     data class Explore(val presetSort: String = "") : CustomerScreen
 }
@@ -856,7 +857,7 @@ private fun CustomerShell(
                     is CustomerScreen.Grocery -> 1
                     is CustomerScreen.Search -> 2
                     is CustomerScreen.Cart, is CustomerScreen.Checkout -> 3
-                    is CustomerScreen.Account, is CustomerScreen.Addresses,
+                    is CustomerScreen.Account, is CustomerScreen.Wallet, is CustomerScreen.Addresses,
                     is CustomerScreen.Orders, is CustomerScreen.OrderDetail -> 4
                     else -> 0
                 },
@@ -990,6 +991,10 @@ private fun CustomerShell(
             onOpenFavourites = { screen = CustomerScreen.Favourites },
             onOpenAddresses = { screen = CustomerScreen.Addresses },
             onLogout = onLogout,
+            onOpenWallet = { screen = CustomerScreen.Wallet },
+        )
+        is CustomerScreen.Wallet -> com.foodbuzz.ui.WalletScreen(
+            onBack = { screen = CustomerScreen.Account },
         )
         is CustomerScreen.Addresses -> com.foodbuzz.ui.AddressesScreen(
             onBack = { screen = CustomerScreen.Account },
