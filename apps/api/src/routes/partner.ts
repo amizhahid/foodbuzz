@@ -5,6 +5,13 @@ import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { serializeOrder, serializeOrders, recomputeParentStatus, recomputeParentTotals, restockOrderStock } from "./orders";
 import { createNextOffer } from "../lib/assignment";
+import {
+  clampPixabaySearch,
+  isAllowedPixabayImageUrl,
+  mapPixabayHit,
+  parseImageDimensions,
+  type PixabayResultImage,
+} from "../lib/pixabay";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { purgePublicCaches } from "../lib/cache";
 import {
@@ -862,6 +869,167 @@ app.post("/images", async (c) => {
   const id = await storeImageBytes(c.env.DB, bytes, file.type);
   return c.json({ id, url: `/v1/partner/images/${id}` }, 201);
 });
+
+// ── Pixabay image search + import (partners only; key stays server-side) ──
+// Search results are cached 24h in the Worker Cache API. Selecting an image
+// re-validates it against Pixabay by id, downloads server-side, validates
+// type/size/dimensions, and stores the bytes in the shared menu_images
+// store (permanent FoodBuzz URL) with attribution — never a Pixabay CDN URL.
+
+async function fetchWithTimeout(url: string, ms: number, headers?: Record<string, string>): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { signal: ctrl.signal, headers });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const PIXABAY_UA = { "User-Agent": "FoodBuzz-Next/0.23 (partner image search)" };
+const PIXABAY_NOT_CONFIGURED = {
+  error: "image_search_not_configured",
+  message: "Image search isn't set up yet — upload a photo instead.",
+} as const;
+
+export async function pixabaySearchHandler(c: Context<{ Bindings: Env }>) {
+  const { user, restaurant, status } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, status);
+  const apiKey = c.env.PIXABAY_API_KEY;
+  if (!apiKey) return c.json(PIXABAY_NOT_CONFIGURED, 503);
+  const parsed = clampPixabaySearch(
+    c.req.query("q"),
+    c.req.query("page"),
+    c.req.query("per_page") ?? c.req.query("perPage"),
+  );
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const { q, page, perPage } = parsed;
+
+  const cache = (globalThis as any).caches?.default as Cache | undefined;
+  const cacheKey = new Request(
+    `https://pixabay-cache.internal/search?q=${encodeURIComponent(q)}&page=${page}&per_page=${perPage}`,
+  );
+  try {
+    const hit = cache ? await cache.match(cacheKey) : undefined;
+    if (hit) return hit;
+  } catch {
+    // Cache unavailable (some local runtimes) — fall through to upstream.
+  }
+
+  const params = new URLSearchParams({
+    key: apiKey,
+    q,
+    image_type: "photo",
+    safesearch: "true",
+    category: "food",
+    page: String(page),
+    per_page: String(perPage),
+  });
+  let upstream: Response;
+  try {
+    upstream = await fetchWithTimeout(`https://pixabay.com/api/?${params.toString()}`, 15_000, PIXABAY_UA);
+  } catch {
+    return c.json({ error: "pixabay_unavailable" }, 502);
+  }
+  if (upstream.status === 429) {
+    const retryAfter = upstream.headers.get("Retry-After");
+    return c.json(
+      { error: "pixabay_rate_limited", retryAfterSeconds: retryAfter ? Number(retryAfter) || null : null },
+      429,
+    );
+  }
+  if (upstream.status !== 200) return c.json({ error: "pixabay_unavailable" }, 502);
+  const json = (await upstream.json().catch(() => ({}))) as { hits?: unknown[]; totalHits?: unknown };
+  const hits: unknown[] = Array.isArray(json.hits) ? json.hits : [];
+  const results = hits
+    .map(mapPixabayHit)
+    .filter((v): v is PixabayResultImage => !!v);
+  const payload = {
+    query: q,
+    page,
+    perPage,
+    totalHits: typeof json.totalHits === "number" ? json.totalHits : results.length,
+    results,
+  };
+  const response = c.json(payload, 200, { "Cache-Control": "public, max-age=86400" });
+  try {
+    if (cache) await cache.put(cacheKey, response.clone());
+  } catch {
+    // Best-effort 24h cache; never fail the search on cache errors.
+  }
+  return response;
+}
+
+export async function pixabaySelectHandler(c: Context<{ Bindings: Env }>) {
+  const { user, restaurant, status } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, status);
+  const apiKey = c.env.PIXABAY_API_KEY;
+  if (!apiKey) return c.json(PIXABAY_NOT_CONFIGURED, 503);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const pixabayId = body.pixabayId;
+  if (typeof pixabayId !== "number" || !Number.isInteger(pixabayId) || pixabayId <= 0) {
+    return c.json({ error: "valid_pixabay_id_required" }, 400);
+  }
+  const params = new URLSearchParams({ key: apiKey, id: String(pixabayId) });
+  let upstream: Response;
+  try {
+    upstream = await fetchWithTimeout(`https://pixabay.com/api/?${params.toString()}`, 15_000, PIXABAY_UA);
+  } catch {
+    return c.json({ error: "pixabay_unavailable" }, 502);
+  }
+  if (upstream.status === 429) {
+    const retryAfter = upstream.headers.get("Retry-After");
+    return c.json(
+      { error: "pixabay_rate_limited", retryAfterSeconds: retryAfter ? Number(retryAfter) || null : null },
+      429,
+    );
+  }
+  if (upstream.status !== 200) return c.json({ error: "pixabay_unavailable" }, 502);
+  const json = (await upstream.json().catch(() => ({}))) as { hits?: Array<Record<string, unknown>> };
+  const hit = Array.isArray(json.hits) ? json.hits[0] : undefined;
+  if (!hit) return c.json({ error: "pixabay_image_not_found" }, 404);
+
+  const candidates = [hit.largeImageURL, hit.webformatURL]
+    .filter((v): v is string => typeof v === "string" && isAllowedPixabayImageUrl(v));
+  let sawOversize = false;
+  for (const url of candidates) {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout(url, 20_000, PIXABAY_UA);
+    } catch {
+      continue;
+    }
+    if (!res.ok) continue;
+    const mime = (res.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!IMAGE_TYPES.includes(mime)) continue;
+    const bytes = new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0)));
+    if (bytes.length === 0) continue;
+    if (bytes.length > MAX_IMAGE_BYTES) { sawOversize = true; continue; }
+    const dims = parseImageDimensions(bytes, mime);
+    if (!dims || dims.width < 50 || dims.height < 50) continue;
+    const id = await storeImageBytes(c.env.DB, bytes, mime, {
+      pixabayId,
+      pageUrl: typeof hit.pageURL === "string" ? hit.pageURL : "",
+      contributor: typeof hit.user === "string" ? hit.user : "",
+    });
+    return c.json(
+      {
+        id,
+        url: `/v1/partner/images/${id}`,
+        pixabayId,
+        sourcePage: typeof hit.pageURL === "string" ? hit.pageURL : null,
+        contributor: typeof hit.user === "string" ? hit.user : null,
+      },
+      201,
+    );
+  }
+  return c.json({ error: sawOversize ? "image_too_large" : "pixabay_image_unusable" }, 422);
+}
+
+app.get("/images/search", pixabaySearchHandler);
+app.post("/images/from-pixabay", pixabaySelectHandler);
 
 // Public read (menu photos are customer-facing). Ids are unguessable UUIDs.
 app.get("/images/:id", async (c) => {

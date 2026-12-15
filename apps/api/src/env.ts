@@ -16,6 +16,8 @@ export interface Env {
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   /** Optional extra pepper for password hashing (falls back to JWT_SECRET). */
   PASSWORD_PEPPER?: string;
+  /** Pixabay API key (server-side only; never exposed to clients). */
+  PIXABAY_API_KEY?: string;
 }
 
 export interface UserRow {

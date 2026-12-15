@@ -11,7 +11,7 @@ import { issueSession, publicUser } from "./lib/session";
 import cartApp from "./routes/cart";
 import ordersApp, { paymentsApp } from "./routes/orders";
 import addressesApp from "./routes/addresses";
-import partnerApp from "./routes/partner";
+import partnerApp, { pixabaySearchHandler, pixabaySelectHandler } from "./routes/partner";
 import adminApp from "./routes/admin";
 import riderApp, { publicTrackApp } from "./routes/rider";
 import socialApp from "./routes/social";
@@ -58,6 +58,12 @@ app.route("/v1/orders", ordersApp);
 app.route("/v1/addresses", addressesApp);
 app.route("/v1/payments", paymentsApp);
 app.route("/v1/partner", partnerApp);
+// Pixabay search/select alias at the spec example path (same handlers,
+// same partner authorization): GET /v1/images/search, POST /v1/images/from-pixabay.
+const imagesApp = new Hono<{ Bindings: Env }>();
+imagesApp.get("/search", pixabaySearchHandler);
+imagesApp.post("/from-pixabay", pixabaySelectHandler);
+app.route("/v1/images", imagesApp);
 app.route("/v1/admin", adminApp);
 app.route("/v1/rider", riderApp);
 app.route("/v1/public/track", publicTrackApp);
