@@ -49,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,6 +81,9 @@ fun OrdersScreen(
     val scope = rememberCoroutineScope()
     var reorderBusyId by remember { mutableStateOf<String?>(null) }
     var reorderResult by remember { mutableStateOf<com.foodbuzz.data.ReorderResult?>(null) }
+    // One idempotency key per order until success: a retry after a
+    // timeout replays/resumes server-side instead of double-adding.
+    val reorderKeys = remember { mutableStateMapOf<String, String>() }
 
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
@@ -88,11 +92,12 @@ fun OrdersScreen(
 
     fun buyAgain(orderId: String) {
         if (reorderBusyId != null) return
-        val key = java.util.UUID.randomUUID().toString()
+        val key = reorderKeys.getOrPut(orderId) { java.util.UUID.randomUUID().toString() }
         reorderBusyId = orderId
         scope.launch {
             try {
                 val result = ApiClient.reorderOrder(orderId, key)
+                reorderKeys.remove(orderId)
                 result.cart?.let { onCartCountChanged(it.itemCount) }
                 reorderResult = result
             } catch (e: ApiException) {
@@ -378,6 +383,7 @@ fun OrderDetailScreen(
     var restaurantsByName by remember { mutableStateOf<Map<String, RestaurantSummary>>(emptyMap()) }
     var reorderBusy by remember { mutableStateOf(false) }
     var reorderResult by remember { mutableStateOf<com.foodbuzz.data.ReorderResult?>(null) }
+    var reorderKey by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun buyAgainDetail() {
@@ -387,11 +393,12 @@ fun OrderDetailScreen(
         // Normalized: a legacy "null"-string parentOrderId must never be
         // sent as the target (that was the on-device 404 bug).
         val targetId = reorderTargetId(currentOrder)
-        val key = java.util.UUID.randomUUID().toString()
+        val key = reorderKey ?: java.util.UUID.randomUUID().toString().also { reorderKey = it }
         reorderBusy = true
         scope.launch {
             try {
                 val result = ApiClient.reorderOrder(targetId, key)
+                reorderKey = null
                 result.cart?.let { onCartCountChanged(it.itemCount) }
                 reorderResult = result
             } catch (e: ApiException) {

@@ -338,26 +338,58 @@ export type ResolveAddLineResult =
   | { ok: true; resolved: ResolvedAddLine }
   | { ok: false; status: number; error: string };
 
+export interface KnownProductRow {
+  id: string; restaurant_id: string; name: string; price_poisha: number;
+  is_available: number; stock_status: string; is_hidden: number; stock_quantity: number | null;
+}
+export interface KnownVendorRow { id: string; name: string; is_open: number; is_active: number }
+export interface KnownOptionRow {
+  option_id: string; name: string; price_delta_poisha: number;
+  group_id: string; group_name: string; min_select: number; max_select: number;
+}
+
+/**
+ * Freshly-read rows from the same request, letting batch callers (reorder)
+ * skip re-querying product/vendor/modifier/cart state they just resolved
+ * for planning. Values come from the authoritative tables moments earlier
+ * in the same request, so validation outcomes are identical; omitted
+ * fields fall back to per-line DB reads (the POST /items path).
+ */
+export interface KnownAddContext {
+  cartId?: string;
+  productsById?: Map<string, KnownProductRow>;
+  vendorsById?: Map<string, KnownVendorRow>;
+  /** Current available options keyed by menu_item_id. */
+  optionsByMenuItemId?: Map<string, KnownOptionRow[]>;
+  /** Existing cart rows keyed by `${menuItemId}|${modifiersJson}|${note ?? ""}`. */
+  existingByMergeKey?: Map<string, { id: string; qty: number }>;
+}
+
 export async function resolveAddLine(
   db: D1Database,
   userId: string,
   line: AddCartLine,
+  known?: KnownAddContext,
 ): Promise<ResolveAddLineResult> {
   const { menuItemId, qty, note, optionIds } = line;
-  const item = await db.prepare(
-    "SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id = ?",
-  )
-    .bind(menuItemId)
-    .first<{ id: string; restaurant_id: string; name: string; price_poisha: number; is_available: number; stock_status: string; is_hidden: number; stock_quantity: number | null }>();
+  const item: KnownProductRow | null | undefined = known?.productsById
+    ? known.productsById.get(menuItemId)
+    : await db.prepare(
+        "SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id = ?",
+      )
+        .bind(menuItemId)
+        .first<KnownProductRow>();
   if (!item || item.is_available !== 1 || item.is_hidden === 1) return { ok: false, status: 404, error: "item_unavailable" };
   if (item.stock_status === "out_of_stock") return { ok: false, status: 409, error: "item_out_of_stock" };
   if (item.stock_quantity != null && qty > item.stock_quantity) return { ok: false, status: 409, error: "insufficient_stock" };
 
-  const restaurant = await db.prepare(
-    "SELECT id, name, is_open, is_active FROM restaurants WHERE id = ?",
-  )
-    .bind(item.restaurant_id)
-    .first<{ id: string; name: string; is_open: number; is_active: number }>();
+  const restaurant: KnownVendorRow | null | undefined = known?.vendorsById
+    ? known.vendorsById.get(item.restaurant_id)
+    : await db.prepare(
+        "SELECT id, name, is_open, is_active FROM restaurants WHERE id = ?",
+      )
+        .bind(item.restaurant_id)
+        .first<KnownVendorRow>();
   if (!restaurant || restaurant.is_active !== 1) return { ok: false, status: 404, error: "restaurant_unavailable" };
   if (restaurant.is_open !== 1) return { ok: false, status: 409, error: "restaurant_closed" };
 
@@ -365,19 +397,22 @@ export async function resolveAddLine(
   let snapshot: ModifierSnapshot[] = [];
   if (optionIds.length > 0) {
     const uniqueIds = [...new Set(optionIds)];
-    const placeholders = uniqueIds.map(() => "?").join(",");
-    const optRows = await db.prepare(
-      `SELECT o.id AS option_id, o.name AS option_name, o.price_delta_poisha,
-              g.id AS group_id, g.name AS group_name, g.min_select, g.max_select
-       FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id
-       WHERE o.id IN (${placeholders}) AND g.menu_item_id = ? AND o.is_available = 1`,
-    )
-      .bind(...uniqueIds, menuItemId)
-      .all<{
-        option_id: string; option_name: string; price_delta_poisha: number;
-        group_id: string; group_name: string; min_select: number; max_select: number;
-      }>();
-    const opts = optRows.results ?? [];
+    let opts: KnownOptionRow[];
+    if (known?.optionsByMenuItemId) {
+      const wanted = new Set(uniqueIds);
+      opts = (known.optionsByMenuItemId.get(menuItemId) ?? []).filter((o) => wanted.has(o.option_id));
+    } else {
+      const placeholders = uniqueIds.map(() => "?").join(",");
+      const optRows = await db.prepare(
+        `SELECT o.id AS option_id, o.name AS name, o.price_delta_poisha,
+                g.id AS group_id, g.name AS group_name, g.min_select, g.max_select
+         FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id
+         WHERE o.id IN (${placeholders}) AND g.menu_item_id = ? AND o.is_available = 1`,
+      )
+        .bind(...uniqueIds, menuItemId)
+        .all<KnownOptionRow>();
+      opts = optRows.results ?? [];
+    }
     if (opts.length !== uniqueIds.length) return { ok: false, status: 422, error: "invalid_modifier" };
 
     const byGroup = new Map<string, { count: number; min: number; max: number }>();
@@ -388,7 +423,7 @@ export async function resolveAddLine(
       snapshot.push({
         optionId: o.option_id,
         groupName: o.group_name,
-        name: o.option_name,
+        name: o.name,
         priceDeltaPoisha: o.price_delta_poisha,
       });
     }
@@ -398,18 +433,20 @@ export async function resolveAddLine(
     snapshot.sort((a, b2) => a.optionId.localeCompare(b2.optionId));
   }
 
-  const cart = await ensureCart(db, userId);
+  const cart = known?.cartId ? { id: known.cartId } : await ensureCart(db, userId);
   // Multi-vendor carts are supported: items from many businesses coexist and
   // are grouped at checkout into one parent delivery (see orders.ts).
 
   const unitPrice = item.price_poisha + snapshot.reduce((sum, m) => sum + m.priceDeltaPoisha, 0);
   const modifiersJson = JSON.stringify(snapshot);
 
-  const existing = await db.prepare(
-    "SELECT id, qty FROM cart_items WHERE cart_id = ? AND menu_item_id = ? AND modifiers_json = ? AND IFNULL(note,'') = IFNULL(?, '')",
-  )
-    .bind(cart.id, menuItemId, modifiersJson, note)
-    .first<{ id: string; qty: number }>();
+  const existing = known?.existingByMergeKey
+    ? known.existingByMergeKey.get(`${menuItemId}|${modifiersJson}|${note ?? ""}`) ?? null
+    : await db.prepare(
+        "SELECT id, qty FROM cart_items WHERE cart_id = ? AND menu_item_id = ? AND modifiers_json = ? AND IFNULL(note,'') = IFNULL(?, '')",
+      )
+        .bind(cart.id, menuItemId, modifiersJson, note)
+        .first<{ id: string; qty: number }>();
 
   if (existing && existing.qty + qty > 20) return { ok: false, status: 422, error: "qty_limit_exceeded" };
   return {
