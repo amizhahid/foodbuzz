@@ -1187,6 +1187,17 @@ app.post("/:id/reorder", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const idemRaw = typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
   const idemKey = idemRaw.length >= 8 && idemRaw.length <= 128 ? idemRaw : null;
+  // Phase timing (counts/durations only — never ids, tokens, or contents).
+  const tStart = Date.now();
+  const phases: Record<string, number> = {};
+  let lastMark = tStart;
+  const mark = (label: string) => {
+    const now = Date.now();
+    phases[label] = now - lastMark;
+    lastMark = now;
+  };
+  const logTiming = (extra: Record<string, unknown>) =>
+    console.log(JSON.stringify({ evt: "reorder_timing", totalMs: Date.now() - tStart, phases, ...extra }));
 
   // Resolve target sub-orders: a parent expands to its delivered subs
   // (cancelled/rejected subs contribute nothing).
@@ -1206,18 +1217,22 @@ app.post("/:id/reorder", async (c) => {
     subOrderIds = [row.id];
   }
 
+  mark("ownership");
   interface PlanShape { adds: PlannedReorderAdd[]; skipped: PlannedReorderSkip[] }
   const loadClaim = async () => idemKey
     ? db.prepare("SELECT result_json, status FROM reorder_requests WHERE user_id = ? AND idempotency_key = ?")
         .bind(user.id, idemKey).first<{ result_json: string; status: string }>()
     : null;
-  const replayResponse = async (stored: { added: unknown[]; skipped: unknown[] }) =>
-    c.json({
+  const replayResponse = async (stored: { added: unknown[]; skipped: unknown[] }) => {
+    mark("claim_lookup");
+    logTiming({ replayed: true, adds: stored.added.length, skipped: stored.skipped.length });
+    return c.json({
       added: stored.added,
       skipped: stored.skipped,
       replayed: true,
       cart: serializeCart(await loadCartState(db, user.id)),
     });
+  };
 
   let plan: PlanShape | null = null;
   const prior = await loadClaim();
@@ -1228,6 +1243,7 @@ app.post("/:id/reorder", async (c) => {
     plan = (JSON.parse(prior.result_json) as { plan: PlanShape }).plan;
   }
 
+  mark("claim_lookup");
   if (!plan) {
     const placeholders = subOrderIds.map(() => "?").join(",");
     const lineRows = await db.prepare(
@@ -1238,6 +1254,7 @@ app.post("/:id/reorder", async (c) => {
       menu_item_id: string | null; name: string; unit_price_poisha: number; qty: number;
       modifiers_json: string | null; note: string | null; restaurant_id: string;
     }>();
+    mark("lines_load");
     const sourceLines = (lineRows.results ?? []).map((r) => ({
       menuItemId: r.menu_item_id,
       name: r.name,
@@ -1260,6 +1277,7 @@ app.post("/:id/reorder", async (c) => {
       fetchIds<ReorderOptionRow>(optionIds, `SELECT id, name, price_delta_poisha FROM modifier_options WHERE id IN (${inList(optionIds)}) AND is_available = 1`),
     ]);
 
+    mark("resolve_batches");
     const cart = await ensureCart(db, user.id);
     const cartRows = await db.prepare(
       "SELECT menu_item_id, qty, modifiers_json, note FROM cart_items WHERE cart_id = ?",
@@ -1270,6 +1288,7 @@ app.post("/:id/reorder", async (c) => {
       existingQtyByMergeKey.set(key, (existingQtyByMergeKey.get(key) ?? 0) + r.qty);
     }
 
+    mark("cart_load");
     plan = planReorder({
       lines: sourceLines,
       productsById: new Map(products.map((r) => [r.id, r])),
@@ -1294,6 +1313,7 @@ app.post("/:id/reorder", async (c) => {
     }
   }
 
+  mark("plan_and_claim");
   const lineKeyOf = (add: PlannedReorderAdd) =>
     `${add.menuItemId}|${[...new Set(add.optionIds)].sort().join(",")}|${add.note ?? ""}|${add.previousUnitPricePoisha}`;
   const progress = new Set<string>();
@@ -1316,6 +1336,7 @@ app.post("/:id/reorder", async (c) => {
   });
   const added: ReturnType<typeof toAdded>[] = [];
   const skipped: PlannedReorderSkip[] = [...plan.skipped];
+  mark("execute_begin");
   for (const add of plan.adds) {
     const lineKey = lineKeyOf(add);
     if (progress.has(lineKey)) {
@@ -1361,6 +1382,7 @@ app.post("/:id/reorder", async (c) => {
     }
   }
 
+  mark("execute");
   const cartNow = await ensureCart(db, user.id);
   if (added.length > 0) await syncCartRestaurant(db, cartNow.id);
   const result = { added, skipped };
@@ -1369,7 +1391,11 @@ app.post("/:id/reorder", async (c) => {
       "UPDATE reorder_requests SET result_json = ?, status = 'complete' WHERE user_id = ? AND idempotency_key = ?",
     ).bind(JSON.stringify(result), user.id, idemKey).run();
   }
-  return c.json({ ...result, cart: serializeCart(await loadCartState(db, user.id)) });
+  mark("finalize_and_cart");
+  logTiming({ adds: result.added.length, skipped: result.skipped.length, lines: plan.adds.length + plan.skipped.length });
+  // TEMPORARY measurement surface (removed with the optimization deploy):
+  // lets the staging timing script read per-phase server durations.
+  return c.json({ ...result, cart: serializeCart(await loadCartState(db, user.id)), timing: { totalMs: Date.now() - tStart, phases } });
 });
 
 // GET /v1/orders/:id/track — latest rider GPS from the order's Durable Object (owner/admin).
