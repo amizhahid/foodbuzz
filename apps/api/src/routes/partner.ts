@@ -972,6 +972,23 @@ export async function pixabaySelectHandler(c: Context<{ Bindings: Env }>) {
   if (typeof pixabayId !== "number" || !Number.isInteger(pixabayId) || pixabayId <= 0) {
     return c.json({ error: "valid_pixabay_id_required" }, 400);
   }
+  // Idempotent import: the same Pixabay photo is stored once and shared.
+  const existing = await c.env.DB.prepare(
+    "SELECT id, pixabay_page_url, pixabay_contributor FROM menu_images WHERE pixabay_id = ? ORDER BY created_at ASC LIMIT 1",
+  ).bind(pixabayId).first<{ id: string; pixabay_page_url: string | null; pixabay_contributor: string | null }>();
+  if (existing) {
+    return c.json(
+      {
+        id: existing.id,
+        url: `/v1/partner/images/${existing.id}`,
+        pixabayId,
+        sourcePage: existing.pixabay_page_url,
+        contributor: existing.pixabay_contributor,
+        deduplicated: true,
+      },
+      200,
+    );
+  }
   const params = new URLSearchParams({ key: apiKey, id: String(pixabayId) });
   let upstream: Response;
   try {
@@ -986,6 +1003,8 @@ export async function pixabaySelectHandler(c: Context<{ Bindings: Env }>) {
       429,
     );
   }
+  // Pixabay rejects unknown ids with 400 — that's a not-found, not an outage.
+  if (upstream.status === 400) return c.json({ error: "pixabay_image_not_found" }, 404);
   if (upstream.status !== 200) return c.json({ error: "pixabay_unavailable" }, 502);
   const json = (await upstream.json().catch(() => ({}))) as { hits?: Array<Record<string, unknown>> };
   const hit = Array.isArray(json.hits) ? json.hits[0] : undefined;
