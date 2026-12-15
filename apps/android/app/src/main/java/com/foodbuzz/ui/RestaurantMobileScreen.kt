@@ -761,6 +761,21 @@ fun RestaurantMobileScreen(
         }
     }
 
+    // Pixabay picker (restaurant menu item photo): selection imports the
+    // photo into permanent FoodBuzz storage server-side and returns its URL.
+    if (showPixabayPicker) {
+        PixabayImagePickerDialog(
+            initialQuery = fName,
+            onDismiss = { showPixabayPicker = false },
+            onSelected = { url ->
+                fImageUrl = url
+                fPickedUri = null
+                showPixabayPicker = false
+            },
+        )
+    }
+
+
     if (showGroceryCategories) {
         GroceryCategoriesScreen(
             categories = categories,
@@ -800,7 +815,10 @@ fun RestaurantMobileScreen(
             onGallery = { galleryLauncher.launch("image/*") },
             onCamera = { launchCamera() },
             onRemoveImage = { fPickedUri = null; fImageUrl = "" },
-            onFindImages = { showPixabayPicker = true },
+            onFindImages = {
+                android.util.Log.d("FBPixabay", "find_images_click (restaurant form)")
+                showPixabayPicker = true
+            },
             regularPrice = fPrice, onRegularPrice = { fPrice = it },
             discountPrice = fDiscount, onDiscountPrice = { fDiscount = it },
             statusIndex = fStatus, onStatus = { fStatus = it },
@@ -2009,20 +2027,6 @@ fun RestaurantMobileScreen(
             },
         )
     }
-    // Pixabay picker (restaurant menu item photo): selection imports the
-    // photo into permanent FoodBuzz storage server-side and returns its URL.
-    if (showPixabayPicker) {
-        PixabayImagePickerDialog(
-            initialQuery = fName,
-            onDismiss = { showPixabayPicker = false },
-            onSelected = { url ->
-                fImageUrl = url
-                fPickedUri = null
-                showPixabayPicker = false
-            },
-        )
-    }
-
     confirmDeleteItem?.let { item ->
         AlertDialog(
             onDismissRequest = { confirmDeleteItem = null },

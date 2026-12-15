@@ -95,9 +95,11 @@ fun PixabayImagePickerDialog(
         val append = pageToLoad > 1
         if (append) loadingMore = true else loading = true
         error = null
+        android.util.Log.d("FBPixabay", "search_start q='$q' page=$pageToLoad")
         searchJob = scope.launch {
             try {
                 val res = ApiClient.searchPixabayImages(q, pageToLoad)
+                android.util.Log.d("FBPixabay", "search_ok page=$pageToLoad total=${res.totalHits} returned=${res.results.size}")
                 if (currentCoroutineContext().isActive) {
                     results = if (append) results + res.results else res.results
                     totalHits = res.totalHits
@@ -108,6 +110,10 @@ fun PixabayImagePickerDialog(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                android.util.Log.d(
+                    "FBPixabay",
+                    "search_error ${if (e is com.foodbuzz.data.ApiException) e.code else e.javaClass.simpleName}",
+                )
                 if (currentCoroutineContext().isActive) error = friendlyNetworkError(e)
             } finally {
                 if (currentCoroutineContext().isActive) {
@@ -119,6 +125,7 @@ fun PixabayImagePickerDialog(
     }
 
     LaunchedEffect(Unit) {
+        android.util.Log.d("FBPixabay", "dialog_opened initialQueryLen=${initialQuery.length}")
         if (initialQuery.isNotBlank()) search(1)
     }
 
@@ -149,11 +156,19 @@ fun PixabayImagePickerDialog(
                     val sel = selected ?: return@PixabayPickerContent
                     confirming = true
                     error = null
+                    android.util.Log.d("FBPixabay", "import_start pixabayId=${sel.id}")
                     scope.launch {
                         runCatching { ApiClient.selectPixabayImage(sel.id) }
-                            .onSuccess { url -> onSelected(url) }
+                            .onSuccess { url ->
+                                android.util.Log.d("FBPixabay", "import_ok urlPath=${url.take(40)}")
+                                onSelected(url)
+                            }
                             .onFailure { e ->
                                 if (e is kotlinx.coroutines.CancellationException) throw e
+                                android.util.Log.d(
+                                    "FBPixabay",
+                                    "import_error ${if (e is com.foodbuzz.data.ApiException) e.code else e.javaClass.simpleName}",
+                                )
                                 error = friendlyNetworkError(e)
                             }
                         confirming = false
