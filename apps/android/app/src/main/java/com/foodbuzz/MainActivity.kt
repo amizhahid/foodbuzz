@@ -790,7 +790,6 @@ private fun CustomerShell(
     // below) so loaded data, scroll positions and filters survive navigation.
     var visitedScreens by remember { mutableStateOf(setOf<CustomerScreen>(CustomerScreen.Home)) }
     var cartCount by remember { mutableStateOf(0) }
-    var cartRefreshTick by remember { mutableStateOf(0) }
     val exploreState = remember { ExploreFilterState() }
     val context = LocalContext.current
     var showExplainer by remember {
@@ -808,7 +807,10 @@ private fun CustomerShell(
     val promoEligible = isActive && accountRole == "customer"
     LaunchedEffect(showPromo, promoEligible) {
         if (showPromo && promoEligible && promoCoupon == null) {
-            runCatching { promoCoupon = ApiClient.fetchHomeCoupons().firstOrNull { it.type == "percent" } ?: ApiClient.fetchHomeCoupons().firstOrNull() }
+            runCatching {
+                val coupons = ApiClient.fetchHomeCoupons()
+                promoCoupon = coupons.firstOrNull { it.type == "percent" } ?: coupons.firstOrNull()
+            }
         }
     }
     val locPermissionLauncher = rememberLauncherForActivityResult(
@@ -819,15 +821,16 @@ private fun CustomerShell(
         showExplainer = false
     }
 
-    // Cart badge: fetch on first composition, whenever the cart changed
-    // (tick), or when entering Cart/Checkout — NOT on every tab switch
-    // (cart is deliberately uncached for freshness; tab switches reuse the
-    // last known count, which add-to-cart ticks keep current).
-    var lastCartTick by remember { mutableStateOf(-1) }
-    LaunchedEffect(screen, cartRefreshTick) {
-        val tickChanged = cartRefreshTick != lastCartTick
-        lastCartTick = cartRefreshTick
-        if (tickChanged || screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout) {
+    // Cart badge: screens push the count directly from their mutation
+    // responses (and optimistic updates while tapping +/-). The fetches
+    // here are only the initial load and a reconcile on entering
+    // Cart/Checkout — never on tab switches, and never a second
+    // round-trip after an add whose response already carried the count.
+    LaunchedEffect(Unit) {
+        runCatching { cartCount = ApiClient.fetchCart().itemCount }
+    }
+    LaunchedEffect(screen) {
+        if (screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout) {
             runCatching { cartCount = ApiClient.fetchCart().itemCount }
         }
     }
@@ -929,7 +932,7 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
-            onCartChanged = { cartRefreshTick++ },
+            onCartChanged = { count -> cartCount = count },
             isActive = active,
             onSearchSubmitted = { text ->
                 searchHandoffTick++
@@ -943,6 +946,7 @@ private fun CustomerShell(
             onOpenCart = { screen = CustomerScreen.Cart },
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
+            onCartCountChanged = { cartCount = it },
         )
         is CustomerScreen.Cart -> CartScreen(
             onBack = { screen = CustomerScreen.Home },
@@ -952,6 +956,7 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             isActive = active,
+            onCartCountChanged = { cartCount = it },
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
@@ -973,6 +978,7 @@ private fun CustomerShell(
             onOpenCart = { screen = CustomerScreen.Cart },
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
+            onCartCountChanged = { cartCount = it },
         )
         is CustomerScreen.Account -> com.foodbuzz.ui.AccountScreen(
             email = email,
@@ -995,7 +1001,7 @@ private fun CustomerShell(
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             initialFavouritesOnly = true,
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
-            onCartChanged = { cartRefreshTick++ },
+            onCartChanged = { count -> cartCount = count },
             isActive = active,
             onSearchSubmitted = { text ->
                 searchHandoffTick++

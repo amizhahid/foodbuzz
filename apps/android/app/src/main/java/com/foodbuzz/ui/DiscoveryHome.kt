@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,7 +78,7 @@ fun DiscoverySectionBlock(
     section: DiscoverySection,
     onOpenRestaurant: (RestaurantSummary) -> Unit,
     onOpenExplore: (sortPreset: String) -> Unit,
-    onCartChanged: () -> Unit,
+    onCartChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -111,13 +112,67 @@ fun DiscoverySectionBlock(
         minOrderPoisha = 0,
     )
 
+    // Optimistic sync (see CartQuantitySync): home-card steppers update
+    // instantly and coalesce into debounced writes; confirmed responses
+    // update the local qty/entry maps and the shell badge directly — the
+    // extra fetchCart round-trips this block used to make are gone.
+    fun applyCartLocal(cart: com.foodbuzz.data.CartState) {
+        cartQtyByItem = cart.items.groupBy { it.menuItemId }.mapValues { entry -> entry.value.sumOf { it.qty } }
+        cartEntryByItem = cart.items.associate { it.menuItemId to it.id }
+        onCartChanged(cart.itemCount)
+    }
+
+    val sectionNow by rememberUpdatedState(section)
+    val sync = remember(scope) {
+        lateinit var self: CartQuantitySync
+        self = CartQuantitySync(
+            scope = scope,
+            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
+            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
+            onConfirmed = { server -> applyCartLocal(server) },
+            onError = { e ->
+                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()
+                scope.launch {
+                    runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
+                        applyCartLocal(fresh)
+                        self.noteConfirmed(fresh)
+                    }
+                }
+            },
+            onAddError = { menuItemId, _, e ->
+                val product = sectionNow.products.firstOrNull { it.id == menuItemId }
+                if (e is ApiException && e.code == "cart_has_other_restaurant") {
+                    Toast.makeText(context, "Your cart has items from another restaurant", Toast.LENGTH_LONG).show()
+                    if (product != null) onOpenRestaurant(summaryFor(product))
+                } else {
+                    Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't add item", Toast.LENGTH_LONG).show()
+                }
+            },
+        )
+        self
+    }
+
+    fun displayedQty(product: DiscoveryProduct): Int {
+        val confirmed = cartQtyByItem[product.id] ?: 0
+        val entryId = cartEntryByItem[product.id]
+        return if (entryId != null) sync.displayedQtyByCartId(entryId, confirmed)
+        else sync.optimisticAdds[product.id] ?: confirmed
+    }
+
     fun addProduct(product: DiscoveryProduct, qty: Int, note: String?, optionIds: List<String>) {
+        if (optionIds.isEmpty() && note.isNullOrBlank()) {
+            // Optimistic fast path; dialog adds (modifiers/note) keep the
+            // confirmed-response flow below.
+            val entryId = cartEntryByItem[product.id]
+            if (entryId != null) sync.setQty(entryId, displayedQty(product) + qty)
+            else sync.tapAdd(product.id, displayedQty(product), qty)
+            return
+        }
         scope.launch {
             try {
-                ApiClient.addToCart(product.id, qty, note, optionIds)
+                val cart = ApiClient.addToCart(product.id, qty, note, optionIds)
+                applyCartLocal(cart)
                 Toast.makeText(context, "Added to cart", Toast.LENGTH_SHORT).show()
-                refreshCart()
-                onCartChanged()
             } catch (e: ApiException) {
                 if (e.code == "cart_has_other_restaurant") {
                     Toast.makeText(context, "Your cart has items from another restaurant", Toast.LENGTH_LONG).show()
@@ -132,19 +187,12 @@ fun DiscoverySectionBlock(
     }
 
     fun stepProduct(product: DiscoveryProduct, delta: Int) {
-        if (delta > 0) {
-            addProduct(product, 1, null, emptyList())
-            return
-        }
         val entryId = cartEntryByItem[product.id]
-        val current = cartQtyByItem[product.id] ?: 0
-        if (entryId == null || current <= 0) return
-        scope.launch {
-            runCatching {
-                ApiClient.patchCartItem(entryId, current - 1)
-                refreshCart()
-                onCartChanged()
-            }
+        val displayed = displayedQty(product)
+        if (entryId != null && cartQtyByItem[product.id] != null) {
+            sync.tap(entryId, displayed, delta)
+        } else {
+            sync.tapAdd(product.id, displayed, delta)
         }
     }
 
@@ -265,7 +313,7 @@ fun DiscoverySectionBlock(
                                     Box(modifier = Modifier.weight(1f)) {
                                         DiscoveryProductCard(
                                             product = product,
-                                            cartQty = cartQtyByItem[product.id] ?: 0,
+                                            cartQty = displayedQty(product),
                                             onAdd = { onAddClicked(product) },
                                             onIncrement = { stepProduct(product, 1) },
                                             onDecrement = { stepProduct(product, -1) },
@@ -282,7 +330,7 @@ fun DiscoverySectionBlock(
                         items(section.products, key = { it.id }) { product ->
                             DiscoveryProductCard(
                                 product = product,
-                                cartQty = cartQtyByItem[product.id] ?: 0,
+                                cartQty = displayedQty(product),
                                 onAdd = { onAddClicked(product) },
                                 onIncrement = { stepProduct(product, 1) },
                                 onDecrement = { stepProduct(product, -1) },
@@ -303,7 +351,7 @@ fun DiscoverySectionBlock(
                         items(section.products, key = { it.id }) { product ->
                             DiscoveryProductCard(
                                 product = product,
-                                cartQty = cartQtyByItem[product.id] ?: 0,
+                                cartQty = displayedQty(product),
                                 onAdd = { onAddClicked(product) },
                                 onIncrement = { stepProduct(product, 1) },
                                 onDecrement = { stepProduct(product, -1) },

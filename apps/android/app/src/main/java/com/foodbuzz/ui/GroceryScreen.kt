@@ -72,6 +72,7 @@ fun GroceryScreen(
     onOpenCart: () -> Unit,
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
+    onCartCountChanged: (Int) -> Unit = {},
 ) {
     var shops by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var featuredShop by remember { mutableStateOf<RestaurantSummary?>(null) }
@@ -476,10 +477,13 @@ fun GroceryScreen(
                                                     .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
                                                     .clickable(enabled = busyItemId != item.id) {
                                                         busyItemId = item.id
+                                                        // Optimistic confirmation: the note shows now; the
+                                                        // badge follows the confirmed response below.
+                                                        addedNote = "${item.name} added — tap Carts to check out"
                                                         scope.launch {
                                                             try {
-                                                                ApiClient.addToCart(item.id, 1, null, emptyList())
-                                                                addedNote = "${item.name} added — tap Carts to check out"
+                                                                val cart = ApiClient.addToCart(item.id, 1, null, emptyList())
+                                                                onCartCountChanged(cart.itemCount)
                                                             } catch (e: ApiException) {
                                                                 addedNote = friendlyError(e.code)
                                                             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {

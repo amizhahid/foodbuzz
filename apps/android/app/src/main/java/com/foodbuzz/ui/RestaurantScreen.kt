@@ -69,6 +69,8 @@ import com.foodbuzz.data.CartItem
 import com.foodbuzz.data.MenuData
 import com.foodbuzz.data.MenuItem
 import com.foodbuzz.data.ReviewsData
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 private data class PendingAdd(
@@ -154,12 +156,11 @@ fun RestaurantScreen(
     onOpenCart: () -> Unit,
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
+    onCartCountChanged: (Int) -> Unit = {},
 ) {
     var menu by remember { mutableStateOf<MenuData?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var cartCount by remember { mutableStateOf(0) }
-    var cartSubtotal by remember { mutableStateOf(0) }
     var cartByMenuItem by remember { mutableStateOf<Map<String, CartItem>>(emptyMap()) }
     var isFavourite by remember { mutableStateOf(false) }
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
@@ -183,11 +184,60 @@ fun RestaurantScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    // Optimistic quantity sync (see CartQuantitySync): stepper taps render
+    // instantly and coalesce into debounced writes; confirmed responses
+    // reconcile through applyCart. Declared before applyCart's first
+    // invocations; callbacks only fire after composition settles.
+    lateinit var cartSync: CartQuantitySync
+
     fun applyCart(cart: com.foodbuzz.data.CartState) {
-        cartCount = cart.itemCount
-        cartSubtotal = cart.subtotalPoisha
         cartByMenuItem = cart.items.associateBy { it.menuItemId }
+        cartSync.noteConfirmed(cart)
     }
+
+    val sync = remember(scope) {
+        lateinit var self: CartQuantitySync
+        fun reconcileFromServer(errorText: String) {
+            error = errorText
+            scope.launch {
+                runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
+                    applyCart(fresh)
+                    if (cartSync.optimisticQty.isEmpty() && cartSync.optimisticAdds.isEmpty()) {
+                        self.reconcile(fresh)
+                    } else {
+                        self.noteConfirmed(fresh)
+                    }
+                }
+            }
+        }
+        self = CartQuantitySync(
+            scope = scope,
+            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
+            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
+            onConfirmed = { server -> applyCart(server) },
+            onError = { e ->
+                reconcileFromServer(if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart")
+            },
+            onAddError = { menuItemId, attemptedDelta, e ->
+                if (e is ApiException && e.code == "cart_has_other_restaurant") {
+                    pendingAdd = PendingAdd(menuItemId, attemptedDelta, null, emptyList())
+                } else {
+                    reconcileFromServer(if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't add item")
+                }
+            },
+        )
+        cartSync = self
+        self
+    }
+
+    fun displayedQty(menuItemId: String): Int =
+        cartByMenuItem[menuItemId]?.let { sync.displayedQty(it) } ?: sync.optimisticAdds[menuItemId] ?: 0
+
+    val priceByMenuItemId = remember(menu?.items) { menu?.items?.associate { it.id to it.pricePoisha } ?: emptyMap() }
+    val tickerCount = cartByMenuItem.values.sumOf { sync.displayedQty(it) } + sync.optimisticAdds.values.sumOf { it }
+    val tickerSubtotal = cartByMenuItem.values.sumOf { sync.displayedQty(it) * it.unitPricePoisha } +
+        sync.optimisticAdds.entries.sumOf { (menuId, q) -> q * (priceByMenuItemId[menuId] ?: 0) }
+    LaunchedEffect(tickerCount) { onCartCountChanged(tickerCount) }
 
     suspend fun performAdd(pending: PendingAdd) {
         try {
@@ -207,31 +257,29 @@ fun RestaurantScreen(
     }
 
     fun addItem(item: MenuItem, qty: Int, note: String?, optionIds: List<String>) {
+        if (optionIds.isEmpty() && note.isNullOrBlank()) {
+            // Optimistic fast path (no modifier dialog): stepper/ticker
+            // update instantly; the POST coalesces in the sync controller.
+            error = null
+            val existing = cartByMenuItem[item.id]
+            if (existing != null) {
+                sync.setQty(existing.id, sync.displayedQty(existing) + qty)
+            } else {
+                sync.tapAdd(item.id, sync.optimisticAdds[item.id] ?: 0, qty)
+            }
+            return
+        }
         val pending = PendingAdd(item.id, qty, note, optionIds)
         scope.launch { performAdd(pending) }
     }
 
     fun changeQty(item: MenuItem, delta: Int) {
+        error = null
         val existing = cartByMenuItem[item.id]
-        scope.launch {
-            error = null
-            try {
-                val cart = if (existing == null) {
-                    if (delta > 0) ApiClient.addToCart(item.id, delta, null, emptyList())
-                    else ApiClient.fetchCart()
-                } else {
-                    ApiClient.patchCartItem(existing.id, existing.qty + delta)
-                }
-                applyCart(cart)
-            } catch (e: ApiException) {
-                if (e.code == "cart_has_other_restaurant") {
-                    pendingAdd = PendingAdd(item.id, delta, null, emptyList())
-                } else {
-                    error = friendlyError(e.code)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't update cart"
-            }
+        if (existing != null) {
+            sync.tap(existing.id, sync.displayedQty(existing), delta)
+        } else {
+            sync.tapAdd(item.id, sync.optimisticAdds[item.id] ?: 0, delta)
         }
     }
 
@@ -271,8 +319,15 @@ fun RestaurantScreen(
     LaunchedEffect(Unit) {
         try {
             menu = ApiClient.fetchMenu(restaurantId)
-            runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId) }
-            runCatching { restaurantCoupons = ApiClient.fetchRestaurantCoupons(restaurantId) }
+            // Reviews/coupons are below-fold data: fetch concurrently
+            // instead of sequentially behind the menu response.
+            val (reviews, coupons) = coroutineScope {
+                val reviewsD = async { runCatching { ApiClient.fetchRestaurantReviews(restaurantId) }.getOrNull() }
+                val couponsD = async { runCatching { ApiClient.fetchRestaurantCoupons(restaurantId) }.getOrNull() }
+                reviewsD.await() to couponsD.await()
+            }
+            reviewsData = reviews
+            restaurantCoupons = coupons ?: emptyList()
         } catch (e: ApiException) {
             error = friendlyError(e.code)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -280,9 +335,21 @@ fun RestaurantScreen(
         } finally {
             loading = false
         }
-        runCatching {
-            applyCart(ApiClient.fetchCart())
-            isFavourite = ApiClient.fetchFavourites().any { it.id == restaurantId }
+        // Cart + favourite state lands async in parallel; neither blocks
+        // the menu render, and a fast tap before they arrive keeps its
+        // optimistic override (reconcile only when nothing is pending).
+        scope.launch {
+            coroutineScope {
+                val cartD = async { runCatching { ApiClient.fetchCart() }.getOrNull() }
+                val favD = async {
+                    runCatching { ApiClient.fetchFavourites().any { it.id == restaurantId } }.getOrDefault(false)
+                }
+                cartD.await()?.let { fresh ->
+                    applyCart(fresh)
+                    if (sync.optimisticQty.isEmpty() && sync.optimisticAdds.isEmpty()) sync.reconcile(fresh)
+                }
+                isFavourite = favD.await()
+            }
         }
     }
 
@@ -600,7 +667,7 @@ fun RestaurantScreen(
                                         items(recommended.chunked(2), key = { rowItems -> "rec-" + rowItems.first().id }) { pair ->
                                             MenuGridRow(
                                                 items = pair,
-                                                cartByMenuItem = cartByMenuItem,
+                                                qtyFor = { displayedQty(it) },
                                                 onAddItem = onAddItem,
                                                 onIncrement = { changeQty(it, 1) },
                                                 onDecrement = { changeQty(it, -1) },
@@ -610,7 +677,7 @@ fun RestaurantScreen(
                                         items(recommended, key = { "rec-" + it.id }) { item ->
                                             MenuItemRow(
                                                 item = item,
-                                                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                                                cartQty = displayedQty(item.id),
                                                 onAdd = { onAddItem(item) },
                                                 onIncrement = { changeQty(item, 1) },
                                                 onDecrement = { changeQty(item, -1) },
@@ -628,7 +695,7 @@ fun RestaurantScreen(
                                         items(sectionItems.chunked(2), key = { rowItems -> "$title-" + rowItems.first().id }) { pair ->
                                             MenuGridRow(
                                                 items = pair,
-                                                cartByMenuItem = cartByMenuItem,
+                                                qtyFor = { displayedQty(it) },
                                                 onAddItem = onAddItem,
                                                 onIncrement = { changeQty(it, 1) },
                                                 onDecrement = { changeQty(it, -1) },
@@ -638,7 +705,7 @@ fun RestaurantScreen(
                                         items(sectionItems, key = { it.id }) { item ->
                                             MenuItemRow(
                                                 item = item,
-                                                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                                                cartQty = displayedQty(item.id),
                                                 onAdd = { onAddItem(item) },
                                                 onIncrement = { changeQty(item, 1) },
                                                 onDecrement = { changeQty(item, -1) },
@@ -771,7 +838,7 @@ fun RestaurantScreen(
             }
         }
 
-        if (cartSubtotal > 0) {
+        if (tickerSubtotal > 0) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -786,7 +853,7 @@ fun RestaurantScreen(
                     FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color(0xFF390014), size = 21.dp)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "View Cart ($cartCount)  •  ${formatTaka(cartSubtotal)}",
+                        "View Cart ($tickerCount)  •  ${formatTaka(tickerSubtotal)}",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp,
                         color = Color(0xFF390014),
@@ -1205,7 +1272,7 @@ private fun MenuItemGridCard(
 @Composable
 private fun MenuGridRow(
     items: List<MenuItem>,
-    cartByMenuItem: Map<String, CartItem>,
+    qtyFor: (String) -> Int,
     onAddItem: (MenuItem) -> Unit,
     onIncrement: (MenuItem) -> Unit,
     onDecrement: (MenuItem) -> Unit,
@@ -1214,7 +1281,7 @@ private fun MenuGridRow(
         items.forEach { item ->
             MenuItemGridCard(
                 item = item,
-                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                cartQty = qtyFor(item.id),
                 modifier = Modifier.weight(1f),
                 onAdd = { onAddItem(item) },
                 onIncrement = { onIncrement(item) },

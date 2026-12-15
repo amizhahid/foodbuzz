@@ -152,7 +152,7 @@ fun HomeScreen(
     onOpenGrocery: (() -> Unit)? = null,
     initialFavouritesOnly: Boolean = false,
     onOpenExplore: (String) -> Unit = {},
-    onCartChanged: () -> Unit = {},
+    onCartChanged: (Int) -> Unit = {},
     isActive: Boolean = true,
     onSearchSubmitted: (String) -> Unit = {},
 ) {

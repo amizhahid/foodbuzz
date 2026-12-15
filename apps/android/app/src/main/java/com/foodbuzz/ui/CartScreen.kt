@@ -67,6 +67,7 @@ fun CartScreen(
     onOpenAccount: (() -> Unit)? = null,
     onOpenRestaurant: ((String, String) -> Unit)? = null,
     isActive: Boolean = true,
+    onCartCountChanged: (Int) -> Unit = {},
 ) {
     var cart by remember { mutableStateOf<CartState?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -77,6 +78,38 @@ fun CartScreen(
     var noteDraft by remember { mutableStateOf("") }
     var deliverTo by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    // Optimistic quantity sync: taps render instantly (quantity, line
+    // total, subtotal, badge) and coalesce into one debounced PATCH per
+    // item; server responses reconcile through onConfirmed. Promo/note
+    // operations flush pending quantities first, then reconcile wholesale.
+    val sync = remember(scope) {
+        lateinit var self: CartQuantitySync
+        self = CartQuantitySync(
+            scope = scope,
+            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
+            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
+            onConfirmed = { server ->
+                cart = server
+                onCartCountChanged(server.itemCount)
+            },
+            onError = { e ->
+                error = if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart"
+                scope.launch {
+                    runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
+                        cart = fresh
+                        self.reconcile(fresh)
+                        onCartCountChanged(fresh.itemCount)
+                    }
+                }
+            },
+        )
+        self
+    }
+
+    // Badge follows the displayed (optimistic) count immediately.
+    val badgeCount = cart?.let { c -> c.items.sumOf { sync.optimisticQty[it.id] ?: it.qty } }
+    LaunchedEffect(badgeCount) { badgeCount?.let(onCartCountChanged) }
 
     fun reload() {
         scope.launch {
@@ -102,6 +135,7 @@ fun CartScreen(
                     error = "Cart is taking too long to load. Check your connection and retry."
                 } else {
                     cart = loaded
+                    sync.reconcile(loaded)
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
@@ -118,7 +152,12 @@ fun CartScreen(
             busy = true
             error = null
             try {
-                cart = block()
+                // Settle pending optimistic quantities first so the
+                // wholesale response cannot silently drop a queued tap.
+                runCatching { sync.flush() }
+                val result = block()
+                cart = result
+                sync.reconcile(result)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -151,7 +190,7 @@ fun CartScreen(
         ErrorText(error)
         Spacer(Modifier.height(4.dp))
 
-        val current = cart
+        val current = cart?.withOptimisticQtys(sync.optimisticQty)
         when {
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
             current == null && error != null -> {
@@ -269,14 +308,14 @@ fun CartScreen(
                             items(biz.items, key = { it.id }) { item ->
                                 CartItemCard(
                                     item = item,
-                                    busy = busy,
+                                    syncPending = sync.optimisticQty.containsKey(item.id),
                                     onAddNote = {
                                         noteEditingItemId = item.id
                                         noteDraft = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: ""
                                     },
-                                    onMinus = { runBusy { ApiClient.patchCartItem(item.id, item.qty - 1) } },
-                                    onPlus = { runBusy { ApiClient.patchCartItem(item.id, item.qty + 1) } },
-                                    onRemove = { runBusy { ApiClient.patchCartItem(item.id, 0) } },
+                                    onMinus = { error = null; sync.tap(item.id, item.qty, -1) },
+                                    onPlus = { error = null; sync.tap(item.id, item.qty, 1) },
+                                    onRemove = { error = null; sync.setQty(item.id, 0) },
                                 )
                             }
                         }
@@ -284,14 +323,14 @@ fun CartScreen(
                         items(current.items, key = { it.id }) { item ->
                             CartItemCard(
                                 item = item,
-                                busy = busy,
+                                syncPending = sync.optimisticQty.containsKey(item.id),
                                 onAddNote = {
                                     noteEditingItemId = item.id
                                     noteDraft = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: ""
                                 },
-                                onMinus = { runBusy { ApiClient.patchCartItem(item.id, item.qty - 1) } },
-                                onPlus = { runBusy { ApiClient.patchCartItem(item.id, item.qty + 1) } },
-                                onRemove = { runBusy { ApiClient.patchCartItem(item.id, 0) } },
+                                onMinus = { error = null; sync.tap(item.id, item.qty, -1) },
+                                onPlus = { error = null; sync.tap(item.id, item.qty, 1) },
+                                onRemove = { error = null; sync.setQty(item.id, 0) },
                             )
                         }
                     }
@@ -365,7 +404,14 @@ fun CartScreen(
                 }
                 Spacer(Modifier.height(14.dp))
                 Button(
-                    onClick = onCheckout,
+                    onClick = {
+                        // Settle queued quantity writes first; checkout
+                        // revalidates server-side regardless.
+                        scope.launch {
+                            runCatching { sync.flush() }
+                            onCheckout()
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = Maroon),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.fillMaxWidth().height(54.dp),
@@ -482,7 +528,7 @@ internal fun CartBusinessHeader(biz: com.foodbuzz.data.CartBusiness) {
 @Composable
 private fun CartItemCard(
     item: com.foodbuzz.data.CartItem,
-    busy: Boolean,
+    syncPending: Boolean,
     onAddNote: () -> Unit,
     onMinus: () -> Unit,
     onPlus: () -> Unit,
@@ -554,13 +600,13 @@ private fun CartItemCard(
                                     }
                                     Spacer(Modifier.height(10.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        StepperButton("−", enabled = !busy) { onMinus() }
+                                        StepperButton("−", enabled = true) { onMinus() }
                                         Text("${item.qty}", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 12.dp))
-                                        StepperButton("+", enabled = !busy && item.qty < 20) { onPlus() }
+                                        StepperButton("+", enabled = item.qty < CART_MAX_QTY) { onPlus() }
                                         Spacer(Modifier.weight(1f))
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.clickable(enabled = !busy) { onRemove() }.padding(6.dp),
+                                            modifier = Modifier.clickable { onRemove() }.padding(6.dp),
                                         ) {
                                             FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 16.dp)
                                             Spacer(Modifier.width(4.dp))
