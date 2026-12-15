@@ -1966,6 +1966,46 @@ async function flagPrepaidRefundDue(
   }
 }
 
+/**
+ * Single (non-parent) prepaid refund obligation: a verified bkash/nagad
+ * payment whose order was then rejected/cancelled. Singles cannot store
+ * payment_status='refund_due' (the 0001 CHECK enum has no such value and
+ * the table cannot be rebuilt safely on D1), so the obligation is
+ * DERIVED: verified claim + terminal rejected/cancelled status + no
+ * wallet refund_credit yet (see admin refund-complete). This helper
+ * records the audit event in the CALLER's batch, atomically with the
+ * reject/cancel; the wallet credit happens only at admin confirmation,
+ * mirroring the parent lifecycle. Wallet-paid and COD singles never
+ * flag here (wallet settles via reversal entries).
+ */
+export async function singlePrepaidRefundStatements(
+  db: D1Database,
+  order: { id: string; payment_method: string; tender_type?: string | null; payment_status: string; status: string },
+  now: number,
+): Promise<{ statements: D1PreparedStatement[]; claimAmountPoisha: number; claimId: string | null }> {
+  const tender = order.tender_type ?? order.payment_method;
+  if (tender === "cod" || tender === "wallet" || order.payment_status !== "paid") {
+    return { statements: [], claimAmountPoisha: 0, claimId: null };
+  }
+  const claim = await db.prepare(
+    "SELECT id, amount_poisha FROM payment_claims WHERE order_id = ? AND status = 'verified' ORDER BY created_at DESC LIMIT 1",
+  ).bind(order.id).first<{ id: string; amount_poisha: number }>();
+  if (!claim || claim.amount_poisha <= 0) return { statements: [], claimAmountPoisha: 0, claimId: null };
+  return {
+    claimAmountPoisha: claim.amount_poisha,
+    claimId: claim.id,
+    statements: [
+      db.prepare(
+        "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, ?, ?, 'system', NULL, ?)",
+      ).bind(
+        randomId(), order.id, order.status,
+        `Refund due: customer paid ${claim.amount_poisha} but the order will not be fulfilled (wallet credit on admin confirmation)`,
+        now,
+      ),
+    ],
+  };
+}
+
 /** Serializes a parent delivery in the legacy order shape (old clients stay safe). */
 export async function serializeParentAsOrder(
   db: D1Database,

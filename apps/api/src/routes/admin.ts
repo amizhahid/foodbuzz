@@ -3,7 +3,7 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
-import { serializeOrder, serializeOrders, loadParentOrder, serializeParentAsOrder, recomputeParentStatus, recomputeParentTotals, restockOrderStock } from "./orders";
+import { serializeOrder, serializeOrders, loadParentOrder, serializeParentAsOrder, recomputeParentStatus, recomputeParentTotals, restockOrderStock, singlePrepaidRefundStatements } from "./orders";
 import { cancelActiveOffer, createNextOffer, expireAndAdvance, getAssignmentView } from "../lib/assignment";
 import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
@@ -527,6 +527,16 @@ app.post("/orders/:id/cancel", async (c) => {
     c.env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, targetId),
     eventStatement(c.env.DB, targetId, "cancelled", reason, "admin", user.id, now),
   ];
+  if (!parentOrderId) {
+    const flag = await singlePrepaidRefundStatements(c.env.DB, {
+      id: targetId,
+      payment_method: String(order.payment_method),
+      tender_type: (order.tender_type as string | null) ?? null,
+      payment_status: String(order.payment_status),
+      status: String(order.status),
+    }, now);
+    cancelStmts.push(...flag.statements);
+  }
   if (!parentOrderId && (order.tender_type ?? order.payment_method) === "wallet" && order.payment_status === "paid") {
     const debitAmt = await debitAmountForOrder(c.env.DB, targetId);
     if (debitAmt > 0) {
@@ -561,8 +571,58 @@ app.post("/orders/:id/refund-complete", async (c) => {
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const parent = await loadParentOrder(c.env.DB, await resolveDeliveryTargetId(c.env.DB, c.req.param("id")));
   if (!parent) {
-    const legacy = await c.env.DB.prepare("SELECT id FROM orders WHERE id = ?").bind(c.req.param("id")).first<{ id: string }>();
-    return c.json({ error: legacy ? "not_parent_order" : "order_not_found" }, legacy ? 409 : 404);
+    // Single prepaid order: same lifecycle as parents — a verified
+    // bkash/nagad payment on an order that will not be fulfilled is
+    // flagged refund_due at reject/cancel time and credited here.
+    const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ?")
+      .bind(c.req.param("id")).first<Record<string, unknown>>();
+    if (!order) return c.json({ error: "order_not_found" }, 404);
+    if (order.parent_order_id) {
+      return c.json({ error: "not_parent_order", detail: "Complete the refund on the parent order" }, 409);
+    }
+    // Derived obligation (singles cannot store 'refund_due' — see
+    // singlePrepaidRefundStatements): prepaid tender + still 'paid' +
+    // terminal rejected/cancelled. CAS below (paid→refunded) is the
+    // exactly-once guard against concurrent completions.
+    const tenderS = (order.tender_type as string | null) ?? String(order.payment_method);
+    if (
+      tenderS === "cod" || tenderS === "wallet" ||
+      order.payment_status !== "paid" ||
+      !["rejected", "cancelled"].includes(String(order.status))
+    ) {
+      return c.json({ error: "payment_not_refund_due", paymentStatus: order.payment_status }, 409);
+    }
+    const bodyS = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const noteS = typeof bodyS.note === "string" && bodyS.note.trim() ? bodyS.note.trim().slice(0, 200) : "Refund credited to FoodBuzz Wallet";
+    const nowS = Date.now();
+    const claimS = await c.env.DB.prepare(
+      "SELECT id, amount_poisha FROM payment_claims WHERE order_id = ? AND status = 'verified' ORDER BY created_at DESC LIMIT 1",
+    ).bind(order.id).first<{ id: string; amount_poisha: number }>();
+    const deltaS = claimS?.amount_poisha ?? 0;
+    const resS = await c.env.DB.prepare(
+      "UPDATE orders SET payment_status = 'refunded', updated_at = ? WHERE id = ? AND payment_status = 'paid'",
+    ).bind(nowS, order.id).run();
+    if ((resS.meta?.changes ?? 0) === 0) {
+      return c.json({ error: "payment_not_refund_due" }, 409);
+    }
+    const stmtsS: D1PreparedStatement[] = [];
+    let walletCreditedS = 0;
+    if (deltaS > 0) {
+      await ensureWalletAccount(c.env.DB, String(order.user_id));
+      const refundIdS = randomId();
+      stmtsS.push(c.env.DB.prepare(
+        "INSERT INTO refunds (id, order_id, payment_claim_id, method, amount_poisha, trx_id, status, processed_by, created_at) VALUES (?, ?, ?, 'wallet', ?, NULL, 'completed', ?, ?)",
+      ).bind(refundIdS, order.id, claimS?.id ?? null, deltaS, user.id, nowS));
+      stmtsS.push(creditEntryStatement(c.env.DB, String(order.user_id), {
+        kind: "refund_credit", amountPoisha: deltaS,
+        sourceKey: `refund:order:${order.id}`, orderId: String(order.id), refundId: refundIdS,
+      }));
+      walletCreditedS = deltaS;
+    }
+    stmtsS.push(eventStatement(c.env.DB, String(order.id), String(order.status), `Refund credited to FoodBuzz Wallet: ${noteS}${deltaS > 0 ? ` (credited ${deltaS} poisha)` : ""}`, "admin", user.id, nowS));
+    await c.env.DB.batch(stmtsS);
+    pushInBackground(c, sendPushToUser(c.env.DB, c.env, String(order.user_id), "Refund credited", "Your prepaid refund has been credited to your FoodBuzz Wallet", { orderId: String(order.id), type: "refund_completed" }));
+    return c.json({ order: await serializeOrder(c.env.DB, String(order.id)), refundDeltaPoisha: deltaS, walletCreditedPoisha: walletCreditedS });
   }
   if (parent.payment_status !== "refund_due") {
     return c.json({ error: "payment_not_refund_due", paymentStatus: parent.payment_status }, 409);

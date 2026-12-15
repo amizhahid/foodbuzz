@@ -3,7 +3,7 @@ import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
-import { serializeOrder, serializeOrders, recomputeParentStatus, recomputeParentTotals, restockOrderStock } from "./orders";
+import { serializeOrder, serializeOrders, recomputeParentStatus, recomputeParentTotals, restockOrderStock, singlePrepaidRefundStatements } from "./orders";
 import { createNextOffer } from "../lib/assignment";
 import { creditEntryStatement, debitAmountForOrder, ensureWalletAccount } from "../lib/wallet";
 import {
@@ -778,6 +778,19 @@ app.post("/orders/:id/transition", async (c) => {
     statements.push(
       c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, orderId),
     );
+  }
+  if (action === "reject" && !order.parent_order_id) {
+    // Prepaid single: verified payment on an order that will not be
+    // fulfilled becomes a wallet refund obligation (flagged atomically
+    // with the rejection; credited at admin refund-complete).
+    const flag = await singlePrepaidRefundStatements(c.env.DB, {
+      id: orderId,
+      payment_method: String(order.payment_method),
+      tender_type: (order.tender_type as string | null) ?? null,
+      payment_status: String(order.payment_status),
+      status: String(order.status),
+    }, now);
+    statements.push(...flag.statements);
   }
   if (action === "reject" && (order.tender_type ?? order.payment_method) === "wallet" && !order.parent_order_id) {
     // Single-order wallet reversal (parent subs settle via the

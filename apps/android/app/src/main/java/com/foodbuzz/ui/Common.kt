@@ -84,6 +84,7 @@ fun paymentStatusLabel(status: String): String = when (status) {
     "pending_verification" -> "bKash/Nagad payment under verification"
     "paid" -> "Paid"
     "refunded" -> "Refunded"
+    "refund_due" -> "Refund due"
     else -> status
 }
 
