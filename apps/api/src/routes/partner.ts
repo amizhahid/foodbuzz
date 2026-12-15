@@ -714,9 +714,19 @@ app.post("/orders/:id/transition", async (c) => {
   if (action === "accept" && order.payment_method !== "cod" && order.payment_status !== "paid") {
     return c.json({ error: "payment_not_verified" }, 409);
   }
-  if (action === "handover") {
-    if (order.delivery_type !== "restaurant") return c.json({ error: "platform_delivery_use_rider_app" }, 409);
-    if (!order.restaurant_rider_name) return c.json({ error: "assign_rider_first" }, 422);
+  // Platform-delivery orders move only through the assigned rider after
+  // "ready": partners must not forge pickup/delivery progression via
+  // direct API calls. Restaurant-delivery orders keep the full partner
+  // lifecycle (own rider handover → on-the-way → delivered) below.
+  // See docs/partner-delivery-authorization.md.
+  if (
+    (action === "handover" || action === "on-the-way" || action === "delivered") &&
+    order.delivery_type === "platform"
+  ) {
+    return c.json({ error: "platform_delivery_use_rider_app" }, 409);
+  }
+  if (action === "handover" && !order.restaurant_rider_name) {
+    return c.json({ error: "assign_rider_first" }, 422);
   }
   if (!canTransition(String(order.status), toStatus)) {
     return c.json({ error: "invalid_status_transition", from: order.status, to: toStatus }, 409);
@@ -739,6 +749,15 @@ app.post("/orders/:id/transition", async (c) => {
   if (action === "accept" && typeof b.prepTimeMin === "number") {
     statements.push(
       c.env.DB.prepare("UPDATE orders SET prep_time_min = ? WHERE id = ?").bind(b.prepTimeMin, orderId),
+    );
+  }
+  // COD cash is collected by the restaurant's own rider at the door:
+  // settle in the same batch as the delivered transition so status and
+  // payment can never diverge (mirrors the rider deliver path; platform
+  // orders cannot reach this action any more — see guard above).
+  if (action === "delivered" && order.payment_method === "cod" && order.payment_status === "cod_due") {
+    statements.push(
+      c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, orderId),
     );
   }
   await c.env.DB.batch(statements);
