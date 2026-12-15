@@ -59,6 +59,8 @@ private val POPULAR_RESTAURANT_SEARCHES = listOf("biryani", "burger", "pizza", "
 private val POPULAR_SHOP_SEARCHES = listOf("chips", "biscuit", "coffee", "drinks", "snacks")
 
 /** Search tab (foodpanda-style): cuisines, featured, popular searches, results. */
+private val SearchThumbBrush = Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))
+
 @Composable
 fun SearchScreen(
     onOpenRestaurant: (RestaurantSummary) -> Unit,
@@ -442,7 +444,7 @@ fun SearchScreen(
                                             ) {
                                                 Box(
                                                     modifier = Modifier.fillMaxWidth().height(92.dp)
-                                                        .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                                        .background(SearchThumbBrush),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 48.dp)
@@ -576,7 +578,7 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
     ) {
         Box(
             modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
-                .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                .background(SearchThumbBrush),
             contentAlignment = Alignment.Center,
         ) {
             FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 32.dp)

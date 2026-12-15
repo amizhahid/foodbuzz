@@ -73,6 +73,8 @@ internal fun offerHeadline(offer: DiscoveryOffer): String =
  * carousels and the late-night banner. Rendered from the single
  * GET /v1/discovery/home payload; empty sections never reach here.
  */
+private val PromoFreeDeliveryBrush = Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+
 @Composable
 fun DiscoverySectionBlock(
     section: DiscoverySection,
@@ -673,7 +675,7 @@ internal fun DiscoveryPromoCard(
             .width(248.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(
-                if (promo.type == "free_delivery") Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+                if (promo.type == "free_delivery") PromoFreeDeliveryBrush
                 else MaroonGradient,
             )
             .clickable { onClick() }

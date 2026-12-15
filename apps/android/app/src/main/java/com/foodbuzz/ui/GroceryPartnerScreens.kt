@@ -750,6 +750,7 @@ fun GroceryProductFormScreen(
     onSave: (GroceryProductDraft) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
     var description by remember(initial?.id) { mutableStateOf(initial?.description ?: "") }
     var categoryId by remember(initial?.id) { mutableStateOf(initial?.categoryId) }
@@ -773,7 +774,7 @@ fun GroceryProductFormScreen(
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             pickedUri = uri
-            pickedBytes = runCatching { compressImage(context, uri) }.getOrNull()
+            scope.launch { pickedBytes = runCatching { compressImageAsync(context, uri) }.getOrNull() }
             pixabayUrl = null
             removeImage = false
         }
@@ -1052,6 +1053,7 @@ fun GroceryCategoriesScreen(
     onDeleteCategory: (MenuCategory) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<MenuCategory?>(null) }
     var confirmDelete by remember { mutableStateOf<MenuCategory?>(null) }
@@ -1061,7 +1063,7 @@ fun GroceryCategoriesScreen(
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            dialogBytes = runCatching { compressImage(context, uri) }.getOrNull()
+            scope.launch { dialogBytes = runCatching { compressImageAsync(context, uri) }.getOrNull() }
         }
     }
 

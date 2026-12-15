@@ -31,7 +31,12 @@ class FoodBuzzApp : Application(), ImageLoaderFactory {
             .build()
         return ImageLoader.Builder(this)
             .okHttpClient(okHttpClient)
-            .crossfade(true)
+            // No crossfade: during fling scrolling dozens of thumbnails
+            // fade in simultaneously (pure overdraw on budget GPUs).
+            // Decode sizing already follows layout constraints via
+            // Coil's ConstraintsSizeResolver, so this only drops the
+            // animation, not image quality or caching.
+            .crossfade(false)
             .build()
     }
 

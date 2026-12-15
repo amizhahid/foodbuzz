@@ -63,6 +63,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private val GROCERY_CATEGORIES = listOf("All", "Grocery", "Convenience", "Health & Beauty", "Pet Shop", "Fresh Mart")
 
+// Shared brush instances: allocating a gradient per list item per
+// recomposition churns shader objects during scroll; these are constant.
+private val GroceryPlaceholderBrush = Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))
+private val GroceryGoldOrangeBrush = Brush.horizontalGradient(listOf(BrandGold, BrandOrange))
+private val ShopThumbBrush = Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))
+
 /**
  * Grocery tab (foodpanda-style): shop-style browsing over the same catalog —
  * restaurants act as shops and their menu items as products, added to the
@@ -460,7 +466,7 @@ fun GroceryScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier.fillMaxWidth().height(94.dp)
-                                                    .background(Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))),
+                                                    .background(GroceryPlaceholderBrush),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Color.White, size = 44.dp)
@@ -489,7 +495,7 @@ fun GroceryScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(999.dp))
-                                                    .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                                    .background(GroceryGoldOrangeBrush)
                                                     .clickable(enabled = busyItemId != item.id) {
                                                         busyItemId = item.id
                                                         // Optimistic confirmation: the note shows now; the
@@ -567,7 +573,7 @@ fun GroceryScreen(
                         ) {
                             Box(
                                 modifier = Modifier.size(54.dp).clip(RoundedCornerShape(14.dp))
-                                    .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                    .background(ShopThumbBrush),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Maroon, size = 30.dp)

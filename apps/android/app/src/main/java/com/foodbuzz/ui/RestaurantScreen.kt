@@ -149,6 +149,8 @@ internal fun visibleMenuSections(
 
 // ── Restaurant / grocery shop detail ─────────────────────────────────────
 
+private val PromoFreeDeliveryBrush = Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+
 @Composable
 fun RestaurantScreen(
     restaurantId: String,
@@ -746,7 +748,7 @@ fun RestaurantScreen(
                                                         .width(208.dp)
                                                         .clip(RoundedCornerShape(18.dp))
                                                         .background(
-                                                            if (coupon.type == "free_delivery") Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+                                                            if (coupon.type == "free_delivery") PromoFreeDeliveryBrush
                                                             else MaroonGradient,
                                                         )
                                                         .clickable { copyCouponCode(coupon.code) }

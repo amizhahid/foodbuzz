@@ -792,11 +792,13 @@ private fun CustomerShell(
     var cartCount by remember { mutableStateOf(0) }
     val exploreState = remember { ExploreFilterState() }
     val context = LocalContext.current
-    var showExplainer by remember {
-        mutableStateOf(
-            !context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
-                .getBoolean("loc_explained", false),
-        )
+    var showExplainer by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // Deferred off the first composition: SharedPreferences reads are
+        // synchronous disk I/O and must not block the first frame on
+        // budget storage. The explainer simply appears a frame later.
+        showExplainer = !context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
+            .getBoolean("loc_explained", false)
     }
     var showPromo by remember { mutableStateOf(true) }
     var promoCoupon by remember { mutableStateOf<HomeCoupon?>(null) }

@@ -139,6 +139,10 @@ internal fun dishIconRes(dishName: String): Int = categoryIconResForText(dishNam
  * Customer home (foodpanda-style): premium plum location/search header, promo hero,
  * quick-action circles, category circles, offer tiles, restaurant cards.
  */
+private val GoldOrangeBrush = Brush.horizontalGradient(listOf(BrandGold, BrandOrange))
+
+private val PromoFreeDeliveryBrush = Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -1052,7 +1056,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                            .background(GoldOrangeBrush)
                             .padding(horizontal = 16.dp, vertical = 9.dp),
                     ) {
                         Text("Order Biryani →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
@@ -1126,7 +1130,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                .background(GoldOrangeBrush)
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
                             Text("${banner.ctaLabel} →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
@@ -1220,7 +1224,7 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(
-                if (isFreeDelivery) Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+                if (isFreeDelivery) PromoFreeDeliveryBrush
                 else MaroonGradient,
             )
             .clickable(onClick = onClick)

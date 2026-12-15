@@ -132,6 +132,14 @@ internal fun compressImage(context: android.content.Context, uri: Uri): ByteArra
     return out.toByteArray()
 }
 
+/**
+ * [compressImage] off the main thread: full-resolution decode + JPEG
+ * re-encode froze the UI on partner saves. IO dispatcher only; callers
+ * already run inside coroutines.
+ */
+internal suspend fun compressImageAsync(context: android.content.Context, uri: Uri): ByteArray? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { compressImage(context, uri) }
+
 /** Parses "yyyy-MM-dd HH:mm" (blank -> null); throws on invalid input. */
 private fun parseDateTime(text: String): Long? {
     val t = text.trim()
@@ -577,7 +585,7 @@ fun RestaurantMobileScreen(
                 val useGlobalId = if (fNewCategory.isBlank()) fGlobalCategoryId else null
                 var imageUrl: String? = fImageUrl.trim().ifBlank { null }
                 fPickedUri?.let { uri ->
-                    val bytes = compressImage(context, uri)
+                    val bytes = compressImageAsync(context, uri)
                         ?: throw IllegalStateException("Could not read that image — try another photo")
                     imageUrl = ApiClient.uploadMenuImage(bytes, "image/jpeg")
                 }
