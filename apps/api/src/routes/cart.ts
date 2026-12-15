@@ -315,20 +315,34 @@ export type AddCartLineResult =
   | { ok: true }
   | { ok: false; status: number; error: string };
 
+/** A fully validated cart line ready to write (see resolveAddLine). */
+export interface ResolvedAddLine {
+  cartId: string;
+  menuItemId: string;
+  qty: number;
+  note: string | null;
+  modifiersJson: string;
+  unitPrice: number;
+  /** Existing cart row to merge into, when the identical line exists. */
+  existingId: string | null;
+  mergedQty: number;
+}
+
 /**
- * Shared cart-add path used by POST /items and POST /orders/:id/reorder.
- * Validates against CURRENT product/vendor/modifier rows and merges into
- * any existing identical cart line at the current unit price — the single
- * authoritative write path, so reorder can never bypass availability,
- * stock, or quantity rules. `syncRestaurant: false` lets batch callers
- * (reorder) sync the cart's vendor anchor once after all lines.
+ * Validates one cart line against CURRENT product/vendor/modifier rows
+ * and resolves the exact write (insert vs merge) without mutating
+ * anything. Shared by POST /items and reorder so no caller can bypass
+ * availability, stock, or quantity rules.
  */
-export async function addLineToCart(
+export type ResolveAddLineResult =
+  | { ok: true; resolved: ResolvedAddLine }
+  | { ok: false; status: number; error: string };
+
+export async function resolveAddLine(
   db: D1Database,
   userId: string,
   line: AddCartLine,
-  opts?: { syncRestaurant?: boolean },
-): Promise<AddCartLineResult> {
+): Promise<ResolveAddLineResult> {
   const { menuItemId, qty, note, optionIds } = line;
   const item = await db.prepare(
     "SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id = ?",
@@ -390,7 +404,6 @@ export async function addLineToCart(
 
   const unitPrice = item.price_poisha + snapshot.reduce((sum, m) => sum + m.priceDeltaPoisha, 0);
   const modifiersJson = JSON.stringify(snapshot);
-  const now = Date.now();
 
   const existing = await db.prepare(
     "SELECT id, qty FROM cart_items WHERE cart_id = ? AND menu_item_id = ? AND modifiers_json = ? AND IFNULL(note,'') = IFNULL(?, '')",
@@ -398,21 +411,64 @@ export async function addLineToCart(
     .bind(cart.id, menuItemId, modifiersJson, note)
     .first<{ id: string; qty: number }>();
 
-  if (existing) {
-    const newQty = existing.qty + qty;
-    if (newQty > 20) return { ok: false, status: 422, error: "qty_limit_exceeded" };
-    await db.prepare("UPDATE cart_items SET qty = ?, unit_price_poisha = ? WHERE id = ?")
-      .bind(newQty, unitPrice, existing.id)
-      .run();
+  if (existing && existing.qty + qty > 20) return { ok: false, status: 422, error: "qty_limit_exceeded" };
+  return {
+    ok: true,
+    resolved: {
+      cartId: cart.id,
+      menuItemId,
+      qty,
+      note,
+      modifiersJson,
+      unitPrice,
+      existingId: existing?.id ?? null,
+      mergedQty: existing ? existing.qty + qty : qty,
+    },
+  };
+}
+
+/**
+ * Writes a resolved line. With `extraStatements`, the cart write and the
+ * extras commit in ONE D1 batch (all-or-nothing) — reorder uses this to
+ * make each line's cart mutation and its progress marker atomic, so a
+ * crash/retry can never double-apply a line (the progress INSERT's
+ * primary key aborts the whole batch on conflict).
+ */
+export async function executeAddLine(
+  db: D1Database,
+  resolved: ResolvedAddLine,
+  opts?: { syncRestaurant?: boolean; extraStatements?: D1PreparedStatement[] },
+): Promise<void> {
+  const write = resolved.existingId
+    ? db.prepare("UPDATE cart_items SET qty = ?, unit_price_poisha = ? WHERE id = ?")
+        .bind(resolved.mergedQty, resolved.unitPrice, resolved.existingId)
+    : db.prepare(
+        `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(randomId(), resolved.cartId, resolved.menuItemId, resolved.qty, resolved.note, resolved.modifiersJson, resolved.unitPrice, Date.now());
+  if (opts?.extraStatements?.length) {
+    await db.batch([write, ...opts.extraStatements]);
   } else {
-    await db.prepare(
-      `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(randomId(), cart.id, menuItemId, qty, note, modifiersJson, unitPrice, now)
-      .run();
+    await write.run();
   }
-  if (opts?.syncRestaurant !== false) await syncCartRestaurant(db, cart.id);
+  if (opts?.syncRestaurant !== false) await syncCartRestaurant(db, resolved.cartId);
+}
+
+/**
+ * Shared cart-add path used by POST /items and POST /orders/:id/reorder:
+ * resolve (authoritative validation) + execute. Batch callers that need
+ * atomic progress markers should use resolve/execute directly.
+ */
+export async function addLineToCart(
+  db: D1Database,
+  userId: string,
+  line: AddCartLine,
+  opts?: { syncRestaurant?: boolean },
+): Promise<AddCartLineResult> {
+  const resolved = await resolveAddLine(db, userId, line);
+  if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
+  await executeAddLine(db, resolved.resolved, opts);
   return { ok: true };
 }
 

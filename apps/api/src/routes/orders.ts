@@ -12,11 +12,12 @@ import {
 } from "../lib/pricing";
 import { isValidLatLng, isValidPhone } from "../lib/validate";
 import {
-  addLineToCart,
   ensureCart,
+  executeAddLine,
   isPromoCurrentlyValid,
   loadCartState, promoBaseSubtotal,
   parseModifiers,
+  resolveAddLine,
   serializeCart,
   syncCartRestaurant,
   validatePromoEligibility,
@@ -26,6 +27,7 @@ import {
   planReorder,
   reorderMergeKey,
   reorderReasonForCartError,
+  type PlannedReorderAdd,
   type PlannedReorderSkip,
   type ReorderOptionRow,
   type ReorderProductRow,
@@ -1167,10 +1169,16 @@ app.get("/:id", async (c) => {
 // POST /v1/orders/:id/reorder — "Buy again": re-adds a delivered order's
 // items to the caller's cart at CURRENT prices/stock, merging with any
 // existing identical cart lines (multi-vendor carts supported natively).
-// Owner-only (404 for anyone else's order). A repeated call with the same
-// Idempotency-Key replays the stored per-item result instead of
-// double-adding. The authoritative write path is addLineToCart, so no
-// availability/stock/quantity rule can be bypassed from the client.
+// Owner-only (404 for anyone else's order).
+//
+// Execution is crash-safe and resumable: with an Idempotency-Key the
+// computed plan is first CLAIMED into reorder_requests (status='pending'),
+// then each line executes as ONE D1 batch containing the cart mutation
+// and its reorder_line_progress marker. A crash/retry/concurrent duplicate
+// therefore replays or resumes instead of double-adding: completed lines
+// are skipped via their progress rows, and a batch PK conflict means
+// another executor already applied that line atomically. The claim is
+// finalized to status='complete' with the stored result for replay.
 app.post("/:id/reorder", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
@@ -1198,110 +1206,168 @@ app.post("/:id/reorder", async (c) => {
     subOrderIds = [row.id];
   }
 
-  if (idemKey) {
-    const prior = await db.prepare(
-      "SELECT result_json FROM reorder_requests WHERE user_id = ? AND idempotency_key = ?",
-    ).bind(user.id, idemKey).first<{ result_json: string }>();
-    if (prior) {
-      const stored = JSON.parse(prior.result_json) as { added: unknown[]; skipped: unknown[] };
-      return c.json({
-        added: stored.added,
-        skipped: stored.skipped,
-        replayed: true,
-        cart: serializeCart(await loadCartState(db, user.id)),
-      });
+  interface PlanShape { adds: PlannedReorderAdd[]; skipped: PlannedReorderSkip[] }
+  const loadClaim = async () => idemKey
+    ? db.prepare("SELECT result_json, status FROM reorder_requests WHERE user_id = ? AND idempotency_key = ?")
+        .bind(user.id, idemKey).first<{ result_json: string; status: string }>()
+    : null;
+  const replayResponse = async (stored: { added: unknown[]; skipped: unknown[] }) =>
+    c.json({
+      added: stored.added,
+      skipped: stored.skipped,
+      replayed: true,
+      cart: serializeCart(await loadCartState(db, user.id)),
+    });
+
+  let plan: PlanShape | null = null;
+  const prior = await loadClaim();
+  if (prior?.status === "complete") {
+    return replayResponse(JSON.parse(prior.result_json) as { added: unknown[]; skipped: unknown[] });
+  }
+  if (prior) {
+    plan = (JSON.parse(prior.result_json) as { plan: PlanShape }).plan;
+  }
+
+  if (!plan) {
+    const placeholders = subOrderIds.map(() => "?").join(",");
+    const lineRows = await db.prepare(
+      `SELECT oi.menu_item_id, oi.name, oi.unit_price_poisha, oi.qty, oi.modifiers_json, oi.note, o.restaurant_id
+       FROM order_items oi JOIN orders o ON o.id = oi.order_id
+       WHERE o.id IN (${placeholders}) ORDER BY oi.id`,
+    ).bind(...subOrderIds).all<{
+      menu_item_id: string | null; name: string; unit_price_poisha: number; qty: number;
+      modifiers_json: string | null; note: string | null; restaurant_id: string;
+    }>();
+    const sourceLines = (lineRows.results ?? []).map((r) => ({
+      menuItemId: r.menu_item_id,
+      name: r.name,
+      unitPricePoisha: r.unit_price_poisha,
+      qty: r.qty,
+      modifierOptionIds: parseModifiers(r.modifiers_json).map((m) => m.optionId),
+      note: r.note,
+      restaurantId: r.restaurant_id,
+    }));
+
+    const fetchIds = async <T>(ids: string[], sql: string): Promise<T[]> =>
+      ids.length ? (((await db.prepare(sql).bind(...ids).all<T>()).results ?? []) as T[]) : [];
+    const inList = (ids: string[]) => ids.map(() => "?").join(",");
+    const productIds = [...new Set(sourceLines.map((l) => l.menuItemId).filter((x): x is string => !!x))];
+    const vendorIds = [...new Set(sourceLines.map((l) => l.restaurantId))];
+    const optionIds = [...new Set(sourceLines.flatMap((l) => l.modifierOptionIds))];
+    const [products, vendors, options] = await Promise.all([
+      fetchIds<ReorderProductRow>(productIds, `SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id IN (${inList(productIds)})`),
+      fetchIds<ReorderVendorRow>(vendorIds, `SELECT id, name, is_open, is_active FROM restaurants WHERE id IN (${inList(vendorIds)})`),
+      fetchIds<ReorderOptionRow>(optionIds, `SELECT id, name, price_delta_poisha FROM modifier_options WHERE id IN (${inList(optionIds)}) AND is_available = 1`),
+    ]);
+
+    const cart = await ensureCart(db, user.id);
+    const cartRows = await db.prepare(
+      "SELECT menu_item_id, qty, modifiers_json, note FROM cart_items WHERE cart_id = ?",
+    ).bind(cart.id).all<{ menu_item_id: string; qty: number; modifiers_json: string | null; note: string | null }>();
+    const existingQtyByMergeKey = new Map<string, number>();
+    for (const r of cartRows.results ?? []) {
+      const key = reorderMergeKey(r.menu_item_id, parseModifiers(r.modifiers_json).map((m) => m.optionId), r.note);
+      existingQtyByMergeKey.set(key, (existingQtyByMergeKey.get(key) ?? 0) + r.qty);
+    }
+
+    plan = planReorder({
+      lines: sourceLines,
+      productsById: new Map(products.map((r) => [r.id, r])),
+      vendorsById: new Map(vendors.map((r) => [r.id, r])),
+      optionsById: new Map(options.map((r) => [r.id, r])),
+      existingQtyByMergeKey,
+    });
+
+    if (idemKey) {
+      try {
+        await db.prepare(
+          "INSERT INTO reorder_requests (user_id, idempotency_key, order_id, result_json, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+        ).bind(user.id, idemKey, orderId, JSON.stringify({ pending: true, plan }), Date.now()).run();
+      } catch {
+        // Concurrent claim won: discard our plan and resume/replay theirs.
+        const raced = await loadClaim();
+        if (raced?.status === "complete") {
+          return replayResponse(JSON.parse(raced.result_json) as { added: unknown[]; skipped: unknown[] });
+        }
+        if (raced) plan = (JSON.parse(raced.result_json) as { plan: PlanShape }).plan;
+      }
     }
   }
 
-  const placeholders = subOrderIds.map(() => "?").join(",");
-  const lineRows = await db.prepare(
-    `SELECT oi.menu_item_id, oi.name, oi.unit_price_poisha, oi.qty, oi.modifiers_json, oi.note, o.restaurant_id
-     FROM order_items oi JOIN orders o ON o.id = oi.order_id
-     WHERE o.id IN (${placeholders}) ORDER BY oi.id`,
-  ).bind(...subOrderIds).all<{
-    menu_item_id: string | null; name: string; unit_price_poisha: number; qty: number;
-    modifiers_json: string | null; note: string | null; restaurant_id: string;
-  }>();
-  const sourceLines = (lineRows.results ?? []).map((r) => ({
-    menuItemId: r.menu_item_id,
-    name: r.name,
-    unitPricePoisha: r.unit_price_poisha,
-    qty: r.qty,
-    modifierOptionIds: parseModifiers(r.modifiers_json).map((m) => m.optionId),
-    note: r.note,
-    restaurantId: r.restaurant_id,
-  }));
-
-  const fetchIds = async <T>(ids: string[], sql: string): Promise<T[]> =>
-    ids.length ? (((await db.prepare(sql).bind(...ids).all<T>()).results ?? []) as T[]) : [];
-  const inList = (ids: string[]) => ids.map(() => "?").join(",");
-  const productIds = [...new Set(sourceLines.map((l) => l.menuItemId).filter((x): x is string => !!x))];
-  const vendorIds = [...new Set(sourceLines.map((l) => l.restaurantId))];
-  const optionIds = [...new Set(sourceLines.flatMap((l) => l.modifierOptionIds))];
-  const [products, vendors, options] = await Promise.all([
-    fetchIds<ReorderProductRow>(productIds, `SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id IN (${inList(productIds)})`),
-    fetchIds<ReorderVendorRow>(vendorIds, `SELECT id, name, is_open, is_active FROM restaurants WHERE id IN (${inList(vendorIds)})`),
-    fetchIds<ReorderOptionRow>(optionIds, `SELECT id, name, price_delta_poisha FROM modifier_options WHERE id IN (${inList(optionIds)}) AND is_available = 1`),
-  ]);
-
-  const cart = await ensureCart(db, user.id);
-  const cartRows = await db.prepare(
-    "SELECT menu_item_id, qty, modifiers_json, note FROM cart_items WHERE cart_id = ?",
-  ).bind(cart.id).all<{ menu_item_id: string; qty: number; modifiers_json: string | null; note: string | null }>();
-  const existingQtyByMergeKey = new Map<string, number>();
-  for (const r of cartRows.results ?? []) {
-    const key = reorderMergeKey(r.menu_item_id, parseModifiers(r.modifiers_json).map((m) => m.optionId), r.note);
-    existingQtyByMergeKey.set(key, (existingQtyByMergeKey.get(key) ?? 0) + r.qty);
+  const lineKeyOf = (add: PlannedReorderAdd) =>
+    `${add.menuItemId}|${[...new Set(add.optionIds)].sort().join(",")}|${add.note ?? ""}|${add.previousUnitPricePoisha}`;
+  const progress = new Set<string>();
+  if (idemKey) {
+    const rows = await db.prepare(
+      "SELECT line_key FROM reorder_line_progress WHERE user_id = ? AND idempotency_key = ?",
+    ).bind(user.id, idemKey).all<{ line_key: string }>();
+    for (const r of rows.results ?? []) progress.add(r.line_key);
   }
 
-  const plan = planReorder({
-    lines: sourceLines,
-    productsById: new Map(products.map((r) => [r.id, r])),
-    vendorsById: new Map(vendors.map((r) => [r.id, r])),
-    optionsById: new Map(options.map((r) => [r.id, r])),
-    existingQtyByMergeKey,
+  const toAdded = (add: PlannedReorderAdd) => ({
+    menuItemId: add.menuItemId,
+    name: add.name,
+    restaurantId: add.restaurantId,
+    restaurantName: add.restaurantName,
+    qty: add.qty,
+    requestedQty: add.requestedQty,
+    previousUnitPricePoisha: add.previousUnitPricePoisha,
+    currentUnitPricePoisha: add.currentUnitPricePoisha,
   });
-
-  const added: Array<{
-    menuItemId: string; name: string; restaurantId: string; restaurantName: string;
-    qty: number; requestedQty: number;
-    previousUnitPricePoisha: number; currentUnitPricePoisha: number;
-  }> = [];
+  const added: ReturnType<typeof toAdded>[] = [];
   const skipped: PlannedReorderSkip[] = [...plan.skipped];
   for (const add of plan.adds) {
-    const res = await addLineToCart(db, user.id, {
+    const lineKey = lineKeyOf(add);
+    if (progress.has(lineKey)) {
+      added.push(toAdded(add));
+      continue;
+    }
+    const resolved = await resolveAddLine(db, user.id, {
       menuItemId: add.menuItemId,
       qty: add.qty,
       note: add.note,
       optionIds: add.optionIds,
-    }, { syncRestaurant: false });
-    if (res.ok) {
-      added.push({
-        menuItemId: add.menuItemId,
-        name: add.name,
-        restaurantId: add.restaurantId,
-        restaurantName: add.restaurantName,
-        qty: add.qty,
-        requestedQty: add.requestedQty,
-        previousUnitPricePoisha: add.previousUnitPricePoisha,
-        currentUnitPricePoisha: add.currentUnitPricePoisha,
-      });
-    } else {
+    });
+    if (!resolved.ok) {
       skipped.push({
         menuItemId: add.menuItemId,
         name: add.name,
         restaurantName: add.restaurantName,
-        reason: reorderReasonForCartError(res.error),
+        reason: reorderReasonForCartError(resolved.error),
       });
+      continue;
+    }
+    try {
+      const extras = idemKey
+        ? [db.prepare(
+            "INSERT INTO reorder_line_progress (user_id, idempotency_key, line_key, created_at) VALUES (?, ?, ?, ?)",
+          ).bind(user.id, idemKey, lineKey, Date.now())]
+        : undefined;
+      await executeAddLine(db, resolved.resolved, { syncRestaurant: false, extraStatements: extras });
+      added.push(toAdded(add));
+    } catch {
+      // Batch conflict means a concurrent executor already applied this
+      // line atomically (its progress row exists); anything else is a
+      // genuine failure. Confirm via the progress table before deciding.
+      let appliedElsewhere = false;
+      if (idemKey) {
+        const check = await db.prepare(
+          "SELECT line_key FROM reorder_line_progress WHERE user_id = ? AND idempotency_key = ? AND line_key = ?",
+        ).bind(user.id, idemKey, lineKey).first<{ line_key: string }>();
+        appliedElsewhere = !!check;
+      }
+      if (appliedElsewhere) added.push(toAdded(add));
+      else throw new Error("reorder_line_execution_failed");
     }
   }
-  if (added.length > 0) await syncCartRestaurant(db, cart.id);
 
+  const cartNow = await ensureCart(db, user.id);
+  if (added.length > 0) await syncCartRestaurant(db, cartNow.id);
   const result = { added, skipped };
   if (idemKey) {
     await db.prepare(
-      "INSERT OR IGNORE INTO reorder_requests (user_id, idempotency_key, order_id, result_json, created_at) VALUES (?, ?, ?, ?, ?)",
-    ).bind(user.id, idemKey, orderId, JSON.stringify(result), Date.now()).run();
+      "UPDATE reorder_requests SET result_json = ?, status = 'complete' WHERE user_id = ? AND idempotency_key = ?",
+    ).bind(JSON.stringify(result), user.id, idemKey).run();
   }
   return c.json({ ...result, cart: serializeCart(await loadCartState(db, user.id)) });
 });
