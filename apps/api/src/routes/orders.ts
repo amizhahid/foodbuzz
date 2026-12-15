@@ -1277,6 +1277,8 @@ app.post("/:id/reorder", async (c) => {
     const productIds = [...new Set(sourceLines.map((l) => l.menuItemId).filter((x): x is string => !!x))];
     const vendorIds = [...new Set(sourceLines.map((l) => l.restaurantId))];
     const optionIds = [...new Set(sourceLines.flatMap((l) => l.modifierOptionIds))];
+    // Cart creation overlaps the resolution batches (independent reads).
+    const cartPromise = ensureCart(db, user.id);
     const [products, vendors, optionRows] = await Promise.all([
       fetchIds<ReorderProductRow>(productIds, `SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id IN (${inList(productIds)})`),
       fetchIds<ReorderVendorRow>(vendorIds, `SELECT id, name, is_open, is_active FROM restaurants WHERE id IN (${inList(vendorIds)})`),
@@ -1291,7 +1293,7 @@ app.post("/:id/reorder", async (c) => {
     }
 
     mark("resolve_batches");
-    const cart = await ensureCart(db, user.id);
+    const cart = await cartPromise;
     const cartRows = await db.prepare(
       "SELECT id, menu_item_id, qty, modifiers_json, note FROM cart_items WHERE cart_id = ?",
     ).bind(cart.id).all<{ id: string; menu_item_id: string; qty: number; modifiers_json: string | null; note: string | null }>();
@@ -1444,9 +1446,7 @@ app.post("/:id/reorder", async (c) => {
   ]);
   mark("finalize_and_cart");
   logTiming({ adds: result.added.length, skipped: result.skipped.length, lines: plan.adds.length + plan.skipped.length });
-  // TEMPORARY measurement surface (removed with the optimization deploy):
-  // lets the staging timing script read per-phase server durations.
-  return c.json({ ...result, cart: serializeCart(await loadCartState(db, user.id)), timing: { totalMs: Date.now() - tStart, phases } });
+  return c.json({ ...result, cart: serializeCart(await loadCartState(db, user.id)) });
 });
 
 // GET /v1/orders/:id/track — latest rider GPS from the order's Durable Object (owner/admin).
