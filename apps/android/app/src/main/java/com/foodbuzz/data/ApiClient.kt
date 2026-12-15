@@ -2202,6 +2202,58 @@ object ApiClient {
         request("/v1/partner/orders/$orderId/tracking-link", "POST", JSONObject(), auth = true)
             .optString("path")
 
+
+    internal fun parsePartnerMenuItem(item: JSONObject): PartnerMenuItem {
+        val groupsJson = item.optJSONArray("modifiers") ?: JSONArray()
+        val groups = List(groupsJson.length()) { g ->
+            val group = groupsJson.optJSONObject(g) ?: JSONObject()
+            val optsJson = group.optJSONArray("options") ?: JSONArray()
+            val options = List(optsJson.length()) { o ->
+                val opt = optsJson.optJSONObject(o) ?: JSONObject()
+                ModifierOption(
+                    opt.optString("id"),
+                    opt.optString("name"),
+                    opt.optInt("priceDeltaPoisha"),
+                )
+            }
+            ModifierGroup(
+                group.optString("id"),
+                group.optString("name"),
+                group.optInt("minSelect"),
+                group.optInt("maxSelect"),
+                options,
+            )
+        }
+        return PartnerMenuItem(
+            id = item.optString("id"),
+            categoryId = item.optStr("category_id"),
+            name = item.optString("name"),
+            description = item.optStr("description"),
+            pricePoisha = item.optInt("price_poisha"),
+            isVeg = item.optInt("is_veg") == 1 || item.optBoolean("is_veg"),
+            isAvailable = item.optInt("is_available") == 1 || item.optBoolean("is_available"),
+            imageUrl = item.optStr("image_url") ?: item.optStr("imageUrl"),
+            compareAtPoisha = if (item.isNull("compare_at_poisha")) null else item.optInt("compare_at_poisha"),
+            stockStatus = item.optString("stock_status", "in_stock"),
+            isHidden = item.optInt("is_hidden") == 1 || item.optBoolean("is_hidden"),
+            prepTimeMin = if (item.isNull("prep_time_min")) null else item.optInt("prep_time_min"),
+            ingredients = item.optStr("ingredients"),
+            dietaryInfo = item.optStr("dietary_info"),
+            isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
+            globalCategoryId = item.optStr("global_category_id"),
+            unit = item.optStr("unit"),
+            stockQuantity = if (item.isNull("stock_quantity")) null else item.optDouble("stock_quantity"),
+            modifiers = groups,
+        )
+    }
+
+    /**
+     * Parses a partner menu-item mutation response ({ item: ... }) so the
+     * partner panels can apply it locally instead of refetching the menu.
+     */
+    fun partnerItemFromResponse(json: JSONObject): PartnerMenuItem? =
+        json.optJSONObject("item")?.let { parsePartnerMenuItem(it) }
+
     suspend fun fetchPartnerMenu(): PartnerMenu {
         val json = request("/v1/partner/menu", auth = true)
         val catsJson = json.optJSONArray("categories") ?: JSONArray()
@@ -2210,54 +2262,13 @@ object ApiClient {
             MenuCategory(
                 id = c.optString("id"),
                 name = c.optString("name"),
-                imageUrl = c.optString("image_url", c.optString("imageUrl")).ifBlank { null },
+                imageUrl = c.optStr("image_url") ?: c.optStr("imageUrl"),
                 isHidden = c.optInt("is_hidden") == 1 || c.optBoolean("isHidden"),
             )
         }
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         val items = List(itemsJson.length()) { i ->
-            val item = itemsJson.optJSONObject(i) ?: JSONObject()
-            val groupsJson = item.optJSONArray("modifiers") ?: JSONArray()
-            val groups = List(groupsJson.length()) { g ->
-                val group = groupsJson.optJSONObject(g) ?: JSONObject()
-                val optsJson = group.optJSONArray("options") ?: JSONArray()
-                val options = List(optsJson.length()) { o ->
-                    val opt = optsJson.optJSONObject(o) ?: JSONObject()
-                    ModifierOption(
-                        opt.optString("id"),
-                        opt.optString("name"),
-                        opt.optInt("priceDeltaPoisha"),
-                    )
-                }
-                ModifierGroup(
-                    group.optString("id"),
-                    group.optString("name"),
-                    group.optInt("minSelect"),
-                    group.optInt("maxSelect"),
-                    options,
-                )
-            }
-            PartnerMenuItem(
-                id = item.optString("id"),
-                categoryId = item.optStr("category_id"),
-                name = item.optString("name"),
-                description = item.optStr("description"),
-                pricePoisha = item.optInt("price_poisha"),
-                isVeg = item.optInt("is_veg") == 1 || item.optBoolean("is_veg"),
-                isAvailable = item.optInt("is_available") == 1 || item.optBoolean("is_available"),
-                imageUrl = item.optString("image_url", item.optString("imageUrl")).ifBlank { null },
-                compareAtPoisha = if (item.isNull("compare_at_poisha")) null else item.optInt("compare_at_poisha"),
-                stockStatus = item.optString("stock_status", "in_stock"),
-                isHidden = item.optInt("is_hidden") == 1 || item.optBoolean("is_hidden"),
-                prepTimeMin = if (item.isNull("prep_time_min")) null else item.optInt("prep_time_min"),
-                ingredients = item.optStr("ingredients"),
-                dietaryInfo = item.optStr("dietary_info"),
-                isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
-                globalCategoryId = item.optStr("global_category_id"),
-                unit = item.optStr("unit"),
-                stockQuantity = if (item.isNull("stock_quantity")) null else item.optDouble("stock_quantity"),
-                modifiers = groups,
-            )
+            parsePartnerMenuItem(itemsJson.optJSONObject(i) ?: JSONObject())
         }
         return PartnerMenu(categories, items, parseGlobalCategories(json))
     }

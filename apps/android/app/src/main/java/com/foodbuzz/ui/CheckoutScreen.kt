@@ -49,6 +49,8 @@ import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.CartState
 import com.foodbuzz.data.PaymentConfig
 import com.foodbuzz.data.Quote
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -169,10 +171,18 @@ fun CheckoutScreen(
     }
 
     LaunchedEffect(Unit) {
-        runCatching { cart = ApiClient.fetchCart() }
-            .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
-        runCatching { ApiClient.fetchAddresses() }
-            .onSuccess { list ->
+        // Independent initial loads in parallel (was four sequential
+        // round-trips before the checkout form became usable).
+        val cartR = async { runCatching { ApiClient.fetchCart() } }
+        val addrR = async { runCatching { ApiClient.fetchAddresses() } }
+        val configR = async { runCatching { ApiClient.fetchPaymentConfig() } }
+        val phoneR = async { runCatching { ApiClient.fetchMe().phone } }
+        coroutineScope {
+            cartR.await().fold(
+                onSuccess = { cart = it },
+                onFailure = { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message },
+            )
+            addrR.await().onSuccess { list ->
                 addresses = list
                 val first = list.firstOrNull()
                 if (first != null) {
@@ -181,8 +191,9 @@ fun CheckoutScreen(
                     // The saved-address quote loads via the LaunchedEffect below.
                 }
             }
-        runCatching { config = ApiClient.fetchPaymentConfig() }
-        runCatching { ApiClient.fetchMe().phone } .onSuccess { phone = it.orEmpty() }
+            configR.await().onSuccess { config = it }
+            phoneR.await().onSuccess { phone = it.orEmpty() }
+        }
     }
 
     LaunchedEffect(selectedAddressId, useNewAddress) {

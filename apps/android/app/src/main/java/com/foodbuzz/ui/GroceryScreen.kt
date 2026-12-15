@@ -55,6 +55,9 @@ import com.foodbuzz.data.MenuItem
 import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -125,25 +128,37 @@ fun GroceryScreen(
             // shops have products. Probing is bounded; if every probe
             // fails, the first failure surfaces as the screen error (the
             // previous behavior for the featured shop).
+            // Probe concurrently (bounded to 10 shops): worst case is one
+            // round of fetches instead of a sequential sum, and list order
+            // still decides which shop's products feature.
+            val candidates = all.take(10)
+            val probeResults = coroutineScope {
+                candidates.map { candidate ->
+                    async {
+                        runCatching {
+                            if (com.foodbuzz.BuildConfig.IS_NEXT) ApiClient.fetchGroceryShop(candidate.id).items
+                            else ApiClient.fetchMenu(candidate.id).items
+                        }
+                    }
+                }.awaitAll()
+            }
             var firstError: Exception? = null
             var anySuccess = false
             var loaded: Pair<RestaurantSummary, List<MenuItem>>? = null
-            for (candidate in all.take(10)) {
-                val items = try {
-                    if (com.foodbuzz.BuildConfig.IS_NEXT) ApiClient.fetchGroceryShop(candidate.id).items
-                    else ApiClient.fetchMenu(candidate.id).items
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (firstError == null) firstError = e
-                    continue
-                }
-                anySuccess = true
-                val available = items.filter { it.isAvailable }
-                if (available.isNotEmpty()) {
-                    loaded = candidate to available.take(12)
-                    break
-                }
+            for ((candidate, result) in candidates.zip(probeResults)) {
+                result.fold(
+                    onSuccess = { items ->
+                        anySuccess = true
+                        if (loaded == null) {
+                            val available = items.filter { it.isAvailable }
+                            if (available.isNotEmpty()) loaded = candidate to available.take(12)
+                        }
+                    },
+                    onFailure = { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        if (firstError == null) firstError = e as? Exception ?: Exception(e)
+                    },
+                )
             }
             if (loaded != null) {
                 productsShop = loaded.first

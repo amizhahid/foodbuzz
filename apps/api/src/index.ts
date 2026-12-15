@@ -425,35 +425,41 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       .first();
     if (!restaurant) return c.json({ error: "restaurant_not_found" }, 404);
 
-    const categories = await c.env.DB.prepare(
-      "SELECT id, name, sort_order FROM categories WHERE restaurant_id = ? ORDER BY sort_order, name",
-    )
-      .bind(id)
-      .all();
-    const menuItems = await c.env.DB.prepare(
-      `SELECT mi.id, mi.category_id, mi.global_category_id, gc.name AS global_category_name, mi.name, mi.description, mi.price_poisha,
-              mi.compare_at_poisha, mi.image_url, mi.is_veg, mi.is_available, mi.stock_status, mi.is_featured
-       FROM menu_items mi LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
-       WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0 ORDER BY mi.sort_order, mi.name`,
-    )
-      .bind(id)
-      .all();
-
-    // Modifier groups/options per item (e.g. extra cheese, size) for the menu UI.
-    const modRows = await c.env.DB.prepare(
-      `SELECT g.id AS group_id, g.menu_item_id, g.name AS group_name, g.min_select, g.max_select,
-              o.id AS option_id, o.name AS option_name, o.price_delta_poisha
-       FROM modifier_groups g
-       JOIN menu_items mi ON mi.id = g.menu_item_id
-       LEFT JOIN modifier_options o ON o.group_id = g.id AND o.is_available = 1
-       WHERE mi.restaurant_id = ?
-       ORDER BY g.sort_order, o.id`,
-    )
-      .bind(id)
-      .all<{
-        group_id: string; menu_item_id: string; group_name: string; min_select: number; max_select: number;
-        option_id: string | null; option_name: string | null; price_delta_poisha: number | null;
-      }>();
+    // Independent reads run in parallel (was four sequential D1 rounds on
+    // every cache miss); response shape/semantics unchanged.
+    const [categories, menuItems, modRows, globalCats] = await Promise.all([
+      c.env.DB.prepare(
+        "SELECT id, name, sort_order FROM categories WHERE restaurant_id = ? ORDER BY sort_order, name",
+      )
+        .bind(id)
+        .all(),
+      c.env.DB.prepare(
+        `SELECT mi.id, mi.category_id, mi.global_category_id, gc.name AS global_category_name, mi.name, mi.description, mi.price_poisha,
+                mi.compare_at_poisha, mi.image_url, mi.is_veg, mi.is_available, mi.stock_status, mi.is_featured
+         FROM menu_items mi LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+         WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0 ORDER BY mi.sort_order, mi.name`,
+      )
+        .bind(id)
+        .all(),
+      // Modifier groups/options per item (e.g. extra cheese, size) for the menu UI.
+      c.env.DB.prepare(
+        `SELECT g.id AS group_id, g.menu_item_id, g.name AS group_name, g.min_select, g.max_select,
+                o.id AS option_id, o.name AS option_name, o.price_delta_poisha
+         FROM modifier_groups g
+         JOIN menu_items mi ON mi.id = g.menu_item_id
+         LEFT JOIN modifier_options o ON o.group_id = g.id AND o.is_available = 1
+         WHERE mi.restaurant_id = ?
+         ORDER BY g.sort_order, o.id`,
+      )
+        .bind(id)
+        .all<{
+          group_id: string; menu_item_id: string; group_name: string; min_select: number; max_select: number;
+          option_id: string | null; option_name: string | null; price_delta_poisha: number | null;
+        }>(),
+      c.env.DB.prepare(
+        "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
+      ).all<Record<string, unknown>>(),
+    ]);
 
     interface ModifierGroupOut {
       id: string; name: string; minSelect: number; maxSelect: number;
@@ -490,9 +496,6 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
         ? `${menuOrigin}/v1/partner/images/${(restaurant as { cover_image_id?: string }).cover_image_id}`
         : null,
     };
-    const globalCats = await c.env.DB.prepare(
-      "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
-    ).all<Record<string, unknown>>();
     return c.json({
       restaurant: restaurantOut,
       categories: categories.results,

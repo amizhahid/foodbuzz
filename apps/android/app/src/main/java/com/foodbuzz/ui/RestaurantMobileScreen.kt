@@ -362,6 +362,14 @@ fun RestaurantMobileScreen(
                 categories = pm.categories
                 globalCategories = pm.globalCategories
             }
+            // Coupons are NOT refetched here: they only change via coupon
+            // mutations (refreshCoupons) or the initial parallel load.
+            // This removes one GET from every menu refresh.
+        }
+    }
+
+    fun refreshCoupons() {
+        scope.launch {
             runCatching { coupons = ApiClient.fetchPartnerCoupons() }
         }
     }
@@ -460,11 +468,19 @@ fun RestaurantMobileScreen(
                 } else if (draft.removeImage) {
                     fields.put("imageUrl", JSONObject.NULL)
                 }
-                if (editing == null) ApiClient.createPartnerMenuItem(fields)
+                val resp = if (editing == null) ApiClient.createPartnerMenuItem(fields)
                 else ApiClient.patchPartnerMenuItemFull(editing.id, fields)
                 showGroceryForm = false
                 groceryEditingItem = null
-                refreshMenu()
+                // Apply the mutation response locally; full refresh only
+                // as fallback when the response carries no item.
+                val updated = ApiClient.partnerItemFromResponse(resp)
+                if (updated != null) {
+                    menuItems = if (editing == null) menuItems + updated
+                    else menuItems.map { if (it.id == updated.id) updated else it }
+                } else {
+                    refreshMenu()
+                }
             } catch (e: ApiException) {
                 groceryFormError = when (e.code) {
                     "invalid_stock_quantity" -> "Please enter a valid stock quantity (0 or more)."
@@ -612,9 +628,17 @@ fun RestaurantMobileScreen(
                 body.put("ingredients", if (fIngredients.isBlank()) JSONObject.NULL else fIngredients.trim())
                 body.put("dietaryInfo", if (fDietary.isBlank()) JSONObject.NULL else fDietary.trim())
                 val editId = editingItemId
-                if (editId == null) ApiClient.createPartnerMenuItem(body) else ApiClient.patchPartnerMenuItemFull(editId, body)
+                val resp = if (editId == null) ApiClient.createPartnerMenuItem(body) else ApiClient.patchPartnerMenuItemFull(editId, body)
                 showItemForm = false
-                refreshMenu()
+                // Local apply unless a brand-new category was created inline
+                // (the category list itself changed and needs a refresh).
+                val updated = if (fNewCategory.isBlank()) ApiClient.partnerItemFromResponse(resp) else null
+                if (updated != null) {
+                    menuItems = if (editId == null) menuItems + updated
+                    else menuItems.map { if (it.id == updated.id) updated else it }
+                } else {
+                    refreshMenu()
+                }
             } catch (e: ApiException) {
                 formError = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -630,11 +654,16 @@ fun RestaurantMobileScreen(
         val (avail, stock, hidden) = statusFields(next)
         scope.launch {
             runCatching {
-                ApiClient.patchPartnerMenuItemFull(
+                val resp = ApiClient.patchPartnerMenuItemFull(
                     item.id,
                     JSONObject().put("isAvailable", avail).put("stockStatus", stock).put("isHidden", hidden),
                 )
-                refreshMenu()
+                val updated = ApiClient.partnerItemFromResponse(resp)
+                if (updated != null) {
+                    menuItems = menuItems.map { if (it.id == updated.id) updated else it }
+                } else {
+                    refreshMenu()
+                }
             }.onFailure { e ->
                 error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message
             }
@@ -712,7 +741,7 @@ fun RestaurantMobileScreen(
                 val editId = editingCouponId
                 if (editId == null) ApiClient.createPartnerCoupon(body) else ApiClient.patchPartnerCoupon(editId, body)
                 showCouponForm = false
-                refreshMenu()
+                refreshCoupons()
             } catch (e: ApiException) {
                 formError = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -1623,7 +1652,7 @@ fun RestaurantMobileScreen(
                                                         scope.launch {
                                                             runCatching {
                                                                 ApiClient.patchPartnerCoupon(coupon.id, JSONObject().put("isActive", !coupon.isActive))
-                                                                refreshMenu()
+                                                                refreshCoupons()
                                                             }.onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                                                         }
                                                     }) {
@@ -2057,7 +2086,7 @@ fun RestaurantMobileScreen(
                 TextButton(onClick = {
                     confirmDeleteCoupon = null
                     scope.launch {
-                        runCatching { ApiClient.deletePartnerCoupon(coupon.id); refreshMenu() }
+                        runCatching { ApiClient.deletePartnerCoupon(coupon.id); refreshCoupons() }
                             .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                     }
                 }) { Text("Delete", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }

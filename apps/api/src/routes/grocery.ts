@@ -53,18 +53,21 @@ app.get("/shops/:id", async (c) => {
     `SELECT ${RESTAURANT_SELECT} FROM restaurants WHERE id = ? AND business_type = 'grocery' AND is_active = 1`,
   ).bind(c.req.param("id")).first<DiscoveryRestaurantRow>();
   if (!row) return c.json({ error: "shop_not_found" }, 404);
-  const shops = await slimRestaurants(c.env.DB, origin, [row], Date.now(), undefined, { includeGrocery: true });
-  const itemRows = await c.env.DB.prepare(
-    `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.compare_at_poisha, mi.image_url,
-            mi.is_veg, mi.is_available, mi.stock_status, mi.prep_time_min, mi.category_id,
-            cat.name AS category_name, mi.global_category_id, gc.name AS global_category_name
-     FROM menu_items mi
-     LEFT JOIN categories cat ON cat.id = mi.category_id
-     LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
-     WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0
-       AND (mi.category_id IS NULL OR IFNULL(cat.is_hidden, 0) = 0)
-     ORDER BY mi.sort_order, mi.name`,
-  ).bind(row.id).all<Record<string, unknown>>();
+  // Shop serialization and the product list are independent reads.
+  const [shops, itemRows] = await Promise.all([
+    slimRestaurants(c.env.DB, origin, [row], Date.now(), undefined, { includeGrocery: true }),
+    c.env.DB.prepare(
+      `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.compare_at_poisha, mi.image_url,
+              mi.is_veg, mi.is_available, mi.stock_status, mi.prep_time_min, mi.category_id,
+              cat.name AS category_name, mi.global_category_id, gc.name AS global_category_name
+       FROM menu_items mi
+       LEFT JOIN categories cat ON cat.id = mi.category_id
+       LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+       WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0
+         AND (mi.category_id IS NULL OR IFNULL(cat.is_hidden, 0) = 0)
+       ORDER BY mi.sort_order, mi.name`,
+    ).bind(row.id).all<Record<string, unknown>>(),
+  ]);
   const items = (itemRows.results ?? []).map((i) => ({
     id: i.id,
     name: i.name,
