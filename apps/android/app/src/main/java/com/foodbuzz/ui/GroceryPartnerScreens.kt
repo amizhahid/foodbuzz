@@ -730,6 +730,7 @@ data class GroceryProductDraft(
     val stockQuantity: Double?,
     val isAvailable: Boolean,
     val isHidden: Boolean,
+    val isVeg: Boolean = true,
     val imageBytes: ByteArray? = null,
     val imageMime: String = "image/jpeg",
     val imageUrl: String? = null,
@@ -761,6 +762,7 @@ fun GroceryProductFormScreen(
     }
     var available by remember(initial?.id) { mutableStateOf(initial?.isAvailable ?: true) }
     var hidden by remember(initial?.id) { mutableStateOf(initial?.isHidden ?: false) }
+    var veg by remember(initial?.id) { mutableStateOf(initial?.isVeg ?: true) }
     var pickedUri by remember(initial?.id) { mutableStateOf<Uri?>(null) }
     var pickedBytes by remember(initial?.id) { mutableStateOf<ByteArray?>(null) }
     var removeImage by remember(initial?.id) { mutableStateOf(false) }
@@ -945,6 +947,15 @@ fun GroceryProductFormScreen(
                         colors = SwitchDefaults.colors(checkedTrackColor = Maroon, checkedThumbColor = Color.White),
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Vegetarian", fontSize = 14.sp, color = Color(0xFF24152A), modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = veg,
+                        onCheckedChange = { veg = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Maroon, checkedThumbColor = Color.White),
+                    )
+                }
             }
             item {
                 val shownError = localError ?: error
@@ -974,6 +985,7 @@ fun GroceryProductFormScreen(
                                 stockQuantity = qty,
                                 isAvailable = available,
                                 isHidden = hidden,
+                                isVeg = veg,
                                 imageBytes = pickedBytes,
                                 imageUrl = pixabayUrl,
                                 removeImage = removeImage,

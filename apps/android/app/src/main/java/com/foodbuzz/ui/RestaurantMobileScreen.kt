@@ -447,6 +447,7 @@ fun RestaurantMobileScreen(
                     .put("unit", draft.unit)
                     .put("isAvailable", draft.isAvailable)
                     .put("isHidden", draft.isHidden)
+                    .put("isVeg", draft.isVeg)
                 if (draft.categoryId != null) fields.put("categoryId", draft.categoryId)
                 else fields.put("categoryId", JSONObject.NULL)
                 draft.stockQuantity?.let { fields.put("stockQuantity", it) }

@@ -1208,7 +1208,7 @@ object ApiClient {
         id = json.optString("id"),
         name = json.optString("name"),
         description = json.optStr("description"),
-        imageUrl = json.optString("image_url", json.optString("imageUrl")).ifBlank { null },
+        imageUrl = json.optStr("image_url") ?: json.optStr("imageUrl"),
         logoUrl = json.optStr("logoUrl"),
         coverUrl = json.optStr("coverUrl"),
         etaMinutes = if (json.isNull("etaMinutes") && json.isNull("eta_minutes")) null
@@ -1603,7 +1603,7 @@ object ApiClient {
             }
             MenuItem(
                 id = item.optString("id"),
-                categoryId = item.optString("category_id").ifBlank { null },
+                categoryId = item.optStr("category_id"),
                 name = item.optString("name"),
                 description = item.optStr("description"),
                 pricePoisha = item.optInt("price_poisha"),
@@ -1615,10 +1615,10 @@ object ApiClient {
                 stockStatus = item.optString("stock_status", "in_stock"),
                 isHidden = item.optInt("is_hidden") == 1 || item.optBoolean("is_hidden"),
                 prepTimeMin = if (item.isNull("prep_time_min")) null else item.optInt("prep_time_min"),
-                ingredients = item.optString("ingredients").ifBlank { null },
-                dietaryInfo = item.optString("dietary_info").ifBlank { null },
+                ingredients = item.optStr("ingredients"),
+                dietaryInfo = item.optStr("dietary_info"),
                 isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
-                globalCategoryId = item.optString("global_category_id").ifBlank { null },
+                globalCategoryId = item.optStr("global_category_id"),
                 globalCategoryName = item.optStr("global_category_name"),
             )
         }
@@ -2239,7 +2239,7 @@ object ApiClient {
             }
             PartnerMenuItem(
                 id = item.optString("id"),
-                categoryId = item.optString("category_id").ifBlank { null },
+                categoryId = item.optStr("category_id"),
                 name = item.optString("name"),
                 description = item.optStr("description"),
                 pricePoisha = item.optInt("price_poisha"),
@@ -2250,10 +2250,10 @@ object ApiClient {
                 stockStatus = item.optString("stock_status", "in_stock"),
                 isHidden = item.optInt("is_hidden") == 1 || item.optBoolean("is_hidden"),
                 prepTimeMin = if (item.isNull("prep_time_min")) null else item.optInt("prep_time_min"),
-                ingredients = item.optString("ingredients").ifBlank { null },
-                dietaryInfo = item.optString("dietary_info").ifBlank { null },
+                ingredients = item.optStr("ingredients"),
+                dietaryInfo = item.optStr("dietary_info"),
                 isFeatured = item.optInt("is_featured") == 1 || item.optBoolean("is_featured"),
-                globalCategoryId = item.optString("global_category_id").ifBlank { null },
+                globalCategoryId = item.optStr("global_category_id"),
                 unit = item.optStr("unit"),
                 stockQuantity = if (item.isNull("stock_quantity")) null else item.optDouble("stock_quantity"),
                 modifiers = groups,

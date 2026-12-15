@@ -86,6 +86,67 @@ private enum class RestaurantTab { Menu, Offers, Reviews, Info }
  * tabs, category chips, item rows with quantity steppers tied to the real
  * cart, and a sticky View-cart bar.
  */
+
+/**
+ * Builds menu detail sections from parsed menu data: global categories first
+ * (in global order), then deactivated-global leftovers by their payload name,
+ * then restaurant-local categories, then uncategorized items under "Popular".
+ * Only non-empty sections are returned, so category chips derived from the
+ * sections never show empty filters.
+ *
+ * Ids are normalized defensively: org.json can surface JSON-null as the
+ * literal string "null" through optString parse paths, and such values must
+ * count as absent — an item with no global assignment must fall through to
+ * its local category, never collapse into an "Other" bucket.
+ */
+internal fun menuSections(
+    items: List<com.foodbuzz.data.MenuItem>,
+    categories: List<com.foodbuzz.data.MenuCategory>,
+    globalCategories: List<com.foodbuzz.data.GlobalCategory>,
+): List<Pair<String, List<com.foodbuzz.data.MenuItem>>> {
+    fun cleanTitle(raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+    fun normId(raw: String?): String? =
+        raw?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("undefined", ignoreCase = true)
+        }
+
+    return buildList {
+        val assignedGlobalIds = mutableSetOf<String>()
+        for (global in globalCategories) {
+            val gid = normId(global.id) ?: continue
+            val group = items.filter { normId(it.globalCategoryId) == gid }
+            if (group.isNotEmpty()) {
+                add((cleanTitle(global.name) ?: "Other") to group)
+                assignedGlobalIds += group.map { it.id }
+            }
+        }
+        val leftoverGlobal = items.filter { normId(it.globalCategoryId) != null && it.id !in assignedGlobalIds }
+        for ((gName, group) in leftoverGlobal.groupBy { cleanTitle(it.globalCategoryName) ?: "Other" }) {
+            add(gName to group)
+        }
+        for (category in categories) {
+            val cid = normId(category.id) ?: continue
+            val group = items.filter { normId(it.globalCategoryId) == null && normId(it.categoryId) == cid }
+            if (group.isNotEmpty()) add((cleanTitle(category.name) ?: "Other") to group)
+        }
+        val knownIds = categories.mapNotNull { normId(it.id) }.toSet()
+        val other = items.filter {
+            normId(it.globalCategoryId) == null && (normId(it.categoryId) == null || normId(it.categoryId) !in knownIds)
+        }
+        if (other.isNotEmpty()) add("Popular" to other)
+    }
+}
+
+/** Sections visible under the selected category chip (null selection = All). */
+internal fun visibleMenuSections(
+    sections: List<Pair<String, List<com.foodbuzz.data.MenuItem>>>,
+    selectedCategory: String?,
+): List<Pair<String, List<com.foodbuzz.data.MenuItem>>> =
+    if (selectedCategory == null) sections else sections.filter { it.first == selectedCategory }
+
+// ── Restaurant / grocery shop detail ─────────────────────────────────────
+
 @Composable
 fun RestaurantScreen(
     restaurantId: String,
@@ -482,47 +543,11 @@ fun RestaurantScreen(
                 menu == null -> Text("Menu unavailable.")
                 else -> {
                     val data = menu!!
-                    val sections = buildList {
-                        // Global categories first (shared definitions, global order);
-                        // items with a global assignment group there even if the
-                        // global was later deactivated (name comes from the payload).
-                        val assignedGlobalIds = mutableSetOf<String>()
-                        fun cleanTitle(raw: String?): String? =
-                            raw?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-                        for (global in data.globalCategories) {
-                            val items = data.items.filter { it.globalCategoryId == global.id }
-                            if (items.isNotEmpty()) {
-                                add((cleanTitle(global.name) ?: "Other") to items)
-                                assignedGlobalIds += items.map { it.id }
-                            }
-                        }
-                        val leftoverGlobal = data.items.filter {
-                            it.globalCategoryId != null && it.id !in assignedGlobalIds
-                        }
-                        for ((gName, items) in leftoverGlobal.groupBy { cleanTitle(it.globalCategoryName) ?: "Other" }) {
-                            add(gName to items)
-                        }
-                        // Restaurant-specific custom categories (no global equivalent).
-                        for (category in data.categories) {
-                            val items = data.items.filter {
-                                it.globalCategoryId == null && it.categoryId == category.id
-                            }
-                            if (items.isNotEmpty()) add((cleanTitle(category.name) ?: "Other") to items)
-                        }
-                        val knownIds = data.categories.map { it.id }.toSet()
-                        val other = data.items.filter {
-                            it.globalCategoryId == null && (it.categoryId == null || it.categoryId !in knownIds)
-                        }
-                        if (other.isNotEmpty()) add("Popular" to other)
-                    }
+                    val sections = menuSections(data.items, data.categories, data.globalCategories)
 
                     when (selectedTab) {
                         RestaurantTab.Menu -> Column(modifier = Modifier.weight(1f)) {
-                            val visibleSections = if (selectedCategory == null) {
-                                sections
-                            } else {
-                                sections.filter { it.first == selectedCategory }
-                            }
+                            val visibleSections = visibleMenuSections(sections, selectedCategory)
                             val recommended = visibleSections.flatMap { it.second }.filter { it.isFeatured }
                             val onAddItem: (MenuItem) -> Unit = { clicked ->
                                 status = null
@@ -549,7 +574,7 @@ fun RestaurantScreen(
                                         },
                                     )
                                 }
-                                items(sections, key = { it.first }) { (title, _) ->
+                                items(sections, key = { section -> section.first + "|" + (section.second.firstOrNull()?.id ?: "") }) { (title, _) ->
                                     CategoryPill(
                                         label = title,
                                         selected = selectedCategory == title,
