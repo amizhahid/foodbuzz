@@ -732,6 +732,7 @@ data class GroceryProductDraft(
     val isHidden: Boolean,
     val imageBytes: ByteArray? = null,
     val imageMime: String = "image/jpeg",
+    val imageUrl: String? = null,
     val removeImage: Boolean = false,
 )
 
@@ -763,12 +764,15 @@ fun GroceryProductFormScreen(
     var pickedUri by remember(initial?.id) { mutableStateOf<Uri?>(null) }
     var pickedBytes by remember(initial?.id) { mutableStateOf<ByteArray?>(null) }
     var removeImage by remember(initial?.id) { mutableStateOf(false) }
+    var pixabayUrl by remember(initial?.id) { mutableStateOf<String?>(null) }
+    var showPixabayPicker by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             pickedUri = uri
             pickedBytes = runCatching { compressImage(context, uri) }.getOrNull()
+            pixabayUrl = null
             removeImage = false
         }
     }
@@ -787,7 +791,8 @@ fun GroceryProductFormScreen(
             item {
                 // Photo box (single primary photo — existing image infrastructure)
                 val showPicked = pickedUri != null
-                val showExisting = !removeImage && !initial?.imageUrl.isNullOrBlank()
+                val showPixabay = pickedUri == null && pixabayUrl != null
+                val showExisting = !removeImage && pixabayUrl == null && !initial?.imageUrl.isNullOrBlank()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -800,6 +805,12 @@ fun GroceryProductFormScreen(
                     when {
                         showPicked -> AsyncImage(
                             model = pickedUri,
+                            contentDescription = "Product photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        showPixabay -> AsyncImage(
+                            model = ApiClient.absoluteImageUrl(pixabayUrl!!),
                             contentDescription = "Product photo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -818,12 +829,31 @@ fun GroceryProductFormScreen(
                         }
                     }
                 }
-                if (showPicked || showExisting) {
-                    TextButton(onClick = {
-                        pickedUri = null
-                        pickedBytes = null
-                        removeImage = true
-                    }) { Text("Remove photo", fontWeight = FontWeight.Bold, color = Color(0xFFDC2626)) }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                            .clickable { showPixabayPicker = true }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color.White, size = 16.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Find Images", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    if (showPicked || showPixabay || showExisting) {
+                        TextButton(onClick = {
+                            pickedUri = null
+                            pickedBytes = null
+                            pixabayUrl = null
+                            removeImage = true
+                        }) { Text("Remove photo", fontWeight = FontWeight.Bold, color = Color(0xFFDC2626)) }
+                    }
                 }
             }
             item {
@@ -945,6 +975,7 @@ fun GroceryProductFormScreen(
                                 isAvailable = available,
                                 isHidden = hidden,
                                 imageBytes = pickedBytes,
+                                imageUrl = pixabayUrl,
                                 removeImage = removeImage,
                             ),
                         )
@@ -965,6 +996,20 @@ fun GroceryProductFormScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showPixabayPicker) {
+        PixabayImagePickerDialog(
+            initialQuery = name,
+            onDismiss = { showPixabayPicker = false },
+            onSelected = { url ->
+                pixabayUrl = url
+                pickedUri = null
+                pickedBytes = null
+                removeImage = false
+                showPixabayPicker = false
+            },
+        )
     }
 }
 

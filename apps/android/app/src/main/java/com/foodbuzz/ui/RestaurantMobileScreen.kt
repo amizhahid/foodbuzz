@@ -179,6 +179,7 @@ fun RestaurantMobileScreen(
     var menuFilter by remember { mutableStateOf("all") }
     var couponFilter by remember { mutableStateOf("all") }
     var showItemForm by remember { mutableStateOf(false) }
+    var showPixabayPicker by remember { mutableStateOf(false) }
     // Grocery panel state (only used when business_type == grocery).
     var groceryOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var groceryReports by remember { mutableStateOf<PartnerReports?>(null) }
@@ -452,6 +453,9 @@ fun RestaurantMobileScreen(
                 val editing = groceryEditingItem
                 if (draft.imageBytes != null) {
                     fields.put("imageUrl", ApiClient.uploadMenuImage(draft.imageBytes, draft.imageMime))
+                } else if (!draft.imageUrl.isNullOrBlank()) {
+                    // Pixabay selection (already permanent FoodBuzz storage URL)
+                    fields.put("imageUrl", draft.imageUrl)
                 } else if (draft.removeImage) {
                     fields.put("imageUrl", JSONObject.NULL)
                 }
@@ -796,6 +800,7 @@ fun RestaurantMobileScreen(
             onGallery = { galleryLauncher.launch("image/*") },
             onCamera = { launchCamera() },
             onRemoveImage = { fPickedUri = null; fImageUrl = "" },
+            onFindImages = { showPixabayPicker = true },
             regularPrice = fPrice, onRegularPrice = { fPrice = it },
             discountPrice = fDiscount, onDiscountPrice = { fDiscount = it },
             statusIndex = fStatus, onStatus = { fStatus = it },
@@ -2004,6 +2009,20 @@ fun RestaurantMobileScreen(
             },
         )
     }
+    // Pixabay picker (restaurant menu item photo): selection imports the
+    // photo into permanent FoodBuzz storage server-side and returns its URL.
+    if (showPixabayPicker) {
+        PixabayImagePickerDialog(
+            initialQuery = fName,
+            onDismiss = { showPixabayPicker = false },
+            onSelected = { url ->
+                fImageUrl = url
+                fPickedUri = null
+                showPixabayPicker = false
+            },
+        )
+    }
+
     confirmDeleteItem?.let { item ->
         AlertDialog(
             onDismissRequest = { confirmDeleteItem = null },
@@ -2582,6 +2601,7 @@ private fun MenuItemFormScreen(
     onGallery: () -> Unit,
     onCamera: () -> Unit,
     onRemoveImage: () -> Unit,
+    onFindImages: () -> Unit,
     regularPrice: String, onRegularPrice: (String) -> Unit,
     discountPrice: String, onDiscountPrice: (String) -> Unit,
     statusIndex: Int, onStatus: (Int) -> Unit,
@@ -2633,6 +2653,18 @@ private fun MenuItemFormScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                                    .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                    .clickable { onFindImages() }.padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color.White, size = 16.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Find Images", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                                }
+                            }
                             Box(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Maroon)
                                     .clickable { onGallery() }.padding(vertical = 11.dp),

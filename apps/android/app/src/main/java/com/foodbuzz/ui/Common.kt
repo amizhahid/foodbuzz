@@ -163,6 +163,13 @@ fun friendlyError(code: String): String = when (code) {
     "active_orders_exist" -> "This business has active orders — complete or cancel them first."
     "confirmation_name_mismatch" -> "Typed name doesn't match the business name."
     "already_deleted" -> "This business was already deleted."
+    "image_search_not_configured" -> "Image search isn't set up yet — upload a photo instead."
+    "pixabay_rate_limited" -> "Image search is busy right now — try again in a moment."
+    "pixabay_unavailable" -> "Image search is unavailable right now."
+    "pixabay_image_not_found" -> "That photo is no longer available."
+    "pixabay_image_unusable" -> "That photo couldn't be used — try another one."
+    "valid_search_query_required" -> "Enter at least 2 characters to search."
+    "valid_pixabay_id_required" -> "Pick a photo first."
     else -> code.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 

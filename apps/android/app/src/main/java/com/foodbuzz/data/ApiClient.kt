@@ -249,6 +249,23 @@ data class AdminReview(
     val moderationReason: String?,
 )
 
+data class PixabayImage(
+    val id: Long,
+    val previewUrl: String,
+    val fullUrl: String,
+    val sourcePage: String,
+    val contributor: String,
+    val width: Int,
+    val height: Int,
+)
+
+data class PixabaySearchPage(
+    val totalHits: Int,
+    val page: Int,
+    val perPage: Int,
+    val results: List<PixabayImage>,
+)
+
 data class PartnerRestaurant(
     val id: String,
     val name: String,
@@ -2311,6 +2328,40 @@ object ApiClient {
     /** Uploads a menu photo (multipart); returns the public path to store as imageUrl. */
     suspend fun uploadMenuImage(bytes: ByteArray, mime: String): String =
         uploadImageMultipart("/v1/partner/images", bytes, mime).optString("url")
+
+    /** Pixabay search (backend-proxied; the API key never reaches the app). */
+    suspend fun searchPixabayImages(query: String, page: Int, perPage: Int = 12): PixabaySearchPage {
+        val q = java.net.URLEncoder.encode(query, "UTF-8")
+        val json = request("/v1/partner/images/search?q=$q&page=$page&per_page=$perPage", auth = true)
+        val arr = json.optJSONArray("results") ?: JSONArray()
+        return PixabaySearchPage(
+            totalHits = json.optInt("totalHits"),
+            page = json.optInt("page", page),
+            perPage = json.optInt("perPage", perPage),
+            results = List(arr.length()) { i ->
+                val o = arr.optJSONObject(i) ?: JSONObject()
+                PixabayImage(
+                    id = o.optLong("id"),
+                    previewUrl = o.optString("previewUrl"),
+                    fullUrl = o.optString("fullUrl"),
+                    sourcePage = o.optStr("sourcePage") ?: "",
+                    contributor = o.optStr("contributor") ?: "",
+                    width = o.optInt("width"),
+                    height = o.optInt("height"),
+                )
+            },
+        )
+    }
+
+    /**
+     * Imports a Pixabay photo into permanent FoodBuzz storage (server-side
+     * download + validation) and returns its permanent image URL.
+     */
+    suspend fun selectPixabayImage(pixabayId: Long): String =
+        request(
+            "/v1/partner/images/from-pixabay", "POST",
+            JSONObject().put("pixabayId", pixabayId), auth = true,
+        ).optString("url")
 
     /** Uploads a branding image through the partner store; returns its image id. */
     suspend fun uploadPartnerImageId(bytes: ByteArray, mime: String): String =
