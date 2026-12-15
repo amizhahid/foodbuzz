@@ -74,11 +74,41 @@ import kotlinx.coroutines.launch
 fun OrdersScreen(
     onBack: () -> Unit,
     onOpenOrder: (orderId: String) -> Unit,
+    onOpenCart: () -> Unit = {},
+    onCartCountChanged: (Int) -> Unit = {},
 ) {
+    val scope = rememberCoroutineScope()
+    var reorderBusyId by remember { mutableStateOf<String?>(null) }
+    var reorderResult by remember { mutableStateOf<com.foodbuzz.data.ReorderResult?>(null) }
+
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    fun buyAgain(orderId: String) {
+        if (reorderBusyId != null) return
+        val key = java.util.UUID.randomUUID().toString()
+        reorderBusyId = orderId
+        scope.launch {
+            try {
+                val result = ApiClient.reorderOrder(orderId, key)
+                result.cart?.let { onCartCountChanged(it.itemCount) }
+                reorderResult = result
+            } catch (e: ApiException) {
+                error = if (e.code == "order_not_delivered") {
+                    "Only delivered orders can be reordered."
+                } else {
+                    friendlyError(e.code)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                error = e.message ?: "Couldn't reorder — please try again"
+            } finally {
+                reorderBusyId = null
+            }
+        }
+    }
+
     var filterMode by remember { mutableStateOf("All") }
 
     LaunchedEffect(Unit) {
@@ -247,6 +277,13 @@ fun OrdersScreen(
                                     Spacer(Modifier.width(5.dp))
                                     Text(formatTime(order.placedAt), fontSize = 12.5.sp, color = Color(0xFF756B78))
                                 }
+                                if (order.status == "delivered") {
+                                    Spacer(Modifier.height(9.dp))
+                                    BuyAgainButton(
+                                        busy = reorderBusyId == order.id,
+                                        onClick = { buyAgain(order.id) },
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(4.dp))
                             Text("›", fontSize = 24.sp, color = Color(0xFF9A909D), modifier = Modifier.padding(top = 18.dp))
@@ -272,6 +309,16 @@ fun OrdersScreen(
                 }
                 }
             }
+        }
+        reorderResult?.let { result ->
+            ReorderResultDialog(
+                result = result,
+                onDismiss = { reorderResult = null },
+                onReviewCart = {
+                    reorderResult = null
+                    onOpenCart()
+                },
+            )
         }
     }
 }
@@ -312,6 +359,8 @@ fun OrderDetailScreen(
     onBack: () -> Unit,
     onOpenRestaurant: ((RestaurantSummary) -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
+    onOpenCart: () -> Unit = {},
+    onCartCountChanged: (Int) -> Unit = {},
 ) {
     var order by remember { mutableStateOf<Order?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -327,7 +376,35 @@ fun OrderDetailScreen(
     var reviewComment by remember { mutableStateOf("") }
     var reviewBusy by remember { mutableStateOf(false) }
     var restaurantsByName by remember { mutableStateOf<Map<String, RestaurantSummary>>(emptyMap()) }
+    var reorderBusy by remember { mutableStateOf(false) }
+    var reorderResult by remember { mutableStateOf<com.foodbuzz.data.ReorderResult?>(null) }
     val scope = rememberCoroutineScope()
+
+    fun buyAgainDetail() {
+        if (reorderBusy) return
+        val currentOrder = order ?: return
+        // Parent orders reorder as a whole bundle; single orders directly.
+        val targetId = currentOrder.parentOrderId ?: currentOrder.id
+        val key = java.util.UUID.randomUUID().toString()
+        reorderBusy = true
+        scope.launch {
+            try {
+                val result = ApiClient.reorderOrder(targetId, key)
+                result.cart?.let { onCartCountChanged(it.itemCount) }
+                reorderResult = result
+            } catch (e: ApiException) {
+                error = if (e.code == "order_not_delivered") {
+                    "Only delivered orders can be reordered."
+                } else {
+                    friendlyError(e.code)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                error = e.message ?: "Couldn't reorder — please try again"
+            } finally {
+                reorderBusy = false
+            }
+        }
+    }
     val context = LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
@@ -597,7 +674,11 @@ fun OrderDetailScreen(
                                     fontSize = 16.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color(0xFF24132F),
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (current.status == "delivered") {
+                                    BuyAgainButton(busy = reorderBusy, onClick = { buyAgainDetail() })
+                                }
                             }
                             Spacer(Modifier.height(12.dp))
                             current.items.forEachIndexed { idx, item ->
@@ -1025,6 +1106,16 @@ fun OrderDetailScreen(
             }
         }
     }
+    reorderResult?.let { result ->
+        ReorderResultDialog(
+            result = result,
+            onDismiss = { reorderResult = null },
+            onReviewCart = {
+                reorderResult = null
+                onOpenCart()
+            },
+        )
+    }
 }
 
 private data class BadgeStyle(val bg: Color, val fg: Color, val dot: Color, val glyph: String, val label: String)
@@ -1233,6 +1324,126 @@ private fun paymentPillLabel(status: String): String = when (status) {
 
 
 /** Multi-store progress: per-vendor pickup/delivery status for a parent order. */
+internal fun reorderReasonLabel(reason: String): String = when (reason) {
+    "product_deleted" -> "no longer available"
+    "product_unavailable" -> "currently unavailable"
+    "restaurant_inactive" -> "restaurant unavailable"
+    "restaurant_closed" -> "temporarily closed"
+    "out_of_stock" -> "out of stock"
+    "modifier_unavailable" -> "options no longer available"
+    "qty_limit" -> "quantity limit reached"
+    else -> "currently unavailable"
+}
+
+internal fun reorderAddedLine(item: com.foodbuzz.data.ReorderAddedItem): String {
+    val priceNote = if (item.currentUnitPricePoisha != item.previousUnitPricePoisha) {
+        " (was ${formatTaka(item.previousUnitPricePoisha)} \u2192 now ${formatTaka(item.currentUnitPricePoisha)})"
+    } else {
+        ""
+    }
+    val qtyNote = if (item.qty < item.requestedQty) " (only ${item.qty} of ${item.requestedQty} available)" else ""
+    return "${item.name} \u00d7 ${item.qty}$priceNote$qtyNote"
+}
+
+internal fun reorderSkippedLine(item: com.foodbuzz.data.ReorderSkippedItem): String =
+    "${item.name} \u2014 ${reorderReasonLabel(item.reason)}"
+
+@Composable
+private fun BuyAgainButton(busy: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Maroon)
+            .clickable(enabled = !busy, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(7.dp))
+                Text("Adding\u2026", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            } else {
+                FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color.White, size = 15.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Buy Again", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReorderResultDialog(
+    result: com.foodbuzz.data.ReorderResult,
+    onDismiss: () -> Unit,
+    onReviewCart: () -> Unit,
+) {
+    val hasAdded = result.added.isNotEmpty()
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (!hasAdded && result.skipped.isNotEmpty()) "Nothing could be added" else "Reorder summary",
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF390014),
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (result.added.isEmpty() && result.skipped.isEmpty()) {
+                    Text("This order had no items to reorder.", color = Color(0xFF756B78), fontSize = 14.sp)
+                }
+                result.added.forEach { item ->
+                    Text(
+                        "\u2713 ${reorderAddedLine(item)}",
+                        fontSize = 14.sp,
+                        color = Color(0xFF166534),
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                    if (item.restaurantName.isNotBlank()) {
+                        Text(
+                            "from ${item.restaurantName}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF9A909D),
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                }
+                if (result.skipped.isNotEmpty()) {
+                    if (result.added.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    result.skipped.forEach { item ->
+                        Text(
+                            "\u2014 Skipped: ${reorderSkippedLine(item)}",
+                            fontSize = 13.5.sp,
+                            color = Color(0xFF756B78),
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
+                    }
+                }
+                if (summaryNote(result).isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(summaryNote(result), fontSize = 12.5.sp, color = Color(0xFF9A909D))
+                }
+            }
+        },
+        confirmButton = {
+            if (hasAdded) {
+                androidx.compose.material3.TextButton(onClick = onReviewCart) {
+                    Text("Review cart", fontWeight = FontWeight.Bold, color = Maroon)
+                }
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text(if (hasAdded) "Done" else "Close", fontWeight = FontWeight.Bold, color = Maroon)
+            }
+        },
+    )
+}
+
+private fun summaryNote(result: com.foodbuzz.data.ReorderResult): String =
+    if (result.added.isNotEmpty()) "Prices updated to current menu prices. Checkout confirms final totals." else ""
+
 @Composable
 fun ParentProgressCard(parentOrderId: String) {
     var bundle by remember(parentOrderId) { mutableStateOf<com.foodbuzz.data.ParentBundle?>(null) }

@@ -304,43 +304,55 @@ app.post("/clear", async (c) => {
   return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
 });
 
-app.post("/items", async (c) => {
-  const user = await requireUser(c);
-  if (!user) return c.json({ error: "unauthorized" }, 401);
-  const body = await c.req.json().catch(() => ({}));
-  const b = body as Record<string, unknown>;
-  const menuItemId = typeof b.menuItemId === "string" ? b.menuItemId : "";
-  const qty = b.qty === undefined ? 1 : b.qty;
-  const noteRaw = typeof b.note === "string" ? b.note.trim() : null;
-  const note = noteRaw && noteRaw !== "null" ? noteRaw.slice(0, 200) : null;
-  const optionIdsRaw = Array.isArray(b.optionIds) ? b.optionIds.filter((x): x is string => typeof x === "string") : [];
-  if (!menuItemId || typeof qty !== "number" || !Number.isInteger(qty) || qty < 1 || qty > 20) {
-    return c.json({ error: "menu_item_and_valid_qty_required" }, 400);
-  }
+export interface AddCartLine {
+  menuItemId: string;
+  qty: number;
+  note: string | null;
+  optionIds: string[];
+}
 
-  const item = await c.env.DB.prepare(
+export type AddCartLineResult =
+  | { ok: true }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Shared cart-add path used by POST /items and POST /orders/:id/reorder.
+ * Validates against CURRENT product/vendor/modifier rows and merges into
+ * any existing identical cart line at the current unit price — the single
+ * authoritative write path, so reorder can never bypass availability,
+ * stock, or quantity rules. `syncRestaurant: false` lets batch callers
+ * (reorder) sync the cart's vendor anchor once after all lines.
+ */
+export async function addLineToCart(
+  db: D1Database,
+  userId: string,
+  line: AddCartLine,
+  opts?: { syncRestaurant?: boolean },
+): Promise<AddCartLineResult> {
+  const { menuItemId, qty, note, optionIds } = line;
+  const item = await db.prepare(
     "SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id = ?",
   )
     .bind(menuItemId)
     .first<{ id: string; restaurant_id: string; name: string; price_poisha: number; is_available: number; stock_status: string; is_hidden: number; stock_quantity: number | null }>();
-  if (!item || item.is_available !== 1 || item.is_hidden === 1) return c.json({ error: "item_unavailable" }, 404);
-  if (item.stock_status === "out_of_stock") return c.json({ error: "item_out_of_stock" }, 409);
-  if (item.stock_quantity != null && qty > item.stock_quantity) return c.json({ error: "insufficient_stock" }, 409);
+  if (!item || item.is_available !== 1 || item.is_hidden === 1) return { ok: false, status: 404, error: "item_unavailable" };
+  if (item.stock_status === "out_of_stock") return { ok: false, status: 409, error: "item_out_of_stock" };
+  if (item.stock_quantity != null && qty > item.stock_quantity) return { ok: false, status: 409, error: "insufficient_stock" };
 
-  const restaurant = await c.env.DB.prepare(
+  const restaurant = await db.prepare(
     "SELECT id, name, is_open, is_active FROM restaurants WHERE id = ?",
   )
     .bind(item.restaurant_id)
     .first<{ id: string; name: string; is_open: number; is_active: number }>();
-  if (!restaurant || restaurant.is_active !== 1) return c.json({ error: "restaurant_unavailable" }, 404);
-  if (restaurant.is_open !== 1) return c.json({ error: "restaurant_closed" }, 409);
+  if (!restaurant || restaurant.is_active !== 1) return { ok: false, status: 404, error: "restaurant_unavailable" };
+  if (restaurant.is_open !== 1) return { ok: false, status: 409, error: "restaurant_closed" };
 
   // Modifiers: validate against this item's groups, enforce min/max per group.
   let snapshot: ModifierSnapshot[] = [];
-  if (optionIdsRaw.length > 0) {
-    const uniqueIds = [...new Set(optionIdsRaw)];
+  if (optionIds.length > 0) {
+    const uniqueIds = [...new Set(optionIds)];
     const placeholders = uniqueIds.map(() => "?").join(",");
-    const optRows = await c.env.DB.prepare(
+    const optRows = await db.prepare(
       `SELECT o.id AS option_id, o.name AS option_name, o.price_delta_poisha,
               g.id AS group_id, g.name AS group_name, g.min_select, g.max_select
        FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id
@@ -352,7 +364,7 @@ app.post("/items", async (c) => {
         group_id: string; group_name: string; min_select: number; max_select: number;
       }>();
     const opts = optRows.results ?? [];
-    if (opts.length !== uniqueIds.length) return c.json({ error: "invalid_modifier" }, 422);
+    if (opts.length !== uniqueIds.length) return { ok: false, status: 422, error: "invalid_modifier" };
 
     const byGroup = new Map<string, { count: number; min: number; max: number }>();
     for (const o of opts) {
@@ -367,20 +379,20 @@ app.post("/items", async (c) => {
       });
     }
     for (const g of byGroup.values()) {
-      if (g.count < g.min || g.count > g.max) return c.json({ error: "invalid_modifier_selection" }, 422);
+      if (g.count < g.min || g.count > g.max) return { ok: false, status: 422, error: "invalid_modifier_selection" };
     }
     snapshot.sort((a, b2) => a.optionId.localeCompare(b2.optionId));
   }
 
-  const cart = await ensureCart(c.env.DB, user.id);
+  const cart = await ensureCart(db, userId);
   // Multi-vendor carts are supported: items from many businesses coexist and
   // are grouped at checkout into one parent delivery (see orders.ts).
 
-  const unitPrice = item.price_poisha + snapshot.reduce((s, m) => s + m.priceDeltaPoisha, 0);
+  const unitPrice = item.price_poisha + snapshot.reduce((sum, m) => sum + m.priceDeltaPoisha, 0);
   const modifiersJson = JSON.stringify(snapshot);
   const now = Date.now();
 
-  const existing = await c.env.DB.prepare(
+  const existing = await db.prepare(
     "SELECT id, qty FROM cart_items WHERE cart_id = ? AND menu_item_id = ? AND modifiers_json = ? AND IFNULL(note,'') = IFNULL(?, '')",
   )
     .bind(cart.id, menuItemId, modifiersJson, note)
@@ -388,20 +400,37 @@ app.post("/items", async (c) => {
 
   if (existing) {
     const newQty = existing.qty + qty;
-    if (newQty > 20) return c.json({ error: "qty_limit_exceeded" }, 422);
-    await c.env.DB.prepare("UPDATE cart_items SET qty = ?, unit_price_poisha = ? WHERE id = ?")
+    if (newQty > 20) return { ok: false, status: 422, error: "qty_limit_exceeded" };
+    await db.prepare("UPDATE cart_items SET qty = ?, unit_price_poisha = ? WHERE id = ?")
       .bind(newQty, unitPrice, existing.id)
       .run();
   } else {
-    await c.env.DB.prepare(
+    await db.prepare(
       `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(randomId(), cart.id, menuItemId, qty, note, modifiersJson, unitPrice, now)
       .run();
   }
-  await syncCartRestaurant(c.env.DB, cart.id);
+  if (opts?.syncRestaurant !== false) await syncCartRestaurant(db, cart.id);
+  return { ok: true };
+}
 
+app.post("/items", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const b = body as Record<string, unknown>;
+  const menuItemId = typeof b.menuItemId === "string" ? b.menuItemId : "";
+  const qty = b.qty === undefined ? 1 : b.qty;
+  const noteRaw = typeof b.note === "string" ? b.note.trim() : null;
+  const note = noteRaw && noteRaw !== "null" ? noteRaw.slice(0, 200) : null;
+  const optionIds = Array.isArray(b.optionIds) ? b.optionIds.filter((x): x is string => typeof x === "string") : [];
+  if (!menuItemId || typeof qty !== "number" || !Number.isInteger(qty) || qty < 1 || qty > 20) {
+    return c.json({ error: "menu_item_and_valid_qty_required" }, 400);
+  }
+  const result = await addLineToCart(c.env.DB, user.id, { menuItemId, qty, note, optionIds });
+  if (!result.ok) return c.json({ error: result.error }, result.status as 400 | 404 | 409 | 422);
   return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
 });
 

@@ -967,6 +967,8 @@ private fun CustomerShell(
         is CustomerScreen.Orders -> OrdersScreen(
             onBack = { screen = CustomerScreen.Home },
             onOpenOrder = { screen = CustomerScreen.OrderDetail(it) },
+            onOpenCart = { screen = CustomerScreen.Cart },
+            onCartCountChanged = { cartCount = it },
         )
         is CustomerScreen.Search -> com.foodbuzz.ui.SearchScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
@@ -1022,6 +1024,8 @@ private fun CustomerShell(
             onBack = { screen = CustomerScreen.Orders },
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenCart = { screen = CustomerScreen.Cart },
+            onCartCountChanged = { cartCount = it },
         )
             }
         }

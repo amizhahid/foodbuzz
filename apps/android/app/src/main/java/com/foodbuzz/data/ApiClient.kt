@@ -208,6 +208,31 @@ data class OrderItem(
 
 data class OrderEvent(val status: String, val note: String?, val actorType: String, val createdAt: Long)
 
+data class ReorderAddedItem(
+    val menuItemId: String,
+    val name: String,
+    val restaurantId: String,
+    val restaurantName: String,
+    val qty: Int,
+    val requestedQty: Int,
+    val previousUnitPricePoisha: Int,
+    val currentUnitPricePoisha: Int,
+)
+
+data class ReorderSkippedItem(
+    val menuItemId: String?,
+    val name: String,
+    val restaurantName: String?,
+    val reason: String,
+)
+
+data class ReorderResult(
+    val added: List<ReorderAddedItem>,
+    val skipped: List<ReorderSkippedItem>,
+    val cart: CartState?,
+    val replayed: Boolean = false,
+)
+
 data class PaymentClaim(
     val method: String,
     val trxId: String,
@@ -1922,6 +1947,44 @@ object ApiClient {
 
     suspend fun fetchOrder(id: String): Order =
         parseOrder(request("/v1/orders/$id", auth = true).optJSONObject("order") ?: JSONObject())
+
+    /**
+     * "Buy again": re-adds a delivered order's items at current
+     * prices/stock (server-resolved, merged into the existing cart).
+     * The idempotency key makes repeated taps/retries replay the stored
+     * result instead of double-adding.
+     */
+    suspend fun reorderOrder(orderId: String, idempotencyKey: String): ReorderResult {
+        val json = request(
+            "/v1/orders/$orderId/reorder", "POST",
+            JSONObject().put("idempotencyKey", idempotencyKey), auth = true,
+        )
+        val addedJson = json.optJSONArray("added") ?: JSONArray()
+        val added = List(addedJson.length()) { i ->
+            val o = addedJson.optJSONObject(i) ?: JSONObject()
+            ReorderAddedItem(
+                menuItemId = o.optString("menuItemId"),
+                name = o.optString("name"),
+                restaurantId = o.optString("restaurantId"),
+                restaurantName = o.optString("restaurantName"),
+                qty = o.optInt("qty"),
+                requestedQty = o.optInt("requestedQty"),
+                previousUnitPricePoisha = o.optInt("previousUnitPricePoisha"),
+                currentUnitPricePoisha = o.optInt("currentUnitPricePoisha"),
+            )
+        }
+        val skippedJson = json.optJSONArray("skipped") ?: JSONArray()
+        val skipped = List(skippedJson.length()) { i ->
+            val o = skippedJson.optJSONObject(i) ?: JSONObject()
+            ReorderSkippedItem(
+                menuItemId = o.optStr("menuItemId"),
+                name = o.optString("name"),
+                restaurantName = o.optStr("restaurantName"),
+                reason = o.optString("reason"),
+            )
+        }
+        return ReorderResult(added, skipped, json.optJSONObject("cart")?.let { parseCart(it) }, json.optBoolean("replayed"))
+    }
 
     suspend fun claimPayment(orderId: String, method: String, trxId: String, senderNumber: String) {
         val body = JSONObject()
