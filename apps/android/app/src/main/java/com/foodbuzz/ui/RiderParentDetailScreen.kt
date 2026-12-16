@@ -636,10 +636,23 @@ fun RiderParentDetailScreen(
     var showPermDeniedDialog by remember { mutableStateOf(false) }
     var permPermanentlyDenied by remember { mutableStateOf(false) }
 
+    // Phase 11: gated reloads (latest-wins) so a slow bundle fetch can
+    // never overwrite a transition response applied locally below.
+    val syncGate = remember(parentId) { OrderSyncGate() }
+
     fun reload() {
         scope.launch {
-            runCatching { bundle = ApiClient.fetchRiderParentBundle(parentId) }
-                .onFailure { e -> error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message }
+            val token = syncGate.tryBegin(supersede = true) ?: return@launch
+            try {
+                val fresh = ApiClient.fetchRiderParentBundle(parentId)
+                if (syncGate.isCurrent(token)) bundle = fresh
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+            } finally {
+                syncGate.finish(token)
+            }
         }
     }
 
@@ -675,8 +688,9 @@ fun RiderParentDetailScreen(
         busyAction = "depart"
         scope.launch {
             try {
-                ApiClient.riderTransition(parentId, "on-the-way")
-                reload()
+                val updated = ApiClient.riderTransition(parentId, "on-the-way")
+                syncGate.noteLocalUpdate()
+                bundle = bundle?.let { applyParentOrderToBundle(it, updated) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
             } finally {
@@ -751,8 +765,9 @@ fun RiderParentDetailScreen(
                     busyAction = "pickup-$subId"
                     scope.launch {
                         try {
-                            ApiClient.riderTransition(subId, "pickup")
-                            reload()
+                            val updated = ApiClient.riderTransition(subId, "pickup")
+                            syncGate.noteLocalUpdate()
+                            bundle = bundle?.let { applySubOrderToBundle(it, updated) }
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                             error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
                         } finally {
@@ -766,8 +781,9 @@ fun RiderParentDetailScreen(
                     busyAction = "prep-$action-$subId"
                     scope.launch {
                         try {
-                            ApiClient.riderTransition(subId, action)
-                            reload()
+                            val updated = ApiClient.riderTransition(subId, action)
+                            syncGate.noteLocalUpdate()
+                            bundle = bundle?.let { applySubOrderToBundle(it, updated) }
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                             error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
                         } finally {
@@ -782,8 +798,9 @@ fun RiderParentDetailScreen(
                     busyAction = "deliver"
                     scope.launch {
                         try {
-                            ApiClient.riderTransition(parentId, "deliver")
-                            reload()
+                            val updated = ApiClient.riderTransition(parentId, "deliver")
+                            syncGate.noteLocalUpdate()
+                            bundle = bundle?.let { applyParentOrderToBundle(it, updated) }
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                             error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
                         } finally {

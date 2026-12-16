@@ -81,6 +81,9 @@ import com.foodbuzz.data.Order
 import com.foodbuzz.data.PartnerMenuItem
 import com.foodbuzz.data.PartnerReports
 import com.foodbuzz.data.PartnerRestaurant
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -241,10 +244,30 @@ fun RestaurantMobileScreen(
     var cActive by remember { mutableStateOf(true) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Phase 11: single-flight gate for board loads so the 10s poll, filter
+    // switches, and transition follow-ups can never overlap or resurrect
+    // stale lists over a newer transition response.
+    val ordersGate = remember { OrderSyncGate() }
 
-    suspend fun loadOrders() {
-        runCatching {
-            orders = ApiClient.fetchPartnerOrders(if (showHistory) "history" else "active")
+    suspend fun loadOrders(supersede: Boolean = false) {
+        val filter = if (showHistory) "history" else "active"
+        val token = ordersGate.tryBegin(supersede = supersede) ?: return
+        try {
+            val fresh = ApiClient.fetchPartnerOrders(filter)
+            // Discard when superseded (filter switch / manual reload) or
+            // when a transition response was applied locally meanwhile.
+            if (ordersGate.isCurrent(token) &&
+                filter == if (showHistory) "history" else "active"
+            ) {
+                orders = fresh
+                if (filter == "active") activeOrdersCount = fresh.size
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Keep the current board: poll/load failures never clear orders.
+        } finally {
+            ordersGate.finish(token)
         }
     }
 
@@ -290,17 +313,24 @@ fun RestaurantMobileScreen(
 
     LaunchedEffect(Unit) { loadAll() }
     LaunchedEffect(showHistory) {
-        if (restaurant != null) loadOrders()
+        if (restaurant != null) loadOrders(supersede = true)
     }
-    // Gentle polling for new orders while the board is open (paused while
-    // this workspace is hidden behind another preserved workspace).
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(20_000)
-            if (restaurant != null && isActiveNow.value) {
-                loadOrders()
-                if (restaurant?.businessType == "grocery") {
-                    runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+    // Order board polling every 10s while this workspace is the active,
+    // foreground layer (paused while hidden behind another preserved
+    // workspace or while the app is backgrounded). Refreshes immediately
+    // on (re)entry/resume so returning partners see fresh orders at once.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(isActive) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (restaurant != null) loadOrders(supersede = true)
+            while (true) {
+                delay(PARTNER_ORDERS_POLL_MS)
+                if (restaurant != null) {
+                    loadOrders()
+                    if (restaurant?.businessType == "grocery") {
+                        runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+                    }
                 }
             }
         }
@@ -309,18 +339,29 @@ fun RestaurantMobileScreen(
     fun transition(orderId: String, action: String, riderName: String? = null, riderPhone: String? = null) {
         busyId = orderId
         error = null
+        val wasHistoryView = showHistory
         scope.launch {
             try {
-                ApiClient.partnerTransition(
+                val updated = ApiClient.partnerTransition(
                     orderId = orderId,
                     action = action,
                     prepTimeMin = if (action == "accept") 25 else null,
                     riderName = riderName,
                     riderPhone = riderPhone,
                 )
-                loadOrders()
+                // Apply the transition response immediately (no sequential
+                // refetch): accept/prep/ready/pickup show at once, terminal
+                // orders leave the active board, and any poll fetch that
+                // started earlier is discarded instead of overwriting this.
+                ordersGate.noteLocalUpdate()
+                orders = if (!wasHistoryView && isTerminalOrderStatus(updated.status)) {
+                    orders.filter { it.id != updated.id }
+                } else {
+                    orders.map { if (it.id == updated.id) updated else it }
+                }
+                if (!wasHistoryView) activeOrdersCount = orders.size
                 if (restaurant?.businessType == "grocery") {
-                    runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+                    groceryOrders = groceryOrders.map { if (it.id == updated.id) updated else it }
                 }
             } catch (e: ApiException) {
                 error = when (e.code) {

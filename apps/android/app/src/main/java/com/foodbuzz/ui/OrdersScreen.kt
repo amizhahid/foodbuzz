@@ -53,7 +53,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import com.foodbuzz.data.RestaurantSummary
@@ -70,13 +77,17 @@ import com.foodbuzz.data.Order
 import com.foodbuzz.data.TrackingInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.material3.ExperimentalMaterial3Api
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrdersScreen(
     onBack: () -> Unit,
     onOpenOrder: (orderId: String) -> Unit,
     onOpenCart: () -> Unit = {},
     onCartCountChanged: (Int) -> Unit = {},
+    isActive: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var reorderBusyId by remember { mutableStateOf<String?>(null) }
@@ -89,6 +100,14 @@ fun OrdersScreen(
     var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Phase 11 sync: single-flight gated refresh (initial, 10s poll while
+    // visible, pull-to-refresh). Background failures never clear `orders`.
+    var hasLoaded by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshNote by remember { mutableStateOf<String?>(null) }
+    val ptrState = rememberPullToRefreshState()
+    val isActiveNow = rememberUpdatedState(isActive)
+    val syncGate = remember { OrderSyncGate() }
 
     fun buyAgain(orderId: String) {
         if (reorderBusyId != null) return
@@ -116,18 +135,103 @@ fun OrdersScreen(
 
     var filterMode by remember { mutableStateOf("All") }
 
-    LaunchedEffect(Unit) {
+    /**
+     * Single-flight orders refresh shared by the initial load, the 10s
+     * visible-only poll, and pull-to-refresh. A skipped (already in
+     * flight) or stale (superseded by a newer local update) fetch is not
+     * a failure. Failures before the first successful load surface as
+     * [error]; failures after content exists keep showing the current
+     * list (manual refreshes add a transient note, polls stay silent).
+     * Returns false only when the fetch itself failed.
+     */
+    suspend fun refreshOrders(manual: Boolean, refreshImages: Boolean): Boolean {
+        val token = syncGate.tryBegin() ?: return true
+        val wasLoaded = hasLoaded
+        var failed = false
         try {
-            orders = ApiClient.fetchOrders()
-            runCatching {
-                restaurantImages = ApiClient.fetchRestaurants("").associate { it.name to it.imageUrl }
+            val fresh = ApiClient.fetchOrders()
+            if (syncGate.isCurrent(token)) {
+                orders = fresh
+                hasLoaded = true
+                if (!wasLoaded) error = null
+                if (refreshImages) {
+                    runCatching {
+                        restaurantImages = ApiClient.fetchRestaurants("").associate { it.name to it.imageUrl }
+                    }.onFailure { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                    }
+                }
             }
         } catch (e: ApiException) {
-            error = friendlyError(e.code)
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            error = e.message ?: "Couldn't load orders"
+            failed = true
+            if (!wasLoaded) {
+                error = friendlyError(e.code)
+            } else if (manual) {
+                refreshNote = "Couldn't refresh — showing previous orders"
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed = true
+            if (!wasLoaded) {
+                error = e.message ?: "Couldn't load orders"
+            } else if (manual) {
+                refreshNote = "Couldn't refresh — showing previous orders"
+            }
         } finally {
-            loading = false
+            syncGate.finish(token)
+            if (!wasLoaded) loading = false
+        }
+        return !failed
+    }
+
+    /**
+     * Pull-to-refresh: manual reload (with restaurant images) keeping the
+     * current list visible. Hard-bounded so a hung request can never
+     * leave the indicator spinning; failures preserve content.
+     */
+    fun pullToRefresh() {
+        if (refreshing || loading) return
+        refreshing = true
+        refreshNote = null
+        scope.launch {
+            var failed = false
+            try {
+                val completed = withTimeoutOrNull(20_000) {
+                    refreshOrders(manual = true, refreshImages = true)
+                }
+                if (completed == null || !completed) failed = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } finally {
+                refreshing = false
+                if (failed && hasLoaded) {
+                    refreshNote = "Couldn't refresh — showing previous orders"
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(refreshNote) {
+        val msg = refreshNote ?: return@LaunchedEffect
+        delay(4_000)
+        if (refreshNote == msg) refreshNote = null
+    }
+
+    // Initial load on entry, immediate refresh on return to the foreground,
+    // then a 10s poll — only while this screen is the active layer
+    // (isActive) and the app is RESUMED. Leaving either cancels the loop
+    // (and any in-flight fetch) instead of polling in the background.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, isActive) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val wasLoaded = hasLoaded
+            refreshOrders(manual = !wasLoaded, refreshImages = !wasLoaded)
+            while (isActiveNow.value) {
+                delay(ORDER_STATUS_POLL_MS)
+                refreshOrders(manual = false, refreshImages = false)
+            }
         }
     }
 
@@ -146,6 +250,31 @@ fun OrdersScreen(
         )
         Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
         ErrorText(error)
+        refreshNote?.let { msg ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFFFF3D9))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    msg,
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF756B78),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "Dismiss",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Maroon,
+                    modifier = Modifier.clickable { refreshNote = null }.padding(6.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (filter in listOf("All", "Ongoing", "Completed", "Cancelled")) {
@@ -174,16 +303,33 @@ fun OrdersScreen(
         Spacer(Modifier.height(12.dp))
         val visibleOrders = orders.filter { order ->
             when (filterMode) {
-                "Ongoing" -> order.status in listOf("placed", "accepted", "preparing", "ready", "picked_up", "on_the_way")
+                "Ongoing" -> isPollableOrderStatus(order.status)
                 "Completed" -> order.status == "delivered"
                 "Cancelled" -> order.status in listOf("cancelled", "rejected")
                 else -> true
             }
         }
+        // Pull-to-refresh wraps the content area only (header + filters stay
+        // fixed); existing rows stay visible while refreshing.
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { pullToRefresh() },
+            state = ptrState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = ptrState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = Color.White,
+                    color = Maroon,
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         when {
-            loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
+            loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BrandLoader() }
             visibleOrders.isEmpty() -> Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 56.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 56.dp).verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                     Box(
@@ -206,7 +352,7 @@ fun OrdersScreen(
                         color = Color(0xFF756B78),
                     )
             }
-            else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(visibleOrders, key = { it.id }) { order ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order.id) },
@@ -315,6 +461,7 @@ fun OrdersScreen(
                 }
             }
         }
+        }
         reorderResult?.let { result ->
             ReorderResultDialog(
                 result = result,
@@ -366,9 +513,14 @@ fun OrderDetailScreen(
     onOpenAccount: (() -> Unit)? = null,
     onOpenCart: () -> Unit = {},
     onCartCountChanged: (Int) -> Unit = {},
+    isActive: Boolean = true,
 ) {
-    var order by remember { mutableStateOf<Order?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    var order by remember(orderId) { mutableStateOf<Order?>(null) }
+    var loading by remember(orderId) { mutableStateOf(true) }
+    var hasLoaded by remember(orderId) { mutableStateOf(false) }
+    // Phase 11 sync gate: one applied fetch at a time; a poll that started
+    // before a local mutation (e.g. cancel response) is discarded.
+    val syncGate = remember(orderId) { OrderSyncGate() }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -417,37 +569,87 @@ fun OrderDetailScreen(
     val context = LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
-    fun reload() {
-        scope.launch {
-            try {
-                order = ApiClient.fetchOrder(orderId)
-                runCatching { ownReview = ApiClient.fetchOwnReview(orderId) }
-            } catch (e: ApiException) {
-                error = friendlyError(e.code)
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't load order"
-            } finally {
-                loading = false
+    /**
+     * Gated order refresh. Background (poll) refreshes apply in place —
+     * the loader only shows before the first successful load, so the
+     * badge/timeline update without any full-screen flicker. Failures
+     * after content exists keep the current order on screen. Returns
+     * false only when the fetch itself failed.
+     */
+    suspend fun refreshOrder(manual: Boolean, fetchReview: Boolean): Boolean {
+        val token = syncGate.tryBegin() ?: return true
+        val wasLoaded = hasLoaded
+        var failed = false
+        try {
+            val fresh = ApiClient.fetchOrder(orderId)
+            if (syncGate.isCurrent(token)) {
+                order = fresh
+                hasLoaded = true
+                if (!wasLoaded) error = null
+                if (fetchReview) {
+                    runCatching { ownReview = ApiClient.fetchOwnReview(orderId) }
+                        .onFailure { e ->
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                        }
+                }
             }
+        } catch (e: ApiException) {
+            failed = true
+            if (!wasLoaded) error = friendlyError(e.code) else if (manual) error = friendlyError(e.code)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed = true
+            if (!wasLoaded) error = e.message ?: "Couldn't load order"
+            else if (manual) error = e.message ?: "Couldn't load order"
+        } finally {
+            syncGate.finish(token)
+            if (!wasLoaded) loading = false
         }
+        return !failed
     }
 
-    LaunchedEffect(Unit) {
-        reload()
+    fun reload(fetchReview: Boolean = true) {
+        scope.launch { refreshOrder(manual = true, fetchReview = fetchReview) }
+    }
+
+    val detailLifecycleOwner = LocalLifecycleOwner.current
+    val isActiveNow = rememberUpdatedState(isActive)
+    LaunchedEffect(orderId, isActive) {
+        if (!isActive) return@LaunchedEffect
         runCatching {
             restaurantsByName = ApiClient.fetchRestaurants("").associateBy { it.name }
+        }.onFailure { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+        }
+        // Status poll every 10s while this screen is active + RESUMED;
+        // stops once the order reaches a terminal status (delivered /
+        // cancelled / rejected). Leaving the screen or backgrounding the
+        // app cancels the loop and any in-flight fetch.
+        detailLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val wasLoaded = hasLoaded
+            refreshOrder(manual = !wasLoaded, fetchReview = !wasLoaded)
+            while (isActiveNow.value && (order?.status == null || isPollableOrderStatus(order?.status))) {
+                delay(ORDER_STATUS_POLL_MS)
+                refreshOrder(manual = false, fetchReview = false)
+            }
         }
     }
 
     // Poll live rider GPS only while the rider is on the way (tracking
     // activates at on_the_way confirmation; polling stops on delivery,
-    // cancellation, or when this screen leaves composition).
+    // cancellation, when this screen is hidden, or when the app leaves
+    // the foreground). Cadence stays at the existing 7s.
     val currentStatus = order?.status
-    LaunchedEffect(orderId, currentStatus) {
-        if (currentStatus == "on_the_way") {
+    LaunchedEffect(orderId, currentStatus, isActive) {
+        if (!isActive || currentStatus != "on_the_way") return@LaunchedEffect
+        detailLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 runCatching { tracking = ApiClient.fetchTracking(orderId) }
-                delay(7_000)
+                    .onFailure { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                    }
+                delay(ORDER_TRACKING_POLL_MS)
             }
         }
     }
@@ -925,7 +1127,7 @@ fun OrderDetailScreen(
                         )
                     }
                     if (current.parentOrderId != null) {
-                        ParentProgressCard(parentOrderId = current.parentOrderId!!)
+                        ParentProgressCard(parentOrderId = current.parentOrderId!!, isActive = isActive)
                     }
 
                     // ── Manual bKash/Nagad claim (restaurant starts after verification) ──
@@ -984,7 +1186,7 @@ fun OrderDetailScreen(
                                                 info = "TrxID submitted — waiting for verification. The restaurant will start after it's confirmed."
                                                 trxId = ""
                                                 senderNumber = ""
-                                                reload()
+                                                reload(fetchReview = false)
                                             } catch (e: ApiException) {
                                                 error = friendlyError(e.code)
                                             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -1089,11 +1291,21 @@ fun OrderDetailScreen(
                                     busy = true
                                     scope.launch {
                                         try {
-                                            ApiClient.cancelOrder(current.id)
+                                            // Apply the cancel response in place
+                                            // (immediate badge/timeline update);
+                                            // noteLocalUpdate discards any poll
+                                            // fetch that started before it.
+                                            val cancelled = ApiClient.cancelOrder(current.id)
+                                            syncGate.noteLocalUpdate()
+                                            order = cancelled
                                             confirmingCancel = false
-                                            reload()
                                         } catch (e: ApiException) {
                                             error = friendlyError(e.code)
+                                            confirmingCancel = false
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Couldn't cancel order"
                                             confirmingCancel = false
                                         } finally {
                                             busy = false
@@ -1467,10 +1679,34 @@ private fun summaryNote(result: com.foodbuzz.data.ReorderResult): String =
     if (result.added.isNotEmpty()) "Prices updated to current menu prices. Checkout confirms final totals." else ""
 
 @Composable
-fun ParentProgressCard(parentOrderId: String) {
+fun ParentProgressCard(parentOrderId: String, isActive: Boolean = true) {
     var bundle by remember(parentOrderId) { mutableStateOf<com.foodbuzz.data.ParentBundle?>(null) }
-    LaunchedEffect(parentOrderId) {
-        runCatching { bundle = ApiClient.fetchParentBundle(parentOrderId) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val gate = remember(parentOrderId) { OrderSyncGate() }
+    // Multi-store sub-statuses poll on the same 10s cadence as the parent
+    // order status, only while visible + RESUMED and non-terminal.
+    LaunchedEffect(parentOrderId, isActive) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            suspend fun fetchOnce() {
+                val token = gate.tryBegin(supersede = true) ?: return
+                try {
+                    val fresh = ApiClient.fetchParentBundle(parentOrderId)
+                    if (gate.isCurrent(token)) bundle = fresh
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Keep showing the last loaded bundle (if any).
+                } finally {
+                    gate.finish(token)
+                }
+            }
+            fetchOnce()
+            while (bundle?.parent?.status == null || isPollableOrderStatus(bundle?.parent?.status)) {
+                delay(ORDER_STATUS_POLL_MS)
+                fetchOnce()
+            }
+        }
     }
     val current = bundle ?: return
     ParentProgressContent(current)
