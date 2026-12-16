@@ -12,7 +12,9 @@ database_id = "6b1db6ef-5202-419d-b170-490b8bb769fd"
 migrations_dir = "migrations"
 
 # Live GPS: one Durable Object (SQLite storage) per active order.
-# (Environments inherit this binding; DO migrations below are top-level only.)
+# WARNING: named environments do NOT inherit durable_objects (binding or
+# [[migrations]]); env.staging and env.production each redeclare both
+# below. Top-level entries serve local `wrangler dev` only.
 [durable_objects]
 bindings = [{ name = "TRACKING", class_name = "OrderTracker" }]
 
@@ -36,6 +38,17 @@ migrations_dir = "migrations"
 [env.production.vars]
 ENVIRONMENT = "production"
 
+# Durable Objects are NOT inherited by named environments (wrangler warns:
+# '"durable_objects" exists at the top level, but not on "env.production"').
+# Without these, env.TRACKING is undefined in production and
+# GET /v1/orders/:id/track (and rider location publishing) 500s.
+[env.production.durable_objects]
+bindings = [{ name = "TRACKING", class_name = "OrderTracker" }]
+
+[[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["OrderTracker"]
+
 [env.staging]
 name = "foodbuzz-api-staging"
 [[env.staging.d1_databases]]
@@ -46,3 +59,14 @@ migrations_dir = "migrations"
 
 [env.staging.vars]
 ENVIRONMENT = "staging"
+
+# See env.production note: named environments do NOT inherit the top-level
+# durable_objects binding/migrations. Missing here caused GET
+# /v1/orders/:id/track to 500 on staging (env.TRACKING undefined) while
+# local `wrangler dev` (top-level env) worked.
+[env.staging.durable_objects]
+bindings = [{ name = "TRACKING", class_name = "OrderTracker" }]
+
+[[env.staging.migrations]]
+tag = "v1"
+new_sqlite_classes = ["OrderTracker"]

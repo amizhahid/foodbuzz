@@ -54,20 +54,34 @@ export async function putOrderLocation(
   orderId: string,
   loc: TrackingLocation,
 ): Promise<void> {
-  await trackerStub(env, orderId).fetch("http://tracker/location", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(loc),
-  });
+  try {
+    await trackerStub(env, orderId).fetch("http://tracker/location", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(loc),
+    });
+  } catch (e) {
+    // Tracking is best-effort ephemeral state: a DO failure must never
+    // fail the rider's location POST (its D1 availability write already
+    // succeeded) or surface as a 500. Log without payload/location data.
+    console.error("tracking put failed", e instanceof Error ? e.message : String(e));
+  }
 }
 
 export async function getOrderLocation(
   env: Env,
   orderId: string,
 ): Promise<TrackingLocation | null> {
-  const res = await trackerStub(env, orderId).fetch("http://tracker/location");
-  if (!res.ok) return null;
-  const data = (await res.json()) as TrackingLocation & { available?: boolean };
-  if (data.available === false || typeof data.lat !== "number") return null;
-  return data;
+  try {
+    const res = await trackerStub(env, orderId).fetch("http://tracker/location");
+    if (!res.ok) return null;
+    const data = (await res.json()) as TrackingLocation & { available?: boolean };
+    if (data.available === false || typeof data.lat !== "number") return null;
+    return data;
+  } catch (e) {
+    // Degrade to "not available" instead of 500 (e.g. if the TRACKING
+    // binding/class is ever missing in an environment again).
+    console.error("tracking get failed", e instanceof Error ? e.message : String(e));
+    return null;
+  }
 }
