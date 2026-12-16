@@ -6,6 +6,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -54,10 +56,67 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+/**
+ * Synchronous checkout submission guard (Phase 8 hardening).
+ *
+ * One idempotency key per guard instance (per Checkout composition):
+ * retries after failure REUSE the same key, so the backend dedupes an
+ * ambiguous retry (request accepted server-side, response lost) to the
+ * original order instead of double-charging. A genuinely new checkout
+ * (fresh composition, e.g. after success or process recreation) mints
+ * a fresh guard/key. [tryBegin] is synchronous — called before any
+ * coroutine launches — so rapid repeated taps in the same frame still
+ * collapse to a single submission even before recomposition unmounts
+ * the button.
+ *
+ * Outcome bookkeeping:
+ * - [onSuccess]: definitive success; guard and ambiguity cleared.
+ * - [onDefinitiveFailure]: backend answered with an error (ApiException);
+ *   retrying with the same key is safe. Ambiguity from an EARLIER lost
+ *   response is retained so a later cart_empty can be recognised.
+ * - [onAmbiguousFailure]: no definitive answer (timeout/cancellation);
+ *   the order may already exist server-side.
+ */
+class CheckoutSubmissionGuard {
+    val idempotencyKey: String = UUID.randomUUID().toString()
+
+    var inFlight: Boolean = false
+        private set
+
+    var ambiguous: Boolean = false
+        private set
+
+    fun tryBegin(): Boolean {
+        if (inFlight) return false
+        inFlight = true
+        return true
+    }
+
+    fun onSuccess() {
+        inFlight = false
+        ambiguous = false
+    }
+
+    fun onDefinitiveFailure() {
+        inFlight = false
+    }
+
+    fun onAmbiguousFailure() {
+        inFlight = false
+        ambiguous = true
+    }
+
+    /** True when a cart_empty error follows an ambiguous attempt: the
+     *  first attempt likely consumed the cart server-side. */
+    fun isAmbiguousCartEmpty(errorCode: String?): Boolean =
+        ambiguous && errorCode == "cart_empty"
+}
+
 @Composable
 fun CheckoutScreen(
     onBack: () -> Unit,
     onOrderPlaced: (orderId: String) -> Unit,
+    onOpenOrders: () -> Unit = {},
 ) {
     var cart by remember { mutableStateOf<CartState?>(null) }
     var addresses by remember { mutableStateOf<List<Address>>(emptyList()) }
@@ -77,8 +136,16 @@ fun CheckoutScreen(
     var quoteError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    // One key per checkout attempt: retrying "Place order" can't double-charge/double-order.
-    val idempotencyKey = remember { UUID.randomUUID().toString() }
+    // One submission guard per checkout composition: synchronous
+    // re-entry protection + one idempotency key retained across retries
+    // (see CheckoutSubmissionGuard). New composition = fresh checkout.
+    val checkoutGuard = remember { CheckoutSubmissionGuard() }
+    var showAmbiguousCartEmpty by remember { mutableStateOf(false) }
+    // While a checkout is actively processing, swallow back navigation
+    // so the user can't strand an ambiguous in-flight order by leaving
+    // (header back is likewise gated below). Normal back resumes the
+    // moment the attempt definitively finishes (busy=false in finally).
+    BackHandler(enabled = busy) { }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -214,8 +281,15 @@ fun CheckoutScreen(
             paymentMethod == "wallet" && (walletAvailable == null || walletAvailable!! < (quote?.totalPoisha ?: Int.MAX_VALUE)) ->
                 error = "Insufficient wallet balance for this order. Choose another payment method."
             else -> {
+                // Synchronous guard: set before any coroutine launches, so
+                // rapid repeated taps (even within one frame, before the
+                // button unmounts) collapse to a single submission. The
+                // idempotency key is retained for retries — never rotated
+                // for an ambiguous attempt.
+                if (!checkoutGuard.tryBegin()) return
                 busy = true
                 error = null
+                showAmbiguousCartEmpty = false
                 scope.launch {
                     try {
                         val addressId = saveNewAddressIfNeeded() ?: selectedAddressId
@@ -227,16 +301,35 @@ fun CheckoutScreen(
                             lat = null,
                             lng = null,
                             instructions = instructions.ifBlank { null },
-                            idempotencyKey = idempotencyKey,
+                            idempotencyKey = checkoutGuard.idempotencyKey,
                             scheduledAt = scheduledAtMs,
                         )
+                        checkoutGuard.onSuccess()
                         onOrderPlaced(order.id)
                     } catch (e: ApiException) {
-                        error = friendlyError(e.code)
+                        // Definitive server answer: retrying with the same
+                        // key is safe. A cart_empty here after an earlier
+                        // ambiguous (lost-response) attempt means that
+                        // attempt likely consumed the cart — surface the
+                        // ambiguous-order guidance instead of a plain error.
+                        checkoutGuard.onDefinitiveFailure()
+                        if (checkoutGuard.isAmbiguousCartEmpty(e.code)) {
+                            showAmbiguousCartEmpty = true
+                            error = null
+                        } else {
+                            error = friendlyError(e.code)
+                        }
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                        error = e.message ?: "Couldn't place order"
+                        // No definitive answer (timeout/offline): the order
+                        // may already exist server-side. Keep the same key
+                        // for the retry; mark ambiguity for cart_empty.
+                        checkoutGuard.onAmbiguousFailure()
+                        error = e.message ?: "Couldn't place order. Check your connection and try again."
                     } finally {
                         busy = false
+                        // Cancellation mid-flight (scope torn down) leaves
+                        // inFlight set: classify as ambiguous, never latch.
+                        if (checkoutGuard.inFlight) checkoutGuard.onAmbiguousFailure()
                     }
                 }
             }
@@ -250,7 +343,9 @@ fun CheckoutScreen(
         FoodBuzzAppHeader(
             title = "Checkout",
             titleIcon = FoodBuzzIcons.Receipt,
-            onBack = onBack,
+            // Header back is gated while a submission is in flight,
+            // matching the system-back BackHandler above.
+            onBack = { if (!busy) onBack() },
             onBellClick = null,
             onAvatarClick = null,
             collapseProgress = headerCollapse,
@@ -264,6 +359,32 @@ fun CheckoutScreen(
             .padding(16.dp),
     ) {
         ErrorText(error)
+        if (showAmbiguousCartEmpty) {
+            Card(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "Your order may already have been placed",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF390014),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "We lost contact while placing your order, and your cart is now empty — that usually means the order went through. Please check your orders before trying again so you don't order twice.",
+                        fontSize = 13.sp,
+                        color = Color(0xFF6B6159),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = onOpenOrders) {
+                        Text("View my orders", fontWeight = FontWeight.Bold, color = PandaPink)
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
 
         Text("Delivery address", fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))

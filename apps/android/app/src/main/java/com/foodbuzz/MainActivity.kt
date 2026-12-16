@@ -1029,6 +1029,7 @@ private fun CustomerShell(
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
             onOrderPlaced = { orderId -> screen = CustomerScreen.OrderDetail(orderId) },
+            onOpenOrders = { screen = CustomerScreen.Orders },
         )
         is CustomerScreen.Orders -> OrdersScreen(
             onBack = { screen = CustomerScreen.Home },
