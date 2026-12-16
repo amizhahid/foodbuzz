@@ -145,7 +145,8 @@ fun AdminMobileScreen(
     var merchSort by remember { mutableStateOf("0") }
     var adminCategories by remember { mutableStateOf<List<com.foodbuzz.data.GlobalCategory>>(emptyList()) }
     var adminReviews by remember { mutableStateOf<List<com.foodbuzz.data.AdminReview>>(emptyList()) }
-    // Home Announcement manager (Next admin; same remote-config draft/publish flow)
+    // Home Announcement manager (admin; remote-config draft/publish flow,
+    // per-environment: each variant's admin publishes to its own backend)
     var annConfigJson by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var annPublishedVersion by remember { mutableStateOf(0) }
     var annEnabled by remember { mutableStateOf(false) }
@@ -316,12 +317,10 @@ fun AdminMobileScreen(
                 val categoriesD = async { runCatching { ApiClient.fetchAdminCategories() } }
                 val reviewsD = async { runCatching { ApiClient.fetchAdminReviews() } }
                 val annD = async {
-                    if (BuildConfig.IS_NEXT) {
-                        runCatching {
-                            val rc = ApiClient.fetchAdminRemoteConfig()
-                            annPublishedVersion = rc.optJSONObject("current")?.optInt("version") ?: 0
-                            applyAnnConfig(rc.optJSONObject("draft")?.optJSONObject("config") ?: rc.optJSONObject("current")?.optJSONObject("config"))
-                        }
+                    runCatching {
+                        val rc = ApiClient.fetchAdminRemoteConfig()
+                        annPublishedVersion = rc.optJSONObject("current")?.optInt("version") ?: 0
+                        applyAnnConfig(rc.optJSONObject("draft")?.optJSONObject("config") ?: rc.optJSONObject("current")?.optJSONObject("config"))
                     }
                 }
                 val imagesD = async { runCatching { ApiClient.fetchRestaurants().associate { it.id to it.imageUrl } } }
@@ -501,7 +500,7 @@ fun AdminMobileScreen(
         // Dashboard stats live inside the LazyColumn below (single scroll surface).
         Spacer(Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(AdminTab.entries.filter { it != AdminTab.Announcement || BuildConfig.IS_NEXT }, key = { it.name }) { t ->
+            items(AdminTab.entries, key = { it.name }) { t ->
                 val selected = tab == t
                 Box(
                     modifier = Modifier
@@ -578,7 +577,7 @@ fun AdminMobileScreen(
             }
         }
         val visibleRestaurants = restaurants
-            .filter { if (BuildConfig.IS_NEXT && bizTypeFilter != "all") it.businessType == bizTypeFilter else true }
+            .filter { if (bizTypeFilter != "all") it.businessType == bizTypeFilter else true }
             .let { list ->
                 if (searchQuery.isBlank()) list else list.filter {
                     it.name.contains(searchQuery, ignoreCase = true) ||
@@ -2048,8 +2047,7 @@ fun AdminMobileScreen(
                     }
                 }
                 AdminTab.Restaurants -> {
-                    if (BuildConfig.IS_NEXT) {
-                        item {
+                    item {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("all" to "All", "restaurant" to "Restaurants", "grocery" to "Grocery").forEach { (value, label) ->
                                     val selectedFilter = bizTypeFilter == value
@@ -2071,7 +2069,6 @@ fun AdminMobileScreen(
                                 }
                             }
                         }
-                    }
                     if (restaurants.isEmpty()) {
                         item { Text("No restaurants loaded.") }
                     }
@@ -2097,8 +2094,7 @@ fun AdminMobileScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(restaurant.name, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                                        if (com.foodbuzz.BuildConfig.IS_NEXT) {
-                                            Box(
+                                        Box(
                                                 modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xFFFFF1DE)).padding(horizontal = 8.dp, vertical = 3.dp),
                                             ) {
                                                 Text(
@@ -2108,7 +2104,6 @@ fun AdminMobileScreen(
                                                     color = Color(0xFFB45309),
                                                 )
                                             }
-                                        }
                                         Box(
                                             modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (isOpen) Color(0xFFD9F5E3) else Color(0xFFFDE3E5)).padding(horizontal = 9.dp, vertical = 3.dp),
                                         ) {
@@ -2164,8 +2159,7 @@ fun AdminMobileScreen(
                                             color = if (restaurant.isOpen) Color(0xFFDC2626) else Color(0xFF15803D),
                                         )
                                     }
-                                    if (BuildConfig.IS_NEXT) {
-                                        Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(8.dp))
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             TextButton(
                                                 enabled = busyId == null,
@@ -2197,7 +2191,6 @@ fun AdminMobileScreen(
                                                 Text("Delete…", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
                                             }
                                         }
-                                    }
                                 }
                             }
                         }

@@ -117,7 +117,7 @@ fun RestaurantExploreScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var showFilters by remember { mutableStateOf(false) }
     val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
-    val filtersEnabled = !com.foodbuzz.BuildConfig.IS_NEXT || remoteConfig.feature("explore_filters")
+    val filtersEnabled = remoteConfig.feature("explore_filters")
     var filterVersion by remember { mutableStateOf(0) }
 
     LaunchedEffect(presetSort) {
@@ -454,7 +454,7 @@ internal fun RestaurantListCard(
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 56.dp)
                 AsyncImage(
                     model = ApiClient.absoluteImageUrl(
-                        if (BuildConfig.IS_NEXT) restaurant.imageUrl else (restaurant.coverUrl ?: restaurant.imageUrl),
+                        com.foodbuzz.data.ApiClient.shopCoverImageUrl(restaurant),
                     ),
                     contentDescription = restaurant.name,
                     contentScale = ContentScale.Crop,

@@ -169,12 +169,11 @@ fun HomeScreen(
     var coupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var discoverySections by remember { mutableStateOf<List<com.foodbuzz.data.DiscoverySection>>(emptyList()) }
     var discoveryError by remember { mutableStateOf<String?>(null) }
-    // Remote configuration (FoodBuzz Next only): the repository never fetches
-    // in the standard build, so its state stays at bundled defaults there.
+    // Remote configuration (both variants, each from its own environment;
+    // bundled defaults match the standard homepage exactly).
     val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
     val displaySections = remember(discoverySections, remoteConfig) {
-        val base = if (BuildConfig.IS_NEXT) com.foodbuzz.data.applyRemoteConfig(discoverySections, remoteConfig)
-        else discoverySections
+        val base = com.foodbuzz.data.applyRemoteConfig(discoverySections, remoteConfig)
         // Home discovery is restaurant-only (backend enforces too): never
         // render a grocery business inside restaurant sections.
         base.map { section ->
@@ -185,12 +184,10 @@ fun HomeScreen(
             }
         }
     }
-    val announcementVisible = BuildConfig.IS_NEXT &&
-        remoteConfig.feature("announcements") &&
+    val announcementVisible = remoteConfig.feature("announcements") &&
         remoteConfig.announcement.visible &&
         remoteConfig.announcement.message.isNotBlank()
-    val showCategories = !BuildConfig.IS_NEXT ||
-        (remoteConfig.section("categories")?.visible ?: true)
+    val showCategories = remoteConfig.section("categories")?.visible ?: true
     val categoryCfg = remoteConfig.section("categories")
     val orderedCategories = remember(remoteConfig) {
         val ord = categoryCfg?.categoryOrder ?: emptyList()
@@ -386,12 +383,10 @@ fun HomeScreen(
                 // null on timeout (outer coroutine stays active, so the
                 // finally below always runs and resets the indicator).
                 val completed = withTimeoutOrNull(20_000) {
-                    if (BuildConfig.IS_NEXT) {
-                        runCatching { com.foodbuzz.data.RemoteConfigRepository.refresh(force = true) }
-                            .onFailure { e ->
-                                if (e is kotlinx.coroutines.CancellationException) throw e
-                            }
-                    }
+                    runCatching { com.foodbuzz.data.RemoteConfigRepository.refresh(force = true) }
+                        .onFailure { e ->
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                        }
                     if (!loadData(isRefresh = true)) failed = true
                     var discOk = true
                     refreshDiscovery(force = true) { ok -> discOk = ok }?.join()
@@ -456,7 +451,7 @@ fun HomeScreen(
 
     // Visibility predicates shared by rendering and pillsIndex accounting.
     val skeletonVisible = discoveryLoading && displaySections.isEmpty()
-    val discoveryErrorVisible = BuildConfig.IS_NEXT && discoveryError != null &&
+    val discoveryErrorVisible = discoveryError != null &&
         displaySections.isEmpty() && !loading && !discoveryLoading
 
     // Index of the filter-pills row in the LazyColumn (for the search filter button).
@@ -507,7 +502,7 @@ fun HomeScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(if (BuildConfig.IS_NEXT) themeColor(remoteConfig.theme.creamColor, CreamBg) else CreamBg)) {
+    Column(modifier = Modifier.fillMaxSize().background(themeColor(remoteConfig.theme.creamColor, CreamBg))) {
         // ── Unified global header (location variant + search slot) ───────
         FoodBuzzAppHeader(
             locationText = locationLabel,
@@ -915,7 +910,7 @@ fun HomeScreen(
                         cartState = cartState,
                         onCartStateChange = onCartStateChange,
                         cartSync = cartSync,
-                        modifier = Modifier.padding(bottom = if (BuildConfig.IS_NEXT) remoteConfig.theme.sectionSpacingDp.dp else 0.dp),
+                        modifier = Modifier.padding(bottom = remoteConfig.theme.sectionSpacingDp.dp),
                     )
                 }
             }
@@ -1334,9 +1329,9 @@ private fun RestaurantCard(
                 // Fallback layer stays behind the photo so a slow/failed
                 // image never leaves a blank tile.
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 64.dp)
-                if (!restaurant.imageUrl.isNullOrBlank()) {
+                com.foodbuzz.data.ApiClient.shopCoverImageUrl(restaurant)?.let { heroUrl ->
                     AsyncImage(
-                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
+                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(heroUrl),
                         contentDescription = restaurant.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

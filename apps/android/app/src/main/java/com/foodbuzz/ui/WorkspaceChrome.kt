@@ -406,13 +406,10 @@ fun FoodBuzzAppHeader(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    // Remote branding (Next): published theme.brand_name wins;
-                    // default/current rendering is the Food/Buzz wordmark.
-                    val brandDisplay = if (com.foodbuzz.BuildConfig.IS_NEXT) {
-                        com.foodbuzz.data.RemoteConfigRepository.current().theme.brandName
-                    } else {
-                        "FoodBuzz"
-                    }
+                    // Remote branding (both variants, per-environment config):
+                    // published theme.brand_name wins; the compiled default
+                    // ("FoodBuzz") renders the Food/Buzz wordmark below.
+                    val brandDisplay = com.foodbuzz.data.RemoteConfigRepository.current().theme.brandName
                     if (brandDisplay == "FoodBuzz") {
                         Text(
                             text = androidx.compose.ui.text.buildAnnotatedString {

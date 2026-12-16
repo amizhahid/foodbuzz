@@ -282,7 +282,7 @@ fun RestaurantMobileScreen(
         } catch (e: ApiException) {
             if (e.code == "not_a_partner") notPartner = true else error = friendlyError(e.code)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            error = e.message ?: if (BuildConfig.IS_NEXT) "Couldn't load your business" else "Couldn't load your restaurant"
+            error = e.message ?: "Couldn't load your business"
         } finally {
             loading = false
         }
@@ -908,20 +908,12 @@ fun RestaurantMobileScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         MaroonHeader(
-            subtitle = if (BuildConfig.IS_NEXT) {
-                if (restaurant?.businessType == "grocery") "Grocery Shop" else "Business Partner"
-            } else {
-                "Restaurant Partner"
-            },
+            subtitle = if (restaurant?.businessType == "grocery") "Grocery Shop" else "Business Partner",
             collapseProgress = headerCollapse,
         )
         AccountHeaderCard(
             email = email,
-            roleLabel = if (BuildConfig.IS_NEXT) {
-                if (restaurant?.businessType == "grocery") "Grocery shop partner" else "Business partner"
-            } else {
-                "Restaurant partner"
-            },
+            roleLabel = if (restaurant?.businessType == "grocery") "Grocery shop partner" else "Business partner",
             avatarIconRes = FoodBuzzIcons.Person,
             avatarUrl = unifiedProfile?.avatarUrl,
             avatarName = unifiedProfile?.displayName,
@@ -930,9 +922,7 @@ fun RestaurantMobileScreen(
             },
         )
         Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorText(error) }
-        if (BuildConfig.IS_NEXT) {
-            Spacer(Modifier.height(12.dp))
-        }
+        Spacer(Modifier.height(12.dp))
 
         when {
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -947,11 +937,7 @@ fun RestaurantMobileScreen(
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("No restaurant linked", fontWeight = FontWeight.Bold)
                         Text(
-                            if (BuildConfig.IS_NEXT) {
-                                "This account isn't linked to a FoodBuzz business yet. Ask FoodBuzz ops to link your restaurant or grocery shop, then sign in again."
-                            } else {
-                                "This account isn't the owner of a FoodBuzz restaurant yet. Ask FoodBuzz ops to link your restaurant, then sign in again."
-                            },
+                            "This account isn't linked to a FoodBuzz business yet. Ask FoodBuzz ops to link your restaurant or grocery shop, then sign in again.",
                         )
                     }
                 }
@@ -1180,15 +1166,13 @@ fun RestaurantMobileScreen(
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(rest.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                                            if (BuildConfig.IS_NEXT) {
-                                                Spacer(Modifier.height(3.dp))
-                                                Text(
-                                                    if (rest.businessType == "grocery") "Grocery Shop · stacks grocery products" else "Restaurant · food menu",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color.White.copy(alpha = 0.85f),
-                                                )
-                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                if (rest.businessType == "grocery") "Grocery Shop · stacks grocery products" else "Restaurant · food menu",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White.copy(alpha = 0.85f),
+                                            )
                                             Spacer(Modifier.height(4.dp))
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Box(
@@ -1293,7 +1277,7 @@ fun RestaurantMobileScreen(
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            if (BuildConfig.IS_NEXT && restaurant?.businessType == "grocery") "Products" else "Menu",
+                                            if (restaurant?.businessType == "grocery") "Products" else "Menu",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                         )
@@ -1879,7 +1863,7 @@ fun RestaurantMobileScreen(
                                 item {
                                     FoodBuzzProfileSettings(
                                         profile = prof,
-                                        showHeader = !BuildConfig.IS_NEXT,
+                                        showHeader = false,
                                         brandingRestaurants = listOfNotNull(prof.ownBrandingTarget()),
                                         // Verification section is admin-oriented
                                         // (Admin → Riders/Payments own it); hide
@@ -1903,8 +1887,7 @@ fun RestaurantMobileScreen(
                                                 Text(rest.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                                 Text(partnerModeLabel(rest.deliveryMode), fontSize = 13.sp, color = Color(0xFF756B78))
                                                 Text("Commission ${rest.commissionPercent}%", fontSize = 13.sp, color = Color(0xFF756B78))
-                                                if (BuildConfig.IS_NEXT) {
-                                                    Spacer(Modifier.height(8.dp))
+                                                Spacer(Modifier.height(8.dp))
                                                     Text(
                                                         if (isGroceryShop) "Shop photo" else "Restaurant photo",
                                                         fontSize = 12.5.sp,
@@ -1936,7 +1919,6 @@ fun RestaurantMobileScreen(
                                                             },
                                                         )
                                                     }
-                                                }
                                             }
                                             Switch(
                                                 checked = rest.isOpen,
@@ -2012,7 +1994,7 @@ fun RestaurantMobileScreen(
                     items = listOf(
                         BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Home else FoodBuzzIcons.Food, "Home"),
                         BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
-                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Package else FoodBuzzIcons.Fork, if (BuildConfig.IS_NEXT && restaurant?.businessType == "grocery") "Products" else "Menu"),
+                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Package else FoodBuzzIcons.Fork, if (restaurant?.businessType == "grocery") "Products" else "Menu"),
                         BottomNavItem(FoodBuzzIcons.Chart, "Reports"),
                         BottomNavItem(FoodBuzzIcons.Gear, "Settings"),
                     ),

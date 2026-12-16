@@ -7,13 +7,18 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
 /**
- * Remote configuration (FoodBuzz Next only) — validated, data-only JSON.
+ * Remote configuration (both variants) — validated, data-only JSON.
  *
  * The server owns content/order/visibility; this client owns rendering,
  * navigation and interaction. Unknown features/sections are ignored,
  * invalid payloads are rejected wholesale (last-known-good kept), and a
- * config demanding a newer app than the installed Next build is refused.
- * The standard app never fetches or applies remote configuration.
+ * config demanding a newer app than the installed build is refused.
+ * Each variant fetches from its OWN environment (ApiClient.baseUrl()):
+ * Next is hard-pinned to staging, Current uses its configured
+ * API_BASE_URL (production in release builds), so staging configuration
+ * can never leak into the standard app. Compiled-in defaults equal the
+ * current branding/behaviour, so enabling this changes nothing until an
+ * environment actually publishes a config.
  */
 
 data class RemoteCardConfig(
@@ -126,7 +131,10 @@ private const val DEFAULT_CONFIG_JSON = """
  "theme":{"announcement_color":"#780020"}}
 """
 
-/** Compiled-in safe default (matches server seed v1): used before first fetch. */
+/** Compiled-in safe default (matches server seed v1): used before first fetch.
+ *  NOTE for publishers: minimum_app_version must stay <= the lowest
+ *  installed variant versionCode (Current v18 < Next v24) or the older
+ *  variant silently keeps its last-known-good/default config. */
 val DEFAULT_REMOTE_CONFIG: RemoteConfig by lazy {
     parseRemoteConfig(DEFAULT_CONFIG_JSON) ?: RemoteConfig()
 }
@@ -305,8 +313,9 @@ fun applyRemoteConfig(
 }
 
 /**
- * Last-known-good store + refresh. Next-only by construction:
- * every entry point no-ops unless BuildConfig.IS_NEXT.
+ * Last-known-good store + refresh (both variants). The fetch target is
+ * ApiClient.baseUrl(), which is staging-pinned for Next and the
+ * configured API_BASE_URL (production in release) for Current.
  */
 object RemoteConfigRepository {
     private const val PREFS = "fb_remote_config"
@@ -328,7 +337,7 @@ object RemoteConfigRepository {
     @Volatile private var initialized = false
 
     fun init(context: Context) {
-        if (!BuildConfig.IS_NEXT || initialized) return
+        if (initialized) return
         initialized = true
         appContext = context.applicationContext
         runCatching {
@@ -345,7 +354,6 @@ object RemoteConfigRepository {
     }
 
     suspend fun refresh(force: Boolean = false) {
-        if (!BuildConfig.IS_NEXT) return
         val now = System.currentTimeMillis()
         if (!force && now - lastFetchAt < MIN_REFRESH_MS) return
         lastFetchAt = now

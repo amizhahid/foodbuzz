@@ -177,7 +177,7 @@ fun RestaurantScreen(
     var selectedTab by remember { mutableStateOf(RestaurantTab.Menu) }
     var reviewSort by remember { mutableStateOf("newest") }
     val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
-    val reviewsEnabled = !com.foodbuzz.BuildConfig.IS_NEXT || remoteConfig.feature("customer_reviews")
+    val reviewsEnabled = remoteConfig.feature("customer_reviews")
     LaunchedEffect(reviewsEnabled) {
         if (!reviewsEnabled && selectedTab == RestaurantTab.Reviews) selectedTab = RestaurantTab.Menu
     }

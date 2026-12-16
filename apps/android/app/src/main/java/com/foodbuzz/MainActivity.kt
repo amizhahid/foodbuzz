@@ -654,12 +654,9 @@ internal fun WorkspacePicker(
                             accent = Color(0xFFFFECBB),
                             illustrationRes = FoodBuzzIcons.Store,
                             badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
-                            title = if (BuildConfig.IS_NEXT) "Business Partner" else "Restaurant Partner",
-                            subtitle = if (BuildConfig.IS_NEXT) "Restaurant / Grocery Shop"
-                            else "Manage orders, menu, earnings and restaurant settings.",
-                            description = if (BuildConfig.IS_NEXT) {
-                                "Manage your restaurant or grocery shop, products, orders and earnings."
-                            } else null,
+                            title = "Business Partner",
+                            subtitle = "Restaurant / Grocery Shop",
+                            description = "Manage your restaurant or grocery shop, products, orders and earnings.",
                             onClick = { onOpen(Workspace.Partner) },
                         )
                     }

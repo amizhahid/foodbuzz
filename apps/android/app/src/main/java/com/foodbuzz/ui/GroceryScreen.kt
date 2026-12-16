@@ -61,8 +61,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private val GROCERY_CATEGORIES = listOf("All", "Grocery", "Convenience", "Health & Beauty", "Pet Shop", "Fresh Mart")
-
 // Shared brush instances: allocating a gradient per list item per
 // recomposition churns shader objects during scroll; these are constant.
 private val GroceryPlaceholderBrush = Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))
@@ -71,8 +69,9 @@ private val ShopThumbBrush = Brush.horizontalGradient(listOf(PandaPinkDark, Pand
 
 /**
  * Grocery tab (foodpanda-style): shop-style browsing over the same catalog —
- * restaurants act as shops and their menu items as products, added to the
- * shared cart. Category chips filter by keywords in shop names/descriptions.
+ * grocery businesses act as shops and their products are added to the
+ * shared cart. Category chips are server-side typed filters (cuisine
+ * param on /v1/grocery/shops); both variants use this typed path.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,7 +89,6 @@ fun GroceryScreen(
     var products by remember { mutableStateOf<List<MenuItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var category by remember { mutableStateOf("All") }
     var groceryCuisine by remember { mutableStateOf<String?>(null) }
     var busyItemId by remember { mutableStateOf<String?>(null) }
     var addedNote by remember { mutableStateOf<String?>(null) }
@@ -119,13 +117,9 @@ fun GroceryScreen(
             if (shops.isEmpty()) loading = true
         }
         try {
-            val all = if (com.foodbuzz.BuildConfig.IS_NEXT) {
-                // Typed grocery experience: backend-enforced grocery shops +
-                // their products (same cart/checkout/order pipeline).
-                ApiClient.fetchGroceryShops(groceryCuisine)
-            } else {
-                ApiClient.fetchRestaurants("")
-            }
+            // Typed grocery experience (both variants): backend-enforced
+            // grocery shops + their products (same cart/checkout/order pipeline).
+            val all = ApiClient.fetchGroceryShops(groceryCuisine)
             shops = all
             featuredShop = all.firstOrNull()
             // Featured products come from the first shop in list order that
@@ -143,8 +137,7 @@ fun GroceryScreen(
                 candidates.map { candidate ->
                     async {
                         runCatching {
-                            if (com.foodbuzz.BuildConfig.IS_NEXT) ApiClient.fetchGroceryShop(candidate.id).items
-                            else ApiClient.fetchMenu(candidate.id).items
+                            ApiClient.fetchGroceryShop(candidate.id).items
                         }
                     }
                 }.awaitAll()
@@ -243,19 +236,9 @@ fun GroceryScreen(
     val listState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(listState)
 
-    val visibleShops = if (com.foodbuzz.BuildConfig.IS_NEXT) {
-        // Server-filtered by typed global category (cuisine param).
-        shops
-    } else when (category) {
-        "All", "Grocery", "Convenience", "Fresh Mart" -> shops
-        "Health & Beauty" -> shops.filter {
-            listOf("salad", "healthy", "green", "bowl").any { k -> (it.name + " " + (it.description ?: "")).lowercase().contains(k) }
-        }
-        "Pet Shop" -> shops.filter {
-            listOf("pet").any { k -> (it.name + " " + (it.description ?: "")).lowercase().contains(k) }
-        }
-        else -> shops
-    }
+    // Server-filtered by typed global category (cuisine param): the list
+    // as returned is exactly what this category shows (both variants).
+    val visibleShops = shops
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Burgundy header: mini brand row + screen title ───────────
@@ -318,39 +301,20 @@ fun GroceryScreen(
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (com.foodbuzz.BuildConfig.IS_NEXT) {
-                        items(listOf(null to "All", "healthy" to "Healthy", "drinks" to "Drinks", "snacks" to "Snacks", "desserts" to "Desserts")) { (cuisineId, label) ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (groceryCuisine == cuisineId) BrandGold else Color.White)
-                                    .border(1.dp, if (groceryCuisine == cuisineId) BrandGold else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
-                                    .clickable { groceryCuisine = cuisineId }
-                                    .padding(horizontal = 15.dp, vertical = 9.dp),
-                            ) {
-                                Text(
-                                    label,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (groceryCuisine == cuisineId) Color(0xFF390014) else Color(0xFF6B6159),
-                                )
-                            }
-                        }
-                    }
-                    items(if (com.foodbuzz.BuildConfig.IS_NEXT) emptyList() else GROCERY_CATEGORIES) { label ->
+                    items(listOf(null to "All", "healthy" to "Healthy", "drinks" to "Drinks", "snacks" to "Snacks", "desserts" to "Desserts")) { (cuisineId, label) ->
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (category == label) BrandGold else Color.White)
-                                .border(1.dp, if (category == label) BrandGold else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
-                                .clickable { category = label }
+                                .background(if (groceryCuisine == cuisineId) BrandGold else Color.White)
+                                .border(1.dp, if (groceryCuisine == cuisineId) BrandGold else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                .clickable { groceryCuisine = cuisineId }
                                 .padding(horizontal = 15.dp, vertical = 9.dp),
                         ) {
                             Text(
                                 label,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (category == label) Color(0xFF390014) else Color(0xFF6B6159),
+                                color = if (groceryCuisine == cuisineId) Color(0xFF390014) else Color(0xFF6B6159),
                             )
                         }
                     }
@@ -551,10 +515,10 @@ fun GroceryScreen(
                     if (visibleShops.isEmpty()) {
                         item {
                             Text(
-                                if (com.foodbuzz.BuildConfig.IS_NEXT && category == "All") {
+                                if (groceryCuisine == null) {
                                     "No grocery shops yet — check back soon."
                                 } else {
-                                    "No shops in this category yet in the demo catalog."
+                                    "No shops in this category yet."
                                 },
                                 color = Color(0xFF6B6159),
                             )

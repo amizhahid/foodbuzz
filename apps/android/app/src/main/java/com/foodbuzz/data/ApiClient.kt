@@ -1116,13 +1116,12 @@ object ApiClient {
     }
 
     /**
-     * Conditional remote-config fetch (FoodBuzz Next only; the standard
-     * build returns null without touching the network — the two variants
-     * are configured independently). Returns HTTP status so callers can
-     * keep last-known-good on 304/errors/invalid payloads.
+     * Conditional remote-config fetch (both variants, each against its
+     * own environment: Next pinned to staging, Current to its configured
+     * API_BASE_URL). Returns HTTP status so callers can keep
+     * last-known-good on 304/errors/invalid payloads.
      */
     suspend fun fetchRemoteConfigRaw(ifNoneMatch: String?): ConfigFetchResult? {
-        if (!BuildConfig.IS_NEXT) return null
         return withContext(Dispatchers.IO) {
             val builder = Request.Builder().url(url("/v1/config")).get()
             if (!ifNoneMatch.isNullOrBlank()) builder.header("If-None-Match", ifNoneMatch)

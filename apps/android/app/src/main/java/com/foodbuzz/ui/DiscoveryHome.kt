@@ -87,7 +87,7 @@ fun DiscoverySectionBlock(
     cartSync: CartQuantitySync? = null,
 ) {
     val context = LocalContext.current
-    val remoteTheme = if (BuildConfig.IS_NEXT) com.foodbuzz.data.RemoteConfigRepository.current().theme else com.foodbuzz.data.RemoteTheme()
+    val remoteTheme = com.foodbuzz.data.RemoteConfigRepository.current().theme
     val cardSpacing = remoteTheme.cardSpacingDp.dp
     val scope = rememberCoroutineScope()
     var selectedProduct by remember { mutableStateOf<DiscoveryProduct?>(null) }
@@ -477,7 +477,7 @@ internal fun DiscoveryRestaurantCard(
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 52.dp)
                 AsyncImage(
                     model = ApiClient.absoluteImageUrl(
-                        if (BuildConfig.IS_NEXT) restaurant.imageUrl else (restaurant.coverUrl ?: restaurant.imageUrl),
+                        ApiClient.shopCoverImageUrl(restaurant),
                     ),
                     contentDescription = restaurant.name,
                     contentScale = ContentScale.Crop,
@@ -761,37 +761,25 @@ internal fun CollectionBanner(
 ) {
     val context = LocalContext.current
     val subtitle = section.description ?: "Available now"
-    // Priority: admin-uploaded banner > FoodBuzz Next artwork (next flavor
-    // resources only; lookup returns 0 in the standard app) > first pinned
+    // Priority: admin-uploaded banner > bundled collection artwork
+    // (shared main resources; lookup returns 0 if absent) > first pinned
     // product photo > branded gradient. All text stays dynamic (backend).
     val nextArtworkId = remember(section.key) {
-        if (!BuildConfig.IS_NEXT) {
-            0
-        } else {
-            val slug = section.key.substringAfter("collection:")
-            val drawableName = when (slug) {
-                "morning-deals" -> "banner_morning"
-                "lunch-specials" -> "banner_lunch"
-                "afternoon-treats" -> "banner_afternoon"
-                "evening-cravings" -> "banner_evening"
-                "late-night" -> "banner_late_night"
-                else -> null
-            }
-            drawableName?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
+        val slug = section.key.substringAfter("collection:")
+        val drawableName = when (slug) {
+            "morning-deals" -> "banner_morning"
+            "lunch-specials" -> "banner_lunch"
+            "afternoon-treats" -> "banner_afternoon"
+            "evening-cravings" -> "banner_evening"
+            "late-night" -> "banner_late_night"
+            else -> null
         }
+        drawableName?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
     }
-    // Priority: admin-uploaded banner > Next flavor artwork > first pinned
+    // Priority: admin-uploaded banner > bundled collection artwork > first pinned
     // product photo > branded gradient.
     val remoteBg = section.bannerImageUrl
     val productBg = section.products.firstOrNull { !it.imageUrl.isNullOrBlank() }?.imageUrl
-    if (BuildConfig.IS_NEXT) {
-        LaunchedEffect(section.key, nextArtworkId, remoteBg != null) {
-            Log.d(
-                "FBNextBanner",
-                "collection=${section.key} artworkId=$nextArtworkId remoteBanner=${!remoteBg.isNullOrBlank()} productFallback=${!productBg.isNullOrBlank()}",
-            )
-        }
-    }
     val timeLabel = collectionTimeLabel(section.startTime, section.endTime)
 
     Box(
