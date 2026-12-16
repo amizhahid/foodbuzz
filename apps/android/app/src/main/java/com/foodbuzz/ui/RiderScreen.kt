@@ -210,10 +210,27 @@ fun RiderScreen(
             try {
                 val loc = if (hasPermission) deviceLastLocation(context) else null
                 rider = ApiClient.setRiderStatus(checked, loc?.first, loc?.second)
+                if (!checked && orders.none { it.status == "on_the_way" }) {
+                    RiderLocationService.stop(context)
+                }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update status"
+            }
+        }
+    }
+
+    // Availability mode: while online, keep dispatch freshness alive with
+    // periodic location pings (service), and re-post online status once
+    // when this dashboard (re)appears already-online so the backend kicks
+    // matching for orders placed while the rider looked stale/offline.
+    LaunchedEffect(rider?.isOnline) {
+        if (rider?.isOnline == true) {
+            if (hasPermission) {
+                RiderLocationService.startAvailability(context)
+                val loc = deviceLastLocation(context)
+                runCatching { ApiClient.setRiderStatus(true, loc?.first, loc?.second) }
             }
         }
     }
@@ -942,6 +959,12 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                 RiderLocationService.start(context, orderId)
             } else {
                 permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+        } else if (status != null && status !in listOf("delivered", "cancelled", "rejected")) {
+            // Pre-departure stages: keep availability pinging so dispatch
+            // ranking stays fresh for the NEXT offer while this order waits.
+            if (hasPermission) {
+                RiderLocationService.startAvailability(context)
             }
         } else if (status != null) {
             RiderLocationService.stop(context)

@@ -31,7 +31,7 @@ export const ASSIGNMENT_DEFAULTS: AssignmentConfig = {
   maxRetries: 3,
 };
 
-const GPS_FRESH_MS = 120_000;
+export const GPS_FRESH_MS = 120_000;
 
 /** Structured assignment logs (Workers logs; no metrics infra on free tier). */
 function alog(event: string, fields: Record<string, unknown>): void {
@@ -257,10 +257,11 @@ export async function createNextOffer(
     await cancelActiveOffer(db, env, ctx, orderId);
     return { status: "assigned" };
   }
-  // Placement kickoff passes allowPlaced: matching starts alongside the
-  // restaurant notification instead of waiting for vendor acceptance.
-  // Pickup/departure remain gated by the order state machine downstream.
-  if (!opts?.allowPlaced && !["accepted", "preparing", "ready"].includes(target.status)) return { status: "not_ready" };
+  // Matching starts at placement (parallel with restaurant notification):
+  // 'placed' (and every other non-terminal status) is matchable; pickup
+  // and departure stay gated by the order state machine downstream.
+  // opts.allowPlaced is retained for call-site compatibility.
+  if (["delivered", "cancelled", "rejected"].includes(target.status)) return { status: "not_ready" };
   const col = offerColumn(target.kind);
   if (!cfg.enabled && !opts?.force) return { status: "disabled" };
 
@@ -271,23 +272,6 @@ export async function createNextOffer(
     .bind(orderId)
     .first<OfferRow>();
   if (existing) return { status: "offered", offer: existing };
-
-  // Parent gate: offer only once EVERY active vendor sub-order is
-  // accepted+ (a single vendor accepting must not dispatch the rider
-  // while others may still reject). Parent status alone is too weak:
-  // it reads 'accepted' after any one vendor accepts.
-  if (target.kind === "parent" && !opts?.allowPlaced) {
-    const subRows = await db
-      .prepare(
-        "SELECT status FROM orders WHERE parent_order_id = ? AND status NOT IN ('rejected','cancelled')",
-      )
-      .bind(orderId)
-      .all<{ status: string }>();
-    const activeSubs = subRows.results ?? [];
-    const allAcceptedPlus = activeSubs.length > 0 && activeSubs.every((r) =>
-      ["accepted", "preparing", "ready", "picked_up", "on_the_way", "delivered"].includes(r.status));
-    if (!allAcceptedPlus) return { status: "not_ready" };
-  }
 
   const retryRow = await db
     .prepare("SELECT MAX(created_at) AS m FROM order_events WHERE order_id = ? AND note LIKE 'assignment_retry%'")
@@ -325,7 +309,7 @@ export async function createNextOffer(
     pushInBackground(ctx ?? {},
       sendPushToAdmins(db, env, "Waiting for a rider", `Order ${String(order.order_code)} from ${String(order.r_name)} has no eligible rider`, { orderId, type: "assignment_waiting" }),
     );
-    alog("assignment_waiting_no_candidate", { orderId });
+    alog("assignment_waiting_no_candidate", { orderId, eligibleCount: 0, maxDistanceKm: cfg.maxDistanceKm, freshWindowSec: GPS_FRESH_MS / 1000 });
     return { status: "waiting" };
   }
 
@@ -615,4 +599,46 @@ export async function getAssignmentView(db: D1Database, orderId: string) {
       pickupSequence: r.pickup_sequence,
     })),
   };
+}
+
+/**
+ * Recovery matching for a rider who just became eligible (went online or
+ * refreshed a stale GPS ping): offers dispatch-pending platform targets
+ * (placed+ and unassigned, oldest first, bounded batch). Each target goes
+ * through the normal createNextOffer gates (eligibility ranking, retry
+ * budget, existing-offer idempotency), so this can never double-offer or
+ * double-assign — it only re-runs matching that placement missed while
+ * the rider was offline/stale.
+ */
+export async function kickPendingAssignmentsForRider(
+  db: D1Database,
+  env: Env,
+  ctx: PushCtx,
+  riderId: string,
+): Promise<number> {
+  const singles = await db.prepare(
+    `SELECT id FROM orders o
+     WHERE o.rider_id IS NULL AND o.delivery_type = 'platform' AND o.parent_order_id IS NULL
+       AND o.status IN ('placed', 'accepted', 'preparing', 'ready')
+       AND NOT EXISTS (SELECT 1 FROM rider_assignment_offers a WHERE a.order_id = o.id AND a.status = 'offered')
+     ORDER BY o.placed_at ASC LIMIT 50`,
+  ).all<{ id: string }>();
+  const parents = await db.prepare(
+    `SELECT id FROM parent_orders p
+     WHERE p.rider_id IS NULL AND p.status IN ('placed', 'accepted', 'preparing', 'ready')
+       AND NOT EXISTS (SELECT 1 FROM rider_assignment_offers a WHERE a.parent_order_id = p.id AND a.status = 'offered')
+     ORDER BY p.placed_at ASC LIMIT 50`,
+  ).all<{ id: string }>();
+  let kicked = 0;
+  for (const row of [...(singles.results ?? []), ...(parents.results ?? [])]) {
+    const res = await createNextOffer(db, env, ctx, row.id, { allowPlaced: true });
+    if (res.status === "offered") kicked++;
+  }
+  alog("assignment_kick_online", {
+    riderId,
+    kicked,
+    pendingSingles: singles.results?.length ?? 0,
+    pendingParents: parents.results?.length ?? 0,
+  });
+  return kicked;
 }

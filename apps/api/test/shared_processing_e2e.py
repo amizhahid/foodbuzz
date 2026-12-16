@@ -108,6 +108,8 @@ def register_rider(tag):
 rtok1 = register_rider("R1"); rtok2 = register_rider("R2")
 s, me = req("GET", "/v1/me", None, rtok1); r1_uid = (me.get("user") or me).get("id")
 sql(f"UPDATE riders SET is_verified=1 WHERE user_id='{r1_uid}'")  # LOCAL-FIXTURE (admin verification)
+s, me2 = req("GET", "/v1/me", None, rtok2); r2_uid = (me2.get("user") or me2).get("id")
+sql(f"UPDATE riders SET is_online=0 WHERE user_id NOT IN ('{r1_uid}','{r2_uid}')")  # LOCAL-FIXTURE isolation from prior suites' riders
 s, b = req("POST", "/v1/rider/status", {"online": True, "lat": 23.229, "lng": 90.659}, rtok1)
 check("rider1 online+verified", s == 200, f"{s}")
 

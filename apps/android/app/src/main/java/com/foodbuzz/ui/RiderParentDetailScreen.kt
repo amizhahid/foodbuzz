@@ -649,7 +649,10 @@ fun RiderParentDetailScreen(
     LaunchedEffect(parentId, parentStatus, hasPermission) {
         if (parentStatus == "on_the_way" && hasPermission) {
             RiderLocationService.start(context, parentId)
-        } else if (parentStatus != null && parentStatus != "on_the_way") {
+        } else if (parentStatus != null && parentStatus !in listOf("delivered", "cancelled", "rejected")) {
+            // Pre-departure: availability pings keep dispatch freshness alive.
+            if (hasPermission) RiderLocationService.startAvailability(context)
+        } else if (parentStatus != null) {
             RiderLocationService.stop(context)
         }
     }

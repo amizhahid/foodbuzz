@@ -842,7 +842,8 @@ async function handleMultiVendorCheckout(
   // assigned rider shares preparation transitions (see rider.ts).
   pushInBackground(c, (async () => {
     try {
-      await createNextOffer(c.env.DB, c.env, c, parentId, { allowPlaced: true });
+      const kick = await createNextOffer(c.env.DB, c.env, c, parentId, { allowPlaced: true });
+      console.log(JSON.stringify({ evt: "placement_assignment", orderId: parentId, kind: "parent", result: kick.status }));
     } catch (e) {
       console.error("placement assignment kickoff failed", parentId, e);
     }
@@ -1191,7 +1192,8 @@ app.post("/", async (c) => {
   if (deliveryType === "platform") {
     pushInBackground(c, (async () => {
       try {
-        await createNextOffer(c.env.DB, c.env, c, orderId, { allowPlaced: true });
+        const kick = await createNextOffer(c.env.DB, c.env, c, orderId, { allowPlaced: true });
+        console.log(JSON.stringify({ evt: "placement_assignment", orderId, kind: "order", result: kick.status }));
       } catch (e) {
         console.error("placement assignment kickoff failed", orderId, e);
       }

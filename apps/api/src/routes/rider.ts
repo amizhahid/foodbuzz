@@ -4,7 +4,7 @@ import { requireUser } from "../lib/auth";
 import { randomId, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
-import { acceptOffer, declineOffer, expireAndAdvance, riderWentOffline } from "../lib/assignment";
+import { acceptOffer, declineOffer, expireAndAdvance, GPS_FRESH_MS, kickPendingAssignmentsForRider, riderWentOffline } from "../lib/assignment";
 import { getOrderLocation, putOrderLocation } from "../lib/tracking";
 import { isValidLatLng } from "../lib/validate";
 import { loadParentOrder, recomputeParentStatus, serializeOrder, serializeParentAsOrder, serializeParentBundle, serializeOrders, type ParentOrderRow } from "./orders";
@@ -91,6 +91,17 @@ app.post("/status", async (c) => {
       Date.now(), Date.now(), rider.id,
     )
     .run();
+  if (b.online) {
+    // Just became eligible: immediately match dispatch-pending orders
+    // that were placed while this rider was offline/stale.
+    pushInBackground(c, (async () => {
+      try {
+        await kickPendingAssignmentsForRider(c.env.DB, c.env, c, rider.id);
+      } catch (e) {
+        console.error("assignment kick on online failed", rider.id, e);
+      }
+    })());
+  }
   // Going offline cancels the rider's pending offers; chains advance now.
   if (!b.online) {
     await riderWentOffline(c.env.DB, c.env, c, rider.id).catch((e) => {
@@ -112,9 +123,21 @@ app.post("/location", async (c) => {
   const b = body as Record<string, unknown>;
   if (!isValidLatLng(b.lat, b.lng)) return c.json({ error: "valid_lat_lng_required" }, 400);
   const now = Date.now();
+  const wasStale = rider.last_seen_at == null || rider.last_seen_at < now - GPS_FRESH_MS;
   await c.env.DB.prepare(
     "UPDATE riders SET current_lat = ?, current_lng = ?, last_seen_at = ?, updated_at = ? WHERE id = ?",
   ).bind(b.lat as number, b.lng as number, now, now, rider.id).run();
+  // A fresh ping after a stale gap makes this rider eligible again:
+  // kick dispatch-pending matching (idempotent per target).
+  if (wasStale && rider.is_online === 1) {
+    pushInBackground(c, (async () => {
+      try {
+        await kickPendingAssignmentsForRider(c.env.DB, c.env, c, rider.id);
+      } catch (e) {
+        console.error("assignment kick on fresh ping failed", rider.id, e);
+      }
+    })());
+  }
 
   if (typeof b.orderId === "string" && b.orderId) {
     const parentLoc = await loadParentOrder(c.env.DB, b.orderId);
