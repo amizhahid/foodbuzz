@@ -75,7 +75,7 @@ class CartQuantitySyncTest {
         val sync = CartQuantitySync(
             scope = scope,
             patchQty = { _, q -> patchCalls += q; cartOf(cartItem("ci1", q)) },
-            addQty = { _, _ -> cartOf() },
+            addQty = { _, _, _ -> cartOf() },
             onConfirmed = { applied += it },
             onError = { throw AssertionError("unexpected error: $it") },
             debounceMs = 30,
@@ -117,7 +117,7 @@ class CartQuantitySyncTest {
                 if (callIndex == 1) gate.await() // first (stale) response lands late
                 cartOf(cartItem("ci1", q))
             },
-            addQty = { _, _ -> cartOf() },
+            addQty = { _, _, _ -> cartOf() },
             onConfirmed = { applied += it },
             onError = { throw AssertionError("unexpected error: $it") },
             debounceMs = 30,
@@ -146,7 +146,7 @@ class CartQuantitySyncTest {
         val sync = CartQuantitySync(
             scope = scope,
             patchQty = { _, q -> patchCalls += q; throw IOException("offline") },
-            addQty = { _, _ -> cartOf() },
+            addQty = { _, _, _ -> cartOf() },
             onConfirmed = { throw AssertionError("must not confirm") },
             onError = { errors += it },
             debounceMs = 30,
@@ -172,7 +172,7 @@ class CartQuantitySyncTest {
         val sync = CartQuantitySync(
             scope = scope,
             patchQty = { _, q -> patchCalls += q; cartOf() },
-            addQty = { _, _ -> cartOf() },
+            addQty = { _, _, _ -> cartOf() },
             onConfirmed = { applied += it },
             onError = { throw AssertionError("unexpected error: $it") },
             debounceMs = 30,
@@ -217,7 +217,7 @@ class CartQuantitySyncTest {
         val sync = CartQuantitySync(
             scope = scope,
             patchQty = { _, q -> patchCalls += q; cartOf(cartItem("ci9", q, menuItemId = "mi9")) },
-            addQty = { _, delta ->
+            addQty = { _, delta, _ ->
                 addCalls += delta
                 addIndex++
                 if (addIndex == 1) gate.await()
@@ -255,7 +255,7 @@ class CartQuantitySyncTest {
         val sync = CartQuantitySync(
             scope = scope,
             patchQty = { _, _ -> cartOf() },
-            addQty = { _, delta -> addCalls += delta; throw IOException("offline") },
+            addQty = { _, delta, _ -> addCalls += delta; throw IOException("offline") },
             onConfirmed = { throw AssertionError("must not confirm") },
             onError = { throw AssertionError("patch onError must not fire for adds") },
             onAddError = { menuItemId, attemptedDelta, _ -> addErrors += menuItemId to attemptedDelta },
@@ -271,5 +271,45 @@ class CartQuantitySyncTest {
         assertEquals(listOf(2, 2), addCalls.toList())
         assertEquals(listOf("mi9" to 2), addErrors.toList())
         assertNull(sync.optimisticAdds["mi9"]) // rolled back (nothing was confirmed)
+    }
+
+    @Test
+    fun addRetryReusesSameIdempotencyKeyAndNextSendGetsFreshOne() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val keys = CopyOnWriteArrayList<String>()
+        var attempts = 0
+        val sync = CartQuantitySync(
+            scope = scope,
+            patchQty = { _, _ -> cartOf() },
+            addQty = { _, _, key ->
+                keys += key
+                attempts++
+                // First send "times out" after reaching the server: the
+                // retry MUST carry the same key so the server replays it
+                // as a no-op instead of applying the delta twice.
+                if (attempts == 1) throw IOException("timeout")
+                cartOf(cartItem("c1", 2, menuItemId = "mi9"))
+            },
+            onConfirmed = {},
+            onError = { throw AssertionError("patch onError must not fire for adds") },
+            debounceMs = 30,
+            retryDelayMs = 20,
+        )
+
+        sync.tapAdd("mi9", 0, 2)
+        awaitTrue { keys.size >= 2 }
+        delay(80)
+        assertEquals(2, keys.size)
+        assertEquals(keys[0], keys[1]) // retry reuses the operation key
+        assertTrue(keys[0].isNotBlank())
+
+        // A later, distinct add operation gets a fresh key.
+        val confirmed = cartItem("c1", 2, menuItemId = "mi9")
+        sync.noteConfirmed(cartOf(confirmed))
+        sync.tapAdd("mi9", 0, 1)
+        awaitTrue { keys.size >= 3 }
+        delay(80)
+        assertEquals(3, keys.size)
+        assertTrue(keys[2].isNotBlank() && keys[2] != keys[0])
     }
 }

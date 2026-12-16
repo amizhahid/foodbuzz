@@ -110,7 +110,7 @@ fun DiscoverySectionBlock(
         CartQuantitySync(
             scope = scope,
             patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
-            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
+            addQty = { menuItemId, delta, key -> ApiClient.addToCart(menuItemId, delta, null, emptyList(), key) },
             onConfirmed = { server -> applyCartLocal(server) },
             onError = { e ->
                 Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()

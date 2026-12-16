@@ -37,7 +37,7 @@ const val CART_MAX_QTY = 20
 class CartQuantitySync(
     private val scope: CoroutineScope,
     private val patchQty: suspend (cartItemId: String, qty: Int) -> CartState,
-    private val addQty: suspend (menuItemId: String, delta: Int) -> CartState,
+    private val addQty: suspend (menuItemId: String, delta: Int, idempotencyKey: String) -> CartState,
     private val onConfirmed: (CartState) -> Unit,
     private val onError: (Throwable) -> Unit,
     private val onAddError: (menuItemId: String, attemptedDelta: Int, error: Throwable) -> Unit = { _, _, _ -> },
@@ -241,9 +241,15 @@ class CartQuantitySync(
         val gen = generation
         val seq = (addSeqByItem[menuItemId] ?: 0L) + 1
         addSeqByItem[menuItemId] = seq
+        // One idempotency key per logical add operation, reused verbatim
+        // on the retry below: if the first attempt reached the server but
+        // its response was lost, the retry replays as a no-op instead of
+        // double-applying the delta. A later, distinct send (new taps
+        // after confirmation) gets a fresh key.
+        val opKey = java.util.UUID.randomUUID().toString()
         val self = scope.launch {
             try {
-                val cart = addQty(menuItemId, delta)
+                val cart = addQty(menuItemId, delta, opKey)
                 applyAddConfirmed(menuItemId, delta, cart, gen, seq)
             } catch (e: CancellationException) {
                 throw e
@@ -252,7 +258,7 @@ class CartQuantitySync(
                     try {
                         delay(retryDelayMs)
                         if (gen != generation || seq != (addSeqByItem[menuItemId] ?: 0L)) return@launch
-                        val cart = addQty(menuItemId, delta)
+                        val cart = addQty(menuItemId, delta, opKey)
                         applyAddConfirmed(menuItemId, delta, cart, gen, seq)
                     } catch (e: CancellationException) {
                         throw e

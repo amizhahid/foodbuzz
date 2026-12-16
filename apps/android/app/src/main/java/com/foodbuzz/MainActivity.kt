@@ -816,7 +816,7 @@ private fun CustomerShell(
         self = CartQuantitySync(
             scope = cartScope,
             patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
-            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
+            addQty = { menuItemId, delta, key -> ApiClient.addToCart(menuItemId, delta, null, emptyList(), key) },
             onConfirmed = { server -> confirmedCart = server },
             onError = { e ->
                 cartOpError = if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart"

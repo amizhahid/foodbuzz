@@ -501,7 +501,7 @@ fun GroceryScreen(
                                                         busyItemId = item.id
                                                         scope.launch {
                                                             try {
-                                                                val cart = ApiClient.addToCart(item.id, 1, null, emptyList())
+                                                                val cart = ApiClient.addToCart(item.id, 1, null, emptyList(), java.util.UUID.randomUUID().toString())
                                                                 onCartConfirmed(cart)
                                                                 onCartCountChanged(cart.itemCount)
                                                                 addedNote = "${item.name} added — tap Carts to check out"

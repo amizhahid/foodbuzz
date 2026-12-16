@@ -948,9 +948,13 @@ object ApiClient {
         return json
     }
 
-    private fun buildRequest(path: String, method: String, body: JSONObject?, auth: Boolean): Request {
+    private fun buildRequest(
+        path: String, method: String, body: JSONObject?, auth: Boolean,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Request {
         val builder = Request.Builder().url(url(path))
         if (auth) accessToken?.let { builder.header("Authorization", "Bearer $it") }
+        extraHeaders.forEach { (name, value) -> builder.header(name, value) }
         when {
             body != null -> builder.method(method, body.toString().toRequestBody(jsonMedia))
             method != "GET" -> builder.method(method, "".toRequestBody(null))
@@ -1010,15 +1014,16 @@ object ApiClient {
         method: String = "GET",
         body: JSONObject? = null,
         auth: Boolean = false,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): JSONObject {
         if (method != "GET") {
-            val result = requestInternal(path, method, body, auth)
+            val result = requestInternal(path, method, body, auth, extraHeaders)
             if (path != "/v1/auth/refresh") responseCache.clear()
             return result
         }
         val key = path + "|" + if (auth) (accessToken?.hashCode() ?: 0).toString() else "-"
         val deferred: Deferred<JSONObject> = synchronized(inFlightLock) {
-            inFlight[key] ?: dedupeScope.async { requestInternal(path, method, body, auth) }
+            inFlight[key] ?: dedupeScope.async { requestInternal(path, method, body, auth, extraHeaders) }
                 .also { inFlight[key] = it }
         }
         try {
@@ -1035,6 +1040,7 @@ object ApiClient {
         method: String = "GET",
         body: JSONObject? = null,
         auth: Boolean = false,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): JSONObject {
         val ttl = if (method == "GET") cacheTtlMs(path) else 0L
         val key = if (ttl > 0) cacheKey(path, auth) else null
@@ -1047,8 +1053,9 @@ object ApiClient {
         }
         // Bounded retry for idempotent GETs on transient network failures
         // (DNS UnknownHostException flaps, connection resets): 350ms, 900ms.
-        // Non-GETs never retry here (no idempotency key on writes); the 401
-        // refresh retry below is unchanged.
+        // Non-GETs never retry here (cart adds carry Idempotency-Key and
+        // retry at the sync layer with the SAME key, so a lost-response
+        // retry cannot double-apply); the 401 refresh retry is unchanged.
         suspend fun executeWithRetry(build: () -> Request): Raw {
             var attempt = 0
             while (true) {
@@ -1064,10 +1071,10 @@ object ApiClient {
             }
         }
         val raw = withContext(Dispatchers.IO) {
-            var r = executeWithRetry { buildRequest(path, method, body, auth) }
+            var r = executeWithRetry { buildRequest(path, method, body, auth, extraHeaders) }
             if (auth && r.status == 401 && !refreshToken.isNullOrBlank() && path != "/v1/auth/refresh") {
                 if (tryRefresh()) {
-                    r = executeWithRetry { buildRequest(path, method, body, auth) }
+                    r = executeWithRetry { buildRequest(path, method, body, auth, extraHeaders) }
                 }
             }
             r
@@ -1764,13 +1771,15 @@ object ApiClient {
         qty: Int,
         note: String?,
         optionIds: List<String>,
+        idempotencyKey: String? = null,
     ): CartState {
         val body = JSONObject()
             .put("menuItemId", menuItemId)
             .put("qty", qty)
             .put("optionIds", JSONArray(optionIds))
         if (!note.isNullOrBlank()) body.put("note", note)
-        return parseCart(request("/v1/cart/items", "POST", body, auth = true))
+        val headers = if (idempotencyKey.isNullOrBlank()) emptyMap() else mapOf("Idempotency-Key" to idempotencyKey)
+        return parseCart(request("/v1/cart/items", "POST", body, auth = true, extraHeaders = headers))
     }
 
     suspend fun patchCartItemNote(itemId: String, note: String?): CartState =

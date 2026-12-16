@@ -130,5 +130,36 @@ check("mixed restaurant+grocery concurrent adds merge correctly",
       f"codes={codes} byMenu={by_menu}")
 check("cart remains multi-vendor grouped", len(c.get("businesses") or []) >= 2, str(biz_types))
 
+# ── Idempotent adds (lost-response retry must not double-apply) ──
+def add_key(mid, qty, key):
+    return req("POST", "/v1/cart/items", {"menuItemId": mid, "qty": qty, "optionIds": []}, ctok, {"Idempotency-Key": key})
+
+req("POST", "/v1/cart/clear", {}, ctok)
+k1 = f"idem-seq-{suf}"
+s1, _ = add_key("item-kl1", 3, k1)
+s2, _ = add_key("item-kl1", 3, k1)  # retry after lost response
+c = cart()
+rows = [i for i in (c.get("items") or []) if i.get("menuItemId") == "item-kl1"]
+check("same Idempotency-Key replayed: qty applied exactly once (3, not 6)",
+      s1 == 200 and s2 == 200 and len(rows) == 1 and rows[0]["qty"] == 3, f"s1={s1} s2={s2} rows={rows}")
+s3, _ = add_key("item-kl1", 2, f"idem-seq2-{suf}")  # distinct key = distinct operation
+c = cart()
+rows = [i for i in (c.get("items") or []) if i.get("menuItemId") == "item-kl1"]
+check("distinct key applies normally (3+2=5)", s3 == 200 and len(rows) == 1 and rows[0]["qty"] == 5, f"s3={s3} rows={rows}")
+
+req("POST", "/v1/cart/clear", {}, ctok)
+k_race = f"idem-race-{suf}"
+barrier = threading.Barrier(10)
+def add_race(_):
+    barrier.wait(timeout=15)
+    return add_key("item-kl1", 2, k_race)
+with ThreadPoolExecutor(max_workers=10) as ex:
+    results = list(ex.map(add_race, range(10)))
+codes = [s for s, _ in results]
+c = cart()
+rows = [i for i in (c.get("items") or []) if i.get("menuItemId") == "item-kl1"]
+check("10 concurrent same-key adds: all 200, applied exactly once (qty=2)",
+      all(s == 200 for s in codes) and len(rows) == 1 and rows[0]["qty"] == 2, f"codes={codes} rows={rows}")
+
 print("\nRESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
 sys.exit(1 if fails else 0)

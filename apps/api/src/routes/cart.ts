@@ -522,25 +522,56 @@ function isUniqueConflict(e: unknown): boolean {
  * resolve (authoritative validation) + execute. A concurrent insert of
  * the same merge key loses the race to the unique index; we re-resolve
  * once and take the atomic merge path instead of surfacing a 500.
+ *
+ * With an idempotency key (plain POST /items), the cart write and the
+ * key record commit in ONE D1 batch, so a retry after a lost response
+ * (server applied, client never saw it) replays as a no-op success
+ * returning the current cart instead of double-applying the quantity.
+ * A unique-conflict on the key's primary key aborts the whole batch;
+ * the loop's next iteration detects the recorded key and replays.
  */
 export async function addLineToCart(
   db: D1Database,
   userId: string,
   line: AddCartLine,
-  opts?: { syncRestaurant?: boolean },
+  opts?: { syncRestaurant?: boolean; idempotencyKey?: string | null },
 ): Promise<AddCartLineResult> {
+  const idemKey = opts?.idempotencyKey || null;
+  const keyApplied = async (): Promise<boolean> => {
+    if (!idemKey) return false;
+    const row = await db.prepare(
+      "SELECT idempotency_key FROM cart_add_requests WHERE user_id = ? AND idempotency_key = ?",
+    ).bind(userId, idemKey).first<{ idempotency_key: string }>();
+    return !!row;
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (await keyApplied()) return { ok: true };
     const resolved = await resolveAddLine(db, userId, line);
     if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
+    const extras = idemKey
+      ? [db.prepare(
+          "INSERT INTO cart_add_requests (user_id, idempotency_key, menu_item_id, qty, created_at) VALUES (?, ?, ?, ?, ?)",
+        ).bind(userId, idemKey, line.menuItemId, line.qty, Date.now())]
+      : undefined;
     try {
-      const applied = await executeAddLine(db, resolved.resolved, opts);
-      if (!applied) return { ok: false, status: 422, error: "qty_limit_exceeded" };
+      const applied = await executeAddLine(db, resolved.resolved, { syncRestaurant: opts?.syncRestaurant, extraStatements: extras });
+      if (!applied) {
+        // Quantity guard tripped; the batch may have recorded the key.
+        // Release it so a corrected retry can still apply, then report.
+        if (idemKey) {
+          await db.prepare(
+            "DELETE FROM cart_add_requests WHERE user_id = ? AND idempotency_key = ?",
+          ).bind(userId, idemKey).run().catch(() => undefined);
+        }
+        return { ok: false, status: 422, error: "qty_limit_exceeded" };
+      }
       return { ok: true };
     } catch (e) {
-      if (attempt === 0 && isUniqueConflict(e) && !resolved.resolved.existingId) continue;
+      if (attempt === 0 && isUniqueConflict(e)) continue;
       throw e;
     }
   }
+  if (await keyApplied()) return { ok: true };
   return { ok: false, status: 409, error: "cart_update_conflict" };
 }
 
@@ -557,7 +588,8 @@ app.post("/items", async (c) => {
   if (!menuItemId || typeof qty !== "number" || !Number.isInteger(qty) || qty < 1 || qty > 20) {
     return c.json({ error: "menu_item_and_valid_qty_required" }, 400);
   }
-  const result = await addLineToCart(c.env.DB, user.id, { menuItemId, qty, note, optionIds });
+  const idemKey = c.req.header("Idempotency-Key")?.trim().slice(0, 200) || null;
+  const result = await addLineToCart(c.env.DB, user.id, { menuItemId, qty, note, optionIds }, { idempotencyKey: idemKey });
   if (!result.ok) return c.json({ error: result.error }, result.status as 400 | 404 | 409 | 422);
   return c.json(serializeCart(await loadCartState(c.env.DB, user.id)));
 });
