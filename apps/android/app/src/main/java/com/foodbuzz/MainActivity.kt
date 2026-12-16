@@ -9,6 +9,10 @@ import com.foodbuzz.ui.FoodBuzzBottomNavigation
 import com.foodbuzz.ui.ExploreFilterState
 import com.foodbuzz.ui.RestaurantExploreScreen
 import com.foodbuzz.ui.profile.ProfileRepository
+import com.foodbuzz.data.ApiException
+import com.foodbuzz.ui.CartQuantitySync
+import com.foodbuzz.ui.withOptimisticQtys
+import com.foodbuzz.ui.friendlyError
 import com.foodbuzz.ui.FoodBuzzIcon
 import com.foodbuzz.ui.FoodBuzzIcons
 import com.foodbuzz.ui.BrandGold
@@ -791,6 +795,58 @@ private fun CustomerShell(
     // below) so loaded data, scroll positions and filters survive navigation.
     var visitedScreens by remember { mutableStateOf(setOf<CustomerScreen>(CustomerScreen.Home)) }
     var cartCount by remember { mutableStateOf(0) }
+    // Central cart state + sync (owned here, NOT per-screen): pending adds
+    // survive navigation between Home/Grocery/Detail/Cart, and every
+    // screen renders the same confirmed cart plus optimistic overlays.
+    // This fixes lost adds when a screen's composition scope cancelled
+    // its debounced writes mid-flight.
+    var confirmedCart by remember { mutableStateOf<com.foodbuzz.data.CartState?>(null) }
+    var cartOpError by remember { mutableStateOf<String?>(null) }
+    val cartScope = rememberCoroutineScope()
+    val cartSync = remember(cartScope) {
+        lateinit var self: CartQuantitySync
+        fun reconcileNow() {
+            cartScope.launch {
+                runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
+                    confirmedCart = fresh
+                    self.reconcile(fresh)
+                }
+            }
+        }
+        self = CartQuantitySync(
+            scope = cartScope,
+            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
+            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
+            onConfirmed = { server -> confirmedCart = server },
+            onError = { e ->
+                cartOpError = if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart"
+                reconcileNow()
+            },
+            onAddError = { _, _, e ->
+                cartOpError = if (e is ApiException && e.code == "cart_has_other_restaurant") {
+                    "Your cart has items from another restaurant. Start a new cart to add this item."
+                } else if (e is ApiException) {
+                    friendlyError(e.code)
+                } else {
+                    e.message ?: "Couldn't add item"
+                }
+                reconcileNow()
+            },
+        )
+        self
+    }
+    val cartToastContext = LocalContext.current
+    LaunchedEffect(cartOpError) {
+        cartOpError?.let { msg ->
+            android.widget.Toast.makeText(cartToastContext, msg, android.widget.Toast.LENGTH_LONG).show()
+            cartOpError = null
+        }
+    }
+    // Badge follows the DISPLAYED cart (confirmed + optimistic overlays),
+    // never a separately-fetched count.
+    val derivedCartCount = (confirmedCart?.withOptimisticQtys(cartSync.optimisticQty)?.itemCount ?: 0) +
+        cartSync.optimisticAdds.values.sumOf { it }
+    LaunchedEffect(derivedCartCount) { cartCount = derivedCartCount }
     val exploreState = remember { ExploreFilterState() }
     val context = LocalContext.current
     var showExplainer by remember { mutableStateOf(false) }
@@ -824,17 +880,22 @@ private fun CustomerShell(
         showExplainer = false
     }
 
-    // Cart badge: screens push the count directly from their mutation
-    // responses (and optimistic updates while tapping +/-). The fetches
-    // here are only the initial load and a reconcile on entering
-    // Cart/Checkout — never on tab switches, and never a second
-    // round-trip after an add whose response already carried the count.
+    // Initial cart load seeds the shell-owned confirmed cart. Entering
+    // Cart/Checkout flushes pending optimistic writes first, then
+    // reconciles from the server — checkout always sees settled state.
     LaunchedEffect(Unit) {
-        runCatching { cartCount = ApiClient.fetchCart().itemCount }
+        runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
+            confirmedCart = fresh
+            cartSync.noteConfirmed(fresh)
+        }
     }
     LaunchedEffect(screen) {
         if (screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout) {
-            runCatching { cartCount = ApiClient.fetchCart().itemCount }
+            runCatching { cartSync.flush() }
+            runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
+                confirmedCart = fresh
+                cartSync.noteConfirmed(fresh)
+            }
         }
     }
 
@@ -936,6 +997,9 @@ private fun CustomerShell(
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             onCartChanged = { count -> cartCount = count },
+            cartState = confirmedCart,
+            onCartStateChange = { confirmedCart = it },
+            cartSync = cartSync,
             isActive = active,
             onSearchSubmitted = { text ->
                 searchHandoffTick++
@@ -949,7 +1013,9 @@ private fun CustomerShell(
             onOpenCart = { screen = CustomerScreen.Cart },
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
-            onCartCountChanged = { cartCount = it },
+            cartState = confirmedCart,
+            onCartStateChange = { confirmedCart = it },
+            sync = cartSync,
         )
         is CustomerScreen.Cart -> CartScreen(
             onBack = { screen = CustomerScreen.Home },
@@ -959,7 +1025,9 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             isActive = active,
-            onCartCountChanged = { cartCount = it },
+            cartState = confirmedCart,
+            onCartStateChange = { confirmedCart = it },
+            sync = cartSync,
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
@@ -984,6 +1052,7 @@ private fun CustomerShell(
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
             onCartCountChanged = { cartCount = it },
+            onCartConfirmed = { confirmedCart = it },
         )
         is CustomerScreen.Account -> com.foodbuzz.ui.AccountScreen(
             email = email,
@@ -1011,6 +1080,9 @@ private fun CustomerShell(
             initialFavouritesOnly = true,
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             onCartChanged = { count -> cartCount = count },
+            cartState = confirmedCart,
+            onCartStateChange = { confirmedCart = it },
+            cartSync = cartSync,
             isActive = active,
             onSearchSubmitted = { text ->
                 searchHandoffTick++

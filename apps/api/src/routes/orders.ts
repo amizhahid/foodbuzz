@@ -1483,15 +1483,30 @@ app.post("/:id/reorder", async (c) => {
       };
       return;
     }
+    const makeExtras = () => idemKey
+      ? [db.prepare(
+          "INSERT INTO reorder_line_progress (user_id, idempotency_key, line_key, created_at) VALUES (?, ?, ?, ?)",
+        ).bind(user.id, idemKey, lineKeyOf(add), Date.now())]
+      : undefined;
+    const deleteProgress = async () => {
+      if (!idemKey) return;
+      await db.prepare(
+        "DELETE FROM reorder_line_progress WHERE user_id = ? AND idempotency_key = ? AND line_key = ?",
+      ).bind(user.id, idemKey, lineKeyOf(add)).run().catch(() => undefined);
+    };
     try {
-      const extras = idemKey
-        ? [db.prepare(
-            "INSERT INTO reorder_line_progress (user_id, idempotency_key, line_key, created_at) VALUES (?, ?, ?, ?)",
-          ).bind(user.id, idemKey, lineKey, Date.now())]
-        : undefined;
-      await executeAddLine(db, resolved.resolved, { syncRestaurant: false, extraStatements: extras });
+      const applied = await executeAddLine(db, resolved.resolved, { syncRestaurant: false, extraStatements: makeExtras() });
+      if (!applied) {
+        // Merge guard tripped (quantity ceiling under concurrency).
+        await deleteProgress();
+        outcomes[idx] = {
+          kind: "skipped",
+          skip: { menuItemId: add.menuItemId, name: add.name, restaurantName: add.restaurantName, reason: "qty_limit" },
+        };
+        return;
+      }
       outcomes[idx] = { kind: "added", add };
-    } catch {
+    } catch (e) {
       // Batch conflict means a concurrent executor already applied this
       // line atomically (its progress row exists); anything else is a
       // genuine failure. Confirm via the progress table before deciding.
@@ -1499,16 +1514,42 @@ app.post("/:id/reorder", async (c) => {
       if (idemKey) {
         const check = await db.prepare(
           "SELECT line_key FROM reorder_line_progress WHERE user_id = ? AND idempotency_key = ? AND line_key = ?",
-        ).bind(user.id, idemKey, lineKey).first<{ line_key: string }>();
+        ).bind(user.id, idemKey, lineKeyOf(add)).first<{ line_key: string }>();
         appliedElsewhere = !!check;
       }
-      if (appliedElsewhere) outcomes[idx] = { kind: "added", add };
-      else throw new Error("reorder_line_execution_failed");
+      if (appliedElsewhere) {
+        outcomes[idx] = { kind: "added", add };
+        return;
+      }
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!msg.includes("UNIQUE")) throw new Error("reorder_line_execution_failed");
+      // A concurrent insert of the same merge key won: re-resolve from the
+      // DB (no stale known-context) and take the atomic merge path.
+      const retry = await resolveAddLine(db, user.id, {
+        menuItemId: add.menuItemId, qty: add.qty, note: add.note, optionIds: add.optionIds,
+      });
+      if (!retry.ok) {
+        outcomes[idx] = {
+          kind: "skipped",
+          skip: {
+            menuItemId: add.menuItemId, name: add.name, restaurantName: add.restaurantName,
+            reason: reorderReasonForCartError(retry.error),
+          },
+        };
+        return;
+      }
+      const applied2 = await executeAddLine(db, retry.resolved, { syncRestaurant: false, extraStatements: makeExtras() });
+      if (applied2) {
+        outcomes[idx] = { kind: "added", add };
+      } else {
+        await deleteProgress();
+        outcomes[idx] = {
+          kind: "skipped",
+          skip: { menuItemId: add.menuItemId, name: add.name, restaurantName: add.restaurantName, reason: "qty_limit" },
+        };
+      }
     }
   };
-  // Lines are independent (planner groups by merge key), so execute them
-  // concurrently in bounded chunks; each line's cart write + progress
-  // marker still commits atomically inside its own D1 batch.
   mark("execute_begin");
   for (let base = 0; base < plan.adds.length; base += 8) {
     await Promise.all(plan.adds.slice(base, base + 8).map((add, k) => processAdd(add, base + k)));

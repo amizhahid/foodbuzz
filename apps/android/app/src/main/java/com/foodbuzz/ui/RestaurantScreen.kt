@@ -158,12 +158,16 @@ fun RestaurantScreen(
     onOpenCart: () -> Unit,
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
-    onCartCountChanged: (Int) -> Unit = {},
+    cartState: com.foodbuzz.data.CartState?,
+    onCartStateChange: (com.foodbuzz.data.CartState) -> Unit,
+    sync: CartQuantitySync,
 ) {
     var menu by remember { mutableStateOf<MenuData?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var cartByMenuItem by remember { mutableStateOf<Map<String, CartItem>>(emptyMap()) }
+    val cartByMenuItem = remember(cartState) {
+        cartState?.items?.associateBy { it.menuItemId } ?: emptyMap()
+    }
     var isFavourite by remember { mutableStateOf(false) }
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
     var restaurantCoupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
@@ -186,50 +190,12 @@ fun RestaurantScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Optimistic quantity sync (see CartQuantitySync): stepper taps render
-    // instantly and coalesce into debounced writes; confirmed responses
-    // reconcile through applyCart. Declared before applyCart's first
-    // invocations; callbacks only fire after composition settles.
-    lateinit var cartSync: CartQuantitySync
-
+    // Cart state + optimistic sync are shell-owned (see MainActivity):
+    // leaving this screen never cancels pending adds, and confirmed
+    // responses flow back through onCartStateChange.
     fun applyCart(cart: com.foodbuzz.data.CartState) {
-        cartByMenuItem = cart.items.associateBy { it.menuItemId }
-        cartSync.noteConfirmed(cart)
-    }
-
-    val sync = remember(scope) {
-        lateinit var self: CartQuantitySync
-        fun reconcileFromServer(errorText: String) {
-            error = errorText
-            scope.launch {
-                runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
-                    applyCart(fresh)
-                    if (cartSync.optimisticQty.isEmpty() && cartSync.optimisticAdds.isEmpty()) {
-                        self.reconcile(fresh)
-                    } else {
-                        self.noteConfirmed(fresh)
-                    }
-                }
-            }
-        }
-        self = CartQuantitySync(
-            scope = scope,
-            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
-            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
-            onConfirmed = { server -> applyCart(server) },
-            onError = { e ->
-                reconcileFromServer(if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart")
-            },
-            onAddError = { menuItemId, attemptedDelta, e ->
-                if (e is ApiException && e.code == "cart_has_other_restaurant") {
-                    pendingAdd = PendingAdd(menuItemId, attemptedDelta, null, emptyList())
-                } else {
-                    reconcileFromServer(if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't add item")
-                }
-            },
-        )
-        cartSync = self
-        self
+        onCartStateChange(cart)
+        sync.noteConfirmed(cart)
     }
 
     fun displayedQty(menuItemId: String): Int =
@@ -239,7 +205,6 @@ fun RestaurantScreen(
     val tickerCount = cartByMenuItem.values.sumOf { sync.displayedQty(it) } + sync.optimisticAdds.values.sumOf { it }
     val tickerSubtotal = cartByMenuItem.values.sumOf { sync.displayedQty(it) * it.unitPricePoisha } +
         sync.optimisticAdds.entries.sumOf { (menuId, q) -> q * (priceByMenuItemId[menuId] ?: 0) }
-    LaunchedEffect(tickerCount) { onCartCountChanged(tickerCount) }
 
     suspend fun performAdd(pending: PendingAdd) {
         try {

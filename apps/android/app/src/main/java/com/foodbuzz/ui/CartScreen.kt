@@ -67,9 +67,10 @@ fun CartScreen(
     onOpenAccount: (() -> Unit)? = null,
     onOpenRestaurant: ((String, String) -> Unit)? = null,
     isActive: Boolean = true,
-    onCartCountChanged: (Int) -> Unit = {},
+    cartState: CartState?,
+    onCartStateChange: (CartState) -> Unit,
+    sync: CartQuantitySync,
 ) {
-    var cart by remember { mutableStateOf<CartState?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -79,44 +80,12 @@ fun CartScreen(
     var deliverTo by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    // Optimistic quantity sync: taps render instantly (quantity, line
-    // total, subtotal, badge) and coalesce into one debounced PATCH per
-    // item; server responses reconcile through onConfirmed. Promo/note
-    // operations flush pending quantities first, then reconcile wholesale.
-    val sync = remember(scope) {
-        lateinit var self: CartQuantitySync
-        self = CartQuantitySync(
-            scope = scope,
-            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
-            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
-            onConfirmed = { server ->
-                cart = server
-                onCartCountChanged(server.itemCount)
-            },
-            onError = { e ->
-                error = if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart"
-                scope.launch {
-                    runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
-                        cart = fresh
-                        self.reconcile(fresh)
-                        onCartCountChanged(fresh.itemCount)
-                    }
-                }
-            },
-        )
-        self
-    }
-
-    // Badge follows the displayed (optimistic) count immediately.
-    val badgeCount = cart?.let { c -> c.items.sumOf { sync.optimisticQty[it.id] ?: it.qty } }
-    LaunchedEffect(badgeCount) { badgeCount?.let(onCartCountChanged) }
-
     fun reload() {
         scope.launch {
             // Keep existing content visible during refreshes: only enter the
             // blocking loader when there is nothing to show yet. A soft 12s
             // timeout guarantees the loader can never spin indefinitely.
-            val keepContent = cart != null
+            val keepContent = cartState != null
             if (!keepContent) loading = true
             error = null
             try {
@@ -134,7 +103,7 @@ fun CartScreen(
                 if (loaded == null) {
                     error = "Cart is taking too long to load. Check your connection and retry."
                 } else {
-                    cart = loaded
+                    onCartStateChange(loaded)
                     sync.reconcile(loaded)
                 }
             } catch (e: ApiException) {
@@ -156,7 +125,7 @@ fun CartScreen(
                 // wholesale response cannot silently drop a queued tap.
                 runCatching { sync.flush() }
                 val result = block()
-                cart = result
+                onCartStateChange(result)
                 sync.reconcile(result)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
@@ -190,7 +159,7 @@ fun CartScreen(
         ErrorText(error)
         Spacer(Modifier.height(4.dp))
 
-        val current = cart?.withOptimisticQtys(sync.optimisticQty)
+        val current = cartState?.withOptimisticQtys(sync.optimisticQty)
         when {
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
             current == null && error != null -> {
@@ -422,7 +391,7 @@ fun CartScreen(
         }
     }
     noteEditingItemId?.let { editingId ->
-        val editingItem = cart?.items?.firstOrNull { it.id == editingId }
+        val editingItem = cartState?.items?.firstOrNull { it.id == editingId }
         AlertDialog(
             onDismissRequest = { noteEditingItemId = null },
             title = { Text("Item note") },

@@ -475,27 +475,53 @@ export async function executeAddLine(
   db: D1Database,
   resolved: ResolvedAddLine,
   opts?: { syncRestaurant?: boolean; extraStatements?: D1PreparedStatement[] },
-): Promise<void> {
-  const write = resolved.existingId
-    ? db.prepare("UPDATE cart_items SET qty = ?, unit_price_poisha = ? WHERE id = ?")
-        .bind(resolved.mergedQty, resolved.unitPrice, resolved.existingId)
-    : db.prepare(
-        `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(randomId(), resolved.cartId, resolved.menuItemId, resolved.qty, resolved.note, resolved.modifiersJson, resolved.unitPrice, Date.now());
-  if (opts?.extraStatements?.length) {
-    await db.batch([write, ...opts.extraStatements]);
+): Promise<boolean> {
+  const extras = opts?.extraStatements ?? [];
+  if (resolved.existingId) {
+    // Atomic merge increment: concurrent adds of the same line can never
+    // lose units (no read-modify-write), and the quantity ceiling is
+    // part of the same statement. changes==0 means the guard tripped.
+    const write = db.prepare(
+      "UPDATE cart_items SET qty = qty + ?, unit_price_poisha = ? WHERE id = ? AND qty + ? <= 20",
+    ).bind(resolved.qty, resolved.unitPrice, resolved.existingId, resolved.qty);
+    let applied: boolean;
+    if (extras.length > 0) {
+      const results = await db.batch([write, ...extras]);
+      applied = ((results?.[0] as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0) > 0;
+      if (!applied) {
+        // Guard tripped but the batch still wrote the progress markers:
+        // callers compensate (delete marker) — see reorder processAdd.
+      }
+    } else {
+      const res = await write.run();
+      applied = (res.meta?.changes ?? 0) > 0;
+    }
+    if (applied && opts?.syncRestaurant !== false) await syncCartRestaurant(db, resolved.cartId);
+    return applied;
+  }
+  const write = db.prepare(
+    `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(randomId(), resolved.cartId, resolved.menuItemId, resolved.qty, resolved.note, resolved.modifiersJson, resolved.unitPrice, Date.now());
+  if (extras.length > 0) {
+    await db.batch([write, ...extras]);
   } else {
     await write.run();
   }
   if (opts?.syncRestaurant !== false) await syncCartRestaurant(db, resolved.cartId);
+  return true;
+}
+
+function isUniqueConflict(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return msg.includes("UNIQUE constraint failed");
 }
 
 /**
  * Shared cart-add path used by POST /items and POST /orders/:id/reorder:
- * resolve (authoritative validation) + execute. Batch callers that need
- * atomic progress markers should use resolve/execute directly.
+ * resolve (authoritative validation) + execute. A concurrent insert of
+ * the same merge key loses the race to the unique index; we re-resolve
+ * once and take the atomic merge path instead of surfacing a 500.
  */
 export async function addLineToCart(
   db: D1Database,
@@ -503,10 +529,19 @@ export async function addLineToCart(
   line: AddCartLine,
   opts?: { syncRestaurant?: boolean },
 ): Promise<AddCartLineResult> {
-  const resolved = await resolveAddLine(db, userId, line);
-  if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
-  await executeAddLine(db, resolved.resolved, opts);
-  return { ok: true };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const resolved = await resolveAddLine(db, userId, line);
+    if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
+    try {
+      const applied = await executeAddLine(db, resolved.resolved, opts);
+      if (!applied) return { ok: false, status: 422, error: "qty_limit_exceeded" };
+      return { ok: true };
+    } catch (e) {
+      if (attempt === 0 && isUniqueConflict(e) && !resolved.resolved.existingId) continue;
+      throw e;
+    }
+  }
+  return { ok: false, status: 409, error: "cart_update_conflict" };
 }
 
 app.post("/items", async (c) => {

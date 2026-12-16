@@ -82,25 +82,45 @@ fun DiscoverySectionBlock(
     onOpenExplore: (sortPreset: String) -> Unit,
     onCartChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    cartState: com.foodbuzz.data.CartState? = null,
+    onCartStateChange: (com.foodbuzz.data.CartState) -> Unit = {},
+    cartSync: CartQuantitySync? = null,
 ) {
     val context = LocalContext.current
     val remoteTheme = if (BuildConfig.IS_NEXT) com.foodbuzz.data.RemoteConfigRepository.current().theme else com.foodbuzz.data.RemoteTheme()
     val cardSpacing = remoteTheme.cardSpacingDp.dp
     val scope = rememberCoroutineScope()
     var selectedProduct by remember { mutableStateOf<DiscoveryProduct?>(null) }
-    var cartQtyByItem by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
-    var cartEntryByItem by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-
-    fun refreshCart() {
-        scope.launch {
-            runCatching {
-                val cart = ApiClient.fetchCart()
-                cartQtyByItem = cart.items.groupBy { it.menuItemId }.mapValues { entry -> entry.value.sumOf { it.qty } }
-                cartEntryByItem = cart.items.associate { it.menuItemId to it.id }
-            }
-        }
+    // Cart state is shell-owned (survives navigation); quantities below
+    // derive from the confirmed cart plus optimistic overlays, so no
+    // per-screen fetch or scope-bound sync can lose a pending add.
+    val cartQtyByItem = remember(cartState) {
+        cartState?.items?.groupBy { it.menuItemId }?.mapValues { entry -> entry.value.sumOf { it.qty } } ?: emptyMap()
     }
-    LaunchedEffect(Unit) { refreshCart() }
+    val cartEntryByItem = remember(cartState) {
+        cartState?.items?.associate { it.menuItemId to it.id } ?: emptyMap()
+    }
+    fun applyCartLocal(cart: com.foodbuzz.data.CartState) {
+        onCartStateChange(cart)
+        onCartChanged(cart.itemCount)
+    }
+
+    // Fallback only for previews/tests that render without a shell host.
+    val fallbackSync = remember(scope) {
+        CartQuantitySync(
+            scope = scope,
+            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
+            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
+            onConfirmed = { server -> applyCartLocal(server) },
+            onError = { e ->
+                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()
+            },
+            onAddError = { _, _, e ->
+                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't add item", Toast.LENGTH_LONG).show()
+            },
+        )
+    }
+    val sync = cartSync ?: fallbackSync
 
     fun summaryFor(product: DiscoveryProduct): RestaurantSummary = RestaurantSummary(
         id = product.restaurantId,
@@ -118,42 +138,8 @@ fun DiscoverySectionBlock(
     // instantly and coalesce into debounced writes; confirmed responses
     // update the local qty/entry maps and the shell badge directly — the
     // extra fetchCart round-trips this block used to make are gone.
-    fun applyCartLocal(cart: com.foodbuzz.data.CartState) {
-        cartQtyByItem = cart.items.groupBy { it.menuItemId }.mapValues { entry -> entry.value.sumOf { it.qty } }
-        cartEntryByItem = cart.items.associate { it.menuItemId to it.id }
-        onCartChanged(cart.itemCount)
-    }
 
     val sectionNow by rememberUpdatedState(section)
-    val sync = remember(scope) {
-        lateinit var self: CartQuantitySync
-        self = CartQuantitySync(
-            scope = scope,
-            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
-            addQty = { menuItemId, delta -> ApiClient.addToCart(menuItemId, delta, null, emptyList()) },
-            onConfirmed = { server -> applyCartLocal(server) },
-            onError = { e ->
-                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()
-                scope.launch {
-                    runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
-                        applyCartLocal(fresh)
-                        self.noteConfirmed(fresh)
-                    }
-                }
-            },
-            onAddError = { menuItemId, _, e ->
-                val product = sectionNow.products.firstOrNull { it.id == menuItemId }
-                if (e is ApiException && e.code == "cart_has_other_restaurant") {
-                    Toast.makeText(context, "Your cart has items from another restaurant", Toast.LENGTH_LONG).show()
-                    if (product != null) onOpenRestaurant(summaryFor(product))
-                } else {
-                    Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't add item", Toast.LENGTH_LONG).show()
-                }
-            },
-        )
-        self
-    }
-
     fun displayedQty(product: DiscoveryProduct): Int {
         val confirmed = cartQtyByItem[product.id] ?: 0
         val entryId = cartEntryByItem[product.id]

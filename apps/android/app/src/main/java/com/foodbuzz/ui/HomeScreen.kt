@@ -157,6 +157,9 @@ fun HomeScreen(
     initialFavouritesOnly: Boolean = false,
     onOpenExplore: (String) -> Unit = {},
     onCartChanged: (Int) -> Unit = {},
+    cartState: com.foodbuzz.data.CartState? = null,
+    onCartStateChange: (com.foodbuzz.data.CartState) -> Unit = {},
+    cartSync: CartQuantitySync? = null,
     isActive: Boolean = true,
     onSearchSubmitted: (String) -> Unit = {},
 ) {
@@ -909,6 +912,9 @@ fun HomeScreen(
                         onOpenRestaurant = onOpenRestaurant,
                         onOpenExplore = onOpenExplore,
                         onCartChanged = onCartChanged,
+                        cartState = cartState,
+                        onCartStateChange = onCartStateChange,
+                        cartSync = cartSync,
                         modifier = Modifier.padding(bottom = if (BuildConfig.IS_NEXT) remoteConfig.theme.sectionSpacingDp.dp else 0.dp),
                     )
                 }
