@@ -397,7 +397,23 @@ app.post("/orders/:id/transition", async (c) => {
   if (fromStatus === toStatus) {
     return c.json({ order: await serializeOrder(c.env.DB, orderId) });
   }
-  if (!canTransition(fromStatus, toStatus)) {
+  // Explicit shared-preparation rule: the ASSIGNED rider (enforced by the
+  // rider_id lookup above — unassigned riders never reach here) may start
+  // preparation directly from `placed`, without waiting for restaurant
+  // acceptance. Pickup still requires `ready`, so this can never skip
+  // the readiness gate. Prepaid orders must be verified paid first,
+  // mirroring the rider-accept gate above.
+  const riderPrepFromPlaced = action === "preparing" && fromStatus === "placed";
+  if (riderPrepFromPlaced && order.payment_method !== "cod" && order.payment_status !== "paid") {
+    return c.json({ error: "payment_not_verified" }, 409);
+  }
+  // Rider confirming an order already in shared preparation is an
+  // acknowledgment no-op (mirrors partner accept-from-preparing):
+  // never regress state, never duplicate the event.
+  if (action === "accept" && fromStatus === "preparing") {
+    return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+  }
+  if (!riderPrepFromPlaced && !canTransition(fromStatus, toStatus)) {
     return c.json({ error: "invalid_status_transition", from: fromStatus, to: toStatus }, 409);
   }
 
@@ -413,7 +429,23 @@ app.post("/orders/:id/transition", async (c) => {
     if (fresh?.status === toStatus) {
       return c.json({ order: await serializeOrder(c.env.DB, orderId) });
     }
-    return c.json({ error: "invalid_status_transition", from: fresh?.status ?? fromStatus, to: toStatus }, 409);
+    // Rider-prep race lost to a simultaneous restaurant accept
+    // (placed -> accepted): preparation is still valid from accepted,
+    // so retry the claim once from the fresh state.
+    if (riderPrepFromPlaced && fresh?.status === "accepted") {
+      const retry = await c.env.DB.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status = 'accepted'")
+        .bind(toStatus, Date.now(), orderId).run();
+      if ((retry.meta?.changes ?? 0) === 0) {
+        const fresh2 = await c.env.DB.prepare("SELECT status FROM orders WHERE id = ?")
+          .bind(orderId).first<{ status: string }>();
+        if (fresh2?.status === toStatus) {
+          return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+        }
+        return c.json({ error: "invalid_status_transition", from: fresh2?.status ?? fresh.status, to: toStatus }, 409);
+      }
+    } else {
+      return c.json({ error: "invalid_status_transition", from: fresh?.status ?? fromStatus, to: toStatus }, 409);
+    }
   }
   const notes: Record<string, string> = {
     accept: "Rider confirmed the order",

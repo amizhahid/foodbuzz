@@ -735,6 +735,13 @@ app.post("/orders/:id/transition", async (c) => {
   if (fromStatus === toStatus) {
     return c.json({ order: await serializeOrder(c.env.DB, orderId) });
   }
+  // Shared preparation (Phase 4): if the assigned rider already advanced
+  // the order to preparing, restaurant acceptance is an acknowledgment
+  // no-op — never regress to accepted and never duplicate the event.
+  // The prepaid gate above has already been enforced for `accept`.
+  if (action === "accept" && fromStatus === "preparing") {
+    return c.json({ order: await serializeOrder(c.env.DB, orderId) });
+  }
   if (!canTransition(fromStatus, toStatus)) {
     return c.json({ error: "invalid_status_transition", from: fromStatus, to: toStatus }, 409);
   }
