@@ -21,6 +21,7 @@ import {
   WALLET_EFFECT_SQL,
 } from "../lib/wallet";
 import { walletTxnStatus, type WalletTxnRow } from "./wallet";
+import { listStuckOrders } from "../lib/cron";
 import { recomputeRestaurantRating } from "./social";
 import {
   IMAGE_TYPES,
@@ -71,6 +72,16 @@ app.get("/stats", async (c) => {
     paidRevenuePoisha: (revenueL?.s ?? 0) + (revenueP?.s ?? 0),
     codDuePoisha: (codL?.s ?? 0) + (codP?.s ?? 0),
   });
+});
+
+// ── Stuck orders (same detection the cron monitor runs every 5 minutes) ───
+
+app.get("/stuck-orders", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const checkedAt = Date.now();
+  const items = await listStuckOrders(c.env.DB, checkedAt);
+  return c.json({ items, count: items.length, checkedAt });
 });
 
 // ── Manual bKash/Nagad verification queue ──────────────────────────────────

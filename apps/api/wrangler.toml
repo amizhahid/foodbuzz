@@ -22,6 +22,9 @@ bindings = [{ name = "TRACKING", class_name = "OrderTracker" }]
 tag = "v1"
 new_sqlite_classes = ["OrderTracker"]
 
+[triggers]
+crons = ["*/5 * * * *"]
+
 # No top-level [vars]: `wrangler dev` (local) has no ENVIRONMENT, so ALLOW_DEV_OTP
 # in .dev.vars works locally. Production MUST be deployed with --env production
 # (sets ENVIRONMENT=production, which hard-blocks dev OTP even if misconfigured).
@@ -49,6 +52,9 @@ bindings = [{ name = "TRACKING", class_name = "OrderTracker" }]
 tag = "v1"
 new_sqlite_classes = ["OrderTracker"]
 
+[env.production.triggers]
+crons = ["*/5 * * * *"]
+
 [env.staging]
 name = "foodbuzz-api-staging"
 [[env.staging.d1_databases]]
@@ -70,3 +76,6 @@ bindings = [{ name = "TRACKING", class_name = "OrderTracker" }]
 [[env.staging.migrations]]
 tag = "v1"
 new_sqlite_classes = ["OrderTracker"]
+
+[env.staging.triggers]
+crons = ["*/5 * * * *"]

@@ -25,6 +25,7 @@ import groceryApp from "./routes/grocery";
 import walletApp from "./routes/wallet";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
+import { runMaintenanceCron } from "./lib/cron";
 
 export { OrderTracker } from "./lib/tracking";
 
@@ -544,4 +545,8 @@ app.onError((err, c) => {
   return c.json({ error: "internal_error" }, 500);
 });
 
-export default app;
+const scheduled = (_event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {
+  ctx.waitUntil(runMaintenanceCron(env.DB));
+};
+
+export default { fetch: app.fetch, scheduled };
