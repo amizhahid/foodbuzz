@@ -204,27 +204,27 @@ jobs:
           SELECT 'duplicate_active_subscriptions', COUNT(*) FROM duplicate_subscriptions
           UNION ALL
           SELECT 'wallet_ledger_required_columns', (
-            SELECT COUNT(*) FROM (VALUES ('id'), ('user_id'), ('kind'), ('source_key'), ('reservation_id'), ('amount_poisha')) AS required(name)
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('kind'), ('source_key'), ('reservation_id'), ('amount_poisha')))
             WHERE name NOT IN (SELECT name FROM pragma_table_info('wallet_ledger'))
           )
           UNION ALL
           SELECT 'user_subscriptions_required_columns', (
-            SELECT COUNT(*) FROM (VALUES ('user_id'), ('status'), ('plan_id'), ('purchase_key')) AS required(name)
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('user_id'), ('status'), ('plan_id'), ('purchase_key')))
             WHERE name NOT IN (SELECT name FROM pragma_table_info('user_subscriptions'))
           )
           UNION ALL
           SELECT 'subscription_plans_required_columns', (
-            SELECT COUNT(*) FROM (VALUES ('id'), ('price_poisha')) AS required(name)
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('price_poisha')))
             WHERE name NOT IN (SELECT name FROM pragma_table_info('subscription_plans'))
           )
           UNION ALL
           SELECT 'orders_required_columns', (
-            SELECT COUNT(*) FROM (VALUES ('id'), ('user_id'), ('status')) AS required(name)
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('status')))
             WHERE name NOT IN (SELECT name FROM pragma_table_info('orders'))
           )
           UNION ALL
           SELECT 'parent_orders_required_columns', (
-            SELECT COUNT(*) FROM (VALUES ('id'), ('user_id'), ('status')) AS required(name)
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('status')))
             WHERE name NOT IN (SELECT name FROM pragma_table_info('parent_orders'))
           );"""
           print(json.dumps({"sql": sql}))
