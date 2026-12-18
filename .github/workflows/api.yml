@@ -4,10 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Run read-only staging identity verification"
+        description: "Verify staging, or explicitly apply reviewed migrations and deploy staging"
         type: choice
         options:
           - verify
+          - apply
         default: verify
         required: true
   push:
@@ -40,7 +41,7 @@ jobs:
   verify-staging:
     name: Read-only staging identity verification
     needs: check
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'verify' || inputs.mode == 'apply')))
     runs-on: ubuntu-latest
     environment: staging
     permissions:
@@ -286,4 +287,136 @@ jobs:
           if failures:
               raise SystemExit("Migration preflight failed: "+", ".join(failures))
           print("Preflight confirms the core schema is ready for pending migrations 0027-0032.")
+          PY
+
+  apply-staging:
+    name: Apply approved migrations and deploy staging
+    needs: verify-staging
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'apply' && needs.verify-staging.result == 'success'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout approved staging baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e6d97d3aea34742edd1a368cc9b635ba655e3a58
+          fetch-depth: 0
+
+      - name: Verify immutable staging-only deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "e6d97d3aea34742edd1a368cc9b635ba655e3a58"
+          grep -Fq 'name = "foodbuzz-api-staging"' apps/api/wrangler.toml
+          grep -Fq 'database_name = "foodbuzz-db-staging"' apps/api/wrangler.toml
+          grep -Fq 'database_id = "24c0ac24-ac14-4427-8fbe-d760d006fe50"' apps/api/wrangler.toml
+          if grep -Fq 'database_id = "6b1db6ef-5202-419d-b170-490b8bb769fd"' <(sed -n '/\[env.staging\]/,$p' apps/api/wrangler.toml); then
+            echo "::error::Staging configuration unexpectedly references production D1."
+            exit 1
+          fi
+          echo "Approved baseline and staging-only Wrangler configuration verified."
+
+      - name: Set up Wrangler
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install API dependencies
+        run: npm ci
+        working-directory: apps/api
+
+      - name: Recheck exact pending migration set
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          output="$(npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging 2>&1)"
+          printf '%s\n' "$output"
+          python3 - "$output" <<'PY'
+          import re, sys
+          text=sys.argv[1]
+          marker="Migrations to be applied:"
+          if marker not in text:
+              raise SystemExit("Wrangler did not report a pending-migrations section; refusing to apply.")
+          section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
+          found=set(re.findall(r"\b(00(?:27|28|29|30|31|32)_[a-z0-9_]+\.sql)\b",section))
+          expected={
+            "0027_restaurant_busy_mode.sql",
+            "0028_order_messages.sql",
+            "0029_loyalty_subscriptions.sql",
+            "0030_wallet_reservation_guards.sql",
+            "0031_loyalty_delivery_intents.sql",
+            "0032_single_active_subscription.sql",
+          }
+          if found != expected:
+              raise SystemExit("Pending migration set differs from the six reviewed files. Found: "+", ".join(sorted(found)))
+          print("Exact six-file migration set verified.")
+          PY
+
+      - name: Apply migrations to staging D1 only
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations apply foodbuzz-db-staging --remote --env staging
+
+      - name: Verify no pending migrations remain
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          output="$(npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging 2>&1)"
+          printf '%s\n' "$output"
+          python3 - "$output" <<'PY'
+          import sys
+          text=sys.argv[1]
+          marker="Migrations to be applied:"
+          if marker not in text:
+              raise SystemExit("Could not confirm post-migration state.")
+          section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
+          if ".sql" in section:
+              raise SystemExit("Pending migrations remain after apply; refusing to deploy.")
+          print("No pending migrations remain.")
+          PY
+
+      - name: Deploy approved Worker to staging only
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --env staging
+
+      - name: Verify deployed staging health and environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          status="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' https://foodbuzz-api-staging.amiz.workers.dev/health)"
+          if [[ "$status" != "200" ]]; then
+            echo "::error::Staging health returned HTTP $status after deploy."
+            exit 1
+          fi
+          python3 - "$body" <<'PY'
+          import json, sys
+          data=json.load(open(sys.argv[1],encoding="utf-8"))
+          if data.get("environment") != "staging":
+              raise SystemExit("Health endpoint did not identify the deployed environment as staging.")
+          print("Staging health and environment verified.")
           PY
