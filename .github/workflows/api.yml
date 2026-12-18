@@ -164,7 +164,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          output="$(npx wrangler secret list --name foodbuzz-api-staging --env staging --format json)"
+          output="$(npx wrangler secret list --name foodbuzz-api-staging --format json)"
           python3 -c '
           import json, os, sys
           try:
