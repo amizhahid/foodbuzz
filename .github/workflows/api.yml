@@ -2,11 +2,23 @@ name: API (Cloudflare Worker)
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Choose read-only staging verification or the existing staging deploy"
+        type: choice
+        options:
+          - verify
+          - deploy
+        default: deploy
+        required: true
   push:
     branches: [main]
-    paths: ["apps/api/**", ".github/workflows/api.yml"]
+    paths: ["apps/api/**"]
   pull_request:
     paths: ["apps/api/**", ".github/workflows/api.yml"]
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -16,8 +28,8 @@ jobs:
       run:
         working-directory: apps/api
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
@@ -26,31 +38,128 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  verify-staging:
+    name: Read-only staging identity verification
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'verify'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout approved staging baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e6d97d3aea34742edd1a368cc9b635ba655e3a58
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Verify approved commit is on the authorized branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/orch/ai1-full-remediation:refs/remotes/origin/orch/ai1-full-remediation
+          git merge-base --is-ancestor e6d97d3aea34742edd1a368cc9b635ba655e3a58 refs/remotes/origin/orch/ai1-full-remediation
+          test "$(git rev-parse HEAD)" = "e6d97d3aea34742edd1a368cc9b635ba655e3a58"
+          echo "Approved commit and branch ancestry verified."
+
+      - name: Verify Cloudflare account, staging Worker and staging D1 (read-only)
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EXPECTED_D1_ID: "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo "::error::Required Cloudflare repository/environment secrets were not injected."
+            exit 1
+          fi
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID has an invalid format."
+            exit 1
+          fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          cf_get() {
+            local url="$1"
+            local output="$2"
+            local status
+            if ! status="$(curl --silent --show-error --max-time 20 --output "$output" --write-out '%{http_code}' \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4$url")"; then
+              echo "::error::Cloudflare API request failed to connect."
+              return 1
+            fi
+            if [[ "$status" != "200" ]]; then
+              echo "::error::Cloudflare API returned HTTP $status."
+              return 1
+            fi
+          }
+
+          # The D1 lookup below is scoped to this account ID and checks the exact
+          # staging database UUID and name. Avoid a separate Account Details API
+          # call because it requires an additional account-level permission.
+          cf_get "/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$EXPECTED_D1_ID" "$tmp/d1.json"
+          python3 - "$tmp/d1.json" "$EXPECTED_D1_ID" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          result = data.get("result") or {}
+          if data.get("success") is not True or result.get("uuid") != sys.argv[2] or result.get("name") != "foodbuzz-db-staging":
+              raise SystemExit("Staging D1 identity mismatch or malformed response.")
+          print("Staging D1 name and immutable ID verified.")
+          PY
+
+          cf_get "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts-search?name=foodbuzz-api-staging&per_page=100&page=1" "$tmp/workers.json"
+          python3 - "$tmp/workers.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          matches = [item for item in data.get("result", []) if item.get("script_name") == "foodbuzz-api-staging"]
+          if data.get("success") is not True or len(matches) != 1:
+              raise SystemExit("Expected staging Worker was not found uniquely in the authenticated account.")
+          print("Staging Worker script identity verified.")
+          PY
+
+      - name: Verify staging Worker health endpoint (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! status="$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' https://foodbuzz-api-staging.amiz.workers.dev/health)"; then
+            echo "::error::Staging Worker health endpoint connection failed."
+            exit 1
+          fi
+          if [[ "$status" != 2?? ]]; then
+            echo "::error::Staging Worker health endpoint returned HTTP $status."
+            exit 1
+          fi
+          echo "Staging Worker health endpoint returned HTTP $status."
+
   deploy-staging:
     needs: check
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'))
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/api
     environment: staging
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/api/package-lock.json
       - run: npm ci
       - name: Apply D1 migrations (staging)
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
           command: d1 migrations apply foodbuzz-db-staging --remote --env staging
       - name: Deploy Worker (staging)
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
