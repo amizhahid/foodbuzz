@@ -14,6 +14,8 @@ import addressesApp from "./routes/addresses";
 import partnerApp, { pixabaySearchHandler, pixabaySelectHandler } from "./routes/partner";
 import adminApp from "./routes/admin";
 import riderApp, { publicTrackApp } from "./routes/rider";
+import chatApp from "./routes/chat";
+import loyaltyApp from "./routes/loyalty";
 import socialApp from "./routes/social";
 import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
@@ -68,6 +70,8 @@ imagesApp.post("/from-pixabay", pixabaySelectHandler);
 app.route("/v1/images", imagesApp);
 app.route("/v1/admin", adminApp);
 app.route("/v1/rider", riderApp);
+app.route("/v1/chat", chatApp);
+app.route("/v1/loyalty", loyaltyApp);
 app.route("/v1/public/track", publicTrackApp);
 app.route("/v1", socialApp);
 app.route("/v1/devices", devicesApp);
@@ -342,7 +346,7 @@ app.get("/v1/restaurants", async (c) => {
       .first<{ n: number }>();
     const rows = await c.env.DB.prepare(
       `SELECT r.id, r.name, r.slug, r.description, r.image_url, r.logo_image_id, r.cover_image_id,
-              r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.opens_at, r.closes_at, r.business_type
+              r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.busy_until, r.busy_boost_minutes, r.opens_at, r.closes_at, r.business_type
        FROM restaurants r WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     )
       .bind(...binds, limit, offset)
@@ -356,7 +360,7 @@ app.get("/v1/restaurants", async (c) => {
     ]);
     const origin = new URL(c.req.url).origin;
     const items = page.map((r) => ({
-      ...slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null),
+      ...slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null, null, now),
       // legacy snake_case fields kept for existing clients
       image_url: r.image_url && r.image_url.startsWith("/") ? `${origin}${r.image_url}` : r.image_url,
       delivery_mode: r.delivery_mode,

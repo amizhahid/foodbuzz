@@ -22,6 +22,8 @@ import {
 } from "../lib/wallet";
 import { walletTxnStatus, type WalletTxnRow } from "./wallet";
 import { listStuckOrders } from "../lib/cron";
+import { getAdminSettlements } from "../lib/settlement";
+import { CLAIM_SLA_MINUTES, claimAgeMinutes, isClaimSlaOverdue } from "../lib/paymentClaims";
 import { recomputeRestaurantRating } from "./social";
 import {
   IMAGE_TYPES,
@@ -74,6 +76,27 @@ app.get("/stats", async (c) => {
   });
 });
 
+// ── Settlements & COD reconciliation (read-only, admin-only) ───────────────
+// Per-delivery-model settlement (platform vs restaurant; parent_orders are
+// always platform and counted once) plus per-rider COD responsibility.
+// ?days=30 (1..365) or ?days=all (null window); default 30.
+app.get("/settlements", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rawDays = c.req.query("days");
+  let days: number | null = 30;
+  if (rawDays !== undefined && rawDays !== "") {
+    if (rawDays === "all") {
+      days = null;
+    } else if (/^\d+$/.test(rawDays) && Number(rawDays) >= 1 && Number(rawDays) <= 365) {
+      days = Number(rawDays);
+    } else {
+      return c.json({ error: "invalid_days" }, 400);
+    }
+  }
+  return c.json(await getAdminSettlements(c.env.DB, days, Date.now()));
+});
+
 // ── Stuck orders (same detection the cron monitor runs every 5 minutes) ───
 
 app.get("/stuck-orders", async (c) => {
@@ -90,11 +113,13 @@ app.get("/payment-claims", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const claimStatus = c.req.query("status") ?? "pending";
+  const claimsNow = Date.now();
   const rows = await c.env.DB.prepare(
     `SELECT pc.id, pc.order_id, pc.parent_order_id, pc.method, pc.trx_id, pc.sender_number, pc.amount_poisha, pc.status, pc.created_at,
             o.order_code, o.total_poisha, o.status AS order_status, o.payment_status,
             po.total_poisha AS parent_total_poisha, po.payment_status AS parent_payment_status,
-            r.name AS restaurant_name, u.email AS customer_email
+            r.name AS restaurant_name, u.email AS customer_email,
+            EXISTS (SELECT 1 FROM payment_claims dup WHERE dup.method = pc.method AND dup.trx_id = pc.trx_id AND dup.id != pc.id) AS duplicate_trx
      FROM payment_claims pc
      JOIN orders o ON o.id = pc.order_id
      LEFT JOIN parent_orders po ON po.id = pc.parent_order_id
@@ -121,8 +146,15 @@ app.get("/payment-claims", async (c) => {
     paymentStatus: r.payment_status,
     restaurantName: r.restaurant_name,
     customerEmail: r.customer_email,
+    // Claim-SLA + duplicate surfacing: age of this claim, whether it has
+    // breached the pending-verification SLA, and whether the same
+    // (method, TrxID) exists on any other claim (defense in depth behind
+    // the DB unique constraint; blocked attempts are audit-logged).
+    ageMinutes: claimAgeMinutes(r.created_at, claimsNow),
+    slaOverdue: isClaimSlaOverdue(r.status, r.created_at, claimsNow),
+    duplicateTrx: r.duplicate_trx === 1 || r.duplicate_trx === true,
   }));
-  return c.json({ items });
+  return c.json({ items, slaMinutes: CLAIM_SLA_MINUTES });
 });
 
 app.post("/payment-claims/:id/verify", async (c) => {

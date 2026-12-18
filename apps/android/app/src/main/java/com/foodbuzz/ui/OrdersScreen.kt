@@ -534,6 +534,7 @@ fun OrderDetailScreen(
     var reviewBusy by remember { mutableStateOf(false) }
     var restaurantsByName by remember { mutableStateOf<Map<String, RestaurantSummary>>(emptyMap()) }
     var reorderBusy by remember { mutableStateOf(false) }
+    var showChat by remember(orderId) { mutableStateOf(false) }
     var reorderResult by remember { mutableStateOf<com.foodbuzz.data.ReorderResult?>(null) }
     var reorderKey by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -1059,6 +1060,31 @@ fun OrderDetailScreen(
                                 Text("Call restaurant rider", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF780020))
                             }
                         }
+                    }
+
+                    // ── Order chat (customer ↔ restaurant/rider) ───────────
+                    if (!isCancelled) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White)
+                                .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                                .clickable { showChat = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Maroon, size = 18.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Chat with restaurant & rider", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF780020))
+                            }
+                        }
+                        OrderChatDialog(
+                            targetId = if (showChat) reorderTargetId(current) else null,
+                            orderCode = current.orderCode,
+                            onDismiss = { showChat = false },
+                        )
                     }
 
                     // ── Cancelled state ────────────────────────────────────

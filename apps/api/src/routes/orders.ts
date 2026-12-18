@@ -55,6 +55,7 @@ import {
   type DeliveryPricingConfig,
 } from "../lib/deliveryPricing";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import { isUniqueConstraintError, normalizeTrxId } from "../lib/paymentClaims";
 
 interface OrderRow {
   id: string;
@@ -1624,6 +1625,41 @@ app.get("/:id/track", async (c) => {
   });
 });
 
+// Best-effort audit for a blocked duplicate TrxID submission. The DB
+// UNIQUE(method, trx_id) constraint already rejected the insert (clean 409
+// to the customer); this makes cross-order reuse attempts visible to ops
+// via audit_logs without leaking whose order the TrxID belongs to (the
+// metadata records same-order vs cross-order only, never the other order).
+async function recordBlockedTrxDuplicate(
+  db: D1Database,
+  info: { userId: string; orderId: string; parentOrderId: string | null; method: string; trxId: string },
+): Promise<void> {
+  try {
+    const existing = await db.prepare(
+      "SELECT id, order_id, parent_order_id, status FROM payment_claims WHERE method = ? AND trx_id = ?",
+    ).bind(info.method, info.trxId).first<{ id: string; order_id: string; parent_order_id: string | null; status: string }>().catch(() => null);
+    const sameOrder = !!existing && (
+      existing.order_id === info.orderId ||
+      (!!info.parentOrderId && (existing.parent_order_id ?? null) === info.parentOrderId)
+    );
+    await db.prepare(
+      "INSERT INTO audit_logs (id, actor_type, actor_id, action, entity_type, entity_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(
+      randomId(), "customer", info.userId, "payment_trx_duplicate_blocked",
+      info.parentOrderId ? "parent_order" : "order", info.parentOrderId ?? info.orderId,
+      JSON.stringify({
+        method: info.method,
+        trxId: info.trxId,
+        duplicateKind: existing ? (sameOrder ? "same_order" : "cross_order") : "unknown",
+        existingClaimStatus: existing?.status ?? null,
+      }),
+      Date.now(),
+    ).run();
+  } catch {
+    // Audit is best-effort: it must never change the duplicate response.
+  }
+}
+
 // Manual bKash/Nagad: customer submits TrxID; admin verifies before the restaurant preps (Phase 2 UI).
 app.post("/:id/payment/claim", async (c) => {
   const user = await requireUser(c);
@@ -1638,7 +1674,7 @@ app.post("/:id/payment/claim", async (c) => {
     }
     const pbody = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const pmethod = typeof pbody.method === "string" ? pbody.method : "";
-    const ptrxId = typeof pbody.trxId === "string" ? pbody.trxId.trim().toUpperCase() : "";
+    const ptrxId = normalizeTrxId(pbody.trxId);
     const psender = typeof pbody.senderNumber === "string" ? pbody.senderNumber.trim() : "";
     if (pmethod !== parentClaim.payment_method || (pmethod !== "bkash" && pmethod !== "nagad")) {
       return c.json({ error: "payment_method_mismatch" }, 422);
@@ -1668,7 +1704,7 @@ app.post("/:id/payment/claim", async (c) => {
         ).bind(randomId(), firstSub.id, `${pmethod.toUpperCase()} TrxID submitted for verification`, user.id, pNow),
       ]);
     } catch (e) {
-      if (e instanceof Error && e.message.includes("UNIQUE")) {
+      if (isUniqueConstraintError(e)) {
         // Same TrxID resubmitted after an admin rejection (e.g. wrong sender
         // number first time): resurrect THAT claim for re-verification
         // instead of burning the TrxID forever. A TrxID tied to another
@@ -1697,6 +1733,7 @@ app.post("/:id/payment/claim", async (c) => {
             }, 201);
           }
         }
+        await recordBlockedTrxDuplicate(c.env.DB, { userId: user.id, orderId: firstSub.id, parentOrderId: parentClaim.id, method: pmethod, trxId: ptrxId });
         return c.json({ error: "trx_already_used" }, 409);
       }
       throw e;
@@ -1718,7 +1755,7 @@ app.post("/:id/payment/claim", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const b = body as Record<string, unknown>;
   const method = typeof b.method === "string" ? b.method : "";
-  const trxId = typeof b.trxId === "string" ? b.trxId.trim().toUpperCase() : "";
+  const trxId = normalizeTrxId(b.trxId);
   const senderNumber = typeof b.senderNumber === "string" ? b.senderNumber.trim() : "";
   if (method !== order.payment_method || (method !== "bkash" && method !== "nagad")) {
     return c.json({ error: "payment_method_mismatch" }, 422);
@@ -1743,7 +1780,7 @@ app.post("/:id/payment/claim", async (c) => {
       ).bind(randomId(), orderId, `${method} TrxID submitted for verification`, user.id, now),
     ]);
   } catch (e) {
-    if (e instanceof Error && e.message.includes("UNIQUE")) {
+    if (isUniqueConstraintError(e)) {
       // Resubmit-after-rejection for the SAME order (see parent claim path).
       const existing = await c.env.DB.prepare(
         "SELECT id, status FROM payment_claims WHERE method = ? AND trx_id = ? AND order_id = ?",
@@ -1764,6 +1801,7 @@ app.post("/:id/payment/claim", async (c) => {
           paymentStatus: "pending_verification",
         }, 201);
       }
+      await recordBlockedTrxDuplicate(c.env.DB, { userId: user.id, orderId, parentOrderId: null, method, trxId });
       return c.json({ error: "trx_already_used" }, 409);
     }
     throw e;

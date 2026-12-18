@@ -9,6 +9,7 @@ import { getOrderLocation, putOrderLocation } from "../lib/tracking";
 import { isValidLatLng } from "../lib/validate";
 import { loadParentOrder, recomputeParentStatus, serializeOrder, serializeParentAsOrder, serializeParentBundle, serializeOrders, type ParentOrderRow } from "./orders";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import { earnSourceKeyForOrder, earnSourceKeyForParent, loyaltyEarnStatementForDelivery } from "../lib/loyalty";
 
 interface RiderRow {
   id: string;
@@ -349,6 +350,15 @@ app.post("/orders/:id/transition", async (c) => {
       if (firstSub) {
         stmtsP.push(eventStatement(c.env.DB, firstSub.id, "delivered", "Delivered by rider", "rider", user.id, pNow));
       }
+      // Loyalty: exactly-once earn on delivery (subscription multiplier applied).
+      const earnStmtP = await loyaltyEarnStatementForDelivery(c.env.DB, {
+        userId: parentRow.user_id,
+        totalPoisha: parentRow.total_poisha,
+        sourceKey: earnSourceKeyForParent(parentRow.id),
+        parentOrderId: parentRow.id,
+        now: pNow,
+      });
+      if (earnStmtP) stmtsP.push(earnStmtP);
       await c.env.DB.batch(stmtsP);
       pushInBackground(c, sendPushToUser(c.env.DB, c.env, parentRow.user_id, `Order ${parentRow.order_code} update`, "Delivered", { orderId: parentRow.id, type: "order_status", status: "delivered" }));
       const updatedParent = await loadParentOrder(c.env.DB, parentRow.id);
@@ -463,6 +473,17 @@ app.post("/orders/:id/transition", async (c) => {
     statements.push(
       c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, orderId),
     );
+  }
+  // Loyalty: exactly-once earn on delivery (subscription multiplier applied).
+  if (action === "deliver") {
+    const earnStmt = await loyaltyEarnStatementForDelivery(c.env.DB, {
+      userId: String(order.user_id),
+      totalPoisha: Number(order.total_poisha ?? 0),
+      sourceKey: earnSourceKeyForOrder(orderId),
+      orderId,
+      now,
+    });
+    if (earnStmt) statements.push(earnStmt);
   }
   await c.env.DB.batch(statements);
   if (parentForSub) {

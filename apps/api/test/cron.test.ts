@@ -335,3 +335,45 @@ describe("GET /v1/admin/stuck-orders", () => {
     expect(typeof body.checkedAt).toBe("number");
   });
 });
+
+// Item 5 hardening: threshold boundaries and statuses the original seed
+// did not exercise (accepted-stuck, exact-threshold, in-transit, skew).
+describe("listStuckOrders edge cases (Item 5)", () => {
+  it("flags an accepted order stuck past 35m and one exactly at its threshold", async () => {
+    const db = new FakeDb();
+    db.orders = [
+      { id: "acc-stuck", status: "accepted", delivery_type: "platform", placed_at: NOW - 90 * MIN, updated_at: NOW - 36 * MIN, parent_order_id: null },
+      // Exactly at the placed threshold (10m): age == threshold counts as stuck.
+      { id: "placed-edge", status: "placed", delivery_type: "restaurant", placed_at: NOW - 20 * MIN, updated_at: NOW - 10 * MIN, parent_order_id: null },
+      // One minute under the accepted threshold: not stuck.
+      { id: "acc-fresh", status: "accepted", delivery_type: "restaurant", placed_at: NOW - 50 * MIN, updated_at: NOW - 34 * MIN, parent_order_id: null },
+    ];
+    const items = await listStuckOrders(db.asD1(), NOW);
+    expect(items.map((i) => i.id)).toEqual(["acc-stuck", "placed-edge"]);
+    expect(items.map((i) => i.stuckMinutes)).toEqual([36, 10]);
+  });
+
+  it("never flags picked_up/on_the_way (in transit) or future timestamps (clock skew)", async () => {
+    const db = new FakeDb();
+    db.orders = [
+      { id: "picked", status: "picked_up", delivery_type: "platform", placed_at: NOW - 5 * 60 * MIN, updated_at: NOW - 5 * 60 * MIN, parent_order_id: null },
+      { id: "otw", status: "on_the_way", delivery_type: "platform", placed_at: NOW - 5 * 60 * MIN, updated_at: NOW - 5 * 60 * MIN, parent_order_id: null },
+      { id: "future", status: "placed", delivery_type: "platform", placed_at: NOW - 60 * MIN, updated_at: NOW + 30 * MIN, parent_order_id: null },
+    ];
+    db.parents = [
+      { id: "p-otw", status: "on_the_way", placed_at: NOW - 5 * 60 * MIN, updated_at: NOW - 5 * 60 * MIN },
+    ];
+    expect(await listStuckOrders(db.asD1(), NOW)).toEqual([]);
+  });
+
+  it("runMaintenanceCron on an empty DB reports all zeros", async () => {
+    const result = await runMaintenanceCron(new FakeDb().asD1(), NOW);
+    expect(result).toEqual({
+      expiredOffersCount: 0,
+      stuckOrdersCount: 0,
+      platformStuckCount: 0,
+      restaurantStuckCount: 0,
+      checkedAt: NOW,
+    });
+  });
+});

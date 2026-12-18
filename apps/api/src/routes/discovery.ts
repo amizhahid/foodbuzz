@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import { isPromoCurrentlyValid, type PromoRow } from "./cart";
+import { busyBoostMinutes as busyBoostFor, effectiveEtaMinutes, isBusy as isBusyRow } from "../lib/busy";
 
 /**
  * ONE homepage discovery endpoint for every merchandising section:
@@ -23,7 +24,7 @@ type Ctx = Context<{ Bindings: Env }>;
 const app = new Hono<{ Bindings: Env }>();
 
 export const RESTAURANT_SELECT =
-  "id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, eta_minutes, lat, lng, business_type";
+  "id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, eta_minutes, busy_until, busy_boost_minutes, lat, lng, business_type";
 
 export interface DiscoveryRestaurantRow {
   id: string;
@@ -42,6 +43,8 @@ export interface DiscoveryRestaurantRow {
   lng: number | null;
   opens_at: string | null;
   closes_at: string | null;
+  busy_until?: number | null;
+  busy_boost_minutes?: number | null;
   business_type?: string | null;
 }
 
@@ -135,6 +138,7 @@ export function slimRestaurant(
   offer: Record<string, unknown> | null,
   cuisine: CuisineRef | null,
   distanceKm: number | null = null,
+  now: number = Date.now(),
 ) {
   return {
     id: r.id,
@@ -147,7 +151,12 @@ export function slimRestaurant(
     ratingCount: r.rating_count,
     minOrderPoisha: r.min_order_poisha,
     deliveryMode: r.delivery_mode,
-    etaMinutes: r.eta_minutes,
+    // Busy mode: etaMinutes includes the rush boost while busy_until is in
+    // the future (installed apps show the longer ETA with no APK change);
+    // isBusy lets newer clients badge the restaurant explicitly.
+    etaMinutes: effectiveEtaMinutes(r, now),
+    isBusy: isBusyRow(r, now),
+    busyBoostMinutes: busyBoostFor(r, now),
     cuisine: cuisine?.name ?? null,
     cuisineId: cuisine?.id ?? null,
     businessType: r.business_type === "grocery" ? "grocery" : "restaurant",
@@ -171,7 +180,7 @@ export async function slimRestaurants(
     cuisinesByRestaurant(db, ids),
   ]);
   return foodRows.map((r) =>
-    slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null, distances?.get(r.id) ?? null),
+    slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null, distances?.get(r.id) ?? null, now),
   );
 }
 

@@ -917,6 +917,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
     var showLocationOffDialog by remember { mutableStateOf(false) }
     var showPermDeniedDialog by remember { mutableStateOf(false) }
     var permPermanentlyDenied by remember { mutableStateOf(false) }
+    var showChat by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -1290,6 +1291,28 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 }
                             }
                         }
+
+                        // ── Order chat (rider ↔ customer/restaurant) ──
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Maroon)
+                                .clickable { showChat = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Color.White, size = 18.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Chat with customer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                        OrderChatDialog(
+                            targetId = if (showChat) orderId else null,
+                            orderCode = current.orderCode,
+                            onDismiss = { showChat = false },
+                        )
 
                         // ── Map card (existing MapLibre view + real coordinates) ──
                         lastLoc?.let { loc ->

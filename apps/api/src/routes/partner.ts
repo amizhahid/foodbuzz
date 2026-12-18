@@ -15,6 +15,8 @@ import {
 } from "../lib/pixabay";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { purgePublicCaches } from "../lib/cache";
+import { busyBoostMinutes, busyRemainingMinutes, effectiveEtaMinutes, isBusy, parseBusyModeBody, prepTimeWithBusyBoost } from "../lib/busy";
+import { earnSourceKeyForOrder, loyaltyEarnStatementForDelivery } from "../lib/loyalty";
 import {
   IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -42,6 +44,9 @@ interface RestaurantRow {
   min_order_poisha: number;
   opens_at?: string | null;
   closes_at?: string | null;
+  eta_minutes?: number | null;
+  busy_until?: number | null;
+  busy_boost_minutes?: number | null;
   logo_image_id?: string | null;
   cover_image_id?: string | null;
   gallery_image_ids?: string | null;
@@ -51,7 +56,7 @@ function originOf(c: Context<{ Bindings: Env }>): string {
   return new URL(c.req.url).origin;
 }
 
-const serializeRestaurant = (r: RestaurantRow, origin: string) => ({
+const serializeRestaurant = (r: RestaurantRow, origin: string, now: number = Date.now()) => ({
   id: r.id,
   name: r.name,
   slug: r.slug,
@@ -69,6 +74,14 @@ const serializeRestaurant = (r: RestaurantRow, origin: string) => ({
   minOrderPoisha: r.min_order_poisha,
   opensAt: r.opens_at ?? null,
   closesAt: r.closes_at ?? null,
+  // Busy mode: etaMinutes is the customer-facing value (includes the rush
+  // boost while busy); baseEtaMinutes is the stored eta_minutes untouched.
+  etaMinutes: effectiveEtaMinutes(r, now),
+  baseEtaMinutes: r.eta_minutes ?? null,
+  isBusy: isBusy(r, now),
+  busyUntil: isBusy(r, now) ? (r.busy_until ?? null) : null,
+  busyBoostMinutes: busyBoostMinutes(r, now),
+  busyRemainingMinutes: busyRemainingMinutes(r, now),
 });
 
 interface MenuItemRow {
@@ -294,6 +307,43 @@ app.patch("/restaurant", async (c) => {
   await purgePublicCaches(c);
   const updated = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(restaurant.id).first<RestaurantRow>();
   return c.json({ restaurant: updated ? serializeRestaurant(updated, originOf(c)) : null });
+});
+
+// ── Busy mode (rush-hour +15 min prep boost, timed auto-resume) ───────────
+// POST /busy {durationMinutes?: 5..240 (default 60), boostMinutes?: 1..60
+// (default 15)} enables busy until now+duration; {enabled:false} clears it.
+// DELETE /busy clears it. Expiry needs no write-back: reads compare
+// busy_until > now, so the restaurant resumes automatically.
+async function applyBusy(c: Context<{ Bindings: Env }>, restaurantId: string, parsed: { clear: true } | { durationMinutes: number; boostMinutes: number }) {
+  const now = Date.now();
+  if ("clear" in parsed) {
+    await c.env.DB.prepare("UPDATE restaurants SET busy_until = NULL, updated_at = ? WHERE id = ?").bind(now, restaurantId).run();
+  } else {
+    await c.env.DB.prepare("UPDATE restaurants SET busy_until = ?, busy_boost_minutes = ?, updated_at = ? WHERE id = ?")
+      .bind(now + parsed.durationMinutes * 60_000, parsed.boostMinutes, now, restaurantId).run();
+  }
+  await purgePublicCaches(c);
+  const updated = await c.env.DB.prepare("SELECT * FROM restaurants WHERE id = ?").bind(restaurantId).first<RestaurantRow>();
+  return { restaurant: updated ? serializeRestaurant(updated, originOf(c), now) : null };
+}
+
+app.post("/busy", async (c) => {
+  const { user, restaurant, status } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, status);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const parsed = parseBusyModeBody(body);
+  if ("error" in parsed) return c.json({ error: parsed.error }, 422);
+  const out = await applyBusy(c, restaurant.id, parsed);
+  return c.json({ restaurant: out?.restaurant ?? null, busy: { isBusy: out?.restaurant?.isBusy ?? false, until: out?.restaurant?.busyUntil ?? null, boostMinutes: out?.restaurant?.busyBoostMinutes ?? 0 } });
+});
+
+app.delete("/busy", async (c) => {
+  const { user, restaurant, status } = await requirePartner(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  if (!restaurant) return c.json({ error: "not_a_partner" }, status);
+  const out = await applyBusy(c, restaurant.id, { clear: true });
+  return c.json({ restaurant: out?.restaurant ?? null, busy: { isBusy: false, until: null, boostMinutes: 0 } });
 });
 
 app.patch("/restaurant/branding", async (c) => {
@@ -773,8 +823,11 @@ app.post("/orders/:id/transition", async (c) => {
     eventStatement(c.env.DB, orderId, toStatus, notes[action] ?? null, "restaurant", user.id, now),
   ];
   if (action === "accept" && typeof b.prepTimeMin === "number") {
+    // Busy mode: the rush-hour boost is applied server-side, so every
+    // client (dashboard, Android partner app) gets it without changes.
+    // Idempotent accept replays return above and never re-apply it.
     statements.push(
-      c.env.DB.prepare("UPDATE orders SET prep_time_min = ? WHERE id = ?").bind(b.prepTimeMin, orderId),
+      c.env.DB.prepare("UPDATE orders SET prep_time_min = ? WHERE id = ?").bind(prepTimeWithBusyBoost(b.prepTimeMin, restaurant, now), orderId),
     );
   }
   // COD cash is collected by the restaurant's own rider at the door:
@@ -785,6 +838,18 @@ app.post("/orders/:id/transition", async (c) => {
     statements.push(
       c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, orderId),
     );
+  }
+  // Loyalty: exactly-once earn on restaurant-delivered orders (multiplier applied).
+  // Parent subs earn via the parent rider delivery, never per sub-order here.
+  if (action === "delivered" && !order.parent_order_id) {
+    const earnStmt = await loyaltyEarnStatementForDelivery(c.env.DB, {
+      userId: String(order.user_id),
+      totalPoisha: Number(order.total_poisha ?? 0),
+      sourceKey: earnSourceKeyForOrder(orderId),
+      orderId,
+      now,
+    });
+    if (earnStmt) statements.push(earnStmt);
   }
   if (action === "reject" && !order.parent_order_id) {
     // Prepaid single: verified payment on an order that will not be

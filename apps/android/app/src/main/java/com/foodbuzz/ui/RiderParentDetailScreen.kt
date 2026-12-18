@@ -82,6 +82,7 @@ fun RiderParentDetailContent(
     onNavigateStop: (ParentSubMeta) -> Unit,
     onCallCustomer: () -> Unit,
     onNavigateCustomer: () -> Unit,
+    onChat: () -> Unit = {},
 ) {
     val parent = bundle.parent
     val activeSubs = parent.subs.filter { it.status != "rejected" && it.status != "cancelled" }
@@ -458,6 +459,22 @@ fun RiderParentDetailContent(
                                 )
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Maroon)
+                                .clickable { onChat() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Color.White, size = 17.dp)
+                                Spacer(Modifier.width(7.dp))
+                                Text("Chat with customer & restaurants", fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
                     }
                 }
 
@@ -639,6 +656,7 @@ fun RiderParentDetailScreen(
     // Phase 11: gated reloads (latest-wins) so a slow bundle fetch can
     // never overwrite a transition response applied locally below.
     val syncGate = remember(parentId) { OrderSyncGate() }
+    var showChat by remember(parentId) { mutableStateOf(false) }
 
     fun reload() {
         scope.launch {
@@ -832,6 +850,13 @@ fun RiderParentDetailScreen(
                         .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) } }
                 }
             },
+            onChat = { showChat = true },
+        )
+
+        OrderChatDialog(
+            targetId = if (showChat) parentId else null,
+            orderCode = bundle?.parent?.orderCode ?: parentId,
+            onDismiss = { showChat = false },
         )
 
         if (showLocationOffDialog) {

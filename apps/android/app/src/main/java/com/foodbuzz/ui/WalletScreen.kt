@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.LoyaltyMe
 import com.foodbuzz.data.WalletSummary
 import com.foodbuzz.data.WalletTransaction
 import com.foodbuzz.data.WalletTransactionDetail
@@ -74,6 +75,10 @@ internal fun walletAmountText(txn: WalletTransaction): String {
     return prefix + formatTaka(kotlin.math.abs(signed))
 }
 
+/** Earn multiplier label from hundredths: 100 -> "1x", 150 -> "1.5x", 200 -> "2x". */
+internal fun loyaltyMultiplierLabel(multiplierX100: Int): String =
+    if (multiplierX100 % 100 == 0) "${multiplierX100 / 100}x" else "${multiplierX100 / 100.0}x"
+
 /** Whether this entry increases the customer's spendable balance. */
 internal fun walletIsCredit(txn: WalletTransaction): Boolean = when (txn.kind) {
     "refund_credit", "reversal", "release" -> true
@@ -88,6 +93,9 @@ fun WalletScreen(onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<WalletTransactionDetail?>(null) }
+    var loyalty by remember { mutableStateOf<LoyaltyMe?>(null) }
+    var loyaltyBusy by remember { mutableStateOf(false) }
+    var loyaltyMsg by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -103,6 +111,48 @@ fun WalletScreen(onBack: () -> Unit) {
                 error = e.message ?: "Couldn't load your wallet"
             } finally {
                 loading = false
+            }
+            // Loyalty is additive: an older backend without it must not break the wallet.
+            runCatching { loyalty = ApiClient.fetchLoyaltyMe() }
+                .onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }
+        }
+    }
+
+    fun subscribe(planId: String, planName: String) {
+        if (loyaltyBusy) return
+        loyaltyBusy = true
+        loyaltyMsg = null
+        scope.launch {
+            try {
+                ApiClient.subscribePlan(planId, java.util.UUID.randomUUID().toString())
+                loyaltyMsg = "$planName subscribed — paid from your wallet balance."
+                load()
+            } catch (e: ApiException) {
+                loyaltyMsg = friendlyError(e.code)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                loyaltyMsg = friendlyNetworkError(e)
+            } finally {
+                loyaltyBusy = false
+            }
+        }
+    }
+
+    fun redeemPoints() {
+        val me = loyalty ?: return
+        if (loyaltyBusy || me.redeemablePoints <= 0) return
+        loyaltyBusy = true
+        loyaltyMsg = null
+        scope.launch {
+            try {
+                val result = ApiClient.redeemLoyaltyPoints(me.redeemablePoints, java.util.UUID.randomUUID().toString())
+                loyaltyMsg = "Redeemed ${result.redeemedPoints} points — ${formatTaka(result.creditedPoisha)} added to your wallet."
+                load()
+            } catch (e: ApiException) {
+                loyaltyMsg = friendlyError(e.code)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                loyaltyMsg = friendlyNetworkError(e)
+            } finally {
+                loyaltyBusy = false
             }
         }
     }
@@ -151,6 +201,75 @@ fun WalletScreen(onBack: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(16.dp))
+            // ── Loyalty points & subscription plans (Item 8) ────────────
+            loyalty?.let { me ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Star, tint = Maroon, size = 20.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Loyalty points", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "${me.pointsBalance} points (${formatTaka(me.redeemValuePoisha)} in wallet)",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF780020),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        me.subscription?.let { sub ->
+                            Text(
+                                "Active: ${sub.planName} until ${formatTime(sub.endsAt)} · earns ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points",
+                                fontSize = 13.sp,
+                                color = Color(0xFF756B78),
+                            )
+                        } ?: Text(
+                            "No active plan — subscribe to earn points faster on every delivery.",
+                            fontSize = 13.sp,
+                            color = Color(0xFF756B78),
+                        )
+                        loyaltyMsg?.let { msg ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(msg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF780020))
+                        }
+                        if (me.redeemablePoints > 0) {
+                            TextButton(enabled = !loyaltyBusy, onClick = { redeemPoints() }) {
+                                Text("Redeem ${formatTaka(me.redeemValuePoisha)} to wallet", fontWeight = FontWeight.Bold, color = Maroon)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        me.plans.forEach { plan ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(plan.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                                    Text(
+                                        "${formatTaka(plan.pricePoisha)} / ${plan.durationDays} days · earns ${loyaltyMultiplierLabel(plan.earnMultiplierX100)} points",
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFF756B78),
+                                    )
+                                }
+                                if (me.subscription?.planId == plan.id) {
+                                    Text("Current plan", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF756B78))
+                                } else {
+                                    TextButton(enabled = !loyaltyBusy, onClick = { subscribe(plan.id, plan.name) }) {
+                                        Text("Subscribe", fontWeight = FontWeight.Bold, color = Maroon)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
             ErrorText(error)
             when {
                 loading && summary == null -> Box(

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, API_BASE, formatTaka, formatTime, friendlyError } from "../api";
+import { api, API_BASE, fetchAdminSettlements, formatTaka, formatTime, friendlyError, type AdminSettlements } from "../api";
 import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
 import { StatusPill } from "../ui";
 
@@ -36,6 +36,10 @@ export default function AdminConsole() {
   const [adjSign, setAdjSign] = useState<"credit" | "debit">("credit");
   const [adjReason, setAdjReason] = useState("");
   const [rcDiscovery, setRcDiscovery] = useState<AnyRow[]>([]);
+  const [settlements, setSettlements] = useState<AdminSettlements | null>(null);
+  const [settlementsDays, setSettlementsDays] = useState<number | "all">(30);
+  const [settlementsError, setSettlementsError] = useState<string | null>(null);
+  const [settlementsLoading, setSettlementsLoading] = useState(false);
 
   const loadOrders = useCallback(async () => {
     const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
@@ -110,6 +114,22 @@ export default function AdminConsole() {
   useEffect(() => {
     void loadOrders().catch(() => undefined);
   }, [loadOrders]);
+
+  const loadSettlements = useCallback(async () => {
+    setSettlementsLoading(true);
+    setSettlementsError(null);
+    try {
+      setSettlements(await fetchAdminSettlements(settlementsDays));
+    } catch (e) {
+      setSettlementsError(friendlyError(e instanceof Error ? e.message : "load_failed"));
+    } finally {
+      setSettlementsLoading(false);
+    }
+  }, [settlementsDays]);
+
+  useEffect(() => {
+    void loadSettlements();
+  }, [loadSettlements]);
 
   async function act(id: string, run: () => Promise<unknown>, successText?: string) {
     setBusyId(id);
@@ -309,6 +329,93 @@ export default function AdminConsole() {
       </div>
 
       <div className="card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h3 style={{ margin: 0 }}>Settlements &amp; COD</h3>
+          <div className="row">
+            {([7, 30, "all"] as Array<number | "all">).map((value) => (
+              <button
+                key={value}
+                className="secondary small"
+                disabled={settlementsDays === value}
+                aria-pressed={settlementsDays === value}
+                onClick={() => setSettlementsDays(value)}
+              >
+                {value === "all" ? "All" : `${value}d`}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="muted">
+          Read-only reconciliation over the selected window ({settlementsDays === "all" ? "all time" : `last ${settlementsDays} days`}).
+          Multi-store orders count once as platform deliveries. GMV and delivery fees cover delivered orders only;
+          prepaid paid covers bKash/Nagad/Wallet paid (incl. refund_due); COD due is cash still outstanding (cancelled excluded).
+          {settlements ? <> Generated {formatTime(settlements.generatedAt)}.</> : null}
+        </p>
+        {settlementsLoading && <p className="muted">Loading settlements…</p>}
+        {settlementsError && <p className="error">{settlementsError}</p>}
+        {!settlementsLoading && !settlementsError && !settlements && <p className="muted">No settlement data loaded yet.</p>}
+        {settlements && (
+          <>
+            <div className="table-scroll"><table>
+              <thead>
+                <tr>
+                  <th>Delivery model</th>
+                  <th>Orders</th>
+                  <th>Delivered</th>
+                  <th>GMV (delivered)</th>
+                  <th>Delivery fees (delivered)</th>
+                  <th>Prepaid paid</th>
+                  <th>COD collected</th>
+                  <th>COD due</th>
+                </tr>
+              </thead>
+              <tbody>
+                {([["platform", settlements.byDeliveryModel.platform], ["restaurant", settlements.byDeliveryModel.restaurant]] as const).map(([label, m]) => (
+                  <tr key={label}>
+                    <td><strong style={{ textTransform: "capitalize" }}>{label}</strong></td>
+                    <td>{m.orderCount}</td>
+                    <td>{m.deliveredCount}</td>
+                    <td>{formatTaka(m.gmvPoisha)}</td>
+                    <td>{formatTaka(m.deliveryFeePoisha)}</td>
+                    <td>{formatTaka(m.prepaidPaidPoisha)}</td>
+                    <td>{formatTaka(m.codCollectedPoisha)}</td>
+                    <td>{formatTaka(m.codDuePoisha)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+
+            <h4 style={{ margin: "16px 0 8px" }}>Rider COD Reconciliation</h4>
+            <div className="table-scroll"><table>
+              <thead>
+                <tr>
+                  <th>Rider</th>
+                  <th>Phone</th>
+                  <th>Delivered COD orders</th>
+                  <th>COD collected</th>
+                  <th>Active COD orders</th>
+                  <th>COD due</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(settlements.riderCod ?? []).map((r) => (
+                  <tr key={r.riderId}>
+                    <td><strong>{r.riderName ?? r.riderId}</strong></td>
+                    <td>{r.phone ?? "—"}</td>
+                    <td>{r.deliveredCodOrders}</td>
+                    <td>{formatTaka(r.codCollectedPoisha)}</td>
+                    <td>{r.activeCodOrders}</td>
+                    <td>{formatTaka(r.codDuePoisha)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+            {(settlements.riderCod ?? []).length === 0 && <p className="muted">No rider COD activity in this period.</p>}
+          </>
+        )}
+      </div>
+
+      <div className="card">
         <h3>Payment verification queue (bKash / Nagad)</h3>
         <p className="muted">
           Verify each TrxID against the wallet statement, then tap Verify — the restaurant can then accept the order.
@@ -321,6 +428,8 @@ export default function AdminConsole() {
                 {claim.orderCode} • {claim.method.toUpperCase()} • {formatTaka(claim.amountPoisha)}
               </strong>
               <span className="muted">{formatTime(claim.createdAt)}</span>
+              {claim.slaOverdue && <span className="pill s-cancelled">Overdue {claim.ageMinutes}m</span>}
+              {claim.duplicateTrx && <span className="pill s-cancelled">Duplicate TrxID</span>}
             </div>
             <p>
               TrxID: <code>{claim.trxId}</code> • From: {claim.senderNumber} • Customer: {claim.customerEmail} •{" "}

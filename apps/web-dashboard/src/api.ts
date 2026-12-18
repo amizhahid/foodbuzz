@@ -197,6 +197,38 @@ export const api = {
     apiFetch<T>(path, { method: "DELETE", body }),
 };
 
+export interface SettlementModelMetrics {
+  orderCount: number;
+  deliveredCount: number;
+  gmvPoisha: number;
+  deliveryFeePoisha: number;
+  prepaidPaidPoisha: number;
+  codCollectedPoisha: number;
+  codDuePoisha: number;
+}
+
+export interface RiderCodReconciliation {
+  riderId: string;
+  riderName: string | null;
+  phone: string | null;
+  deliveredCodOrders: number;
+  codCollectedPoisha: number;
+  activeCodOrders: number;
+  codDuePoisha: number;
+}
+
+export interface AdminSettlements {
+  days: number | null;
+  generatedAt: number;
+  byDeliveryModel: { platform: SettlementModelMetrics; restaurant: SettlementModelMetrics };
+  riderCod: RiderCodReconciliation[];
+}
+
+export async function fetchAdminSettlements(days: number | "all" = 30): Promise<AdminSettlements> {
+  const q = days === "all" ? "all" : String(days);
+  return api.get<AdminSettlements>(`/v1/admin/settlements?days=${encodeURIComponent(q)}`);
+}
+
 export function friendlyError(code: string): string {
   const map: Record<string, string> = {
     payment_not_verified: "Waiting for bKash/Nagad payment verification before accepting.",
@@ -205,6 +237,7 @@ export function friendlyError(code: string): string {
     no_rider_available: "No online verified rider free right now.",
     not_a_partner: "This account is not linked to a restaurant.",
     admin_only: "Admin access only.",
+    trx_already_used: "This TrxID was already used — check it and try a different payment.",
     unauthorized: "Session expired — please sign in again.",
     network_error: "Could not reach the server. Check your connection and try again.",
   };

@@ -840,6 +840,51 @@ data class Order(
     val deliveryInstructions: String? = null,
 )
 
+/** Loyalty/subscription catalogue + balance (Item 8). Points are server-derived; [redeemValuePoisha] is their wallet value. */
+data class LoyaltyPlan(
+    val id: String,
+    val name: String,
+    val pricePoisha: Int,
+    val durationDays: Int,
+    /** Earn multiplier in hundredths (150 = 1.5x). */
+    val earnMultiplierX100: Int,
+    val freeDeliveryWaived: Boolean,
+)
+
+data class LoyaltySubscription(
+    val id: String,
+    val planId: String,
+    val planName: String,
+    val startsAt: Long,
+    val endsAt: Long,
+    val earnMultiplierX100: Int,
+)
+
+data class LoyaltyMe(
+    val pointsBalance: Int,
+    val redeemablePoints: Int,
+    val redeemValuePoisha: Int,
+    val subscription: LoyaltySubscription?,
+    val plans: List<LoyaltyPlan>,
+)
+
+data class LoyaltyRedeemResult(
+    val redeemedPoints: Int,
+    val creditedPoisha: Int,
+    val replayed: Boolean,
+)
+
+/** One in-app order-chat message (Item 7). [targetId] is a single order id or a parent order id. */
+data class ChatMessage(
+    val id: String,
+    val senderUserId: String,
+    /** customer | rider | restaurant | admin (server-resolved participant role). */
+    val senderRole: String,
+    val body: String,
+    val createdAt: Long,
+    val isMine: Boolean,
+)
+
 /**
  * Phase 1 API client (OkHttp + org.json). Tokens live in memory + SessionStore
  * (see MainActivity); a 401 on an authenticated call triggers one refresh-and-retry.
@@ -2101,6 +2146,88 @@ object ApiClient {
             lng = if (json.isNull("lng")) null else json.optDouble("lng"),
             updatedAt = json.optLong("updatedAt"),
             distanceKm = if (json.isNull("distanceKm")) null else json.optDouble("distanceKm"),
+        )
+    }
+
+    // ── Order chat (Item 7) ─────────────────────────────────────────────────
+    // Chat GETs are never response-cached (cacheTtlMs falls through to 0 for
+    // /v1/chat) and poll with ?after= so only new messages transfer.
+
+    private fun parseChatMessage(json: JSONObject): ChatMessage = ChatMessage(
+        id = json.optString("id"),
+        senderUserId = json.optString("senderUserId"),
+        senderRole = json.optString("senderRole"),
+        body = json.optString("body"),
+        createdAt = json.optLong("createdAt"),
+        isMine = json.optBoolean("isMine"),
+    )
+
+    suspend fun fetchChatMessages(targetId: String, after: Long = 0L): List<ChatMessage> {
+        val items = request("/v1/chat/$targetId/messages?after=$after&limit=100", auth = true)
+            .optJSONArray("messages") ?: JSONArray()
+        return List(items.length()) { i -> parseChatMessage(items.optJSONObject(i) ?: JSONObject()) }
+    }
+
+    suspend fun sendChatMessage(targetId: String, body: String): ChatMessage {
+        val json = request(
+            "/v1/chat/$targetId/messages", "POST",
+            JSONObject().put("body", body), auth = true,
+        )
+        return parseChatMessage(json.optJSONObject("message") ?: JSONObject())
+    }
+
+    // ── Loyalty & subscriptions (Item 8) ────────────────────────────────────
+
+    private fun parseLoyaltyPlan(json: JSONObject): LoyaltyPlan = LoyaltyPlan(
+        id = json.optString("id"),
+        name = json.optString("name"),
+        pricePoisha = json.optInt("pricePoisha"),
+        durationDays = json.optInt("durationDays"),
+        earnMultiplierX100 = json.optInt("earnMultiplierX100", 100),
+        freeDeliveryWaived = json.optBoolean("freeDeliveryWaived"),
+    )
+
+    private fun parseLoyaltySubscription(json: JSONObject?): LoyaltySubscription? {
+        if (json == null) return null
+        return LoyaltySubscription(
+            id = json.optString("id"),
+            planId = json.optString("planId"),
+            planName = json.optString("planName"),
+            startsAt = json.optLong("startsAt"),
+            endsAt = json.optLong("endsAt"),
+            earnMultiplierX100 = json.optInt("earnMultiplierX100", 100),
+        )
+    }
+
+    suspend fun fetchLoyaltyMe(): LoyaltyMe {
+        val json = request("/v1/loyalty/me", auth = true)
+        val plansJson = json.optJSONArray("plans") ?: JSONArray()
+        return LoyaltyMe(
+            pointsBalance = json.optInt("pointsBalance"),
+            redeemablePoints = json.optInt("redeemablePoints"),
+            redeemValuePoisha = json.optInt("redeemValuePoisha"),
+            subscription = parseLoyaltySubscription(json.optJSONObject("subscription")),
+            plans = List(plansJson.length()) { i -> parseLoyaltyPlan(plansJson.optJSONObject(i) ?: JSONObject()) },
+        )
+    }
+
+    suspend fun subscribePlan(planId: String, idempotencyKey: String): LoyaltySubscription {
+        val json = request(
+            "/v1/loyalty/subscribe", "POST",
+            JSONObject().put("planId", planId).put("idempotencyKey", idempotencyKey), auth = true,
+        )
+        return parseLoyaltySubscription(json.optJSONObject("subscription")) ?: LoyaltySubscription("", planId, "", 0L, 0L, 100)
+    }
+
+    suspend fun redeemLoyaltyPoints(points: Int, idempotencyKey: String): LoyaltyRedeemResult {
+        val json = request(
+            "/v1/loyalty/redeem", "POST",
+            JSONObject().put("points", points).put("idempotencyKey", idempotencyKey), auth = true,
+        )
+        return LoyaltyRedeemResult(
+            redeemedPoints = json.optInt("redeemedPoints"),
+            creditedPoisha = json.optInt("creditedPoisha"),
+            replayed = json.optBoolean("replayed"),
         )
     }
 

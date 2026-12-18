@@ -2193,6 +2193,7 @@ internal fun PartnerOrderCard(
     groceryStyle: Boolean = false,
 ) {
     val context = LocalContext.current
+    var showChat by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -2603,6 +2604,18 @@ internal fun PartnerOrderCard(
                     "on_the_way" -> Button(enabled = !busy, onClick = { onAction("delivered") }, colors = btnColors) { Text("Mark delivered") }
                 }
             }
+            }
+            if (order.status !in listOf("cancelled", "rejected")) {
+                TextButton(onClick = { showChat = true }) {
+                    FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Maroon, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Chat", fontWeight = FontWeight.Bold, color = Maroon)
+                }
+                OrderChatDialog(
+                    targetId = if (showChat) reorderTargetId(order) else null,
+                    orderCode = order.orderCode,
+                    onDismiss = { showChat = false },
+                )
             }
             if (order.status == "placed" && awaitingPayment) {
                 Text("Waiting for admin to verify the customer's ${order.paymentMethod.uppercase()} payment.", fontSize = 13.sp)
