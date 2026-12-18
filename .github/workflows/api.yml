@@ -9,7 +9,7 @@ on:
         options:
           - verify
           - deploy
-        default: verify
+        default: deploy
         required: true
   push:
     branches: [main]
