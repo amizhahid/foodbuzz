@@ -312,11 +312,25 @@ jobs:
           grep -Fq 'name = "foodbuzz-api-staging"' apps/api/wrangler.toml
           grep -Fq 'database_name = "foodbuzz-db-staging"' apps/api/wrangler.toml
           grep -Fq 'database_id = "24c0ac24-ac14-4427-8fbe-d760d006fe50"' apps/api/wrangler.toml
-          if grep -Fq 'database_id = "6b1db6ef-5202-419d-b170-490b8bb769fd"' <(sed -n '/\[env.staging\]/,$p' apps/api/wrangler.toml); then
-            echo "::error::Staging configuration unexpectedly references production D1."
-            exit 1
-          fi
-          echo "Approved baseline and staging-only Wrangler configuration verified."
+          python3 - <<'PY'
+          import tomllib
+          with open("apps/api/wrangler.toml", "rb") as f:
+              config = tomllib.load(f)
+          staging = config.get("env", {}).get("staging", {})
+          databases = staging.get("d1_databases", [])
+          expected = [
+              db for db in databases
+              if db.get("binding") == "DB"
+              and db.get("database_name") == "foodbuzz-db-staging"
+              and db.get("database_id") == "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+          ]
+          if staging.get("name") != "foodbuzz-api-staging" or len(expected) != 1:
+              raise SystemExit("Staging Worker/D1 identity does not match the approved target.")
+          production_id = "6b1db6ef-5202-419d-b170-490b8bb769fd"
+          if any(db.get("database_id") == production_id for db in databases):
+              raise SystemExit("Staging environment references the production D1 database.")
+          print("Approved baseline and staging-only Wrangler configuration verified.")
+          PY
 
       - name: Set up Wrangler
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
