@@ -464,7 +464,7 @@ jobs:
           python3 - "$body" <<'PY'
           import json, sys
           data=json.load(open(sys.argv[1],encoding="utf-8"))
-          if data.get("environment") != "staging":
+          if data.get("env") != "staging":
               raise SystemExit("Health endpoint did not identify the deployed environment as staging.")
           print("Staging health and environment verified.")
           PY
