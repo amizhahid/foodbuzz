@@ -16,6 +16,7 @@ interface Fixture {
   riders: Row[]; // joined shape: { rider_id, rider_name, phone }
   orders: Row[];
   parentOrders: Row[];
+  claims: Row[]; // payment_claims rows: { parent_order_id, amount_poisha, status, created_at }
 }
 
 function user(over: Row): Row {
@@ -97,6 +98,14 @@ function makeFixture(): Fixture {
     parentOrder({ id: "p3", status: "cancelled", total_poisha: 55_500, delivery_fee_poisha: 5_000, rider_id: "rider-1", placed_at: NOW - DAY }),
     // p4: old platform parent delivered prepaid paid (outside 30d, inside all)
     parentOrder({ id: "p4", status: "delivered", payment_method: "nagad", tender_type: "nagad", payment_status: "paid", total_poisha: 33_300, delivery_fee_poisha: 2_000, placed_at: NOW - 100 * DAY }),
+    // p5 (P4 regression): refund_due parent — verified claim 100,000, adjusted total 70,000.
+    // Gross prepaid received must count 100,000; refund liability is the 30,000 delta.
+    parentOrder({ id: "p5", status: "delivered", payment_method: "bkash", tender_type: "bkash", payment_status: "refund_due", total_poisha: 70_000, delivery_fee_poisha: 6_000, rider_id: "rider-2", placed_at: NOW - DAY }),
+  ];
+  const claims: Row[] = [
+    { parent_order_id: "p5", amount_poisha: 100_000, status: "verified", created_at: NOW - 2 * DAY },
+    // Verified claim for a normally-paid parent: must NOT be grossed up (only refund_due uses claims).
+    { parent_order_id: "p2", amount_poisha: 90_000, status: "verified", created_at: NOW - 2 * DAY },
   ];
   return {
     users: [
@@ -109,6 +118,7 @@ function makeFixture(): Fixture {
     ],
     orders,
     parentOrders,
+    claims,
   };
 }
 
@@ -134,6 +144,13 @@ class FakeStatement {
 
   async all<T extends Record<string, unknown>>(): Promise<{ results: T[] }> {
     const sql = this.sql;
+    if (sql.includes("FROM payment_claims")) {
+      const ids = new Set(this.binds.map(String));
+      const rows = this.fx.claims
+        .filter((cl) => ids.has(String(cl.parent_order_id)))
+        .sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0));
+      return { results: rows as T[] };
+    }
     if (sql.includes("FROM parent_orders")) {
       return { results: this.inWindow(this.fx.parentOrders) as T[] };
     }
@@ -170,8 +187,8 @@ class FakeDB {
   }
 }
 
-function fakeDb(): D1Database {
-  return new FakeDB(makeFixture()) as unknown as D1Database;
+function fakeDb(fx: Fixture = makeFixture()): D1Database {
+  return new FakeDB(fx) as unknown as D1Database;
 }
 
 async function tokenFor(userId: string, email: string, role: string): Promise<string> {
@@ -188,11 +205,12 @@ describe("getAdminSettlements", () => {
     expect(out.days).toBe(30);
     expect(out.generatedAt).toBe(NOW);
     expect(out.byDeliveryModel.platform).toEqual({
-      orderCount: 8,
-      deliveredCount: 5,
-      gmvPoisha: 355_000,
-      deliveryFeePoisha: 24_500,
-      prepaidPaidPoisha: 250_000,
+      orderCount: 9,
+      deliveredCount: 6,
+      gmvPoisha: 425_000,
+      deliveryFeePoisha: 30_500,
+      prepaidPaidPoisha: 350_000,
+      refundDuePoisha: 30_000,
       codCollectedPoisha: 195_000,
       codDuePoisha: 70_000,
     });
@@ -202,6 +220,7 @@ describe("getAdminSettlements", () => {
       gmvPoisha: 150_000,
       deliveryFeePoisha: 2_000,
       prepaidPaidPoisha: 80_000,
+      refundDuePoisha: 0,
       codCollectedPoisha: 70_000,
       codDuePoisha: 20_000,
     });
@@ -235,11 +254,12 @@ describe("getAdminSettlements", () => {
     const out = await getAdminSettlements(fakeDb(), null, NOW);
     expect(out.days).toBeNull();
     expect(out.byDeliveryModel.platform).toEqual({
-      orderCount: 10,
-      deliveredCount: 7,
-      gmvPoisha: 399_300,
-      deliveryFeePoisha: 27_500,
-      prepaidPaidPoisha: 283_300,
+      orderCount: 11,
+      deliveredCount: 8,
+      gmvPoisha: 469_300,
+      deliveryFeePoisha: 33_500,
+      prepaidPaidPoisha: 383_300,
+      refundDuePoisha: 30_000,
       codCollectedPoisha: 206_000,
       codDuePoisha: 70_000,
     });
@@ -256,11 +276,43 @@ describe("getAdminSettlements", () => {
   it("7d window excludes the 10-day-old COD delivery", async () => {
     const out = await getAdminSettlements(fakeDb(), 7, NOW);
     expect(out.byDeliveryModel.platform.codCollectedPoisha).toBe(170_000);
-    expect(out.byDeliveryModel.platform.orderCount).toBe(7);
+    expect(out.byDeliveryModel.platform.orderCount).toBe(8);
     const rider1 = out.riderCod[0];
     expect(rider1.riderId).toBe("rider-1");
     const rider2 = out.riderCod.find((r) => r.riderId === "rider-2");
     expect(rider2).toMatchObject({ deliveredCodOrders: 0, codCollectedPoisha: 0, activeCodOrders: 1, codDuePoisha: 30_000 });
+  });
+
+  it("P4 regression: refund_due gross-up, no-claim fallback, cancelled excluded, refunded legacy contributes 0 prepaid", async () => {
+    const fx = makeFixture();
+    // p6: CANCELLED refund_due parent with a verified claim — excluded everywhere.
+    fx.parentOrders.push(
+      parentOrder({ id: "p6", status: "cancelled", payment_method: "bkash", tender_type: "bkash", payment_status: "refund_due", total_poisha: 50_000, delivery_fee_poisha: 5_000, placed_at: NOW - DAY }),
+    );
+    fx.claims.push({ parent_order_id: "p6", amount_poisha: 80_000, status: "verified", created_at: NOW - DAY });
+    // p7: refund_due parent with NO verified claim row — gross falls back to its total, liability 0.
+    fx.parentOrders.push(
+      parentOrder({ id: "p7", status: "delivered", payment_method: "bkash", tender_type: "bkash", payment_status: "refund_due", total_poisha: 40_000, delivery_fee_poisha: 1_000, rider_id: "rider-2", placed_at: NOW - DAY }),
+    );
+    // Legacy delivered-but-refunded prepaid order: counts in GMV, contributes 0 prepaid.
+    fx.orders.push(
+      legacyOrder({ id: "o-refunded", status: "delivered", payment_method: "bkash", tender_type: "bkash", payment_status: "refunded", total_poisha: 60_000, delivery_fee_poisha: 3_000, placed_at: NOW - DAY }),
+    );
+    const out = await getAdminSettlements(fakeDb(fx), 30, NOW);
+    // Base 30d platform (incl. p5 gross-up) + p7 (+40k gross, +40k GMV) + o-refunded (+60k GMV, +0 prepaid); p6 excluded.
+    expect(out.byDeliveryModel.platform).toEqual({
+      orderCount: 11,
+      deliveredCount: 8,
+      gmvPoisha: 525_000,
+      deliveryFeePoisha: 34_500,
+      prepaidPaidPoisha: 390_000,
+      refundDuePoisha: 30_000,
+      codCollectedPoisha: 195_000,
+      codDuePoisha: 70_000,
+    });
+    // Identity: gross prepaid received - refund liability = net retained prepaid.
+    const p = out.byDeliveryModel.platform;
+    expect(p.prepaidPaidPoisha - p.refundDuePoisha).toBe(360_000);
   });
 });
 
@@ -308,7 +360,7 @@ describe("GET /v1/admin/settlements (via admin router)", () => {
     expect(all.status).toBe(200);
     const allBody = (await all.json()) as { days: number | null; byDeliveryModel: { platform: { orderCount: number } } };
     expect(allBody.days).toBeNull();
-    expect(allBody.byDeliveryModel.platform.orderCount).toBe(10);
+    expect(allBody.byDeliveryModel.platform.orderCount).toBe(11);
   });
 
   it("rejects invalid days values with 400", async () => {

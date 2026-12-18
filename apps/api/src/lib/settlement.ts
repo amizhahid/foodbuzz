@@ -11,10 +11,19 @@
 // Metric definitions (money is integer poisha throughout):
 //   - orderCount: counted deliveries in window, excluding cancelled/rejected.
 //   - deliveredCount / gmvPoisha / deliveryFeePoisha: status='delivered' only.
-//   - prepaidPaidPoisha: effective tender != 'cod' (bkash/nagad/wallet) and
-//     payment_status IN ('paid','refund_due') — money already received.
-//     'refund_due' parents were paid-in-full at verification (overpaid delta
-//     is a wallet credit obligation, handled elsewhere); still received money.
+//   - prepaidPaidPoisha: GROSS cash received for prepaid tenders
+//     (bkash/nagad/wallet). For payment_status='paid' that is the order
+//     total. For a 'refund_due' parent the customer actually paid the
+//     VERIFIED CLAIM amount (which exceeds the adjusted total after a
+//     vendor rejection — see admin refund-complete), so gross received
+//     uses payment_claims.amount_poisha for that parent, falling back to
+//     the total when no verified claim row exists. 'refunded' /
+//     'partially_refunded' / unpaid / pending_verification contribute 0:
+//     refunded money is returned, not retained prepaid revenue.
+//   - refundDuePoisha: the still-outstanding refund obligation on
+//     'refund_due' parents = verified claim amount - current total
+//     (floored at 0). Identity: gross prepaid received - refundDue =
+//     net retained prepaid (what the previous definition reported).
 //   - codCollectedPoisha: tender='cod', delivered, payment_status='paid'
 //     (the rider/partner flips cod_due -> paid at the door on delivery).
 //   - codDuePoisha: tender='cod', payment_status='cod_due', excluding
@@ -29,7 +38,10 @@ export interface ModelMetrics {
   deliveredCount: number;
   gmvPoisha: number;
   deliveryFeePoisha: number;
+  /** Gross prepaid cash received (refund_due parents at verified-claim amount). */
   prepaidPaidPoisha: number;
+  /** Outstanding refund obligation on refund_due parents (claim - adjusted total, >= 0). */
+  refundDuePoisha: number;
   codCollectedPoisha: number;
   codDuePoisha: number;
 }
@@ -52,6 +64,7 @@ export interface AdminSettlements {
 }
 
 interface SettlementRow {
+  id?: string | null;
   delivery_type?: string | null;
   status?: string | null;
   payment_method?: string | null;
@@ -79,6 +92,7 @@ function emptyMetrics(): ModelMetrics {
     gmvPoisha: 0,
     deliveryFeePoisha: 0,
     prepaidPaidPoisha: 0,
+    refundDuePoisha: 0,
     codCollectedPoisha: 0,
     codDuePoisha: 0,
   };
@@ -93,8 +107,16 @@ function tenderOf(row: SettlementRow): string {
   return String(row.tender_type ?? row.payment_method ?? "cod").toLowerCase();
 }
 
-/** Fold one counted delivery into a model's metrics. Cancelled/rejected never count. */
-function addToMetrics(m: ModelMetrics, row: SettlementRow): void {
+/**
+ * Fold one counted delivery into a model's metrics. Cancelled/rejected never count.
+ * [refundClaimByParentId] maps a refund_due parent id to its latest verified
+ * claim amount (gross cash actually received for that parent).
+ */
+function addToMetrics(
+  m: ModelMetrics,
+  row: SettlementRow,
+  refundClaimByParentId: ReadonlyMap<string, number> = new Map(),
+): void {
   const status = String(row.status ?? "");
   if (TERMINAL_EXCLUDED.has(status)) return;
   m.orderCount += 1;
@@ -107,9 +129,18 @@ function addToMetrics(m: ModelMetrics, row: SettlementRow): void {
     m.deliveryFeePoisha += num(row.delivery_fee_poisha);
   }
   if (tender !== "cod") {
-    if (paymentStatus === "paid" || paymentStatus === "refund_due") {
+    if (paymentStatus === "paid") {
       m.prepaidPaidPoisha += total;
+    } else if (paymentStatus === "refund_due") {
+      // Gross received is the verified claim amount; the excess over the
+      // adjusted total is still owed back to the customer (refundDuePoisha).
+      const claim = row.id ? refundClaimByParentId.get(String(row.id)) : undefined;
+      const gross = claim != null && Number.isFinite(claim) ? claim : total;
+      m.prepaidPaidPoisha += gross;
+      m.refundDuePoisha += Math.max(0, gross - total);
     }
+    // refunded / partially_refunded / unpaid / pending_verification: not
+    // retained prepaid revenue, contributes 0 here (see header definitions).
     return;
   }
   if (status === "delivered" && paymentStatus === "paid") {
@@ -153,13 +184,13 @@ export async function getAdminSettlements(
   const since = effectiveDays == null ? null : now - effectiveDays * DAY_MS;
 
   const legacyCols =
-    "delivery_type, status, payment_method, tender_type, payment_status, total_poisha, delivery_fee_poisha, rider_id, placed_at";
+    "id, delivery_type, status, payment_method, tender_type, payment_status, total_poisha, delivery_fee_poisha, rider_id, placed_at";
   const legacyColsNoTender =
-    "delivery_type, status, payment_method, payment_status, total_poisha, delivery_fee_poisha, rider_id, placed_at";
+    "id, delivery_type, status, payment_method, payment_status, total_poisha, delivery_fee_poisha, rider_id, placed_at";
   const parentCols =
-    "status, payment_method, tender_type, payment_status, total_poisha, delivery_fee_poisha, rider_id, placed_at";
+    "id, status, payment_method, tender_type, payment_status, total_poisha, delivery_fee_poisha, rider_id, placed_at";
   const parentColsNoTender =
-    "status, payment_method, payment_status, total_poisha, delivery_fee_poisha, rider_id, placed_at";
+    "id, status, payment_method, payment_status, total_poisha, delivery_fee_poisha, rider_id, placed_at";
 
   const [legacy, parents, riderIdentities] = await Promise.all([
     selectSettlementRows(db, legacyCols, legacyColsNoTender, "orders WHERE parent_order_id IS NULL", since),
@@ -171,13 +202,39 @@ export async function getAdminSettlements(
     ).catch(() => [] as RiderIdentityRow[]),
   ]);
 
+  // Gross received for refund_due parents comes from the VERIFIED claim
+  // amount (admin refund-complete computes the delta the same way). Fetch
+  // the latest verified claim per refund_due parent in the window.
+  const refundDueParentIds = parents
+    .filter(
+      (p) =>
+        p.id &&
+        String(p.payment_status ?? "") === "refund_due" &&
+        tenderOf(p) !== "cod" &&
+        !TERMINAL_EXCLUDED.has(String(p.status ?? "")),
+    )
+    .map((p) => String(p.id));
+  const refundClaimByParentId = new Map<string, number>();
+  if (refundDueParentIds.length > 0) {
+    const placeholders = refundDueParentIds.map(() => "?").join(", ");
+    const claimRows = await selectAll<{ parent_order_id: string; amount_poisha: number }>(
+      db,
+      `SELECT parent_order_id, amount_poisha FROM payment_claims WHERE status = 'verified' AND parent_order_id IN (${placeholders}) ORDER BY created_at DESC, id DESC`,
+      refundDueParentIds,
+    ).catch(() => [] as Array<{ parent_order_id: string; amount_poisha: number }>);
+    for (const claim of claimRows) {
+      const pid = String(claim.parent_order_id ?? "");
+      if (pid && !refundClaimByParentId.has(pid)) refundClaimByParentId.set(pid, num(claim.amount_poisha));
+    }
+  }
+
   const platform = emptyMetrics();
   const restaurant = emptyMetrics();
   for (const row of legacy) {
     if (String(row.delivery_type ?? "") === "restaurant") addToMetrics(restaurant, row);
     else addToMetrics(platform, row);
   }
-  for (const row of parents) addToMetrics(platform, row);
+  for (const row of parents) addToMetrics(platform, row, refundClaimByParentId);
 
   const nameByRider = new Map<string, RiderIdentityRow>();
   for (const r of riderIdentities) {

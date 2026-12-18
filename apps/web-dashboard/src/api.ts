@@ -203,6 +203,8 @@ export interface SettlementModelMetrics {
   gmvPoisha: number;
   deliveryFeePoisha: number;
   prepaidPaidPoisha: number;
+  /** Gross prepaid received on refund_due parents is in prepaidPaidPoisha; this is the still-outstanding refund obligation. */
+  refundDuePoisha: number;
   codCollectedPoisha: number;
   codDuePoisha: number;
 }

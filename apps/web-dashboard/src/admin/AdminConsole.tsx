@@ -348,7 +348,7 @@ export default function AdminConsole() {
         <p className="muted">
           Read-only reconciliation over the selected window ({settlementsDays === "all" ? "all time" : `last ${settlementsDays} days`}).
           Multi-store orders count once as platform deliveries. GMV and delivery fees cover delivered orders only;
-          prepaid paid covers bKash/Nagad/Wallet paid (incl. refund_due); COD due is cash still outstanding (cancelled excluded).
+          Prepaid paid is gross cash received (refund_due parents at their verified claim amount); Refund due is the still-outstanding overpayment to return; COD due is cash still outstanding (cancelled excluded).
           {settlements ? <> Generated {formatTime(settlements.generatedAt)}.</> : null}
         </p>
         {settlementsLoading && <p className="muted">Loading settlements…</p>}
@@ -364,7 +364,8 @@ export default function AdminConsole() {
                   <th>Delivered</th>
                   <th>GMV (delivered)</th>
                   <th>Delivery fees (delivered)</th>
-                  <th>Prepaid paid</th>
+                  <th>Prepaid received (gross)</th>
+                  <th>Refund due</th>
                   <th>COD collected</th>
                   <th>COD due</th>
                 </tr>
@@ -378,6 +379,7 @@ export default function AdminConsole() {
                     <td>{formatTaka(m.gmvPoisha)}</td>
                     <td>{formatTaka(m.deliveryFeePoisha)}</td>
                     <td>{formatTaka(m.prepaidPaidPoisha)}</td>
+                    <td>{formatTaka(m.refundDuePoisha)}</td>
                     <td>{formatTaka(m.codCollectedPoisha)}</td>
                     <td>{formatTaka(m.codDuePoisha)}</td>
                   </tr>
