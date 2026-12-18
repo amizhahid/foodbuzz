@@ -3,7 +3,7 @@
 > **GitHub Coordination Issue:** https://github.com/amizhahid/foodbuzz/issues/27  
 > **Repository:** `https://github.com/amizhahid/foodbuzz`  
 > **Primary Development Branch:** `design/full-foodbuzz-reference-ui`  
-> **Last Updated:** 2026-12-16 (seeded by AI3)
+> **Last Updated:** 2026-12-18 (updated by AI1 for round-2 remediation on `orch/ai1-full-remediation`)
 
 ---
 
@@ -46,6 +46,7 @@ Every active task has **one primary owner**. Other agents may review or investig
 
 | Task ID | Summary | Owner | Branch | Starting Commit | Files Affected | Dependencies | Status | Reviewer | Verification Evidence |
 |---|---|---|---|---|---|---|---|---|---|
+| `REMEDIATION-R2` | Remediate AI1 P2–P5 + L1/L2/L5/L8 review findings (`docs/ai1-remediation-round2-report.md`) | AI1 | `orch/ai1-full-remediation` | `c4f47cd` (base `1bb87f1`) | API (`migrations/0030`–`0032`, `wallet.ts`, `loyalty.ts`, `settlement.ts`, `chat.ts`, `discovery.ts`, `index.ts`, `cron.ts`, `rider.ts`, `partner.ts`, `orders.ts`, tests), Dashboard (`AdminConsole.tsx`, `api.ts`), Android (`ApiClient.kt`, `ChatScreen.kt`, `CheckoutScreen.kt`, `Common.kt`, `WalletScreen.kt`, `HomeScreen.kt`, `OrderSync.kt`, `OrdersScreen.kt`, `RestaurantMobileScreen.kt`, `GroceryPartnerScreens.kt`, `RiderParentDetailScreen.kt`, `RiderScreen.kt`, tests), Docs | Prior remediation `c4f47cd` | Committed (`a8b9c55` + docs) | AI2 (requested) | API 16 files/148 tests + typecheck PASS; dashboard build PASS; Android compile + JVM tests 100/100 both flavors; SQLite fresh/upgrade PASS (no live D1/device/APK) |
 | `COORD-001` | Establish GitHub Issue #27 + 6 `docs/AI_*.md` files | AI3 | `design/full-foodbuzz-reference-ui` | `771f329` | `docs/AI_COORDINATION.md`, `docs/AI_PROJECT_STATE.md`, `docs/AI_CHANGELOG.md`, `docs/AI_HANDOVER.md`, `docs/AI_TEST_MATRIX.md`, `docs/AI_KNOWN_ISSUES.md` | Owner approval | In Progress | AI1 / AI2 | Issue #27 created; doc commit pending |
 | `PHASE-11` | Order synchronization performance improvements (`OrderSync`) | AI2 | `design/full-foodbuzz-reference-ui` | `a387101` | `MainActivity.kt`, `OrdersScreen.kt`, `RestaurantMobileScreen.kt`, `RiderParentDetailScreen.kt`, `OrderSync.kt`, `OrderSyncTest.kt` | None | Committed (`771f329`) | Pending (AI1 or AI3) | Commit `771f329` pushed to `origin/design/full-foodbuzz-reference-ui`; independent review pending |
 

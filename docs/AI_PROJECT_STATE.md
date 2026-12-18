@@ -1,11 +1,30 @@
 # FoodBuzz Project State
 
-> **Last Verified:** 2026-12-16 by **AI3** (via `git` and `gh` CLI)  
+> **Last Verified:** 2026-12-18 by **AI1** (remediation branch `orch/ai1-full-remediation`; earlier 2026-12-16 snapshot by AI3 retained below)  
 > **Coordination Issue:** https://github.com/amizhahid/foodbuzz/issues/27
 
 ---
 
-## 1. Verified Repository & Branch State
+## 0. AI1 Round-2 Remediation State (2026-12-18)
+
+- **Branch / worktree:** `orch/ai1-full-remediation` in `/data/tmp/ai1-full-remediation` (dedicated linked worktree; main checkout `/data/workspace/foodbuzz` preserved untouched).
+- **Implementation commit:** `a8b9c55bc9e2aa65dbb9db25a47ac664e2dffbc2` (docs/report commit follows on the same branch, then pushed; not merged).
+- **Parent reviewed tip:** `c4f47cd5103570ec29b1b2ed92c0765629ce568b` (`orch/remediation-items2-8`).
+- **Exact base / merge-base:** `1bb87f157622a227b584c9414a1bb1625b6d65e9`.
+- **Scope addressed:** AI1 re-review P2–P5 rejection findings and deferred L1/L2/L5/L8; see `docs/ai1-remediation-round2-report.md`.
+  - P2: `0030_wallet_reservation_guards.sql` + `0032_single_active_subscription.sql`, wallet replay errors, `/subscribe` concurrency, Android key rotation/immediate subscription update.
+  - P3: `0031_loyalty_delivery_intents.sql` (delivery-time points markers, recovery indexes, keyset/CAS cursors), fair sweep with wrap/cutoff, event/sub-status recovery, cron error observability.
+  - P4: settlement separates gross external bKash/Nagad receipts, completed refunds, due liability, and internal Wallet tender; flow query errors propagate; chunked binds.
+  - P5: per-message thread/vendor metadata + parent `vendors` list, `vendorOrderId` reply routing, Android vendor selector/private reply, workspace `isActive` + RESUMED polling gates; keyless-send limitation documented (Android always sends a key).
+  - L1 effective busy-ETA ordering + busy-bounded discovery cache TTL; L2 filter-switch transition reload; L5 grocery gate; L8 rider parent-detail active/RESUMED 10s refresh stopping on terminal. **L3 (LOW)** remains deferred/disclosed.
+- **Migrations:** chain is now `0001`–`0032`; `0030`–`0032` are new and **local-only**. None of `0027`–`0032` has been applied to any D1 database.
+- **Verification:** API `npm test` **16 files / 148 tests PASS** + `typecheck` PASS; dashboard `npm run build` PASS; Android both flavors compile + JVM unit tests **100 tests each flavor**; SQLite fresh 32-migration chain and 0029→0032 upgrade chain PASS (details/limits in `docs/AI_TEST_MATRIX.md`). No live-D1, device, or instrumented tests.
+- **AI2 independent review requested** via Issue #27. Staging remains **NO-GO** until review and owner authorization.
+- **Non-actions:** no Worker deployment, no remote migration, no production data change, no PR merge, no APK/AAB build.
+
+---
+
+## 1. Verified Repository & Branch State (AI3 snapshot, 2026-12-16; historical)
 
 - **Repository:** `https://github.com/amizhahid/foodbuzz`
 - **Active Development Branch:** `design/full-foodbuzz-reference-ui` (tracks `origin/design/full-foodbuzz-reference-ui`)
@@ -23,7 +42,7 @@
 | Component | Path | Stack / Key Details |
 |---|---|---|
 | **Android App** | `apps/android` | Unified Kotlin/Compose codebase; `Current` (`com.foodbuzz`) and `Next` (`com.foodbuzz.next`, baseline v8 / `0.8.0-next`) flavors sharing feature parity (`39c9fc8`). |
-| **Backend API** | `apps/api` | Cloudflare Worker + Hono (`src/index.ts`), D1 (`migrations/0001`–`0026`, latest `0026_cart_add_idempotency.sql`), and `OrderTracker` SQLite Durable Object (`TRACKING` binding declared per environment in `apps/api/wrangler.toml`). |
+| **Backend API** | `apps/api` | Cloudflare Worker + Hono (`src/index.ts`), D1 (`migrations/0001`–`0032`; `0027`–`0032` are on remediation branches and **unapplied to D1**), and `OrderTracker` SQLite Durable Object (`TRACKING` binding declared per environment in `apps/api/wrangler.toml`). |
 | **Web Dashboard** | `apps/web-dashboard` | React + Vite admin/partner dashboard. |
 | **Web Landing/Tracking** | `apps/web` | Web landing and order-tracking app. |
 
@@ -38,7 +57,7 @@
 
 ## 4. Unverified Claims / Pending Checks
 
-- **Phase 11 (`771f329`):** Independently source-reviewed under Item 5 (OpenCode) — see `AI_KNOWN_ISSUES.md` §2 (no HIGH/MEDIUM findings; six LOW items). Android suites were not re-run in that review (no Gradle/APK run); on-device verification still pending (§3/§5).
+- **Phase 11 (`771f329`):** Independently source-reviewed under Item 5 (OpenCode) — see `AI_KNOWN_ISSUES.md` §2 (no HIGH/MEDIUM findings; six LOW items). Android suites were not re-run in that review (no Gradle/APK run); on-device verification still pending (§3/§5). Follow-up remediation L1/L2/L5/L8 is implemented on `orch/ai1-full-remediation` (see §0); L3 remains a disclosed LOW deferral.
 - **On-device Test 20 verification:** PR #16 latest comment notes physical-device pass (scenarios A–I) is pending owner verification.
 - **Live staging Worker & D1 state:** Not directly queried by AI3 during onboarding.
 
