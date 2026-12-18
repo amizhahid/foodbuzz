@@ -157,9 +157,9 @@ jobs:
           migration_output="$(npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging 2>&1)"
           printf '%s\n' "$migration_output"
           if [[ "$migration_output" == *"No migrations to apply!"* ]]; then
-            export MIGRATIONS_ALREADY_APPLIED=true
+            echo "MIGRATIONS_ALREADY_APPLIED=true" >> "$GITHUB_ENV"
           else
-            export MIGRATIONS_ALREADY_APPLIED=false
+            echo "MIGRATIONS_ALREADY_APPLIED=false" >> "$GITHUB_ENV"
           fi
           npx wrangler d1 time-travel info foodbuzz-db-staging --env staging
 
