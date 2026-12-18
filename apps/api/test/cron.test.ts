@@ -29,6 +29,12 @@ interface OrderRow {
   placed_at: number;
   updated_at: number | null;
   parent_order_id: string | null;
+  // Loyalty backfill sweep fields (optional; older seeds omit them).
+  user_id?: string;
+  total_poisha?: number;
+  payment_method?: string;
+  tender_type?: string | null;
+  payment_status?: string;
 }
 
 interface ParentRow {
@@ -36,6 +42,11 @@ interface ParentRow {
   status: string;
   placed_at: number;
   updated_at: number | null;
+  user_id?: string;
+  total_poisha?: number;
+  payment_method?: string;
+  tender_type?: string | null;
+  payment_status?: string;
 }
 
 function statusesIn(sql: string): string[] | null {
@@ -58,6 +69,38 @@ class FakeStatement {
   }
 
   async run(): Promise<{ meta: { changes: number } }> {
+    if (/INSERT OR IGNORE INTO loyalty_ledger/i.test(this.sql)) {
+      const [id, userId, points, sourceKey, orderId, parentOrderId, created] = this.binds as [string, string, number, string, string | null, string | null, number];
+      if (this.db.loyaltyEntries.some((e) => e.user_id === userId && e.kind === "earn" && e.source_key === sourceKey)) {
+        return { meta: { changes: 0 } };
+      }
+      this.db.loyaltyEntries.push({ id, user_id: userId, kind: "earn", points, source_key: sourceKey, order_id: orderId, parent_order_id: parentOrderId, created_at: created });
+      return { meta: { changes: 1 } };
+    }
+    if (/UPDATE orders SET payment_status/i.test(this.sql)) {
+      let changes = 0;
+      if (/WHERE parent_order_id/i.test(this.sql)) {
+        for (const o of this.db.orders.filter((x) => x.parent_order_id === this.binds[1] && x.payment_status === "cod_due")) {
+          o.payment_status = "paid";
+          changes++;
+        }
+      } else {
+        const o = this.db.orders.find((x) => x.id === this.binds[1]);
+        if (o && o.status === "delivered" && o.payment_status === "cod_due") {
+          o.payment_status = "paid";
+          changes++;
+        }
+      }
+      return { meta: { changes } };
+    }
+    if (/UPDATE parent_orders SET payment_status/i.test(this.sql)) {
+      const p = this.db.parents.find((x) => x.id === this.binds[1]);
+      if (p && p.status === "delivered" && p.payment_status === "cod_due") {
+        p.payment_status = "paid";
+        return { meta: { changes: 1 } };
+      }
+      return { meta: { changes: 0 } };
+    }
     if (/UPDATE\s+rider_assignment_offers/i.test(this.sql)) {
       const [respondedAt, updatedAt, cutoff] = this.binds as number[];
       let changes = 0;
@@ -81,7 +124,11 @@ class FakeStatement {
     if (/FROM\s+parent_orders\b/i.test(sql)) {
       rows = this.db.parents
         .filter((p) => !statuses || statuses.includes(p.status))
-        .map((p) => ({ id: p.id, status: p.status, placed_at: p.placed_at, updated_at: p.updated_at }));
+        .map((p) => ({
+          id: p.id, status: p.status, placed_at: p.placed_at, updated_at: p.updated_at,
+          user_id: p.user_id, total_poisha: p.total_poisha,
+          payment_method: p.payment_method, tender_type: p.tender_type, payment_status: p.payment_status,
+        }));
     } else if (/FROM\s+orders\b/i.test(sql)) {
       const singlesOnly = /parent_order_id\s+IS\s+NULL/i.test(sql);
       rows = this.db.orders
@@ -92,6 +139,11 @@ class FakeStatement {
           delivery_type: o.delivery_type,
           placed_at: o.placed_at,
           updated_at: o.updated_at,
+          user_id: o.user_id,
+          total_poisha: o.total_poisha,
+          payment_method: o.payment_method,
+          tender_type: o.tender_type,
+          payment_status: o.payment_status,
         }));
     } else {
       throw new Error(`FakeDb: unsupported all() SQL: ${sql}`);
@@ -109,6 +161,7 @@ class FakeDb {
   offers: OfferRow[] = [];
   orders: OrderRow[] = [];
   parents: ParentRow[] = [];
+  loyaltyEntries: Array<Record<string, unknown>> = [];
 
   prepare(sql: string): FakeStatement {
     return new FakeStatement(this, sql);
@@ -221,6 +274,8 @@ describe("runMaintenanceCron", () => {
       stuckOrdersCount: 5,
       platformStuckCount: 3,
       restaurantStuckCount: 2,
+      loyaltyBackfilledCount: 0,
+      loyaltyCodRepairedCount: 0,
       checkedAt: NOW,
     });
     expect(db.offers.find((o) => o.id === "o-stale")?.status).toBe("expired");
@@ -297,8 +352,9 @@ describe("scheduled handler wiring", () => {
     expect(waits).toHaveLength(1);
     await waits[0];
     expect(prepared.some((s) => s.includes("UPDATE rider_assignment_offers"))).toBe(true);
-    expect(prepared.filter((s) => s.includes("FROM orders"))).toHaveLength(1);
-    expect(prepared.filter((s) => s.includes("FROM parent_orders"))).toHaveLength(1);
+    // One stuck-orders scan + one loyalty-backfill scan per table (P3).
+    expect(prepared.filter((s) => s.includes("FROM orders"))).toHaveLength(2);
+    expect(prepared.filter((s) => s.includes("FROM parent_orders"))).toHaveLength(2);
   });
 });
 
@@ -373,7 +429,29 @@ describe("listStuckOrders edge cases (Item 5)", () => {
       stuckOrdersCount: 0,
       platformStuckCount: 0,
       restaurantStuckCount: 0,
+      loyaltyBackfilledCount: 0,
+      loyaltyCodRepairedCount: 0,
       checkedAt: NOW,
     });
+  });
+
+  it("P3: cron backfill credits a crashed delivery exactly once and repairs COD due; second pass is a no-op", async () => {
+    const db = new FakeDb();
+    db.orders = [
+      { id: "o-crash", status: "delivered", delivery_type: "platform", placed_at: NOW - 60 * MIN, updated_at: NOW - 60 * MIN, parent_order_id: null, user_id: "cust-1", total_poisha: 12_000, payment_method: "cod", tender_type: "cod", payment_status: "cod_due" },
+      { id: "sub-x", status: "delivered", delivery_type: "platform", placed_at: NOW - 60 * MIN, updated_at: NOW - 60 * MIN, parent_order_id: "p1", user_id: "cust-1", total_poisha: 50_000, payment_method: "cod", tender_type: "cod", payment_status: "cod_due" },
+    ];
+    const first = await runMaintenanceCron(db.asD1(), NOW);
+    expect(first.loyaltyBackfilledCount).toBe(1);
+    expect(first.loyaltyCodRepairedCount).toBe(1);
+    expect(db.loyaltyEntries).toHaveLength(1);
+    expect(db.loyaltyEntries[0]).toMatchObject({ kind: "earn", points: 120, source_key: "earn:order:o-crash" });
+    expect(db.orders.find((o) => o.id === "o-crash")?.payment_status).toBe("paid");
+    expect(db.orders.find((o) => o.id === "sub-x")?.payment_status).toBe("cod_due"); // sub never touched directly
+
+    const second = await runMaintenanceCron(db.asD1(), NOW);
+    expect(second.loyaltyBackfilledCount).toBe(0);
+    expect(second.loyaltyCodRepairedCount).toBe(0);
+    expect(db.loyaltyEntries).toHaveLength(1);
   });
 });

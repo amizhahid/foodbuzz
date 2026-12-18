@@ -16,7 +16,7 @@ import {
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { purgePublicCaches } from "../lib/cache";
 import { busyBoostMinutes, busyRemainingMinutes, effectiveEtaMinutes, isBusy, parseBusyModeBody, prepTimeWithBusyBoost } from "../lib/busy";
-import { earnSourceKeyForOrder, loyaltyEarnStatementForDelivery } from "../lib/loyalty";
+import { earnSourceKeyForOrder, loyaltyEarnStatementForDelivery, repairDeliveredSideEffects } from "../lib/loyalty";
 import {
   IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -783,6 +783,19 @@ app.post("/orders/:id/transition", async (c) => {
   // Idempotent replay: already at target (duplicate tap/retry/concurrent
   // twin) — return current state without a second event or push.
   if (fromStatus === toStatus) {
+    if (toStatus === "delivered" && !order.parent_order_id) {
+      // Repair earn/COD side effects possibly lost to a crash after the
+      // status claim committed (AI1 H4); idempotent, best-effort here.
+      await repairDeliveredSideEffects(c.env.DB, "order", {
+        id: orderId,
+        user_id: String(order.user_id ?? ""),
+        total_poisha: Number(order.total_poisha ?? 0),
+        status: fromStatus,
+        payment_method: String(order.payment_method ?? ""),
+        tender_type: (order.tender_type as string | null) ?? null,
+        payment_status: String(order.payment_status ?? ""),
+      }, now).catch(() => undefined);
+    }
     return c.json({ order: await serializeOrder(c.env.DB, orderId) });
   }
   // Shared preparation (Phase 4): if the assigned rider already advanced

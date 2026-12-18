@@ -87,3 +87,171 @@ export async function loyaltyEarnStatementForDelivery(
 
 export const earnSourceKeyForOrder = (orderId: string): string => `earn:order:${orderId}`;
 export const earnSourceKeyForParent = (parentOrderId: string): string => `earn:parent:${parentOrderId}`;
+
+export interface DeliveredEarnCandidate {
+  id: string;
+  user_id: string;
+  total_poisha: number;
+  status?: string | null;
+  payment_method?: string | null;
+  tender_type?: string | null;
+  payment_status?: string | null;
+}
+
+function effectiveTenderOf(row: DeliveredEarnCandidate): string {
+  return String(row.tender_type ?? row.payment_method ?? "").toLowerCase();
+}
+
+/**
+ * Repair the side effects a crashed delivery may have missed for ONE
+ * already-delivered order/parent: exactly-once loyalty earn (INSERT OR
+ * IGNORE on the earn source key) and COD cash collection
+ * (cod_due -> paid, conditional updates). Safe to call repeatedly and
+ * concurrently: earn dedupes on the unique source key, COD updates are
+ * conditional on still being cod_due. Never throws for a single row's
+ * SQL failure mid-repair beyond the caller's awareness — returns what it
+ * managed; callers (sweep/retry paths) treat failures as retryable later.
+ */
+export async function repairDeliveredSideEffects(
+  db: D1Database,
+  kind: "order" | "parent",
+  row: DeliveredEarnCandidate,
+  now: number = Date.now(),
+): Promise<{ earned: boolean; codRepaired: boolean }> {
+  let earned = false;
+  let codRepaired = false;
+  if (String(row.status ?? "") !== "delivered") return { earned, codRepaired };
+  const userId = String(row.user_id ?? "");
+  if (!userId) return { earned, codRepaired };
+
+  const earnStmt = await loyaltyEarnStatementForDelivery(db, {
+    userId,
+    totalPoisha: Number(row.total_poisha ?? 0),
+    sourceKey: kind === "parent" ? earnSourceKeyForParent(row.id) : earnSourceKeyForOrder(row.id),
+    orderId: kind === "order" ? row.id : null,
+    parentOrderId: kind === "parent" ? row.id : null,
+    now,
+  });
+  if (earnStmt) {
+    const res = await earnStmt.run();
+    earned = (res.meta?.changes ?? 0) > 0;
+  }
+
+  if (effectiveTenderOf(row) === "cod") {
+    if (kind === "order") {
+      const res = await db
+        .prepare(
+          "UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ? AND status = 'delivered' AND payment_status = 'cod_due'",
+        )
+        .bind(now, row.id)
+        .run();
+      codRepaired = (res.meta?.changes ?? 0) > 0;
+    } else {
+      const parentRes = await db
+        .prepare(
+          "UPDATE parent_orders SET payment_status = 'paid', updated_at = ? WHERE id = ? AND status = 'delivered' AND payment_status = 'cod_due'",
+        )
+        .bind(now, row.id)
+        .run();
+      const subsRes = await db
+        .prepare(
+          "UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE parent_order_id = ? AND payment_status = 'cod_due'",
+        )
+        .bind(now, row.id)
+        .run();
+      codRepaired = (parentRes.meta?.changes ?? 0) + (subsRes.meta?.changes ?? 0) > 0;
+    }
+  }
+  return { earned, codRepaired };
+}
+
+export interface LoyaltyBackfillResult {
+  singlesScanned: number;
+  parentsScanned: number;
+  credited: number;
+  alreadyCredited: number;
+  zeroPoints: number;
+  codRepaired: number;
+  errors: number;
+}
+
+/**
+ * Idempotent reconciliation sweep (AI1 H4): every delivered single order
+ * (parent_order_id IS NULL — sub-orders NEVER earn directly, preventing
+ * parent/sub double-counting) and every delivered parent that is missing
+ * its earn entry (crash between the standalone delivery-claim UPDATE and
+ * the side-effects batch, or pre-loyalty historical deliveries) gets earn
+ * (+ COD collection repair) applied exactly once via source keys.
+ * Per-row failures are counted and skipped so one bad row cannot block
+ * the sweep; the next cron pass retries it.
+ */
+export async function backfillLoyaltyEarnings(
+  db: D1Database,
+  opts: { now?: number; limitPerKind?: number } = {},
+): Promise<LoyaltyBackfillResult> {
+  const now = opts.now ?? Date.now();
+  const limit = Math.min(1000, Math.max(1, Math.trunc(opts.limitPerKind ?? 200) || 200));
+  const result: LoyaltyBackfillResult = {
+    singlesScanned: 0,
+    parentsScanned: 0,
+    credited: 0,
+    alreadyCredited: 0,
+    zeroPoints: 0,
+    codRepaired: 0,
+    errors: 0,
+  };
+
+  const singles = await db
+    .prepare(
+      "SELECT id, user_id, total_poisha, status, payment_method, tender_type, payment_status FROM orders WHERE status = 'delivered' AND parent_order_id IS NULL ORDER BY placed_at ASC LIMIT ?",
+    )
+    .bind(limit)
+    .all<DeliveredEarnCandidate>();
+  for (const row of singles.results ?? []) {
+    if (String(row.status ?? "") !== "delivered" || !row.user_id) continue;
+    result.singlesScanned += 1;
+    try {
+      const hadEntry = await hasEarnEntry(db, earnSourceKeyForOrder(String(row.id)));
+      const repaired = await repairDeliveredSideEffects(db, "order", row, now);
+      if (repaired.codRepaired) result.codRepaired += 1;
+      if (repaired.earned) result.credited += 1;
+      else if (hadEntry) result.alreadyCredited += 1;
+      else if (earnPointsFor(Number(row.total_poisha ?? 0), 100) > 0) result.alreadyCredited += 1;
+      else result.zeroPoints += 1;
+    } catch {
+      result.errors += 1;
+    }
+  }
+
+  const parents = await db
+    .prepare(
+      "SELECT id, user_id, total_poisha, status, payment_method, tender_type, payment_status FROM parent_orders WHERE status = 'delivered' ORDER BY placed_at ASC LIMIT ?",
+    )
+    .bind(limit)
+    .all<DeliveredEarnCandidate>();
+  for (const row of parents.results ?? []) {
+    if (String(row.status ?? "") !== "delivered" || !row.user_id) continue;
+    result.parentsScanned += 1;
+    try {
+      const hadEntry = await hasEarnEntry(db, earnSourceKeyForParent(String(row.id)));
+      const repaired = await repairDeliveredSideEffects(db, "parent", row, now);
+      if (repaired.codRepaired) result.codRepaired += 1;
+      if (repaired.earned) result.credited += 1;
+      else if (hadEntry) result.alreadyCredited += 1;
+      else if (earnPointsFor(Number(row.total_poisha ?? 0), 100) > 0) result.alreadyCredited += 1;
+      else result.zeroPoints += 1;
+    } catch {
+      result.errors += 1;
+    }
+  }
+  return result;
+}
+
+async function hasEarnEntry(db: D1Database, sourceKey: string): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT id FROM loyalty_ledger WHERE kind = 'earn' AND source_key = ?")
+    .bind(sourceKey)
+    .first<{ id: string }>()
+    .catch(() => null);
+  return !!row;
+}

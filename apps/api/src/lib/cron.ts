@@ -3,10 +3,15 @@
  *
  * Runs from the Worker's scheduled handler (see src/index.ts) every five
  * minutes and is also readable on demand via GET /v1/admin/stuck-orders.
- * Read-mostly: the only mutation is expiring rider assignment offers whose
+ * Read-mostly: the only mutations are expiring rider assignment offers whose
  * response window has lapsed (the same transition expireStaleOffer applies
- * per-order in lib/assignment.ts, done here for all orders at once).
+ * per-order in lib/assignment.ts, done here for all orders at once) and the
+ * idempotent loyalty-earnings backfill sweep (lib/loyalty.ts), which repairs
+ * delivered orders whose earn entry was lost to a crash between the
+ * delivery-claim UPDATE and its side-effects batch (AI1 H4).
  */
+
+import { backfillLoyaltyEarnings } from "./loyalty";
 
 /** How long an order may sit in each status (by last update) before it is stuck. */
 export const DEFAULT_STUCK_THRESHOLDS_MS = {
@@ -39,6 +44,10 @@ export interface MaintenanceCronResult {
   stuckOrdersCount: number;
   platformStuckCount: number;
   restaurantStuckCount: number;
+  /** Loyalty earn entries credited by this pass's backfill sweep. */
+  loyaltyBackfilledCount: number;
+  /** Delivered COD orders whose collection status this pass repaired. */
+  loyaltyCodRepairedCount: number;
   checkedAt: number;
 }
 
@@ -122,15 +131,27 @@ export async function listStuckOrders(db: D1Database, now = Date.now()): Promise
   return items;
 }
 
-/** One maintenance pass: expire stale offers, then summarise stuck orders. */
+/** One maintenance pass: expire stale offers, summarise stuck orders, backfill loyalty earnings. */
 export async function runMaintenanceCron(db: D1Database, now = Date.now()): Promise<MaintenanceCronResult> {
   const expiredOffersCount = await expireAllStaleOffers(db, now);
   const stuck = await listStuckOrders(db, now);
+  let loyaltyBackfilledCount = 0;
+  let loyaltyCodRepairedCount = 0;
+  try {
+    const backfill = await backfillLoyaltyEarnings(db, { now });
+    loyaltyBackfilledCount = backfill.credited;
+    loyaltyCodRepairedCount = backfill.codRepaired;
+  } catch (e) {
+    // The sweep is self-healing next pass; never fail the whole cron for it.
+    console.error("loyalty backfill sweep failed", e instanceof Error ? e.message : String(e));
+  }
   return {
     expiredOffersCount,
     stuckOrdersCount: stuck.length,
     platformStuckCount: stuck.filter((i) => i.deliveryType === "platform").length,
     restaurantStuckCount: stuck.filter((i) => i.deliveryType === "restaurant").length,
+    loyaltyBackfilledCount,
+    loyaltyCodRepairedCount,
     checkedAt: now,
   };
 }

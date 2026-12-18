@@ -9,7 +9,7 @@ import { getOrderLocation, putOrderLocation } from "../lib/tracking";
 import { isValidLatLng } from "../lib/validate";
 import { loadParentOrder, recomputeParentStatus, serializeOrder, serializeParentAsOrder, serializeParentBundle, serializeOrders, type ParentOrderRow } from "./orders";
 import { pushInBackground, sendPushToUser } from "../lib/push";
-import { earnSourceKeyForOrder, earnSourceKeyForParent, loyaltyEarnStatementForDelivery } from "../lib/loyalty";
+import { earnSourceKeyForOrder, earnSourceKeyForParent, loyaltyEarnStatementForDelivery, repairDeliveredSideEffects } from "../lib/loyalty";
 
 interface RiderRow {
   id: string;
@@ -318,6 +318,9 @@ app.post("/orders/:id/transition", async (c) => {
     }
     if (pAction === "deliver") {
       if (parentRow.status === "delivered") {
+        // Idempotent replay: repair any earn/COD side effects a crash between
+        // the status claim and the delivery batch may have skipped (AI1 H4).
+        await repairDeliveredSideEffects(c.env.DB, "parent", parentRow, pNow).catch(() => undefined);
         return c.json({ order: await serializeParentAsOrder(c.env.DB, parentRow) });
       }
       if (parentRow.status !== "on_the_way") {
@@ -405,6 +408,19 @@ app.post("/orders/:id/transition", async (c) => {
   }
   const fromStatus = String(order.status);
   if (fromStatus === toStatus) {
+    if (toStatus === "delivered") {
+      // Repair earn/COD side effects possibly lost to a crash after the
+      // status claim committed (AI1 H4); idempotent, best-effort here.
+      await repairDeliveredSideEffects(c.env.DB, "order", {
+        id: orderId,
+        user_id: String(order.user_id ?? ""),
+        total_poisha: Number(order.total_poisha ?? 0),
+        status: fromStatus,
+        payment_method: String(order.payment_method ?? ""),
+        tender_type: (order.tender_type as string | null) ?? null,
+        payment_status: String(order.payment_status ?? ""),
+      }, Date.now()).catch(() => undefined);
+    }
     return c.json({ order: await serializeOrder(c.env.DB, orderId) });
   }
   // Explicit shared-preparation rule: the ASSIGNED rider (enforced by the
