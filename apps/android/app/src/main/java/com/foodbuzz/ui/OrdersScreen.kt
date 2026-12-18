@@ -1084,6 +1084,9 @@ fun OrderDetailScreen(
                             targetId = if (showChat) reorderTargetId(current) else null,
                             orderCode = current.orderCode,
                             onDismiss = { showChat = false },
+                            note = if (reorderTargetId(current) != current.id) {
+                                "Shared delivery updates appear here. Each restaurant replies in its own private thread."
+                            } else null,
                         )
                     }
 

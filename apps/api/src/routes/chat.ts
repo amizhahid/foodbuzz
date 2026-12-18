@@ -2,19 +2,37 @@ import { Hono, type Context } from "hono";
 import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId } from "../lib/crypto";
+import { isUniqueConstraintError } from "../lib/paymentClaims";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { loadParentOrder } from "./orders";
 
-// In-app order chat (Item 7). One conversation per customer-facing
-// delivery: a single order id, or a parent (multi-vendor) order id.
-// Access is participant-only and resolved server-side for every request:
-//   - customer: the order/parent owner (orders.user_id / parent.user_id)
-//   - rider:    the assigned platform rider (riders.user_id -> rider_id)
-//   - restaurant: a partner owning the restaurant (single) or any vendor
-//                 restaurant in the parent's sub-orders (parent)
-//   - admin:    platform admins (support)
-// Non-participants (and unknown ids) get the same 404, so chat existence
-// is never leaked. Push is best-effort to the other participants.
+// In-app order chat (Item 7, privacy model revised in remediation P5 / AI1 H6).
+//
+// Conversation model — vendor-scoped threads, never one group thread:
+//   - Delivery thread: keyed by the PARENT order id. Participants:
+//     customer, assigned rider, admin. NOT accessible to restaurant
+//     partners at all (404, existence not leaked) — restaurant partners
+//     use their own vendor thread below.
+//   - Vendor thread: keyed by a SUB-ORDER id inside a parent order.
+//     Participants: customer, the parent's assigned rider, the restaurant
+//     owning that sub-order, admin. One vendor can never read another
+//     vendor's thread (404) or learn its contents server-side.
+//   - Legacy single order: one thread keyed by the order id (customer,
+//     assigned rider, owning restaurant, admin) — unchanged.
+// Reads: customer/rider/admin reading a PARENT id get the merged timeline
+// (delivery thread + every vendor thread) because they are parties to all
+// of them; a restaurant reading a parent id is denied, and reading a
+// sub-order id only ever returns that one vendor's thread.
+// Writes: POST to a parent id (customer/rider/admin) goes to the delivery
+// thread unless body.vendorOrderId routes it to that vendor's thread;
+// restaurants post only via their sub-order id. Push recipients are scoped
+// the same way (a vendor only ever notifies customer/rider on its thread).
+// Policies: cancelled/rejected orders or sub-orders are read-only
+// (POST -> 409 chat_closed); delivered orders stay writable for support.
+// Push bodies are generic (no message text, per AI1 M2). Sends accept an
+// optional clientMessageId for exactly-once retry semantics (M3), and
+// polls use a composite (created_at, id) cursor so same-millisecond
+// messages can never be skipped (M4).
 
 type Ctx = Context<{ Bindings: Env }>;
 type SenderRole = "customer" | "rider" | "restaurant" | "admin";
@@ -25,14 +43,33 @@ interface ChatOrderRow {
   user_id: string;
   restaurant_id: string;
   rider_id: string | null;
+  parent_order_id: string | null;
+  status: string;
+}
+
+interface SubInfo {
+  id: string;
+  restaurant_id: string;
+  status: string;
 }
 
 interface ResolvedChat {
+  /** Response kind: parent target (merged delivery context) vs one order thread. */
   kind: "single" | "parent";
+  /** Requested target id (parent id, sub id, or single order id). */
   targetId: string;
   orderCode: string;
   senderRole: SenderRole;
-  /** User ids to notify on send (excluding the sender, resolved at send time). */
+  customerUserId: string;
+  riderUserId: string | null;
+  /** Parent context: all sub-orders + their restaurant owner user ids. */
+  subs: SubInfo[];
+  vendorOwnerBySubId: Map<string, string>;
+  /** Default thread key for this resolution (parent id or order/sub id). */
+  threadKey: string;
+  /** Status used for the chat_closed write policy. */
+  threadStatus: string;
+  /** Recipients for a post to threadKey (vendor-scoped where applicable). */
   recipientUserIds: string[];
 }
 
@@ -73,31 +110,40 @@ async function restaurantOwnerUserId(db: D1Database, restaurantId: string): Prom
   return restaurant?.owner_user_id ?? null;
 }
 
+function dedupe(ids: Array<string | null | undefined>): string[] {
+  return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
 /**
- * Resolve the conversation for [targetId] (single order id or parent id)
- * and this user's role in it. Null = unknown target or non-participant.
+ * Resolve [targetId] (single order, sub-order, or parent id) plus this
+ * user's role. Null = unknown target or not a participant of the thread
+ * that target addresses (restaurant partners addressing a parent id are
+ * deliberately null here: their thread is their sub-order id).
  */
 async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<ResolvedChat | null> {
   const db = c.env.DB;
   const parent = await loadParentOrder(db, targetId);
   if (parent) {
     const subs = await db
-      .prepare("SELECT restaurant_id FROM orders WHERE parent_order_id = ?")
+      .prepare("SELECT id, restaurant_id, status FROM orders WHERE parent_order_id = ?")
       .bind(parent.id)
-      .all<{ restaurant_id: string }>()
-      .catch(() => ({ results: [] as Array<{ restaurant_id: string }> }));
-    const restaurantIds = [...new Set((subs.results ?? []).map((s) => s.restaurant_id))];
+      .all<SubInfo>()
+      .catch(() => ({ results: [] as SubInfo[] }));
+    const subList = subs.results ?? [];
     const myRestaurantId = await ownedRestaurantId(db, user.id);
-    const isRestaurant = !!myRestaurantId && restaurantIds.includes(myRestaurantId);
+    const mySub = myRestaurantId ? subList.find((s) => s.restaurant_id === myRestaurantId) : undefined;
     const myRiderId = await riderIdForUser(db, user.id);
     const isRider = !!parent.rider_id && myRiderId === parent.rider_id;
     const isCustomer = user.id === parent.user_id;
-    if (!isCustomer && !isRider && !isRestaurant && user.role !== "admin") return null;
-    const senderRole: SenderRole = isCustomer ? "customer" : isRider ? "rider" : isRestaurant ? "restaurant" : "admin";
-    const owners: string[] = [];
-    for (const rid of restaurantIds) {
-      const owner = await restaurantOwnerUserId(db, rid);
-      if (owner) owners.push(owner);
+    const isAdmin = user.role === "admin";
+    // Restaurant partners never join the parent delivery thread (P5 policy):
+    // their conversation is their sub-order thread (target = sub id).
+    if (!isCustomer && !isRider && !isAdmin) return null;
+    const senderRole: SenderRole = isCustomer ? "customer" : isRider ? "rider" : "admin";
+    const vendorOwnerBySubId = new Map<string, string>();
+    for (const sub of subList) {
+      const owner = await restaurantOwnerUserId(db, sub.restaurant_id);
+      if (owner) vendorOwnerBySubId.set(sub.id, owner);
     }
     const riderUserId = await userIdForRider(db, parent.rider_id);
     return {
@@ -105,7 +151,13 @@ async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<Res
       targetId: parent.id,
       orderCode: parent.order_code,
       senderRole,
-      recipientUserIds: [parent.user_id, riderUserId, ...owners].filter((id): id is string => !!id),
+      customerUserId: parent.user_id,
+      riderUserId,
+      subs: subList,
+      vendorOwnerBySubId,
+      threadKey: parent.id,
+      threadStatus: parent.status,
+      recipientUserIds: dedupe([parent.user_id, riderUserId]),
     };
   }
 
@@ -115,25 +167,49 @@ async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<Res
     .first<ChatOrderRow>()
     .catch(() => null);
   if (!order) return null;
+  // Sub-order threads inherit the parent's assigned rider.
+  let riderIdEff = order.rider_id;
+  if (!riderIdEff && order.parent_order_id) {
+    const parent = await loadParentOrder(db, order.parent_order_id).catch(() => null);
+    riderIdEff = parent?.rider_id ?? null;
+  }
   const myRestaurantId = await ownedRestaurantId(db, user.id);
   const isRestaurant = !!myRestaurantId && myRestaurantId === order.restaurant_id;
   const myRiderId = await riderIdForUser(db, user.id);
-  const isRider = !!order.rider_id && myRiderId === order.rider_id;
+  const isRider = !!riderIdEff && myRiderId === riderIdEff;
   const isCustomer = user.id === order.user_id;
-  if (!isCustomer && !isRider && !isRestaurant && user.role !== "admin") return null;
+  const isAdmin = user.role === "admin";
+  if (!isCustomer && !isRider && !isRestaurant && !isAdmin) return null;
   const senderRole: SenderRole = isCustomer ? "customer" : isRider ? "rider" : isRestaurant ? "restaurant" : "admin";
   const owner = await restaurantOwnerUserId(db, order.restaurant_id);
-  const riderUserId = await userIdForRider(db, order.rider_id);
+  const riderUserId = await userIdForRider(db, riderIdEff);
   return {
     kind: "single",
     targetId: order.id,
     orderCode: order.order_code,
     senderRole,
-    recipientUserIds: [order.user_id, riderUserId, owner].filter((id): id is string => !!id),
+    customerUserId: order.user_id,
+    riderUserId,
+    subs: [],
+    vendorOwnerBySubId: new Map(),
+    threadKey: order.id,
+    threadStatus: order.status,
+    recipientUserIds: dedupe([order.user_id, riderUserId, owner]),
   };
 }
 
 const app = new Hono<{ Bindings: Env }>();
+
+function serializeMessage(m: Record<string, unknown>, userId: string) {
+  return {
+    id: m.id,
+    senderUserId: m.sender_user_id,
+    senderRole: m.sender_role,
+    body: m.body,
+    createdAt: m.created_at,
+    isMine: m.sender_user_id === userId,
+  };
+}
 
 app.get("/:targetId/messages", async (c) => {
   const user = await requireUser(c);
@@ -142,21 +218,28 @@ app.get("/:targetId/messages", async (c) => {
   if (!resolved) return c.json({ error: "order_not_found" }, 404);
   const afterRaw = Number(c.req.query("after") ?? 0);
   const after = Number.isFinite(afterRaw) && afterRaw > 0 ? Math.trunc(afterRaw) : 0;
+  const afterId = typeof c.req.query("afterId") === "string" ? String(c.req.query("afterId")) : "";
   const limitRaw = Number(c.req.query("limit") ?? 100);
   const limit = Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, Math.trunc(limitRaw) || 100)) : 100;
-  const sql =
-    resolved.kind === "parent"
-      ? "SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE parent_order_id = ? AND created_at > ? ORDER BY created_at ASC, id ASC LIMIT ?"
-      : "SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND created_at > ? ORDER BY created_at ASC, id ASC LIMIT ?";
-  const rows = await c.env.DB.prepare(sql).bind(resolved.targetId, after, limit).all<Record<string, unknown>>();
-  const messages = (rows.results ?? []).map((m) => ({
-    id: m.id,
-    senderUserId: m.sender_user_id,
-    senderRole: m.sender_role,
-    body: m.body,
-    createdAt: m.created_at,
-    isMine: m.sender_user_id === user.id,
-  }));
+  // Composite (created_at, id) cursor: same-millisecond neighbours are
+  // never skipped (AI1 M4). Binds end with [after, after, afterId, limit].
+  const cursorSql = "(created_at > ? OR (created_at = ? AND id > ?))";
+  let sql: string;
+  let binds: unknown[];
+  if (resolved.kind === "parent") {
+    // Merged timeline for customer/rider/admin: delivery thread + vendor threads.
+    const subIds = resolved.subs.map((s) => s.id);
+    const threadSql = subIds.length
+      ? `(parent_order_id = ? OR order_id IN (${subIds.map(() => "?").join(", ")}))`
+      : "parent_order_id = ?";
+    sql = `SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE ${threadSql} AND ${cursorSql} ORDER BY created_at ASC, id ASC LIMIT ?`;
+    binds = [resolved.threadKey, ...subIds, after, after, afterId, limit];
+  } else {
+    sql = `SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND ${cursorSql} ORDER BY created_at ASC, id ASC LIMIT ?`;
+    binds = [resolved.threadKey, after, after, afterId, limit];
+  }
+  const rows = await c.env.DB.prepare(sql).bind(...binds).all<Record<string, unknown>>();
+  const messages = (rows.results ?? []).map((m) => serializeMessage(m, user.id));
   return c.json({ targetId: resolved.targetId, kind: resolved.kind, orderCode: resolved.orderCode, messages });
 });
 
@@ -169,28 +252,88 @@ app.post("/:targetId/messages", async (c) => {
   const text = typeof body.body === "string" ? body.body.trim() : "";
   if (!text) return c.json({ error: "valid_message_required" }, 400);
   if (text.length > 1000) return c.json({ error: "message_too_long" }, 400);
+  const clientMessageId =
+    body.clientMessageId === undefined || body.clientMessageId === null
+      ? null
+      : typeof body.clientMessageId === "string" && /^[A-Za-z0-9-]{8,128}$/.test(body.clientMessageId)
+        ? body.clientMessageId
+        : undefined;
+  if (clientMessageId === undefined) return c.json({ error: "valid_client_message_id_required" }, 400);
+  const vendorOrderId = typeof body.vendorOrderId === "string" && body.vendorOrderId ? body.vendorOrderId : null;
+
+  // Thread routing (P5): parent posts default to the delivery thread;
+  // vendorOrderId routes customer/rider/admin posts into that vendor's
+  // private thread. Restaurant senders only ever reach their sub thread
+  // (their resolved threadKey), never the parent delivery thread.
+  let threadKey = resolved.threadKey;
+  let threadIsParent = resolved.kind === "parent";
+  let recipients = resolved.recipientUserIds;
+  let writeStatus = resolved.threadStatus;
+  if (resolved.kind === "parent" && vendorOrderId) {
+    const sub = resolved.subs.find((s) => s.id === vendorOrderId);
+    if (!sub) return c.json({ error: "order_not_found" }, 404);
+    threadKey = sub.id;
+    threadIsParent = false;
+    writeStatus = sub.status;
+    recipients = dedupe([resolved.customerUserId, resolved.riderUserId, resolved.vendorOwnerBySubId.get(sub.id) ?? null]);
+  }
+  // Terminal write policy (AI1 M6): cancelled/rejected threads are
+  // read-only; delivered stays open for support messages.
+  if (writeStatus === "cancelled" || writeStatus === "rejected") {
+    return c.json({ error: "chat_closed" }, 409);
+  }
+
+  const findByClientId = async () => {
+    if (!clientMessageId) return null;
+    const sql = threadIsParent
+      ? "SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE sender_user_id = ? AND parent_order_id = ? AND client_message_id = ?"
+      : "SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE sender_user_id = ? AND order_id = ? AND client_message_id = ?";
+    return c.env.DB.prepare(sql).bind(user.id, threadKey, clientMessageId).first<Record<string, unknown>>().catch(() => null);
+  };
+
+  if (clientMessageId) {
+    const existing = await findByClientId();
+    if (existing) {
+      if (String(existing.body ?? "") !== text) return c.json({ error: "client_message_id_conflict" }, 409);
+      return c.json({ message: serializeMessage(existing, user.id), replayed: true });
+    }
+  }
+
   const now = Date.now();
   const id = randomId();
-  if (resolved.kind === "parent") {
-    await c.env.DB.prepare(
-      "INSERT INTO order_messages (id, order_id, parent_order_id, sender_user_id, sender_role, body, created_at) VALUES (?, NULL, ?, ?, ?, ?, ?)",
-    ).bind(id, resolved.targetId, user.id, resolved.senderRole, text, now).run();
-  } else {
-    await c.env.DB.prepare(
-      "INSERT INTO order_messages (id, order_id, parent_order_id, sender_user_id, sender_role, body, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?)",
-    ).bind(id, resolved.targetId, user.id, resolved.senderRole, text, now).run();
+  try {
+    if (threadIsParent) {
+      await c.env.DB.prepare(
+        "INSERT INTO order_messages (id, order_id, parent_order_id, sender_user_id, sender_role, body, created_at, client_message_id) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)",
+      ).bind(id, threadKey, user.id, resolved.senderRole, text, now, clientMessageId).run();
+    } else {
+      await c.env.DB.prepare(
+        "INSERT INTO order_messages (id, order_id, parent_order_id, sender_user_id, sender_role, body, created_at, client_message_id) VALUES (?, ?, NULL, ?, ?, ?, ?, ?)",
+      ).bind(id, threadKey, user.id, resolved.senderRole, text, now, clientMessageId).run();
+    }
+  } catch (e) {
+    if (clientMessageId && isUniqueConstraintError(e)) {
+      const existing = await findByClientId();
+      if (existing) {
+        if (String(existing.body ?? "") !== text) return c.json({ error: "client_message_id_conflict" }, 409);
+        return c.json({ message: serializeMessage(existing, user.id), replayed: true });
+      }
+    }
+    throw e;
   }
+
   const titleByRole: Record<SenderRole, string> = {
     customer: "New message from the customer",
     rider: "New message from your rider",
     restaurant: "New message from the restaurant",
     admin: "New message from FoodBuzz support",
   };
-  for (const recipientId of [...new Set(resolved.recipientUserIds)]) {
+  for (const recipientId of [...new Set(recipients)]) {
     if (recipientId === user.id) continue;
+    // AI1 M2: notifications never carry message text (lock-screen privacy).
     pushInBackground(
       c,
-      sendPushToUser(c.env.DB, c.env, recipientId, titleByRole[resolved.senderRole], `${resolved.orderCode}: ${text.slice(0, 120)}`, {
+      sendPushToUser(c.env.DB, c.env, recipientId, titleByRole[resolved.senderRole], `${resolved.orderCode}: open the chat to read the message`, {
         orderId: resolved.targetId,
         type: "chat_message",
       }),

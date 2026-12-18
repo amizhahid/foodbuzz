@@ -857,6 +857,7 @@ fun RiderParentDetailScreen(
             targetId = if (showChat) parentId else null,
             orderCode = bundle?.parent?.orderCode ?: parentId,
             onDismiss = { showChat = false },
+            note = "Shared delivery updates appear here. Each restaurant replies in its own private thread.",
         )
 
         if (showLocationOffDialog) {

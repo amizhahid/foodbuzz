@@ -42,7 +42,7 @@ Scope: commit `771f329` diff (`OrderSync.kt` new, `MainActivity.kt`, `OrdersScre
 **Item 7 (order chat) implementation notes**
 - Backend (`0028_order_messages.sql`, `routes/chat.ts`, `test/chat.test.ts`) + Android (`ChatScreen.kt`, `ApiClient` chat methods, entry buttons in customer detail / rider single / rider parent / partner order cards) implemented and Kotlin-compile + JVM-test verified (both flavors), but **not device-verified and no APK built** (owner authorization message was not the exact required phrase — see final Item 7/8 report).
 - Chat requires migration `0028` applied and the new Worker deployed before the Android buttons work; until then sends fail with a friendly error and history stays empty.
-- Multi-vendor parents use ONE group conversation keyed by the parent id: every vendor partner on the parent can read/post (vendors see each other's messages) — accepted v1 simplification, revisit if per-vendor threads are needed.
+- Multi-vendor privacy (remediation P5, supersedes the original group-thread v1): parent id = delivery thread (customer/rider/admin only; restaurant partners get 404), each sub-order id = that vendor's private thread (customer, parent rider, that vendor, admin). Customer/rider/admin reading the parent id get a merged timeline as parties to all threads; vendors can only ever access their own sub thread (cross-vendor reads/posts 404). Sends to cancelled/rejected threads are rejected (`chat_closed`); delivered stays open for support. Push bodies carry no message text.
 - No unread badges/read receipts; freshness is 5s polling while the chat dialog is open plus best-effort FCM push to other participants.
 
 **Item 8 (loyalty/subscriptions v1) implementation notes**

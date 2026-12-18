@@ -2162,16 +2162,18 @@ object ApiClient {
         isMine = json.optBoolean("isMine"),
     )
 
-    suspend fun fetchChatMessages(targetId: String, after: Long = 0L): List<ChatMessage> {
-        val items = request("/v1/chat/$targetId/messages?after=$after&limit=100", auth = true)
+    suspend fun fetchChatMessages(targetId: String, after: Long = 0L, afterId: String = ""): List<ChatMessage> {
+        val items = request("/v1/chat/$targetId/messages?after=$after&afterId=$afterId&limit=100", auth = true)
             .optJSONArray("messages") ?: JSONArray()
         return List(items.length()) { i -> parseChatMessage(items.optJSONObject(i) ?: JSONObject()) }
     }
 
-    suspend fun sendChatMessage(targetId: String, body: String): ChatMessage {
+    suspend fun sendChatMessage(targetId: String, body: String, clientMessageId: String? = null): ChatMessage {
+        val payload = JSONObject().put("body", body)
+        if (clientMessageId != null) payload.put("clientMessageId", clientMessageId)
         val json = request(
             "/v1/chat/$targetId/messages", "POST",
-            JSONObject().put("body", body), auth = true,
+            payload, auth = true,
         )
         return parseChatMessage(json.optJSONObject("message") ?: JSONObject())
     }

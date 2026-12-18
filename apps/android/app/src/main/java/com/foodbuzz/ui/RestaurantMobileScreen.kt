@@ -2611,10 +2611,13 @@ internal fun PartnerOrderCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Chat", fontWeight = FontWeight.Bold, color = Maroon)
                 }
+                // P5: partners always use THIS order's thread (their sub-order
+                // thread for parents) — never the shared parent delivery thread.
                 OrderChatDialog(
-                    targetId = if (showChat) reorderTargetId(order) else null,
+                    targetId = if (showChat) order.id else null,
                     orderCode = order.orderCode,
                     onDismiss = { showChat = false },
+                    note = "Private thread with the customer for this order.",
                 )
             }
             if (order.status == "placed" && awaitingPayment) {
