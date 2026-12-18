@@ -389,7 +389,6 @@ jobs:
 
       - name: Apply migrations to staging D1 only
         if: steps.migration_check.outputs.apply_needed == 'true'
-      - name: Apply migrations to staging D1 only
         working-directory: apps/api
         shell: bash
         env:
