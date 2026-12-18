@@ -11,7 +11,7 @@ CREATE TABLE order_messages (
   sender_role TEXT NOT NULL CHECK (sender_role IN ('customer','rider','restaurant','admin')),
   body TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  CHECK ((order_id IS NOT NULL) XOR (parent_order_id IS NOT NULL))
+  CHECK ((order_id IS NOT NULL) != (parent_order_id IS NOT NULL))
 );
 CREATE INDEX idx_order_messages_order ON order_messages(order_id, created_at, id);
 CREATE INDEX idx_order_messages_parent ON order_messages(parent_order_id, created_at, id);
