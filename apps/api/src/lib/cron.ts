@@ -48,6 +48,14 @@ export interface MaintenanceCronResult {
   loyaltyBackfilledCount: number;
   /** Delivered COD orders whose collection status this pass repaired. */
   loyaltyCodRepairedCount: number;
+  /** Delivery event rows reconstructed after a status-claim/side-effect crash. */
+  loyaltyEventsRepairedCount: number;
+  /** Parent sub-orders whose delivered status was recovered by this pass. */
+  loyaltySubStatusesRepairedCount: number;
+  /** Per-row failures deferred to the next cursor wrap/retry. */
+  loyaltyBackfillErrors: number;
+  /** A concurrent sweep advanced the cursor before this pass could checkpoint. */
+  loyaltyCursorConflicts: number;
   checkedAt: number;
 }
 
@@ -137,10 +145,18 @@ export async function runMaintenanceCron(db: D1Database, now = Date.now()): Prom
   const stuck = await listStuckOrders(db, now);
   let loyaltyBackfilledCount = 0;
   let loyaltyCodRepairedCount = 0;
+  let loyaltyEventsRepairedCount = 0;
+  let loyaltySubStatusesRepairedCount = 0;
+  let loyaltyBackfillErrors = 0;
+  let loyaltyCursorConflicts = 0;
   try {
     const backfill = await backfillLoyaltyEarnings(db, { now });
     loyaltyBackfilledCount = backfill.credited;
     loyaltyCodRepairedCount = backfill.codRepaired;
+    loyaltyEventsRepairedCount = backfill.eventsRepaired;
+    loyaltySubStatusesRepairedCount = backfill.subStatusesRepaired;
+    loyaltyBackfillErrors = backfill.errors;
+    loyaltyCursorConflicts = backfill.cursorConflicts;
   } catch (e) {
     // The sweep is self-healing next pass; never fail the whole cron for it.
     console.error("loyalty backfill sweep failed", e instanceof Error ? e.message : String(e));
@@ -152,6 +168,10 @@ export async function runMaintenanceCron(db: D1Database, now = Date.now()): Prom
     restaurantStuckCount: stuck.filter((i) => i.deliveryType === "restaurant").length,
     loyaltyBackfilledCount,
     loyaltyCodRepairedCount,
+    loyaltyEventsRepairedCount,
+    loyaltySubStatusesRepairedCount,
+    loyaltyBackfillErrors,
+    loyaltyCursorConflicts,
     checkedAt: now,
   };
 }

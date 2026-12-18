@@ -7,7 +7,7 @@ import {
   parseBusyModeBody,
   prepTimeWithBusyBoost,
 } from "../src/lib/busy";
-import { slimRestaurant } from "../src/routes/discovery";
+import { discoveryCacheMaxAgeSeconds, slimRestaurant } from "../src/routes/discovery";
 import { signAccessToken } from "../src/lib/jwt";
 import partnerApp from "../src/routes/partner";
 
@@ -77,6 +77,30 @@ describe("busy helpers", () => {
     expect(after.etaMinutes).toBe(35);
     expect(after.isBusy).toBe(false);
     expect(after.busyBoostMinutes).toBe(0);
+  });
+
+  it("L1: discovery cache TTL is bounded by the nearest active busy window (or 60s)", () => {
+    const base = {
+      id: "r1", name: "Busy Kitchen", slug: "busy-kitchen", description: null, image_url: null,
+      logo_image_id: null, cover_image_id: null, address_text: null, delivery_mode: "platform",
+      rating_avg: 4.5, rating_count: 10, min_order_poisha: 0, eta_minutes: 35,
+      busy_until: null as number | null, busy_boost_minutes: 15, lat: null, lng: null,
+      opens_at: null, closes_at: null, business_type: "restaurant",
+    };
+    expect(discoveryCacheMaxAgeSeconds([base], NOW)).toBe(60);
+    // Already-expired busy window must not shorten or corrupt the TTL.
+    expect(discoveryCacheMaxAgeSeconds([{ ...base, busy_until: NOW - MIN }], NOW)).toBe(60);
+    // Remaining busy duration caps the cache below 60s ...
+    expect(discoveryCacheMaxAgeSeconds([
+      { ...base, id: "r2", busy_until: NOW + 45 * 1000 },
+      { ...base, id: "r3", busy_until: NOW + 12 * 1000 },
+    ], NOW)).toBe(12);
+    // ... and sub-second remaining windows never cache past busy_until.
+    expect(discoveryCacheMaxAgeSeconds([{ ...base, busy_until: NOW + 400 }], NOW)).toBe(0);
+    // A route with a tighter base TTL (public restaurant list = 20s) keeps it.
+    expect(discoveryCacheMaxAgeSeconds([base], NOW, 20)).toBe(20);
+    expect(discoveryCacheMaxAgeSeconds([{ ...base, busy_until: NOW + 45 * 1000 }], NOW, 20)).toBe(20);
+    expect(discoveryCacheMaxAgeSeconds([{ ...base, busy_until: NOW + 4 * 1000 }], NOW, 20)).toBe(4);
   });
 });
 

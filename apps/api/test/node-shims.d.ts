@@ -8,6 +8,22 @@ declare module "node:child_process" {
     options?: { encoding?: string; input?: string; maxBuffer?: number },
   ): string;
 }
+declare module "node:sqlite" {
+  export interface StatementSync {
+    all(...params: unknown[]): unknown[];
+    get(...params: unknown[]): unknown;
+    run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+  }
+  export class DatabaseSync {
+    constructor(path: string);
+    close(): void;
+    exec(sql: string): void;
+    prepare(sql: string): StatementSync;
+  }
+}
+declare module "node:module" {
+  export function createRequire(url: string): (id: string) => unknown;
+}
 declare module "node:fs" {
   export function readdirSync(path: string): string[];
   export function readFileSync(path: string, encoding: string): string;

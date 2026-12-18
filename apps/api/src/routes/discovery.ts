@@ -52,6 +52,21 @@ function imageUrl(origin: string, id: string | null | undefined): string | null 
   return id ? `${origin}/v1/partner/images/${id}` : null;
 }
 
+/**
+ * Cache TTL for a discovery payload: at most 60s, but never beyond the
+ * nearest still-active busy window so a cached response cannot keep
+ * advertising a busy boost / ETA after busy_until has elapsed (AI1 L1).
+ */
+export function discoveryCacheMaxAgeSeconds(rows: DiscoveryRestaurantRow[], now: number, defaultSeconds = 60): number {
+  let maxAge = Math.max(0, Math.trunc(defaultSeconds));
+  for (const r of rows) {
+    if (typeof r.busy_until === "number" && r.busy_until > now) {
+      maxAge = Math.min(maxAge, Math.floor((r.busy_until - now) / 1000));
+    }
+  }
+  return Math.max(0, maxAge);
+}
+
 /** Valid offers per restaurant, one batched query (window valid in SQL, usage in JS). */
 export async function offersByRestaurant(
   db: D1Database,
@@ -453,11 +468,20 @@ app.get("/home", async (c) => {
        WHERE is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant' ORDER BY rating_count ASC, rating_avg DESC LIMIT 24`,
     )
     .all<DiscoveryRestaurantRow>();
+  // AI1 L1: rank by effective customer-facing ETA (stored ETA + active
+  // busy boost), matching what slimRestaurant returns/display. The boost
+  // CASE mirrors lib/busy.ts (invalid stored boost falls back to +15).
   const fastP = db
     .prepare(
       `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-       WHERE is_active = 1 AND is_open = 1 AND eta_minutes IS NOT NULL AND IFNULL(business_type, 'restaurant') = 'restaurant' ORDER BY eta_minutes ASC LIMIT 24`,
+       WHERE is_active = 1 AND is_open = 1 AND eta_minutes IS NOT NULL AND IFNULL(business_type, 'restaurant') = 'restaurant'
+       ORDER BY (eta_minutes + CASE
+         WHEN busy_until IS NOT NULL AND busy_until > ?
+           THEN CASE WHEN busy_boost_minutes BETWEEN 1 AND 60 THEN busy_boost_minutes ELSE 15 END
+         ELSE 0
+       END) ASC, eta_minutes ASC, id ASC LIMIT 24`,
     )
+    .bind(now)
     .all<DiscoveryRestaurantRow>();
   const featuredAutoP = db
     .prepare(
@@ -720,10 +744,18 @@ app.get("/home", async (c) => {
   }
 
   sections.sort((a, b) => a.order - b.order);
+  const ttlRows: DiscoveryRestaurantRow[] = [
+    ...nearbyPicked,
+    ...(featuredPicked ?? []),
+    ...(tryPicked ?? []),
+    ...(fastPicked ?? []),
+    ...collectionsPicked.flatMap(({ picked }) => picked),
+  ];
+  const cacheMaxAge = discoveryCacheMaxAgeSeconds(ttlRows, now);
   return c.json(
     { sections, generatedAt: now },
     200,
-    { "Cache-Control": "public, max-age=60" },
+    { "Cache-Control": `public, max-age=${cacheMaxAge}` },
   );
 });
 

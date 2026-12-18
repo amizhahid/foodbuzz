@@ -16,7 +16,9 @@ interface Fixture {
   riders: Row[]; // joined shape: { rider_id, rider_name, phone }
   orders: Row[];
   parentOrders: Row[];
-  claims: Row[]; // payment_claims rows: { parent_order_id, amount_poisha, status, created_at }
+  claims: Row[]; // payment_claims rows: { order_id?, parent_order_id?, amount_poisha, status, created_at }
+  refunds: Row[]; // completed refund rows anchored to a single or parent sub-order
+  walletLedger: Row[]; // wallet debit/reversal rows linked to a delivery
 }
 
 function user(over: Row): Row {
@@ -119,6 +121,10 @@ function makeFixture(): Fixture {
     orders,
     parentOrders,
     claims,
+    refunds: [],
+    walletLedger: [
+      { order_id: "o10", parent_order_id: null, kind: "debit", amount_poisha: 60_000 },
+    ],
   };
 }
 
@@ -145,11 +151,40 @@ class FakeStatement {
   async all<T extends Record<string, unknown>>(): Promise<{ results: T[] }> {
     const sql = this.sql;
     if (sql.includes("FROM payment_claims")) {
-      const ids = new Set(this.binds.map(String));
+      const half = Math.floor(this.binds.length / 2);
+      const parentIds = new Set(this.binds.slice(0, half).map(String));
+      const orderIds = new Set(this.binds.slice(half).map(String));
       const rows = this.fx.claims
-        .filter((cl) => ids.has(String(cl.parent_order_id)))
+        .filter((cl) => cl.status === "verified" && (cl.parent_order_id ? parentIds.has(String(cl.parent_order_id)) : orderIds.has(String(cl.order_id))))
         .sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0));
       return { results: rows as T[] };
+    }
+    if (sql.includes("FROM refunds rf JOIN orders o")) {
+      const half = Math.floor(this.binds.length / 2);
+      const parentIds = new Set(this.binds.slice(0, half).map(String));
+      const orderIds = new Set(this.binds.slice(half).map(String));
+      const rows = this.fx.refunds
+        .filter((rf) => {
+          if (rf.status !== "completed") return false;
+          const order = this.fx.orders.find((o) => o.id === rf.order_id);
+          if (!order) return false;
+          return order.parent_order_id ? parentIds.has(String(order.parent_order_id)) : orderIds.has(String(order.id));
+        })
+        .map((rf) => ({
+          order_id: rf.order_id,
+          parent_order_id: this.fx.orders.find((o) => o.id === rf.order_id)?.parent_order_id ?? null,
+          amount_poisha: rf.amount_poisha,
+        }));
+      return { results: rows as unknown as T[] };
+    }
+    if (sql.includes("FROM wallet_ledger")) {
+      const half = Math.floor(this.binds.length / 2);
+      const parentIds = new Set(this.binds.slice(0, half).map(String));
+      const orderIds = new Set(this.binds.slice(half).map(String));
+      return { results: this.fx.walletLedger.filter((entry) =>
+        ["debit", "reversal"].includes(String(entry.kind)) &&
+        (entry.parent_order_id ? parentIds.has(String(entry.parent_order_id)) : orderIds.has(String(entry.order_id))),
+      ) as T[] };
     }
     if (sql.includes("FROM parent_orders")) {
       return { results: this.inWindow(this.fx.parentOrders) as T[] };
@@ -209,8 +244,13 @@ describe("getAdminSettlements", () => {
       deliveredCount: 6,
       gmvPoisha: 425_000,
       deliveryFeePoisha: 30_500,
-      prepaidPaidPoisha: 350_000,
+      prepaidPaidPoisha: 290_000,
+      prepaidRefundedPoisha: 0,
       refundDuePoisha: 30_000,
+      prepaidNetRetainedPoisha: 260_000,
+      walletPaidPoisha: 60_000,
+      walletReversedPoisha: 0,
+      walletNetRetainedPoisha: 60_000,
       codCollectedPoisha: 195_000,
       codDuePoisha: 70_000,
     });
@@ -220,7 +260,12 @@ describe("getAdminSettlements", () => {
       gmvPoisha: 150_000,
       deliveryFeePoisha: 2_000,
       prepaidPaidPoisha: 80_000,
+      prepaidRefundedPoisha: 0,
       refundDuePoisha: 0,
+      prepaidNetRetainedPoisha: 80_000,
+      walletPaidPoisha: 0,
+      walletReversedPoisha: 0,
+      walletNetRetainedPoisha: 0,
       codCollectedPoisha: 70_000,
       codDuePoisha: 20_000,
     });
@@ -258,8 +303,13 @@ describe("getAdminSettlements", () => {
       deliveredCount: 8,
       gmvPoisha: 469_300,
       deliveryFeePoisha: 33_500,
-      prepaidPaidPoisha: 383_300,
+      prepaidPaidPoisha: 323_300,
+      prepaidRefundedPoisha: 0,
       refundDuePoisha: 30_000,
+      prepaidNetRetainedPoisha: 293_300,
+      walletPaidPoisha: 60_000,
+      walletReversedPoisha: 0,
+      walletNetRetainedPoisha: 60_000,
       codCollectedPoisha: 206_000,
       codDuePoisha: 70_000,
     });
@@ -294,25 +344,95 @@ describe("getAdminSettlements", () => {
     fx.parentOrders.push(
       parentOrder({ id: "p7", status: "delivered", payment_method: "bkash", tender_type: "bkash", payment_status: "refund_due", total_poisha: 40_000, delivery_fee_poisha: 1_000, rider_id: "rider-2", placed_at: NOW - DAY }),
     );
-    // Legacy delivered-but-refunded prepaid order: counts in GMV, contributes 0 prepaid.
+    // Legacy delivered-but-refunded prepaid order: keep gross receipt and report its completed Wallet credit.
     fx.orders.push(
       legacyOrder({ id: "o-refunded", status: "delivered", payment_method: "bkash", tender_type: "bkash", payment_status: "refunded", total_poisha: 60_000, delivery_fee_poisha: 3_000, placed_at: NOW - DAY }),
     );
+    fx.claims.push({ order_id: "o-refunded", parent_order_id: null, amount_poisha: 60_000, status: "verified", created_at: NOW - DAY });
+    fx.refunds.push({ order_id: "o-refunded", amount_poisha: 60_000, status: "completed", method: "wallet" });
     const out = await getAdminSettlements(fakeDb(fx), 30, NOW);
-    // Base 30d platform (incl. p5 gross-up) + p7 (+40k gross, +40k GMV) + o-refunded (+60k GMV, +0 prepaid); p6 excluded.
+    // p6 is terminal but its gross receipt and liability remain visible; p7 has no claim and falls back to total.
     expect(out.byDeliveryModel.platform).toEqual({
       orderCount: 11,
       deliveredCount: 8,
       gmvPoisha: 525_000,
       deliveryFeePoisha: 34_500,
-      prepaidPaidPoisha: 390_000,
-      refundDuePoisha: 30_000,
+      prepaidPaidPoisha: 470_000,
+      prepaidRefundedPoisha: 60_000,
+      refundDuePoisha: 110_000,
+      prepaidNetRetainedPoisha: 300_000,
+      walletPaidPoisha: 60_000,
+      walletReversedPoisha: 0,
+      walletNetRetainedPoisha: 60_000,
       codCollectedPoisha: 195_000,
       codDuePoisha: 70_000,
     });
-    // Identity: gross prepaid received - refund liability = net retained prepaid.
+    // External gross - completed Wallet credits - outstanding due = retained.
     const p = out.byDeliveryModel.platform;
-    expect(p.prepaidPaidPoisha - p.refundDuePoisha).toBe(360_000);
+    expect(p.prepaidPaidPoisha - p.prepaidRefundedPoisha - p.refundDuePoisha).toBe(p.prepaidNetRetainedPoisha);
+  });
+
+  it("P4 regression: post-refund-complete parent reports gross, completed refund credit and zero due", async () => {
+    const fx = makeFixture();
+    // Paid 100,000, adjusted to 70,000 after vendor rejection, then
+    // refund-complete credited the 30,000 delta to Wallet and set paid.
+    fx.parentOrders.push(
+      parentOrder({ id: "p8", status: "delivered", payment_method: "bkash", tender_type: "bkash", payment_status: "paid", total_poisha: 70_000, delivery_fee_poisha: 5_000, rider_id: "rider-2", placed_at: NOW - DAY }),
+    );
+    fx.orders.push(
+      legacyOrder({ id: "sub-p8", parent_order_id: "p8", status: "delivered", total_poisha: 70_000, delivery_fee_poisha: 0, payment_status: "paid", placed_at: NOW - DAY }),
+    );
+    fx.claims.push({ parent_order_id: "p8", amount_poisha: 100_000, status: "verified", created_at: NOW - 2 * DAY });
+    fx.refunds.push({ order_id: "sub-p8", amount_poisha: 30_000, status: "completed", method: "wallet" });
+    const out = await getAdminSettlements(fakeDb(fx), 30, NOW);
+    expect(out.byDeliveryModel.platform).toEqual({
+      orderCount: 10,
+      deliveredCount: 7,
+      gmvPoisha: 495_000,
+      deliveryFeePoisha: 35_500,
+      prepaidPaidPoisha: 390_000,
+      prepaidRefundedPoisha: 30_000,
+      refundDuePoisha: 30_000,
+      prepaidNetRetainedPoisha: 330_000,
+      walletPaidPoisha: 60_000,
+      walletReversedPoisha: 0,
+      walletNetRetainedPoisha: 60_000,
+      codCollectedPoisha: 195_000,
+      codDuePoisha: 70_000,
+    });
+  });
+
+  it("P4 regression: Wallet tender and reversals stay separate from external prepaid cash", async () => {
+    const fx = makeFixture();
+    fx.walletLedger.push({ order_id: "o10", parent_order_id: null, kind: "reversal", amount_poisha: 20_000 });
+    const out = await getAdminSettlements(fakeDb(fx), 30, NOW);
+    expect(out.byDeliveryModel.platform).toMatchObject({
+      prepaidPaidPoisha: 290_000,
+      prepaidRefundedPoisha: 0,
+      refundDuePoisha: 30_000,
+      walletPaidPoisha: 60_000,
+      walletReversedPoisha: 20_000,
+      walletNetRetainedPoisha: 40_000,
+    });
+  });
+
+  it("P4 regression: claim/refund lookup errors fail the report instead of reporting zero liability", async () => {
+    for (const match of ["FROM payment_claims", "FROM refunds rf"]) {
+      const base = new FakeDB(makeFixture());
+      const failingDb = {
+        prepare(sql: string) {
+          if (sql.includes(match)) {
+            return {
+              bind() { return this; },
+              async all() { throw new Error("injected_financial_query_failure"); },
+            };
+          }
+          return base.prepare(sql);
+        },
+        async batch() { return []; },
+      } as unknown as D1Database;
+      await expect(getAdminSettlements(failingDb, 30, NOW)).rejects.toThrow("injected_financial_query_failure");
+    }
   });
 });
 

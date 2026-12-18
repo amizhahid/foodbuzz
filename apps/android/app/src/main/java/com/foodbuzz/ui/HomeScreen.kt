@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
@@ -483,21 +484,24 @@ fun HomeScreen(
     LaunchedEffect(deliveryState.effectiveLat, deliveryState.effectiveLng, deliveryState.effectiveArea) {
         refreshDiscovery()
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(60_000)
-            if (!isActiveNow.value) continue
-            // Periodic refresh goes through the same generation-guarded path
-            // (forced, since the key is unchanged) so responses can't race.
-            refreshDiscovery(force = true)
-            // Both variants: keep the browse list fresh on the same cadence
-            // as discovery so renames/ETA/open changes appear without reopening.
-            runCatching {
-                restaurants = ApiClient.fetchRestaurants(query.trim())
-                restaurantsLoaded = true
-            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-            if (BuildConfig.IS_NEXT) {
-                Log.d("FBNextHome", "discovery refreshed sections=${discoverySections.map { it.key }}")
+    LaunchedEffect(isActive, lifecycleOwner) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                kotlinx.coroutines.delay(60_000)
+                if (!isActiveNow.value) continue
+                // Periodic refresh goes through the same generation-guarded path
+                // (forced, since the key is unchanged) so responses can't race.
+                refreshDiscovery(force = true)
+                // Both variants: keep the browse list fresh on the same cadence
+                // as discovery so renames/ETA/open changes appear without reopening.
+                runCatching {
+                    restaurants = ApiClient.fetchRestaurants(query.trim())
+                    restaurantsLoaded = true
+                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                if (BuildConfig.IS_NEXT) {
+                    Log.d("FBNextHome", "discovery refreshed sections=${discoverySections.map { it.key }}")
+                }
             }
         }
     }
@@ -1069,8 +1073,10 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
         return
     }
     val pagerState = rememberPagerState(pageCount = { banners.size })
-    LaunchedEffect(banners.size) {
-        if (banners.size > 1) {
+    val bannerLifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(banners.size, isActive, bannerLifecycleOwner) {
+        if (banners.size <= 1 || !isActive) return@LaunchedEffect
+        bannerLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 delay(4500)
                 if (!isActiveNow.value) continue

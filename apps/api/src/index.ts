@@ -21,7 +21,7 @@ import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
 import homeApp from "./routes/home";
 import profileApp, { usersApp } from "./routes/profile";
-import discoveryApp, { cuisinesByRestaurant, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
+import discoveryApp, { cuisinesByRestaurant, discoveryCacheMaxAgeSeconds, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
 import categoriesApp from "./routes/categories";
 import groceryApp from "./routes/grocery";
 import walletApp from "./routes/wallet";
@@ -261,8 +261,13 @@ async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<
   }
   const res = await produce();
   if (cache && res.status === 200) {
+    // Allow a producer to declare a shorter TTL (e.g. discovery page picks
+    // capped by the nearest busy_until, AI1 L1); never exceed the route max.
+    let ttl = maxAge;
+    const declared = res.headers.get("Cache-Control")?.match(/(?:^|,)\s*max-age=(\d+)/i);
+    if (declared) ttl = Math.max(0, Math.min(maxAge, Math.trunc(Number(declared[1]))));
     const clone = res.clone();
-    clone.headers.set("Cache-Control", `public, max-age=${maxAge}`);
+    clone.headers.set("Cache-Control", `public, max-age=${ttl}`);
     await cache.put(cacheKey, clone).catch(() => undefined);
   }
   return res;
@@ -336,7 +341,7 @@ app.get("/v1/restaurants", async (c) => {
     const whereSql = where.join(" AND ");
     const orderBy =
       sort === "fastest"
-        ? "r.eta_minutes IS NULL, r.eta_minutes ASC, r.rating_avg DESC"
+        ? "r.eta_minutes IS NULL, (r.eta_minutes + CASE WHEN r.busy_until IS NOT NULL AND r.busy_until > ? THEN CASE WHEN r.busy_boost_minutes BETWEEN 1 AND 60 THEN r.busy_boost_minutes ELSE 15 END ELSE 0 END) ASC, r.rating_avg DESC"
         : sort === "price_low"
           ? "r.min_order_poisha ASC, r.rating_avg DESC"
           : "r.rating_avg DESC, r.rating_count DESC";
@@ -344,12 +349,13 @@ app.get("/v1/restaurants", async (c) => {
     const totalRow = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM restaurants r WHERE ${whereSql}`)
       .bind(...binds)
       .first<{ n: number }>();
+    const pageBinds = sort === "fastest" ? [...binds, now, limit, offset] : [...binds, limit, offset];
     const rows = await c.env.DB.prepare(
       `SELECT r.id, r.name, r.slug, r.description, r.image_url, r.logo_image_id, r.cover_image_id,
               r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.busy_until, r.busy_boost_minutes, r.opens_at, r.closes_at, r.business_type
        FROM restaurants r WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     )
-      .bind(...binds, limit, offset)
+      .bind(...pageBinds)
       .all<DiscoveryRestaurantRow>();
 
     const page = rows.results ?? [];
@@ -418,7 +424,12 @@ app.get("/v1/restaurants", async (c) => {
     ).bind(bizType).all<{ id: string; name: string }>();
     const cuisinesList = (cuisineRows.results ?? []).map((r) => ({ id: r.id, name: r.name }));
 
-    return c.json({ items, foods, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
+    const cacheMaxAge = discoveryCacheMaxAgeSeconds(page, now, 20);
+    return c.json(
+      { items, foods, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList },
+      200,
+      { "Cache-Control": `public, max-age=${cacheMaxAge}` },
+    );
   }, 20);
 });
 
@@ -550,7 +561,11 @@ app.onError((err, c) => {
 });
 
 const scheduled = (_event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {
-  ctx.waitUntil(runMaintenanceCron(env.DB));
+  ctx.waitUntil(
+    runMaintenanceCron(env.DB)
+      .then((result) => console.log(JSON.stringify({ evt: "maintenance_cron", ...result })))
+      .catch((error) => console.error("maintenance cron failed", error instanceof Error ? error.message : String(error))),
+  );
 };
 
 export default { fetch: app.fetch, scheduled };

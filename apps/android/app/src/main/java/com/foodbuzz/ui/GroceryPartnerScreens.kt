@@ -208,6 +208,7 @@ fun GroceryDashboardScreen(
     onOrderAction: (String, String) -> Unit = { _, _ -> },
     onAssignRider: (String, String, String) -> Unit = { _, _, _ -> },
     onRefresh: () -> Unit = {},
+    isActive: Boolean = true,
 ) {
     var showHistory by remember { mutableStateOf(false) }
     val riderInputs = remember { mutableStateMapOf<String, Pair<String, String>>() }
@@ -441,6 +442,7 @@ fun GroceryDashboardScreen(
         visibleOrders.forEach { order ->
             PartnerOrderCard(
                 order = order,
+                isActive = isActive,
                 busy = busyId == order.id,
                 riderName = riderInputs[order.id]?.first ?: order.restaurantRiderName.orEmpty(),
                 riderPhone = riderInputs[order.id]?.second ?: order.restaurantRiderPhone.orEmpty(),
@@ -1231,6 +1233,7 @@ fun GroceryOrdersScreen(
     onAction: (String, String) -> Unit,
     onAssignRider: (String, String, String) -> Unit,
     onRefresh: () -> Unit,
+    isActive: Boolean = true,
 ) {
     var query by remember { mutableStateOf("") }
     var chip by remember { mutableStateOf("all") }
@@ -1309,6 +1312,7 @@ fun GroceryOrdersScreen(
         visible.forEach { order ->
             PartnerOrderCard(
                 order = order,
+                isActive = isActive,
                 busy = busyId == order.id,
                 riderName = riderInputs[order.id]?.first ?: order.restaurantRiderName.orEmpty(),
                 riderPhone = riderInputs[order.id]?.second ?: order.restaurantRiderPhone.orEmpty(),

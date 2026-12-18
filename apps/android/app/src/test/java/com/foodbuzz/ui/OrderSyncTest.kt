@@ -274,4 +274,68 @@ class OrderSyncTest {
         assertEquals("delivered", result.subOrders.first { it.id == "s1" }.status)
         assertEquals("rejected", result.subOrders.first { it.id == "s2" }.status)
     }
+
+    // ── applyPartnerTransitionToOrders (L2) ─────────────────────────────
+
+    @Test
+    fun partnerTransitionActiveTerminalRemovesFromActiveBoard() {
+        val board = listOf(
+            fakeOrder(id = "o1", status = "on_the_way"),
+            fakeOrder(id = "o2", status = "preparing"),
+        )
+        val next = applyPartnerTransitionToOrders(
+            orders = board,
+            updated = fakeOrder(id = "o1", status = "delivered"),
+            wasHistoryView = false,
+            showHistory = false,
+        )
+        assertNotNull(next)
+        assertEquals(listOf("o2"), next!!.map { it.id })
+    }
+
+    @Test
+    fun partnerTransitionPatchesInPlaceWithinSameView() {
+        val board = listOf(fakeOrder(id = "o1", status = "placed"), fakeOrder(id = "o2", status = "preparing"))
+        val activeNext = applyPartnerTransitionToOrders(
+            orders = board,
+            updated = fakeOrder(id = "o1", status = "accepted"),
+            wasHistoryView = false,
+            showHistory = false,
+        )!!
+        assertEquals(listOf("o1", "o2"), activeNext.map { it.id })
+        assertEquals("accepted", activeNext.first { it.id == "o1" }.status)
+
+        // History view keeps terminal orders in place (patch, not remove).
+        val history = listOf(fakeOrder(id = "o1", status = "on_the_way"))
+        val historyNext = applyPartnerTransitionToOrders(
+            orders = history,
+            updated = fakeOrder(id = "o1", status = "delivered"),
+            wasHistoryView = true,
+            showHistory = true,
+        )!!
+        assertEquals(listOf("o1"), historyNext.map { it.id })
+        assertEquals("delivered", historyNext.single().status)
+    }
+
+    @Test
+    fun partnerTransitionReturningAfterFilterSwitchMustReloadCurrentView() {
+        // Transition started in Active view, user switched to History before
+        // the response arrived: caller must reload rather than mutate History.
+        val next = applyPartnerTransitionToOrders(
+            orders = listOf(fakeOrder(id = "o1", status = "placed")),
+            updated = fakeOrder(id = "o1", status = "delivered"),
+            wasHistoryView = false,
+            showHistory = true,
+        )
+        assertNull(next)
+        // And the reverse direction.
+        assertNull(
+            applyPartnerTransitionToOrders(
+                orders = emptyList(),
+                updated = fakeOrder(id = "o1", status = "accepted"),
+                wasHistoryView = true,
+                showHistory = false,
+            ),
+        )
+    }
 }

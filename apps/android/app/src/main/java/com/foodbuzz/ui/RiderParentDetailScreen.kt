@@ -56,9 +56,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ParentBundle
 import com.foodbuzz.data.ParentSubMeta
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -658,27 +660,43 @@ fun RiderParentDetailScreen(
     val syncGate = remember(parentId) { OrderSyncGate() }
     var showChat by remember(parentId) { mutableStateOf(false) }
 
-    fun reload() {
-        scope.launch {
-            val token = syncGate.tryBegin(supersede = true) ?: return@launch
-            try {
-                val fresh = ApiClient.fetchRiderParentBundle(parentId)
-                if (syncGate.isCurrent(token)) bundle = fresh
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // AI1 L7: only the current fetch may surface an error; a
-                // superseded fetch failing late must not banner over newer state.
-                if (syncGate.isCurrent(token)) {
-                    error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
-                }
-            } finally {
-                syncGate.finish(token)
+    suspend fun reload() {
+        val token = syncGate.tryBegin(supersede = true) ?: return
+        try {
+            val fresh = ApiClient.fetchRiderParentBundle(parentId)
+            if (syncGate.isCurrent(token)) {
+                bundle = fresh
+                error = null
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // AI1 L7: only the current fetch may surface an error; a
+            // superseded fetch failing late must not banner over newer state.
+            if (syncGate.isCurrent(token)) {
+                error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+            }
+        } finally {
+            syncGate.finish(token)
         }
     }
 
-    LaunchedEffect(parentId) { reload() }
+    // AI1 L8: initial load + modest 10s refresh while this workspace is the
+    // active layer AND RESUMED, stopping once the parent reaches a terminal
+    // status. Returning to a preserved parent detail refreshes immediately.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(parentId, isActive, lifecycleOwner) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            reload()
+            while (true) {
+                val status = bundle?.parent?.status
+                if (status != null && isTerminalOrderStatus(status)) break
+                delay(ORDER_STATUS_POLL_MS)
+                reload()
+            }
+        }
+    }
 
     val parentStatus = bundle?.parent?.status
     LaunchedEffect(parentId, parentStatus, hasPermission) {
@@ -742,7 +760,6 @@ fun RiderParentDetailScreen(
         }
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, parentStatus) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && pendingDepart && parentStatus in listOf("ready", "picked_up")) {
@@ -862,6 +879,7 @@ fun RiderParentDetailScreen(
             orderCode = bundle?.parent?.orderCode ?: parentId,
             onDismiss = { showChat = false },
             note = "Shared delivery updates appear here. Each restaurant replies in its own private thread.",
+            isActive = isActive,
         )
 
         if (showLocationOffDialog) {

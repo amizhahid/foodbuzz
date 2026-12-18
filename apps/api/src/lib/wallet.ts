@@ -203,11 +203,28 @@ export async function reserveWalletFunds(
   }
   if (sourceKey) {
     const existing = await db.prepare(
-      "SELECT id, amount_poisha FROM wallet_ledger WHERE user_id = ? AND kind = 'reservation' AND source_key = ?",
-    ).bind(userId, sourceKey).first<{ id: string; amount_poisha: number }>();
+      `SELECT r.id, r.amount_poisha,
+              EXISTS (SELECT 1 FROM wallet_ledger d WHERE d.user_id = r.user_id AND d.reservation_id = r.id AND d.kind = 'debit') AS has_debit,
+              EXISTS (SELECT 1 FROM wallet_ledger x WHERE x.user_id = r.user_id AND x.reservation_id = r.id AND x.kind = 'release') AS has_release
+       FROM wallet_ledger r
+       WHERE r.user_id = ? AND r.kind = 'reservation' AND r.source_key = ?`,
+    ).bind(userId, sourceKey).first<{
+      id: string;
+      amount_poisha: number;
+      has_debit: number | boolean;
+      has_release: number | boolean;
+    }>();
     if (existing) {
       if (existing.amount_poisha !== amountPoisha) {
         return { ok: false, status: 409, error: "wallet_reservation_conflict" };
+      }
+      if (Boolean(existing.has_release)) {
+        // A released hold is terminal. Replaying its source key must never
+        // turn the historical reservation into a new debit.
+        return { ok: false, status: 409, error: "wallet_reservation_expired" };
+      }
+      if (Boolean(existing.has_debit)) {
+        return { ok: false, status: 409, error: "wallet_reservation_consumed" };
       }
       return { ok: true, reservationId: existing.id, alreadyExisted: true };
     }

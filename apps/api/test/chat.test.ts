@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { signAccessToken } from "../src/lib/jwt";
 import chatApp from "../src/routes/chat";
 
@@ -100,6 +100,7 @@ class FakeStmt {
         .map((m) => ({
           id: m.id, sender_user_id: m.sender_user_id, sender_role: m.sender_role,
           body: m.body, created_at: m.created_at,
+          order_id: m.order_id ?? null, parent_order_id: m.parent_order_id ?? null,
         }));
       return { results: rows as T[] };
     }
@@ -252,6 +253,72 @@ describe("order chat (Item 7)", () => {
     expect(((await merged.json()) as { messages: Row[] }).messages.map((m) => m.body)).toEqual(["Extra spicy please"]);
     // Unknown vendorOrderId is a plain 404.
     expect((await send(fx, "cust-1", "customer", "p1", { body: "hi", vendorOrderId: "nope" })).status).toBe(404);
+  });
+
+  it("P3 metadata: merged parent reads tag vendor/delivery threads and expose replyable vendor list", async () => {
+    const fx = baseFixture();
+    // Distinct timestamps keep merged-timeline ordering deterministic instead
+    // of relying on random UUID tie-breaks within the same millisecond.
+    let tick = NOW + 100_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => (tick += 1_000));
+    let fromVendor, fromRider, reply;
+    try {
+      fromVendor = await send(fx, "partner-2", "restaurant", "sub-2", { body: "Bakery packing now", clientMessageId: "vendor-msg-0001" });
+      expect(fromVendor.status).toBe(201);
+      const vendorBody = (await fromVendor.json()) as { message: Row };
+      expect(vendorBody.message).toMatchObject({
+        threadKind: "vendor",
+        threadId: "sub-2",
+        vendorOrderId: "sub-2",
+        vendorName: "Bakery",
+      });
+      fromRider = await send(fx, "rider-user", "rider", "p1", { body: "On my way", clientMessageId: "rider-msg-0001" });
+      expect(fromRider.status).toBe(201);
+      expect(((await fromRider.json()) as { message: Row }).message).toMatchObject({
+        threadKind: "delivery",
+        threadId: "p1",
+        vendorOrderId: null,
+        vendorName: null,
+      });
+      reply = await send(fx, "cust-1", "customer", "p1", {
+        body: "Please add extra napkins",
+        vendorOrderId: "sub-2",
+        clientMessageId: "cust-reply-0001",
+      });
+      expect(reply.status).toBe(201);
+      expect(((await reply.json()) as { message: Row }).message).toMatchObject({
+        threadKind: "vendor",
+        threadId: "sub-2",
+        vendorOrderId: "sub-2",
+        vendorName: "Bakery",
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    const merged = await list(fx, "cust-1", "customer", "p1");
+    expect(merged.status).toBe(200);
+    const body = (await merged.json()) as {
+      messages: Row[];
+      vendors: Array<{ vendorOrderId: string; restaurantId: string; restaurantName: string; status: string }>;
+    };
+    expect(body.vendors).toEqual([
+      { vendorOrderId: "sub-1", restaurantId: "r1", restaurantName: "Kitchen", status: "preparing" },
+      { vendorOrderId: "sub-2", restaurantId: "r2", restaurantName: "Bakery", status: "preparing" },
+    ]);
+    expect(body.messages.map((m) => [m.body, m.threadKind, m.vendorOrderId, m.vendorName])).toEqual([
+      ["Bakery packing now", "vendor", "sub-2", "Bakery"],
+      ["On my way", "delivery", null, null],
+      ["Please add extra napkins", "vendor", "sub-2", "Bakery"],
+    ]);
+    // The private reply is delivered only to the bakery's own sub thread.
+    const bakery = await list(fx, "partner-2", "restaurant", "sub-2");
+    expect(((await bakery.json()) as { messages: Row[] }).messages.map((m) => m.body)).toEqual([
+      "Bakery packing now",
+      "Please add extra napkins",
+    ]);
+    const kitchen = await list(fx, "partner-1", "restaurant", "sub-1");
+    expect(((await kitchen.json()) as { messages: Row[] }).messages).toEqual([]);
   });
 
   it("terminal policy: cancelled orders are read-only for sends (409 chat_closed), history stays readable", async () => {

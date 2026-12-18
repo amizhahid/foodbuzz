@@ -65,6 +65,9 @@ interface ResolvedChat {
   /** Parent context: all sub-orders + their restaurant owner user ids. */
   subs: SubInfo[];
   vendorOwnerBySubId: Map<string, string>;
+  vendorNamesBySubId: Map<string, string>;
+  /** True when a non-parent target is a multi-vendor sub-order thread. */
+  isSubOrder: boolean;
   /** Default thread key for this resolution (parent id or order/sub id). */
   threadKey: string;
   /** Status used for the chat_closed write policy. */
@@ -101,13 +104,19 @@ async function ownedRestaurantId(db: D1Database, userId: string): Promise<string
   return restaurant?.id ?? null;
 }
 
-async function restaurantOwnerUserId(db: D1Database, restaurantId: string): Promise<string | null> {
+async function restaurantOwnerAndName(
+  db: D1Database,
+  restaurantId: string,
+): Promise<{ ownerUserId: string | null; name: string | null }> {
   const restaurant = await db
-    .prepare("SELECT owner_user_id FROM restaurants WHERE id = ?")
+    .prepare("SELECT owner_user_id, name FROM restaurants WHERE id = ?")
     .bind(restaurantId)
-    .first<{ owner_user_id: string | null }>()
+    .first<{ owner_user_id: string | null; name: string | null }>()
     .catch(() => null);
-  return restaurant?.owner_user_id ?? null;
+  return {
+    ownerUserId: restaurant?.owner_user_id ?? null,
+    name: restaurant?.name ?? null,
+  };
 }
 
 function dedupe(ids: Array<string | null | undefined>): string[] {
@@ -141,9 +150,11 @@ async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<Res
     if (!isCustomer && !isRider && !isAdmin) return null;
     const senderRole: SenderRole = isCustomer ? "customer" : isRider ? "rider" : "admin";
     const vendorOwnerBySubId = new Map<string, string>();
+    const vendorNamesBySubId = new Map<string, string>();
     for (const sub of subList) {
-      const owner = await restaurantOwnerUserId(db, sub.restaurant_id);
-      if (owner) vendorOwnerBySubId.set(sub.id, owner);
+      const meta = await restaurantOwnerAndName(db, sub.restaurant_id);
+      if (meta.ownerUserId) vendorOwnerBySubId.set(sub.id, meta.ownerUserId);
+      if (meta.name) vendorNamesBySubId.set(sub.id, meta.name);
     }
     const riderUserId = await userIdForRider(db, parent.rider_id);
     return {
@@ -155,6 +166,8 @@ async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<Res
       riderUserId,
       subs: subList,
       vendorOwnerBySubId,
+      vendorNamesBySubId,
+      isSubOrder: false,
       threadKey: parent.id,
       threadStatus: parent.status,
       recipientUserIds: dedupe([parent.user_id, riderUserId]),
@@ -181,7 +194,10 @@ async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<Res
   const isAdmin = user.role === "admin";
   if (!isCustomer && !isRider && !isRestaurant && !isAdmin) return null;
   const senderRole: SenderRole = isCustomer ? "customer" : isRider ? "rider" : isRestaurant ? "restaurant" : "admin";
-  const owner = await restaurantOwnerUserId(db, order.restaurant_id);
+  const restaurant = await restaurantOwnerAndName(db, order.restaurant_id);
+  const isSubOrder = !!order.parent_order_id;
+  const vendorNamesBySubId = new Map<string, string>();
+  if (isSubOrder && restaurant.name) vendorNamesBySubId.set(order.id, restaurant.name);
   const riderUserId = await userIdForRider(db, riderIdEff);
   return {
     kind: "single",
@@ -192,15 +208,60 @@ async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<Res
     riderUserId,
     subs: [],
     vendorOwnerBySubId: new Map(),
+    vendorNamesBySubId,
+    isSubOrder,
     threadKey: order.id,
     threadStatus: order.status,
-    recipientUserIds: dedupe([order.user_id, riderUserId, owner]),
+    recipientUserIds: dedupe([order.user_id, riderUserId, restaurant.ownerUserId]),
   };
 }
 
 const app = new Hono<{ Bindings: Env }>();
 
-function serializeMessage(m: Record<string, unknown>, userId: string) {
+interface ChatThreadMeta {
+  threadKind: "delivery" | "vendor" | "order";
+  threadId: string;
+  vendorOrderId: string | null;
+  vendorName: string | null;
+}
+
+function threadMetaFor(row: Record<string, unknown>, resolved: ResolvedChat): ChatThreadMeta {
+  const orderId = typeof row.order_id === "string" && row.order_id ? row.order_id : null;
+  const parentOrderId = typeof row.parent_order_id === "string" && row.parent_order_id ? row.parent_order_id : null;
+  if (resolved.kind === "parent") {
+    if (orderId) {
+      return {
+        threadKind: "vendor",
+        threadId: orderId,
+        vendorOrderId: orderId,
+        vendorName: resolved.vendorNamesBySubId.get(orderId) ?? null,
+      };
+    }
+    return {
+      threadKind: "delivery",
+      threadId: parentOrderId ?? resolved.targetId,
+      vendorOrderId: null,
+      vendorName: null,
+    };
+  }
+  if (resolved.isSubOrder) {
+    const subId = orderId ?? resolved.targetId;
+    return {
+      threadKind: "vendor",
+      threadId: subId,
+      vendorOrderId: subId,
+      vendorName: resolved.vendorNamesBySubId.get(subId) ?? null,
+    };
+  }
+  return {
+    threadKind: "order",
+    threadId: orderId ?? resolved.targetId,
+    vendorOrderId: null,
+    vendorName: null,
+  };
+}
+
+function serializeMessage(m: Record<string, unknown>, userId: string, resolved: ResolvedChat) {
   return {
     id: m.id,
     senderUserId: m.sender_user_id,
@@ -208,6 +269,7 @@ function serializeMessage(m: Record<string, unknown>, userId: string) {
     body: m.body,
     createdAt: m.created_at,
     isMine: m.sender_user_id === userId,
+    ...threadMetaFor(m, resolved),
   };
 }
 
@@ -232,15 +294,32 @@ app.get("/:targetId/messages", async (c) => {
     const threadSql = subIds.length
       ? `(parent_order_id = ? OR order_id IN (${subIds.map(() => "?").join(", ")}))`
       : "parent_order_id = ?";
-    sql = `SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE ${threadSql} AND ${cursorSql} ORDER BY created_at ASC, id ASC LIMIT ?`;
+    sql = `SELECT id, sender_user_id, sender_role, body, created_at, order_id, parent_order_id FROM order_messages WHERE ${threadSql} AND ${cursorSql} ORDER BY created_at ASC, id ASC LIMIT ?`;
     binds = [resolved.threadKey, ...subIds, after, after, afterId, limit];
   } else {
-    sql = `SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND ${cursorSql} ORDER BY created_at ASC, id ASC LIMIT ?`;
+    sql = `SELECT id, sender_user_id, sender_role, body, created_at, order_id, parent_order_id FROM order_messages WHERE order_id = ? AND ${cursorSql} ORDER BY created_at ASC, id ASC LIMIT ?`;
     binds = [resolved.threadKey, after, after, afterId, limit];
   }
   const rows = await c.env.DB.prepare(sql).bind(...binds).all<Record<string, unknown>>();
-  const messages = (rows.results ?? []).map((m) => serializeMessage(m, user.id));
-  return c.json({ targetId: resolved.targetId, kind: resolved.kind, orderCode: resolved.orderCode, messages });
+  const messages = (rows.results ?? []).map((m) => serializeMessage(m, user.id, resolved));
+  // Reply targets for customers/riders/admins reading a merged parent
+  // timeline: each sub-order is a private vendor thread that can be
+  // addressed by POSTing vendorOrderId to the parent target.
+  const vendors = resolved.kind === "parent"
+    ? resolved.subs.map((sub) => ({
+      vendorOrderId: sub.id,
+      restaurantId: sub.restaurant_id,
+      restaurantName: resolved.vendorNamesBySubId.get(sub.id) ?? null,
+      status: sub.status,
+    }))
+    : [];
+  return c.json({
+    targetId: resolved.targetId,
+    kind: resolved.kind,
+    orderCode: resolved.orderCode,
+    messages,
+    vendors,
+  });
 });
 
 app.post("/:targetId/messages", async (c) => {
@@ -252,6 +331,9 @@ app.post("/:targetId/messages", async (c) => {
   const text = typeof body.body === "string" ? body.body.trim() : "";
   if (!text) return c.json({ error: "valid_message_required" }, 400);
   if (text.length > 1000) return c.json({ error: "message_too_long" }, 400);
+  // Optional key for legacy/no-retry API callers: omitting it is accepted
+  // but provides NO exactly-once retry protection. The shipped Android client
+  // always supplies a valid key (AI1 M3).
   const clientMessageId =
     body.clientMessageId === undefined || body.clientMessageId === null
       ? null
@@ -286,8 +368,8 @@ app.post("/:targetId/messages", async (c) => {
   const findByClientId = async () => {
     if (!clientMessageId) return null;
     const sql = threadIsParent
-      ? "SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE sender_user_id = ? AND parent_order_id = ? AND client_message_id = ?"
-      : "SELECT id, sender_user_id, sender_role, body, created_at FROM order_messages WHERE sender_user_id = ? AND order_id = ? AND client_message_id = ?";
+      ? "SELECT id, sender_user_id, sender_role, body, created_at, order_id, parent_order_id FROM order_messages WHERE sender_user_id = ? AND parent_order_id = ? AND client_message_id = ?"
+      : "SELECT id, sender_user_id, sender_role, body, created_at, order_id, parent_order_id FROM order_messages WHERE sender_user_id = ? AND order_id = ? AND client_message_id = ?";
     return c.env.DB.prepare(sql).bind(user.id, threadKey, clientMessageId).first<Record<string, unknown>>().catch(() => null);
   };
 
@@ -295,7 +377,7 @@ app.post("/:targetId/messages", async (c) => {
     const existing = await findByClientId();
     if (existing) {
       if (String(existing.body ?? "") !== text) return c.json({ error: "client_message_id_conflict" }, 409);
-      return c.json({ message: serializeMessage(existing, user.id), replayed: true });
+      return c.json({ message: serializeMessage(existing, user.id, resolved), replayed: true });
     }
   }
 
@@ -316,7 +398,7 @@ app.post("/:targetId/messages", async (c) => {
       const existing = await findByClientId();
       if (existing) {
         if (String(existing.body ?? "") !== text) return c.json({ error: "client_message_id_conflict" }, 409);
-        return c.json({ message: serializeMessage(existing, user.id), replayed: true });
+        return c.json({ message: serializeMessage(existing, user.id, resolved), replayed: true });
       }
     }
     throw e;
@@ -340,14 +422,15 @@ app.post("/:targetId/messages", async (c) => {
     );
   }
   return c.json({
-    message: {
+    message: serializeMessage({
       id,
-      senderUserId: user.id,
-      senderRole: resolved.senderRole,
+      sender_user_id: user.id,
+      sender_role: resolved.senderRole,
       body: text,
-      createdAt: now,
-      isMine: true,
-    },
+      created_at: now,
+      order_id: threadIsParent ? null : threadKey,
+      parent_order_id: threadIsParent ? threadKey : null,
+    }, user.id, resolved),
   }, 201);
 });
 

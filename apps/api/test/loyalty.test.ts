@@ -6,7 +6,9 @@ import {
   earnSourceKeyForOrder,
   earnSourceKeyForParent,
   isValidIdempotencyKey,
+  loyaltyEarnStatement,
   loyaltyEarnStatementForDelivery,
+  loyaltyPointsForDelivery,
   redeemValuePoisha,
   redeemablePoints,
   repairDeliveredSideEffects,
@@ -60,6 +62,10 @@ interface FixtureData {
   subscriptions: Row[];
   orders: Row[];
   parentOrders: Row[];
+  events: Row[];
+  backfillCursors: Record<string, { cursor_delivered_at: number | null; cursor_id: string | null; generation: number; updated_at: number }>;
+  /** One-shot delivery repair failure ids (advance cursor and retry next wrap). */
+  failRepairIds: Set<string>;
   /** Failure-injection switch: wallet conditional credit throws when true. */
   failWalletCredit?: boolean;
 }
@@ -110,6 +116,12 @@ function baseFixture(): FixtureData {
     subscriptions: [],
     orders: [],
     parentOrders: [],
+    events: [],
+    backfillCursors: {
+      order: { cursor_delivered_at: null, cursor_id: null, generation: 0, updated_at: NOW },
+      parent: { cursor_delivered_at: null, cursor_id: null, generation: 0, updated_at: NOW },
+    },
+    failRepairIds: new Set(),
   };
 }
 
@@ -147,25 +159,57 @@ class FakeStmt {
     if (sql.includes("kind = 'earn' AND source_key")) {
       return (this.fx.loyaltyEntries.find((e) => e.kind === "earn" && e.source_key === b[0]) ?? null) as T | null;
     }
+    if (sql.includes("FROM loyalty_backfill_cursors")) {
+      const kind = String(b[0]);
+      const cursor = this.fx.backfillCursors[kind];
+      return (cursor ? { kind, ...cursor } : null) as T | null;
+    }
+    if (sql.includes("FROM orders WHERE parent_order_id")) {
+      const anchor = this.fx.orders
+        .filter((o) => o.parent_order_id === b[0])
+        .sort((a, c) => Number(a.pickup_sequence ?? 0) - Number(c.pickup_sequence ?? 0))[0];
+      return (anchor ? { id: anchor.id } : null) as T | null;
+    }
     return null;
   }
 
   async all<T>(): Promise<{ results: T[] }> {
     const sql = this.sql;
-    if (sql.includes("FROM parent_orders") && sql.includes("status = 'delivered'")) {
-      const limit = Number(this.binds[0] ?? 200);
-      const rows = this.fx.parentOrders
-        .filter((p) => p.status === "delivered")
-        .sort((x, y) => Number(x.placed_at ?? 0) - Number(y.placed_at ?? 0))
-        .slice(0, limit);
+    if (sql.includes("FROM loyalty_backfill_cursors")) {
+      return { results: [this.fx.backfillCursors[String(this.binds[0])]].filter(Boolean) as T[] };
+    }
+    if (sql.includes("FROM parent_orders t") && sql.includes("loyalty_points_earned")) {
+      const hasCursor = sql.includes("t.delivered_at > ?");
+      const limit = Number(this.binds[this.binds.length - 1] ?? 200);
+      const cursorAt = hasCursor ? Number(this.binds[0]) : null;
+      const cursorId = hasCursor ? String(this.binds[2]) : null;
+      const rows = this.fx.parentOrders.filter((p) => {
+        if (p.status !== "delivered" || p.delivered_at == null || p.loyalty_points_earned == null) return false;
+        const source = earnSourceKeyForParent(String(p.id));
+        const missingEarn = Number(p.loyalty_points_earned) > 0 && !this.fx.loyaltyEntries.some((e) => e.user_id === p.user_id && e.kind === "earn" && e.source_key === source);
+        const isCod = String(p.tender_type ?? p.payment_method).toLowerCase() === "cod";
+        const codDue = isCod && (p.payment_status === "cod_due" || this.fx.orders.some((s) => s.parent_order_id === p.id && s.payment_status === "cod_due"));
+        const eventMissing = this.fx.orders.some((s) => s.parent_order_id === p.id) && !this.fx.events.some((e) => e.id === `delivery-event:parent:${p.id}`);
+        const childActive = this.fx.orders.some((s) => s.parent_order_id === p.id && ["picked_up", "on_the_way", "ready", "preparing", "accepted"].includes(String(s.status)));
+        const after = !hasCursor || Number(p.delivered_at) > (cursorAt as number) || (Number(p.delivered_at) === cursorAt && String(p.id) > (cursorId as string));
+        return after && (missingEarn || codDue || eventMissing || childActive);
+      }).sort((x, y) => Number(x.delivered_at) - Number(y.delivered_at) || String(x.id).localeCompare(String(y.id))).slice(0, limit);
       return { results: rows as T[] };
     }
-    if (sql.includes("FROM orders") && sql.includes("status = 'delivered'")) {
-      const limit = Number(this.binds[0] ?? 200);
-      const rows = this.fx.orders
-        .filter((o) => o.status === "delivered" && o.parent_order_id == null)
-        .sort((x, y) => Number(x.placed_at ?? 0) - Number(y.placed_at ?? 0))
-        .slice(0, limit);
+    if (sql.includes("FROM orders t") && sql.includes("loyalty_points_earned")) {
+      const hasCursor = sql.includes("t.delivered_at > ?");
+      const limit = Number(this.binds[this.binds.length - 1] ?? 200);
+      const cursorAt = hasCursor ? Number(this.binds[0]) : null;
+      const cursorId = hasCursor ? String(this.binds[2]) : null;
+      const rows = this.fx.orders.filter((o) => {
+        if (o.status !== "delivered" || o.parent_order_id != null || o.delivered_at == null || o.loyalty_points_earned == null) return false;
+        const source = earnSourceKeyForOrder(String(o.id));
+        const missingEarn = Number(o.loyalty_points_earned) > 0 && !this.fx.loyaltyEntries.some((e) => e.user_id === o.user_id && e.kind === "earn" && e.source_key === source);
+        const codDue = String(o.tender_type ?? o.payment_method).toLowerCase() === "cod" && o.payment_status === "cod_due";
+        const eventMissing = !this.fx.events.some((e) => e.id === `delivery-event:order:${o.id}`);
+        const after = !hasCursor || Number(o.delivered_at) > (cursorAt as number) || (Number(o.delivered_at) === cursorAt && String(o.id) > (cursorId as string));
+        return after && (missingEarn || codDue || eventMissing);
+      }).sort((x, y) => Number(x.delivered_at) - Number(y.delivered_at) || String(x.id).localeCompare(String(y.id))).slice(0, limit);
       return { results: rows as T[] };
     }
     if (sql.includes("FROM subscription_plans")) return { results: this.fx.plans as T[] };
@@ -184,6 +228,37 @@ class FakeStmt {
     const sql = this.sql;
     const b = this.binds;
     const fx = this.fx;
+    if (sql.includes("UPDATE loyalty_backfill_cursors")) {
+      const [cursorAt, cursorId, updatedAt, kind, expectedGeneration] = b as [number | null, string | null, number, string, number];
+      const cursor = fx.backfillCursors[kind];
+      if (!cursor || cursor.generation !== expectedGeneration) return { meta: { changes: 0 } };
+      cursor.cursor_delivered_at = cursorAt;
+      cursor.cursor_id = cursorId;
+      cursor.generation++;
+      cursor.updated_at = updatedAt;
+      return { meta: { changes: 1 } };
+    }
+    if (sql.includes("INSERT OR IGNORE INTO loyalty_backfill_cursors")) {
+      const [kind, updatedAt] = b as [string, number];
+      fx.backfillCursors[kind] ??= { cursor_delivered_at: null, cursor_id: null, generation: 0, updated_at: updatedAt };
+      return { meta: { changes: 1 } };
+    }
+    if (sql.includes("UPDATE orders SET status = 'delivered'")) {
+      const [updatedAt, parentId] = b as [number, string];
+      let changes = 0;
+      for (const o of fx.orders.filter((row) => row.parent_order_id === parentId && ["picked_up", "on_the_way", "ready", "preparing", "accepted"].includes(String(row.status)))) {
+        o.status = "delivered";
+        o.updated_at = updatedAt;
+        changes++;
+      }
+      return { meta: { changes } };
+    }
+    if (sql.includes("INSERT OR IGNORE INTO order_events")) {
+      const [id, orderId, status, note, actorType, actorId, createdAt] = b as [string, string, string, string, string, string | null, number];
+      if (fx.events.some((event) => event.id === id)) return { meta: { changes: 0 } };
+      fx.events.push({ id, order_id: orderId, status, note, actor_type: actorType, actor_id: actorId, created_at: createdAt });
+      return { meta: { changes: 1 } };
+    }
     if (sql.includes("INSERT OR IGNORE INTO wallet_accounts")) return { meta: { changes: 0 } };
     if (sql.includes("INSERT INTO wallet_ledger") && sql.includes("SELECT") && sql.includes("'reservation'")) {
       const [id, userId, amount, sourceKey, , , idemKey, created, balUser, needed] = b as [string, string, number, string, unknown, unknown, string, number, string, number];
@@ -224,6 +299,11 @@ class FakeStmt {
     }
     if (sql.includes("INSERT OR IGNORE INTO loyalty_ledger")) {
       const [id, userId, points, sourceKey, orderId, parentOrderId, created] = b as [string, string, number, string, string | null, string | null, number];
+      const failId = [...fx.failRepairIds].find((candidate) => sourceKey === earnSourceKeyForOrder(candidate) || sourceKey === earnSourceKeyForParent(candidate));
+      if (failId) {
+        fx.failRepairIds.delete(failId);
+        throw new Error(`injected recovery failure: ${failId}`);
+      }
       if (fx.loyaltyEntries.some((e) => e.user_id === userId && e.kind === "earn" && e.source_key === sourceKey)) return { meta: { changes: 0 } };
       fx.loyaltyEntries.push({ id, user_id: userId, kind: "earn", points, source_key: sourceKey, order_id: orderId, parent_order_id: parentOrderId, created_at: created });
       return { meta: { changes: 1 } };
@@ -274,6 +354,10 @@ function makeDb(fx: FixtureData) {
         walletEntries: [...fx.walletEntries],
         loyaltyEntries: [...fx.loyaltyEntries],
         subscriptions: [...fx.subscriptions],
+        orders: fx.orders.map((row) => ({ ...row })),
+        parentOrders: fx.parentOrders.map((row) => ({ ...row })),
+        events: [...fx.events],
+        backfillCursors: Object.fromEntries(Object.entries(fx.backfillCursors).map(([k, v]) => [k, { ...v }])),
       };
       try {
         const results = stmts.map((s) => s.applyRun());
@@ -282,6 +366,10 @@ function makeDb(fx: FixtureData) {
         fx.walletEntries = snapshot.walletEntries;
         fx.loyaltyEntries = snapshot.loyaltyEntries;
         fx.subscriptions = snapshot.subscriptions;
+        fx.orders = snapshot.orders;
+        fx.parentOrders = snapshot.parentOrders;
+        fx.events = snapshot.events;
+        fx.backfillCursors = snapshot.backfillCursors;
         throw e;
       }
     },
@@ -374,6 +462,19 @@ describe("POST /v1/loyalty/subscribe", () => {
     expect(new Set(fx.subscriptions.map((s) => s.user_id))).toEqual(new Set(["cust-1", "cust-2"]));
     expect(walletAvailable(fx, "cust-1")).toBe(100_000 - 19_900);
     expect(walletAvailable(fx, "cust-2")).toBe(100_000 - 49_900);
+  });
+
+  it("rejects a second active plan purchase instead of charging overlapping subscriptions", async () => {
+    const fx = baseFixture();
+    const headers = { Authorization: `Bearer ${await custToken()}`, "Content-Type": "application/json" };
+    const env = { DB: makeDb(fx), JWT_SECRET: SECRET };
+    const first = await loyaltyApp.request("/subscribe", { method: "POST", headers, body: JSON.stringify({ planId: "plan-plus", idempotencyKey: "active-plan-0001" }) }, env);
+    expect(first.status).toBe(201);
+    const second = await loyaltyApp.request("/subscribe", { method: "POST", headers, body: JSON.stringify({ planId: "plan-pro", idempotencyKey: "active-plan-0002" }) }, env);
+    expect(second.status).toBe(409);
+    expect(await second.json()).toMatchObject({ error: "active_subscription_exists" });
+    expect(fx.subscriptions).toHaveLength(1);
+    expect(walletAvailable(fx, "cust-1")).toBe(100_000 - 19_900);
   });
 
   it("same user + same key + different plan is a 409 purchase_key_conflict (no second charge)", async () => {
@@ -518,11 +619,13 @@ describe("P3 backfill sweep + repair (crash recovery)", () => {
     const fx = baseFixture();
     // Simulated crash: delivery claim committed, side-effects batch never ran.
     fx.orders.push(
-      { id: "o-crash", user_id: "cust-1", total_poisha: 10_000, status: "delivered", payment_method: "cod", tender_type: "cod", payment_status: "cod_due", parent_order_id: null, placed_at: NOW - DAY },
+      { id: "o-crash", user_id: "cust-1", total_poisha: 10_000, status: "delivered", payment_method: "cod", tender_type: "cod", payment_status: "cod_due", parent_order_id: null, placed_at: NOW - DAY, delivered_at: NOW - DAY, loyalty_points_earned: 100, delivered_actor_type: "rider", delivered_actor_id: "rider-user" },
       { id: "sub-x", user_id: "cust-1", total_poisha: 50_000, status: "delivered", payment_method: "cod", tender_type: "cod", payment_status: "cod_due", parent_order_id: "p1", placed_at: NOW - DAY },
+
     );
     fx.parentOrders.push(
-      { id: "p1", user_id: "cust-1", total_poisha: 20_000, status: "delivered", payment_method: "bkash", tender_type: "bkash", payment_status: "paid", placed_at: NOW - DAY },
+      { id: "p1", user_id: "cust-1", total_poisha: 20_000, status: "delivered", payment_method: "cod", tender_type: "cod", payment_status: "cod_due", placed_at: NOW - DAY, delivered_at: NOW - DAY, loyalty_points_earned: 200, delivered_actor_type: "rider", delivered_actor_id: "rider-user" },
+
     );
     return fx;
   }
@@ -532,7 +635,7 @@ describe("P3 backfill sweep + repair (crash recovery)", () => {
     const db = makeDb(fx);
 
     const first = await backfillLoyaltyEarnings(db, { now: NOW });
-    expect(first).toMatchObject({ singlesScanned: 1, parentsScanned: 1, credited: 2, codRepaired: 1, errors: 0 });
+    expect(first).toMatchObject({ singlesScanned: 1, parentsScanned: 1, credited: 2, codRepaired: 2, eventsRepaired: 2, errors: 0 });
     const earnSources = fx.loyaltyEntries.filter((e) => e.kind === "earn").map((e) => e.source_key).sort();
     expect(earnSources).toEqual([earnSourceKeyForOrder("o-crash"), earnSourceKeyForParent("p1")].sort());
     expect(fx.orders.find((o) => o.id === "o-crash")?.payment_status).toBe("paid");
@@ -540,9 +643,48 @@ describe("P3 backfill sweep + repair (crash recovery)", () => {
 
     const second = await backfillLoyaltyEarnings(db, { now: NOW });
     expect(second.credited).toBe(0);
-    expect(second.alreadyCredited).toBe(2);
+    expect(second.alreadyCredited).toBe(0);
     expect(second.codRepaired).toBe(0);
+    expect(second.eventsRepaired).toBe(0);
     expect(fx.loyaltyEntries.filter((e) => e.kind === "earn")).toHaveLength(2);
+    expect(pointsBalance(fx, "cust-1")).toBe(300);
+  });
+
+  it("P3 cutoff: legacy delivered rows without delivery markers never accrue retroactively", async () => {
+    const fx = baseFixture();
+    fx.orders.push({
+      id: "o-legacy", user_id: "cust-1", total_poisha: 10_000, status: "delivered",
+      payment_method: "bkash", tender_type: "bkash", payment_status: "paid",
+      parent_order_id: null, placed_at: NOW - 100 * DAY,
+      delivered_at: null, loyalty_points_earned: null,
+    });
+    const db = makeDb(fx);
+    const res = await backfillLoyaltyEarnings(db, { now: NOW });
+    expect(res).toMatchObject({ singlesScanned: 0, parentsScanned: 0, credited: 0, errors: 0 });
+    expect(fx.loyaltyEntries).toHaveLength(0);
+  });
+
+  it("P3 snapshot: delivery-time multiplier points survive expiry and repair never recalculates", async () => {
+    const fx = baseFixture();
+    fx.subscriptions.push(
+      { id: "sub-expired", user_id: "cust-1", plan_id: "plan-plus", status: "active", starts_at: NOW - 31 * DAY, ends_at: NOW - 1_000, purchase_key: "expired-plan-key", created_at: NOW - 31 * DAY, updated_at: NOW - 31 * DAY },
+      { id: "sub-current", user_id: "cust-1", plan_id: "plan-pro", status: "active", starts_at: NOW - DAY, ends_at: NOW + 29 * DAY, purchase_key: "current-plan-key", created_at: NOW - DAY, updated_at: NOW - DAY },
+    );
+    const db = makeDb(fx);
+    // 1.5x was active at delivery; 2x is active at repair time.
+    expect(await loyaltyPointsForDelivery(db, { userId: "cust-1", totalPoisha: 10_000, now: NOW - 2_000 })).toBe(150);
+    expect(await loyaltyPointsForDelivery(db, { userId: "cust-1", totalPoisha: 10_000, now: NOW })).toBe(200);
+    fx.orders.push({
+      id: "o-snap", user_id: "cust-1", total_poisha: 10_000, status: "delivered",
+      payment_method: "bkash", tender_type: "bkash", payment_status: "paid",
+      parent_order_id: null, placed_at: NOW - 2_000, delivered_at: NOW - 2_000,
+      loyalty_points_earned: 150, delivered_actor_type: "rider", delivered_actor_id: "rider-user",
+    });
+    const repaired = await backfillLoyaltyEarnings(db, { now: NOW });
+    expect(repaired).toMatchObject({ singlesScanned: 1, credited: 1, errors: 0 });
+    expect(pointsBalance(fx, "cust-1")).toBe(150);
+    const direct = loyaltyEarnStatement(db, { userId: "cust-1", points: 150, sourceKey: earnSourceKeyForOrder("o-direct") });
+    await (direct as unknown as FakeStmt).run();
     expect(pointsBalance(fx, "cust-1")).toBe(300);
   });
 
@@ -558,14 +700,68 @@ describe("P3 backfill sweep + repair (crash recovery)", () => {
     expect(fx.loyaltyEntries.filter((e) => e.kind === "earn")).toHaveLength(2);
   });
 
-  it("repairDeliveredSideEffects earns + flips COD due, and is a no-op on the second call", async () => {
+  it("repairDeliveredSideEffects earns + repairs COD/event once, and is a no-op on replay", async () => {
     const fx = crashFixture();
     const db = makeDb(fx);
     const row = fx.orders.find((o) => o.id === "o-crash")!;
     const first = await repairDeliveredSideEffects(db, "order", row as never, NOW);
-    expect(first).toEqual({ earned: true, codRepaired: true });
+    expect(first).toMatchObject({ earned: true, codRepaired: true, eventRepaired: true });
     const second = await repairDeliveredSideEffects(db, "order", { ...row, payment_status: "paid" } as never, NOW);
-    expect(second).toEqual({ earned: false, codRepaired: false });
+    expect(second).toMatchObject({ earned: false, codRepaired: false, eventRepaired: false });
     expect(fx.loyaltyEntries.filter((e) => e.kind === "earn")).toHaveLength(1);
+    expect(fx.events.filter((e) => e.id === "delivery-event:order:o-crash")).toHaveLength(1);
+  });
+
+  it("keyset sweep processes 501 delivered rows, retries a failed first row after wrap, and never duplicates", async () => {
+    const fx = baseFixture();
+    for (let i = 0; i < 501; i++) {
+      const id = `bulk-${String(i).padStart(3, "0")}`;
+      fx.orders.push({
+        id, user_id: "cust-1", total_poisha: 10_000, status: "delivered",
+        payment_method: "bkash", tender_type: "bkash", payment_status: "paid",
+        parent_order_id: null, placed_at: NOW - DAY + i, delivered_at: NOW + i,
+        loyalty_points_earned: 100, delivered_actor_type: "restaurant", delivered_actor_id: "partner-1",
+      });
+    }
+    fx.failRepairIds.add("bulk-000");
+    const db = makeDb(fx);
+    const first = await backfillLoyaltyEarnings(db, { now: NOW, limitPerKind: 200 });
+    expect(first).toMatchObject({ singlesScanned: 200, credited: 199, errors: 1 });
+    const second = await backfillLoyaltyEarnings(db, { now: NOW, limitPerKind: 200 });
+    expect(second).toMatchObject({ singlesScanned: 200, credited: 200, errors: 0 });
+    const third = await backfillLoyaltyEarnings(db, { now: NOW, limitPerKind: 200 });
+    expect(third).toMatchObject({ singlesScanned: 101, credited: 101, errors: 0 });
+    // End-of-range wraps the keyset and retries only the failed source row.
+    const retry = await backfillLoyaltyEarnings(db, { now: NOW, limitPerKind: 200 });
+    expect(retry).toMatchObject({ singlesScanned: 1, credited: 1, errors: 0 });
+    const settled = await backfillLoyaltyEarnings(db, { now: NOW, limitPerKind: 200 });
+    expect(settled.singlesScanned).toBe(0);
+    expect(fx.loyaltyEntries.filter((e) => e.kind === "earn")).toHaveLength(501);
+    expect(new Set(fx.loyaltyEntries.filter((e) => e.kind === "earn").map((e) => e.source_key)).size).toBe(501);
+  });
+
+  it("concurrent cursors may overlap but unique earn/event keys keep one side effect per delivery", async () => {
+    const fx = baseFixture();
+    for (let i = 0; i < 250; i++) {
+      const id = `parallel-${String(i).padStart(3, "0")}`;
+      fx.orders.push({
+        id, user_id: "cust-1", total_poisha: 10_000, status: "delivered",
+        payment_method: "nagad", tender_type: "nagad", payment_status: "paid",
+        parent_order_id: null, placed_at: NOW - DAY + i, delivered_at: NOW + i,
+        loyalty_points_earned: 100, delivered_actor_type: "restaurant", delivered_actor_id: "partner-1",
+      });
+    }
+    const db = makeDb(fx);
+    await Promise.all([
+      backfillLoyaltyEarnings(db, { now: NOW, limitPerKind: 200 }),
+      backfillLoyaltyEarnings(db, { now: NOW, limitPerKind: 200 }),
+    ]);
+    while (fx.loyaltyEntries.filter((e) => e.kind === "earn").length < 250) {
+      await backfillLoyaltyEarnings(db, { now: NOW, limitPerKind: 200 });
+    }
+    const earns = fx.loyaltyEntries.filter((e) => e.kind === "earn");
+    expect(earns).toHaveLength(250);
+    expect(new Set(earns.map((e) => e.source_key)).size).toBe(250);
+    expect(new Set(fx.events.map((e) => e.id)).size).toBe(fx.events.length);
   });
 });

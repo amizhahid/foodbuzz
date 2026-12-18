@@ -348,7 +348,7 @@ export default function AdminConsole() {
         <p className="muted">
           Read-only reconciliation over the selected window ({settlementsDays === "all" ? "all time" : `last ${settlementsDays} days`}).
           Multi-store orders count once as platform deliveries. GMV and delivery fees cover delivered orders only;
-          Prepaid paid is gross cash received (refund_due parents at their verified claim amount); Refund due is the still-outstanding overpayment to return; COD due is cash still outstanding (cancelled excluded).
+          External prepaid gross includes verified bKash/Nagad claims (including terminal orders); completed Wallet refunds and outstanding refund due are shown separately, and net retained is gross minus both. Wallet tender is internal spend, not new cash receipt. COD due is cash still outstanding.
           {settlements ? <> Generated {formatTime(settlements.generatedAt)}.</> : null}
         </p>
         {settlementsLoading && <p className="muted">Loading settlements…</p>}
@@ -364,8 +364,12 @@ export default function AdminConsole() {
                   <th>Delivered</th>
                   <th>GMV (delivered)</th>
                   <th>Delivery fees (delivered)</th>
-                  <th>Prepaid received (gross)</th>
+                  <th>External prepaid gross</th>
+                  <th>Refund credited</th>
                   <th>Refund due</th>
+                  <th>Prepaid net retained</th>
+                  <th>Wallet paid</th>
+                  <th>Wallet reversed</th>
                   <th>COD collected</th>
                   <th>COD due</th>
                 </tr>
@@ -379,7 +383,11 @@ export default function AdminConsole() {
                     <td>{formatTaka(m.gmvPoisha)}</td>
                     <td>{formatTaka(m.deliveryFeePoisha)}</td>
                     <td>{formatTaka(m.prepaidPaidPoisha)}</td>
+                    <td>{formatTaka(m.prepaidRefundedPoisha)}</td>
                     <td>{formatTaka(m.refundDuePoisha)}</td>
+                    <td>{formatTaka(m.prepaidNetRetainedPoisha)}</td>
+                    <td>{formatTaka(m.walletPaidPoisha)}</td>
+                    <td>{formatTaka(m.walletReversedPoisha)}</td>
                     <td>{formatTaka(m.codCollectedPoisha)}</td>
                     <td>{formatTaka(m.codDuePoisha)}</td>
                   </tr>

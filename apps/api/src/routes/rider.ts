@@ -9,7 +9,16 @@ import { getOrderLocation, putOrderLocation } from "../lib/tracking";
 import { isValidLatLng } from "../lib/validate";
 import { loadParentOrder, recomputeParentStatus, serializeOrder, serializeParentAsOrder, serializeParentBundle, serializeOrders, type ParentOrderRow } from "./orders";
 import { pushInBackground, sendPushToUser } from "../lib/push";
-import { earnSourceKeyForOrder, earnSourceKeyForParent, loyaltyEarnStatementForDelivery, repairDeliveredSideEffects } from "../lib/loyalty";
+import {
+  deliveredEventKeyForOrder,
+  deliveredEventKeyForParent,
+  deliveredEventStatement,
+  earnSourceKeyForOrder,
+  earnSourceKeyForParent,
+  loyaltyEarnStatement,
+  loyaltyPointsForDelivery,
+  repairDeliveredSideEffects,
+} from "../lib/loyalty";
 
 interface RiderRow {
   id: string;
@@ -326,12 +335,22 @@ app.post("/orders/:id/transition", async (c) => {
       if (parentRow.status !== "on_the_way") {
         return c.json({ error: "invalid_status_transition", from: parentRow.status, to: "delivered" }, 409);
       }
+      // Persist the delivery-time points snapshot with the delivered claim.
+      // A later cron repair must not re-read a subscription after it expires.
+      const earnedPointsP = await loyaltyPointsForDelivery(c.env.DB, {
+        userId: parentRow.user_id,
+        totalPoisha: parentRow.total_poisha,
+        now: pNow,
+      });
       const claimP = await c.env.DB.prepare(
-        "UPDATE parent_orders SET status = 'delivered', updated_at = ? WHERE id = ? AND status = 'on_the_way'",
-      ).bind(pNow, parentRow.id).run();
+        `UPDATE parent_orders SET status = 'delivered', updated_at = ?, delivered_at = ?, loyalty_points_earned = ?,
+           delivered_actor_type = 'rider', delivered_actor_id = ?
+         WHERE id = ? AND status = 'on_the_way'`,
+      ).bind(pNow, pNow, earnedPointsP, user.id, parentRow.id).run();
       if ((claimP.meta?.changes ?? 0) === 0) {
         const freshP = await loadParentOrder(c.env.DB, parentRow.id);
         if (freshP?.status === "delivered") {
+          await repairDeliveredSideEffects(c.env.DB, "parent", freshP, pNow).catch(() => undefined);
           return c.json({ order: await serializeParentAsOrder(c.env.DB, freshP) });
         }
         return c.json({ error: "invalid_status_transition", from: freshP?.status ?? parentRow.status, to: "delivered" }, 409);
@@ -351,12 +370,17 @@ app.post("/orders/:id/transition", async (c) => {
         "SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC LIMIT 1",
       ).bind(parentRow.id).first<{ id: string }>();
       if (firstSub) {
-        stmtsP.push(eventStatement(c.env.DB, firstSub.id, "delivered", "Delivered by rider", "rider", user.id, pNow));
+        stmtsP.push(deliveredEventStatement(c.env.DB, {
+          eventKey: deliveredEventKeyForParent(parentRow.id),
+          orderId: firstSub.id,
+          actorType: "rider",
+          actorId: user.id,
+          now: pNow,
+        }));
       }
-      // Loyalty: exactly-once earn on delivery (subscription multiplier applied).
-      const earnStmtP = await loyaltyEarnStatementForDelivery(c.env.DB, {
+      const earnStmtP = loyaltyEarnStatement(c.env.DB, {
         userId: parentRow.user_id,
-        totalPoisha: parentRow.total_poisha,
+        points: earnedPointsP,
         sourceKey: earnSourceKeyForParent(parentRow.id),
         parentOrderId: parentRow.id,
         now: pNow,
@@ -419,6 +443,10 @@ app.post("/orders/:id/transition", async (c) => {
         payment_method: String(order.payment_method ?? ""),
         tender_type: (order.tender_type as string | null) ?? null,
         payment_status: String(order.payment_status ?? ""),
+        delivered_at: (order.delivered_at as number | null) ?? null,
+        loyalty_points_earned: (order.loyalty_points_earned as number | null) ?? null,
+        delivered_actor_type: (order.delivered_actor_type as string | null) ?? null,
+        delivered_actor_id: (order.delivered_actor_id as string | null) ?? null,
       }, Date.now()).catch(() => undefined);
     }
     return c.json({ order: await serializeOrder(c.env.DB, orderId) });
@@ -444,15 +472,46 @@ app.post("/orders/:id/transition", async (c) => {
   }
 
   const now = Date.now();
+  // Persist the exact points entitlement with the conditional delivered claim.
+  // If the later side-effect batch crashes, cron can recover without using a
+  // subscription multiplier from a different time.
+  const deliveryPoints = action === "deliver"
+    ? await loyaltyPointsForDelivery(c.env.DB, {
+        userId: String(order.user_id),
+        totalPoisha: Number(order.total_poisha ?? 0),
+        now,
+      })
+    : null;
   // Atomic claim on the validated from-status (see partner handler): a
-  // simultaneous restaurant transition wins or loses exactly once, and
-  // the loser is classified idempotent-vs-invalid from fresh state.
-  const claim = await c.env.DB.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?")
-    .bind(toStatus, now, orderId, fromStatus).run();
+  // simultaneous restaurant transition wins or loses exactly once, and the
+  // durable delivery intent is written by the same status-claim statement.
+  const claimStatement = action === "deliver"
+    ? c.env.DB.prepare(
+        `UPDATE orders SET status = ?, updated_at = ?, delivered_at = ?, loyalty_points_earned = ?,
+           delivered_actor_type = 'rider', delivered_actor_id = ? WHERE id = ? AND status = ?`,
+      ).bind(toStatus, now, now, deliveryPoints, user.id, orderId, fromStatus)
+    : c.env.DB.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?")
+        .bind(toStatus, now, orderId, fromStatus);
+  const claim = await claimStatement.run();
   if ((claim.meta?.changes ?? 0) === 0) {
-    const fresh = await c.env.DB.prepare("SELECT status FROM orders WHERE id = ?")
-      .bind(orderId).first<{ status: string }>();
+    const fresh = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ?")
+      .bind(orderId).first<Record<string, unknown>>();
     if (fresh?.status === toStatus) {
+      if (toStatus === "delivered") {
+        await repairDeliveredSideEffects(c.env.DB, "order", {
+          id: orderId,
+          user_id: String(fresh.user_id ?? ""),
+          total_poisha: Number(fresh.total_poisha ?? 0),
+          status: String(fresh.status),
+          payment_method: String(fresh.payment_method ?? ""),
+          tender_type: (fresh.tender_type as string | null) ?? null,
+          payment_status: String(fresh.payment_status ?? ""),
+          delivered_at: (fresh.delivered_at as number | null) ?? null,
+          loyalty_points_earned: (fresh.loyalty_points_earned as number | null) ?? null,
+          delivered_actor_type: (fresh.delivered_actor_type as string | null) ?? null,
+          delivered_actor_id: (fresh.delivered_actor_id as string | null) ?? null,
+        }, now).catch(() => undefined);
+      }
       return c.json({ order: await serializeOrder(c.env.DB, orderId) });
     }
     // Rider-prep race lost to a simultaneous restaurant accept
@@ -482,19 +541,27 @@ app.post("/orders/:id/transition", async (c) => {
     deliver: "Delivered by rider",
   };
   const statements: D1PreparedStatement[] = [
-    eventStatement(c.env.DB, orderId, toStatus, notes[action], "rider", user.id, now),
+    action === "deliver"
+      ? deliveredEventStatement(c.env.DB, {
+          eventKey: deliveredEventKeyForOrder(orderId),
+          orderId,
+          actorType: "rider",
+          actorId: user.id,
+          now,
+        })
+      : eventStatement(c.env.DB, orderId, toStatus, notes[action], "rider", user.id, now),
   ];
   // COD cash changes hands at the door: mark collected (platform reconciliation is Phase 3).
-  if (action === "deliver" && order.payment_method === "cod" && order.payment_status === "cod_due") {
+  if (action === "deliver" && ((order.tender_type as string | null) ?? order.payment_method) === "cod" && order.payment_status === "cod_due") {
     statements.push(
       c.env.DB.prepare("UPDATE orders SET payment_status = 'paid', updated_at = ? WHERE id = ?").bind(now, orderId),
     );
   }
-  // Loyalty: exactly-once earn on delivery (subscription multiplier applied).
-  if (action === "deliver") {
-    const earnStmt = await loyaltyEarnStatementForDelivery(c.env.DB, {
+  // Exact delivery-time points were persisted by the delivered status claim.
+  if (action === "deliver" && deliveryPoints != null) {
+    const earnStmt = loyaltyEarnStatement(c.env.DB, {
       userId: String(order.user_id),
-      totalPoisha: Number(order.total_poisha ?? 0),
+      points: deliveryPoints,
       sourceKey: earnSourceKeyForOrder(orderId),
       orderId,
       now,

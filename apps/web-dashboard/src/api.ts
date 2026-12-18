@@ -202,9 +202,15 @@ export interface SettlementModelMetrics {
   deliveredCount: number;
   gmvPoisha: number;
   deliveryFeePoisha: number;
+  /** Gross bKash/Nagad receipts from verified claims (external cash only). */
   prepaidPaidPoisha: number;
-  /** Gross prepaid received on refund_due parents is in prepaidPaidPoisha; this is the still-outstanding refund obligation. */
+  prepaidRefundedPoisha: number;
   refundDuePoisha: number;
+  prepaidNetRetainedPoisha: number;
+  /** Internal Wallet ledger activity; not new external receipts. */
+  walletPaidPoisha: number;
+  walletReversedPoisha: number;
+  walletNetRetainedPoisha: number;
   codCollectedPoisha: number;
   codDuePoisha: number;
 }

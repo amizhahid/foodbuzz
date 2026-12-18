@@ -38,6 +38,21 @@ class CheckoutGuardTest {
     }
 
     @Test
+    fun expiredWalletReservationRotatesKeyAndClearsAmbiguity() {
+        val guard = CheckoutSubmissionGuard()
+        val oldKey = guard.idempotencyKey
+        assertTrue(guard.tryBegin())
+        guard.onAmbiguousFailure()
+        assertTrue(guard.ambiguous)
+
+        guard.onWalletReservationExpired()
+        assertFalse(guard.inFlight)
+        assertFalse(guard.ambiguous)
+        assertNotEquals(oldKey, guard.idempotencyKey)
+        assertTrue(guard.tryBegin())
+    }
+
+    @Test
     fun ambiguousFailureMarksFlagAndRetainsKey() {
         val guard = CheckoutSubmissionGuard()
         val key = guard.idempotencyKey

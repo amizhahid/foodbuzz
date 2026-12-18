@@ -78,7 +78,8 @@ import java.util.UUID
  *   the order may already exist server-side.
  */
 class CheckoutSubmissionGuard {
-    val idempotencyKey: String = UUID.randomUUID().toString()
+    var idempotencyKey: String = UUID.randomUUID().toString()
+        private set
 
     var inFlight: Boolean = false
         private set
@@ -99,6 +100,17 @@ class CheckoutSubmissionGuard {
 
     fun onDefinitiveFailure() {
         inFlight = false
+    }
+
+    /**
+     * The server guarantees wallet_reservation_expired means no order/debit
+     * committed for this idempotency key. Retrying that old key can only
+     * replay a released hold, so the next tap is a fresh safe intent.
+     */
+    fun onWalletReservationExpired() {
+        inFlight = false
+        ambiguous = false
+        idempotencyKey = UUID.randomUUID().toString()
     }
 
     fun onAmbiguousFailure() {
@@ -312,7 +324,11 @@ fun CheckoutScreen(
                         // ambiguous (lost-response) attempt means that
                         // attempt likely consumed the cart — surface the
                         // ambiguous-order guidance instead of a plain error.
-                        checkoutGuard.onDefinitiveFailure()
+                        if (e.code == "wallet_reservation_expired") {
+                            checkoutGuard.onWalletReservationExpired()
+                        } else {
+                            checkoutGuard.onDefinitiveFailure()
+                        }
                         if (checkoutGuard.isAmbiguousCartEmpty(e.code)) {
                             showAmbiguousCartEmpty = true
                             error = null

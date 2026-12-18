@@ -35,6 +35,11 @@ interface OrderRow {
   payment_method?: string;
   tender_type?: string | null;
   payment_status?: string;
+  delivered_at?: number | null;
+  loyalty_points_earned?: number | null;
+  delivered_actor_type?: string | null;
+  delivered_actor_id?: string | null;
+  pickup_sequence?: number;
 }
 
 interface ParentRow {
@@ -47,6 +52,17 @@ interface ParentRow {
   payment_method?: string;
   tender_type?: string | null;
   payment_status?: string;
+  delivered_at?: number | null;
+  loyalty_points_earned?: number | null;
+  delivered_actor_type?: string | null;
+  delivered_actor_id?: string | null;
+}
+
+interface CursorRow {
+  cursor_delivered_at: number | null;
+  cursor_id: string | null;
+  generation: number;
+  updated_at: number;
 }
 
 function statusesIn(sql: string): string[] | null {
@@ -69,6 +85,37 @@ class FakeStatement {
   }
 
   async run(): Promise<{ meta: { changes: number } }> {
+    if (/INSERT OR IGNORE INTO loyalty_backfill_cursors/i.test(this.sql)) {
+      const [kind, updatedAt] = this.binds as [string, number];
+      this.db.backfillCursors[kind] ??= { cursor_delivered_at: null, cursor_id: null, generation: 0, updated_at: updatedAt };
+      return { meta: { changes: 1 } };
+    }
+    if (/UPDATE loyalty_backfill_cursors/i.test(this.sql)) {
+      const [deliveredAt, id, updatedAt, kind, expectedGeneration] = this.binds as [number | null, string | null, number, string, number];
+      const cursor = this.db.backfillCursors[kind];
+      if (!cursor || cursor.generation !== expectedGeneration) return { meta: { changes: 0 } };
+      cursor.cursor_delivered_at = deliveredAt;
+      cursor.cursor_id = id;
+      cursor.generation++;
+      cursor.updated_at = updatedAt;
+      return { meta: { changes: 1 } };
+    }
+    if (/INSERT OR IGNORE INTO order_events/i.test(this.sql)) {
+      const [id, orderId, status, note, actorType, actorId, createdAt] = this.binds as [string, string, string, string, string, string | null, number];
+      if (this.db.events.some((e) => e.id === id)) return { meta: { changes: 0 } };
+      this.db.events.push({ id, order_id: orderId, status, note, actor_type: actorType, actor_id: actorId, created_at: createdAt });
+      return { meta: { changes: 1 } };
+    }
+    if (/UPDATE orders SET status = 'delivered'/i.test(this.sql)) {
+      const [updatedAt, parentId] = this.binds as [number, string];
+      let changes = 0;
+      for (const o of this.db.orders.filter((x) => x.parent_order_id === parentId && ["picked_up", "on_the_way", "ready", "preparing", "accepted"].includes(x.status))) {
+        o.status = "delivered";
+        o.updated_at = updatedAt;
+        changes++;
+      }
+      return { meta: { changes } };
+    }
     if (/INSERT OR IGNORE INTO loyalty_ledger/i.test(this.sql)) {
       const [id, userId, points, sourceKey, orderId, parentOrderId, created] = this.binds as [string, string, number, string, string | null, string | null, number];
       if (this.db.loyaltyEntries.some((e) => e.user_id === userId && e.kind === "earn" && e.source_key === sourceKey)) {
@@ -121,7 +168,45 @@ class FakeStatement {
     const sql = this.sql;
     const statuses = statusesIn(sql);
     let rows: Array<Record<string, unknown>>;
-    if (/FROM\s+parent_orders\b/i.test(sql)) {
+    if (/FROM\s+parent_orders\s+t\b/i.test(sql) && /loyalty_points_earned/i.test(sql)) {
+      const hasCursor = /t\.delivered_at\s*>\s*\?/i.test(sql);
+      const limit = Number(this.binds[this.binds.length - 1] ?? 200);
+      const cursorAt = hasCursor ? Number(this.binds[0]) : null;
+      const cursorId = hasCursor ? String(this.binds[2]) : null;
+      rows = this.db.parents
+        .filter((p) => {
+          if (p.status !== "delivered" || p.delivered_at == null || p.loyalty_points_earned == null) return false;
+          if (hasCursor && !(Number(p.delivered_at) > (cursorAt as number) || (Number(p.delivered_at) === cursorAt && p.id > (cursorId as string)))) return false;
+          const source = `earn:parent:${p.id}`;
+          const missingEarn = Number(p.loyalty_points_earned) > 0 && !this.db.loyaltyEntries.some((e) => e.user_id === p.user_id && e.kind === "earn" && e.source_key === source);
+          const isCod = String(p.tender_type ?? p.payment_method).toLowerCase() === "cod";
+          const codDue = isCod && (p.payment_status === "cod_due" || this.db.orders.some((s) => s.parent_order_id === p.id && s.payment_status === "cod_due"));
+          const eventMissing = this.db.orders.some((s) => s.parent_order_id === p.id) && !this.db.events.some((e) => e.id === `delivery-event:parent:${p.id}`);
+          const childActive = this.db.orders.some((s) => s.parent_order_id === p.id && ["picked_up", "on_the_way", "ready", "preparing", "accepted"].includes(s.status));
+          return missingEarn || codDue || eventMissing || childActive;
+        })
+        .sort((a, b) => Number(a.delivered_at) - Number(b.delivered_at) || a.id.localeCompare(b.id))
+        .slice(0, limit)
+        .map((p) => ({ ...p }));
+    } else if (/FROM\s+orders\s+t\b/i.test(sql) && /loyalty_points_earned/i.test(sql)) {
+      const hasCursor = /t\.delivered_at\s*>\s*\?/i.test(sql);
+      const limit = Number(this.binds[this.binds.length - 1] ?? 200);
+      const cursorAt = hasCursor ? Number(this.binds[0]) : null;
+      const cursorId = hasCursor ? String(this.binds[2]) : null;
+      rows = this.db.orders
+        .filter((o) => {
+          if (o.status !== "delivered" || o.parent_order_id != null || o.delivered_at == null || o.loyalty_points_earned == null) return false;
+          if (hasCursor && !(Number(o.delivered_at) > (cursorAt as number) || (Number(o.delivered_at) === cursorAt && o.id > (cursorId as string)))) return false;
+          const source = `earn:order:${o.id}`;
+          const missingEarn = Number(o.loyalty_points_earned) > 0 && !this.db.loyaltyEntries.some((e) => e.user_id === o.user_id && e.kind === "earn" && e.source_key === source);
+          const codDue = String(o.tender_type ?? o.payment_method).toLowerCase() === "cod" && o.payment_status === "cod_due";
+          const eventMissing = !this.db.events.some((e) => e.id === `delivery-event:order:${o.id}`);
+          return missingEarn || codDue || eventMissing;
+        })
+        .sort((a, b) => Number(a.delivered_at) - Number(b.delivered_at) || a.id.localeCompare(b.id))
+        .slice(0, limit)
+        .map((o) => ({ ...o }));
+    } else if (/FROM\s+parent_orders\b/i.test(sql)) {
       rows = this.db.parents
         .filter((p) => !statuses || statuses.includes(p.status))
         .map((p) => ({
@@ -152,6 +237,11 @@ class FakeStatement {
   }
 
   async first<T = unknown>(): Promise<T | null> {
+    if (/FROM loyalty_backfill_cursors/i.test(this.sql)) {
+      const kind = String(this.binds[0]);
+      const cursor = this.db.backfillCursors[kind];
+      return (cursor ? { kind, ...cursor } : null) as T | null;
+    }
     const { results } = await this.all<T>();
     return results[0] ?? null;
   }
@@ -162,9 +252,17 @@ class FakeDb {
   orders: OrderRow[] = [];
   parents: ParentRow[] = [];
   loyaltyEntries: Array<Record<string, unknown>> = [];
+  events: Array<Record<string, unknown>> = [];
+  backfillCursors: Record<string, CursorRow> = {};
 
   prepare(sql: string): FakeStatement {
     return new FakeStatement(this, sql);
+  }
+
+  async batch(stmts: FakeStatement[]): Promise<Array<{ meta: { changes: number } }>> {
+    const results: Array<{ meta: { changes: number } }> = [];
+    for (const stmt of stmts) results.push(await stmt.run());
+    return results;
   }
 
   asD1(): D1Database {
@@ -276,6 +374,10 @@ describe("runMaintenanceCron", () => {
       restaurantStuckCount: 2,
       loyaltyBackfilledCount: 0,
       loyaltyCodRepairedCount: 0,
+      loyaltyEventsRepairedCount: 0,
+      loyaltySubStatusesRepairedCount: 0,
+      loyaltyBackfillErrors: 0,
+      loyaltyCursorConflicts: 0,
       checkedAt: NOW,
     });
     expect(db.offers.find((o) => o.id === "o-stale")?.status).toBe("expired");
@@ -316,6 +418,9 @@ function stubWorkerDb(seedStuckSingle = false) {
       return { results: [], success: true, meta: {} };
     },
     async first() {
+      if (stmt.boundId === "order" || stmt.boundId === "parent") {
+        return { kind: stmt.boundId, cursor_delivered_at: null, cursor_id: null, generation: 0, updated_at: Date.now() };
+      }
       return users.get(stmt.boundId) ?? null;
     },
   };
@@ -352,9 +457,11 @@ describe("scheduled handler wiring", () => {
     expect(waits).toHaveLength(1);
     await waits[0];
     expect(prepared.some((s) => s.includes("UPDATE rider_assignment_offers"))).toBe(true);
-    // One stuck-orders scan + one loyalty-backfill scan per table (P3).
-    expect(prepared.filter((s) => s.includes("FROM orders"))).toHaveLength(2);
-    expect(prepared.filter((s) => s.includes("FROM parent_orders"))).toHaveLength(2);
+    // One stuck-orders scan + one loyalty-backfill scan per primary table (P3).
+    expect(prepared.filter((s) => /FROM\s+orders\s+t\b/.test(s))).toHaveLength(1);
+    expect(prepared.filter((s) => /FROM\s+parent_orders\s+t\b/.test(s))).toHaveLength(1);
+    expect(prepared.filter((s) => /FROM\s+orders\s+WHERE\b/.test(s))).toHaveLength(1);
+    expect(prepared.filter((s) => /FROM\s+parent_orders\s+WHERE\b/.test(s))).toHaveLength(1);
   });
 });
 
@@ -431,6 +538,10 @@ describe("listStuckOrders edge cases (Item 5)", () => {
       restaurantStuckCount: 0,
       loyaltyBackfilledCount: 0,
       loyaltyCodRepairedCount: 0,
+      loyaltyEventsRepairedCount: 0,
+      loyaltySubStatusesRepairedCount: 0,
+      loyaltyBackfillErrors: 0,
+      loyaltyCursorConflicts: 0,
       checkedAt: NOW,
     });
   });
@@ -438,7 +549,7 @@ describe("listStuckOrders edge cases (Item 5)", () => {
   it("P3: cron backfill credits a crashed delivery exactly once and repairs COD due; second pass is a no-op", async () => {
     const db = new FakeDb();
     db.orders = [
-      { id: "o-crash", status: "delivered", delivery_type: "platform", placed_at: NOW - 60 * MIN, updated_at: NOW - 60 * MIN, parent_order_id: null, user_id: "cust-1", total_poisha: 12_000, payment_method: "cod", tender_type: "cod", payment_status: "cod_due" },
+      { id: "o-crash", status: "delivered", delivery_type: "platform", placed_at: NOW - 60 * MIN, updated_at: NOW - 60 * MIN, parent_order_id: null, user_id: "cust-1", total_poisha: 12_000, payment_method: "cod", tender_type: "cod", payment_status: "cod_due", delivered_at: NOW - 30 * MIN, loyalty_points_earned: 120, delivered_actor_type: "rider", delivered_actor_id: "rider-1" },
       { id: "sub-x", status: "delivered", delivery_type: "platform", placed_at: NOW - 60 * MIN, updated_at: NOW - 60 * MIN, parent_order_id: "p1", user_id: "cust-1", total_poisha: 50_000, payment_method: "cod", tender_type: "cod", payment_status: "cod_due" },
     ];
     const first = await runMaintenanceCron(db.asD1(), NOW);

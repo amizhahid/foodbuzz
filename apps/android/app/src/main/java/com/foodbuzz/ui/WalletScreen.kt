@@ -133,11 +133,19 @@ fun WalletScreen(onBack: () -> Unit) {
             .also { pendingSubscribeKeys = pendingSubscribeKeys + (planId to it) }
         scope.launch {
             try {
-                ApiClient.subscribePlan(planId, key)
+                val subscription = ApiClient.subscribePlan(planId, key)
                 pendingSubscribeKeys = pendingSubscribeKeys - planId
+                // Apply the server-confirmed active plan before re-enabling
+                // controls; a fast second tap must not buy the same plan again.
+                loyalty = loyalty?.copy(subscription = subscription)
                 loyaltyMsg = "$planName subscribed — paid from your wallet balance."
                 load()
             } catch (e: ApiException) {
+                if (e.code == "wallet_reservation_expired") {
+                    // The server guarantees this attempt never debited/activated;
+                    // allow the next tap to start with a fresh purchase key.
+                    pendingSubscribeKeys = pendingSubscribeKeys - planId
+                }
                 loyaltyMsg = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 loyaltyMsg = friendlyNetworkError(e)
@@ -279,8 +287,13 @@ fun WalletScreen(onBack: () -> Unit) {
                                         color = Color(0xFF756B78),
                                     )
                                 }
-                                if (me.subscription?.planId == plan.id) {
-                                    Text("Current plan", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF756B78))
+                                if (me.subscription != null) {
+                                    Text(
+                                        if (me.subscription.planId == plan.id) "Current plan" else "Plan already active",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF756B78),
+                                    )
                                 } else {
                                     TextButton(enabled = !loyaltyBusy, onClick = { subscribe(plan.id, plan.name) }) {
                                         Text("Subscribe", fontWeight = FontWeight.Bold, color = Maroon)

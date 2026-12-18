@@ -2,6 +2,7 @@ package com.foodbuzz.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -26,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +45,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.ChatMessage
+import com.foodbuzz.data.ChatVendor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -53,40 +57,86 @@ private fun chatRoleLabel(role: String): String = when (role) {
     else -> role
 }
 
+@Composable
+private fun ChatTargetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) Maroon else Color.White)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) Color.White else Color(0xFF4A4450),
+            maxLines = 1,
+        )
+    }
+}
+
 /**
  * Full-screen order chat host (Item 7). [targetId] is a single order id, a
  * sub-order id (vendor thread), or a parent (multi-vendor) order id
  * (delivery thread for customer/rider/admin; restaurants use their sub id).
  * Null hides the dialog. Rendered as a Dialog so host screens need no
- * navigation changes: polls every 5s while open AND resumed (AI1 M5),
- * sends append immediately (deduped by id). [note] optionally discloses
- * the conversation/privacy model under the header (P5).
+ * navigation changes: polls every 5s while open AND this workspace is
+ * active AND resumed (AI1 M5/P5), sends append immediately (deduped by id),
+ * and for a merged parent conversation lets the customer/rider reply either
+ * to delivery updates or privately to a specific vendor thread.
+ * [note] optionally discloses the conversation/privacy model under the
+ * header (P5).
  */
 @Composable
-fun OrderChatDialog(targetId: String?, orderCode: String, onDismiss: () -> Unit, note: String? = null) {
-    if (targetId == null) return
+fun OrderChatDialog(
+    targetId: String?,
+    orderCode: String,
+    onDismiss: () -> Unit,
+    note: String? = null,
+    isActive: Boolean = true,
+) {
+    // Hidden preserved workspaces keep the dialog out of composition and
+    // cancel its poll. When the workspace becomes active again it reloads.
+    if (targetId == null || !isActive) return
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        OrderChatScreen(targetId = targetId, orderCode = orderCode, onBack = onDismiss, note = note)
+        OrderChatScreen(
+            targetId = targetId,
+            orderCode = orderCode,
+            onBack = onDismiss,
+            note = note,
+            isActive = isActive,
+        )
     }
 }
 
 @Composable
-fun OrderChatScreen(targetId: String, orderCode: String, onBack: () -> Unit, note: String? = null) {
+fun OrderChatScreen(
+    targetId: String,
+    orderCode: String,
+    onBack: () -> Unit,
+    note: String? = null,
+    isActive: Boolean = true,
+) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var messages by remember(targetId) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var vendors by remember(targetId) { mutableStateOf<List<ChatVendor>>(emptyList()) }
+    var selectedVendorOrderId by remember(targetId) { mutableStateOf<String?>(null) }
     var loading by remember(targetId) { mutableStateOf(true) }
     var error by remember(targetId) { mutableStateOf<String?>(null) }
     var input by remember(targetId) { mutableStateOf("") }
     var sending by remember(targetId) { mutableStateOf(false) }
     var hasLoaded by remember(targetId) { mutableStateOf(false) }
-    // AI1 M3: retained client send key for the current draft text; reused
-    // across ambiguous retries until the server confirms the message.
+    // AI1 M3: retained client send key for the current draft text/thread;
+    // reused across ambiguous retries until the server confirms the message.
     var pendingClientId by remember(targetId) { mutableStateOf<String?>(null) }
     var pendingClientText by remember(targetId) { mutableStateOf("") }
+    var pendingClientVendorId by remember(targetId) { mutableStateOf<String?>(null) }
+    val isActiveNow = rememberUpdatedState(isActive)
 
     fun appendFresh(fresh: List<ChatMessage>) {
         if (fresh.isEmpty()) return
@@ -94,15 +144,27 @@ fun OrderChatScreen(targetId: String, orderCode: String, onBack: () -> Unit, not
         messages = messages + fresh.filter { it.id !in known }
     }
 
-    // AI1 M5: poll only while RESUMED (repeatOnLifecycle cancels the loop
-    // and any in-flight fetch when backgrounded); composite cursor (M4)
-    // passes the last message id so same-millisecond neighbours survive.
+    fun applyVendors(fresh: List<ChatVendor>) {
+        vendors = fresh
+        val selected = selectedVendorOrderId
+        if (selected != null && fresh.none { it.vendorOrderId == selected }) {
+            selectedVendorOrderId = null
+        }
+    }
+
+    // AI1 M5/P5: poll only while this workspace is active AND RESUMED
+    // (repeatOnLifecycle cancels the loop and any in-flight fetch when
+    // hidden in a preserved workspace or backgrounded); composite cursor
+    // (M4) passes the last message id so same-millisecond neighbours survive.
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(targetId, lifecycleOwner) {
+    LaunchedEffect(targetId, lifecycleOwner, isActive) {
+        if (!isActive) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (!hasLoaded) {
                 try {
-                    messages = ApiClient.fetchChatMessages(targetId, after = 0L)
+                    val snapshot = ApiClient.fetchChatMessages(targetId, after = 0L)
+                    messages = snapshot.messages
+                    applyVendors(snapshot.vendors)
                     error = null
                     hasLoaded = true
                 } catch (e: ApiException) {
@@ -114,17 +176,38 @@ fun OrderChatScreen(targetId: String, orderCode: String, onBack: () -> Unit, not
                 } finally {
                     loading = false
                 }
-            }
-            while (true) {
-                delay(5_000L)
+            } else {
+                // Returning to this workspace/resume: refresh immediately
+                // using the existing cursor so new messages appear at once.
                 try {
                     val last = messages.lastOrNull()
-                    val fresh = ApiClient.fetchChatMessages(
+                    val snapshot = ApiClient.fetchChatMessages(
                         targetId,
                         after = last?.createdAt ?: 0L,
                         afterId = last?.id ?: "",
                     )
-                    appendFresh(fresh)
+                    applyVendors(snapshot.vendors)
+                    appendFresh(snapshot.messages)
+                    error = null
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Keep the loaded conversation on a failed refresh.
+                }
+            }
+            while (isActiveNow.value) {
+                delay(5_000L)
+                if (!isActiveNow.value) break
+                try {
+                    val last = messages.lastOrNull()
+                    val snapshot = ApiClient.fetchChatMessages(
+                        targetId,
+                        after = last?.createdAt ?: 0L,
+                        afterId = last?.id ?: "",
+                    )
+                    applyVendors(snapshot.vendors)
+                    appendFresh(snapshot.messages)
+                    error = null
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -141,23 +224,35 @@ fun OrderChatScreen(targetId: String, orderCode: String, onBack: () -> Unit, not
         }
     }
 
+    val selectedVendor = vendors.firstOrNull { it.vendorOrderId == selectedVendorOrderId }
+
     fun send() {
         val text = input.trim()
         if (text.isEmpty() || sending) return
         sending = true
-        val clientId = if (pendingClientId != null && pendingClientText == text) {
+        val vendorTarget = selectedVendorOrderId
+        val clientId = if (
+            pendingClientId != null && pendingClientText == text && pendingClientVendorId == vendorTarget
+        ) {
             pendingClientId!!
         } else {
             java.util.UUID.randomUUID().toString().also {
                 pendingClientId = it
                 pendingClientText = text
+                pendingClientVendorId = vendorTarget
             }
         }
         scope.launch {
             try {
-                val sent = ApiClient.sendChatMessage(targetId, text, clientId)
+                val sent = ApiClient.sendChatMessage(
+                    targetId = targetId,
+                    body = text,
+                    clientMessageId = clientId,
+                    vendorOrderId = vendorTarget,
+                )
                 pendingClientId = null
                 pendingClientText = ""
+                pendingClientVendorId = null
                 appendFresh(listOf(sent))
                 input = ""
                 error = null
@@ -197,6 +292,38 @@ fun OrderChatScreen(targetId: String, orderCode: String, onBack: () -> Unit, not
                     }
                 }
             }
+            if (vendors.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    Text(
+                        if (selectedVendor != null) {
+                            "Replying privately to ${selectedVendor.restaurantName?.takeIf { it.isNotBlank() } ?: "restaurant"}"
+                        } else {
+                            "Replying to delivery updates"
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF756B78),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ChatTargetChip(
+                            label = "Delivery updates",
+                            selected = selectedVendorOrderId == null,
+                            onClick = { selectedVendorOrderId = null },
+                        )
+                        vendors.forEach { vendor ->
+                            ChatTargetChip(
+                                label = vendor.restaurantName?.takeIf { it.isNotBlank() } ?: "Restaurant",
+                                selected = selectedVendorOrderId == vendor.vendorOrderId,
+                                onClick = { selectedVendorOrderId = vendor.vendorOrderId },
+                            )
+                        }
+                    }
+                }
+            }
             ErrorText(error)
             if (loading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -219,6 +346,8 @@ fun OrderChatScreen(targetId: String, orderCode: String, onBack: () -> Unit, not
                 ) {
                     items(messages, key = { it.id }) { message ->
                         val mine = message.isMine
+                        val vendorThread = message.threadKind == "vendor" && !message.vendorOrderId.isNullOrBlank()
+                        val vendorLabel = message.vendorName?.takeIf { it.isNotBlank() } ?: "Restaurant"
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
@@ -238,10 +367,27 @@ fun OrderChatScreen(targetId: String, orderCode: String, onBack: () -> Unit, not
                             }
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                "${chatRoleLabel(message.senderRole)} · ${formatTime(message.createdAt)}",
+                                listOfNotNull(
+                                    chatRoleLabel(message.senderRole),
+                                    if (vendorThread) "Private · $vendorLabel" else null,
+                                    formatTime(message.createdAt),
+                                ).joinToString(" · "),
                                 fontSize = 11.sp,
                                 color = Color(0xFF756B78),
                             )
+                            if (vendorThread && selectedVendorOrderId != message.vendorOrderId) {
+                                Text(
+                                    "↩ Reply privately to $vendorLabel",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Maroon,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { selectedVendorOrderId = message.vendorOrderId }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -255,7 +401,16 @@ fun OrderChatScreen(targetId: String, orderCode: String, onBack: () -> Unit, not
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Type a message…") },
+                    placeholder = {
+                        Text(
+                            when {
+                                selectedVendor != null ->
+                                    "Message ${selectedVendor.restaurantName?.takeIf { it.isNotBlank() } ?: "restaurant"} privately…"
+                                vendors.isNotEmpty() -> "Message delivery updates…"
+                                else -> "Type a message…"
+                            },
+                        )
+                    },
                     maxLines = 3,
                 )
                 Box(

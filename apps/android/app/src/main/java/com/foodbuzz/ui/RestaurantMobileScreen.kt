@@ -248,6 +248,9 @@ fun RestaurantMobileScreen(
     // switches, and transition follow-ups can never overlap or resurrect
     // stale lists over a newer transition response.
     val ordersGate = remember { OrderSyncGate() }
+    // AI1 L5: grocery orders have their own gated loader so the 10s poll /
+    // initial load / manual refresh can never overwrite a transition update.
+    val groceryOrdersGate = remember { OrderSyncGate() }
 
     suspend fun loadOrders(supersede: Boolean = false) {
         val filter = if (showHistory) "history" else "active"
@@ -260,7 +263,7 @@ fun RestaurantMobileScreen(
                 filter == if (showHistory) "history" else "active"
             ) {
                 orders = fresh
-                if (filter == "active") activeOrdersCount = fresh.size
+                if (filter == "active") activeOrdersCount = fresh.size else deliveredTotal = fresh.size
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -271,30 +274,55 @@ fun RestaurantMobileScreen(
         }
     }
 
+    suspend fun loadGroceryOrders(supersede: Boolean = false) {
+        val token = groceryOrdersGate.tryBegin(supersede = supersede) ?: return
+        try {
+            val fresh = ApiClient.fetchPartnerOrders("all")
+            if (groceryOrdersGate.isCurrent(token)) groceryOrders = fresh
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Keep the current grocery board on poll/refresh failure.
+        } finally {
+            groceryOrdersGate.finish(token)
+        }
+    }
+
     suspend fun loadAll() {
         error = null
+        val filterAtStart = if (showHistory) "history" else "active"
+        // AI1 L5: gate the whole-screen load's board snapshot too so a
+        // transition or filter switch during the parallel fetch cannot be
+        // overwritten by a stale board result.
+        val boardToken = ordersGate.tryBegin(supersede = true) ?: return
         try {
             // Independent fetches in parallel; the active-orders count is
             // derived from the already-fetched active list (no duplicate call).
             coroutineScope {
                 val restD = async { ApiClient.fetchPartnerRestaurant() }
-                val ordersD = async { runCatching { ApiClient.fetchPartnerOrders(if (showHistory) "history" else "active") } }
+                val ordersD = async { runCatching { ApiClient.fetchPartnerOrders(filterAtStart) } }
                 val historyD = async { runCatching { ApiClient.fetchPartnerOrders("history") } }
                 val menuD = async { runCatching { ApiClient.fetchPartnerMenu() } }
                 val couponsD = async { runCatching { ApiClient.fetchPartnerCoupons() } }
                 restaurant = restD.await()
                 if (restaurant?.businessType == "grocery") {
-                    runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+                    loadGroceryOrders(supersede = true)
                     runCatching { groceryToday = ApiClient.fetchPartnerReports(1) }
                     runCatching { groceryReports = ApiClient.fetchPartnerReports(groceryReportDays) }
                 }
                 notPartner = false
                 loading = false
-                ordersD.await().onSuccess {
-                    orders = it
-                    if (!showHistory) activeOrdersCount = it.size
+                ordersD.await().onSuccess { fresh ->
+                    if (ordersGate.isCurrent(boardToken) &&
+                        filterAtStart == if (showHistory) "history" else "active"
+                    ) {
+                        orders = fresh
+                        if (filterAtStart == "active") activeOrdersCount = fresh.size
+                    }
                 }
-                historyD.await().onSuccess { deliveredTotal = it.size }
+                historyD.await().onSuccess { fresh ->
+                    if (ordersGate.isCurrent(boardToken)) deliveredTotal = fresh.size
+                }
                 menuD.await().onSuccess { pm ->
                     menuItems = pm.items
                     categories = pm.categories
@@ -307,6 +335,7 @@ fun RestaurantMobileScreen(
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load your business"
         } finally {
+            ordersGate.finish(boardToken)
             loading = false
         }
     }
@@ -329,9 +358,7 @@ fun RestaurantMobileScreen(
                 if (restaurant != null) {
                     loadOrders()
                     if (restaurant?.businessType == "grocery") {
-                        // AI1 L4: never swallow CancellationException.
-                        runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
-                            .onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }
+                        loadGroceryOrders()
                     }
                 }
             }
@@ -351,19 +378,33 @@ fun RestaurantMobileScreen(
                     riderName = riderName,
                     riderPhone = riderPhone,
                 )
+                if (restaurant?.businessType == "grocery") {
+                    groceryOrdersGate.noteLocalUpdate()
+                    groceryOrders = groceryOrders.map { if (it.id == updated.id) updated else it }
+                }
                 // Apply the transition response immediately (no sequential
                 // refetch): accept/prep/ready/pickup show at once, terminal
                 // orders leave the active board, and any poll fetch that
                 // started earlier is discarded instead of overwriting this.
-                ordersGate.noteLocalUpdate()
-                orders = if (!wasHistoryView && isTerminalOrderStatus(updated.status)) {
-                    orders.filter { it.id != updated.id }
+                // AI1 L2: if the Active/History toggle changed while the
+                // transition was in flight, reload the currently displayed
+                // view instead of mutating it with old-view logic.
+                val wasPresent = orders.any { it.id == updated.id }
+                val nextOrders = applyPartnerTransitionToOrders(
+                    orders = orders,
+                    updated = updated,
+                    wasHistoryView = wasHistoryView,
+                    showHistory = showHistory,
+                )
+                if (nextOrders == null) {
+                    loadOrders(supersede = true)
                 } else {
-                    orders.map { if (it.id == updated.id) updated else it }
-                }
-                if (!wasHistoryView) activeOrdersCount = orders.size
-                if (restaurant?.businessType == "grocery") {
-                    groceryOrders = groceryOrders.map { if (it.id == updated.id) updated else it }
+                    ordersGate.noteLocalUpdate()
+                    orders = nextOrders
+                    if (!wasHistoryView) {
+                        activeOrdersCount = orders.size
+                        if (wasPresent && isTerminalOrderStatus(updated.status)) deliveredTotal += 1
+                    }
                 }
             } catch (e: ApiException) {
                 error = when (e.code) {
@@ -1058,6 +1099,7 @@ fun RestaurantMobileScreen(
                             orders.forEach { order ->
                                 PartnerOrderCard(
                                     order = order,
+                                    isActive = isActive,
                                     busy = busyId == order.id,
                                     riderName = riderInputs[order.id]?.first ?: order.restaurantRiderName.orEmpty(),
                                     riderPhone = riderInputs[order.id]?.second ?: order.restaurantRiderPhone.orEmpty(),
@@ -1104,6 +1146,7 @@ fun RestaurantMobileScreen(
                                 shopName = rest.name,
                                 shopImageUrl = rest.imageUrl,
                                 isOpen = rest.isOpen,
+                                isActive = isActive,
                                 onToggleOpen = { setOpen(it) },
                                 commissionPercent = rest.commissionPercent,
                                 deliveryMode = rest.deliveryMode,
@@ -1123,13 +1166,10 @@ fun RestaurantMobileScreen(
                             GroceryOrdersScreen(
                                 orders = groceryOrders,
                                 busyId = busyId,
+                                isActive = isActive,
                                 onAction = { orderId, action -> transition(orderId, action) },
                                 onAssignRider = { orderId, name, phone -> transition(orderId, "assign-rider", name, phone) },
-                                onRefresh = {
-                                    scope.launch {
-                                        runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
-                                    }
-                                },
+                                onRefresh = { scope.launch { loadGroceryOrders(supersede = true) } },
                             )
                         }
                         isGroceryShop && tab == 2 -> item {
@@ -2193,6 +2233,7 @@ internal fun PartnerOrderCard(
     // strip, View Details + primary action buttons. Default false keeps the
     // Restaurant Partner card rendering unchanged.
     groceryStyle: Boolean = false,
+    isActive: Boolean = true,
 ) {
     val context = LocalContext.current
     var showChat by remember { mutableStateOf(false) }
@@ -2620,6 +2661,7 @@ internal fun PartnerOrderCard(
                     orderCode = order.orderCode,
                     onDismiss = { showChat = false },
                     note = "Private thread with the customer for this order.",
+                    isActive = isActive,
                 )
             }
             if (order.status == "placed" && awaitingPayment) {

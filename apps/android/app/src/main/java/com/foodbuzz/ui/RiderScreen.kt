@@ -85,6 +85,7 @@ import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 internal fun deviceLastLocation(context: Context): Pair<Double, Double>? {
     val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
@@ -261,15 +262,26 @@ fun RiderScreen(
     }
 
     // Hybrid assignment offers: fetch now + every 15s while this workspace is
-    // the active layer; the 1s ticks drive the countdown locally.
-    LaunchedEffect(rider?.id, isActive) {
+    // the active layer AND RESUMED (hidden preserved workspaces or a
+    // backgrounded app cancel the loop + any in-flight fetch); the 1s ticks
+    // drive the countdown locally.
+    val offerLifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(rider?.id, isActive, offerLifecycleOwner) {
         if (rider?.id == null || !isActive) return@LaunchedEffect
-        while (true) {
-            runCatching { offers = ApiClient.fetchRiderOffers() }
-            offerNowMs = System.currentTimeMillis()
-            repeat(15) {
-                delay(1000)
+        offerLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                try {
+                    offers = ApiClient.fetchRiderOffers()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Keep the current offer list; the next 15s tick retries.
+                }
                 offerNowMs = System.currentTimeMillis()
+                repeat(15) {
+                    delay(1000)
+                    offerNowMs = System.currentTimeMillis()
+                }
             }
         }
     }
@@ -1312,6 +1324,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             targetId = if (showChat) orderId else null,
                             orderCode = current.orderCode,
                             onDismiss = { showChat = false },
+                            isActive = isActive,
                         )
 
                         // ── Map card (existing MapLibre view + real coordinates) ──

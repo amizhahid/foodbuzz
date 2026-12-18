@@ -128,6 +128,28 @@ internal fun derivedParentStatus(currentParentStatus: String, subStatuses: List<
 }
 
 /**
+ * Apply a partner board transition response to the currently displayed
+ * order list (L2). Returns null when the Active/History filter switched
+ * while the transition was in flight: the caller must reload the newly
+ * displayed view instead of mutating it with the old view's logic.
+ * For an active view, terminal transitions remove the order from the
+ * active board; every other same-view update patches it in place.
+ */
+internal fun applyPartnerTransitionToOrders(
+    orders: List<Order>,
+    updated: Order,
+    wasHistoryView: Boolean,
+    showHistory: Boolean,
+): List<Order>? {
+    if (wasHistoryView != showHistory) return null
+    return if (!wasHistoryView && isTerminalOrderStatus(updated.status)) {
+        orders.filter { it.id != updated.id }
+    } else {
+        orders.map { if (it.id == updated.id) updated else it }
+    }
+}
+
+/**
  * Apply a sub-order transition response to a rider parent [bundle]
  * in place (no refetch): patches the sub's meta + full sub-order and
  * re-derives the parent status exactly as the server does after the

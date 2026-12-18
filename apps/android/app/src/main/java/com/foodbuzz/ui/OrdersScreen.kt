@@ -1087,6 +1087,7 @@ fun OrderDetailScreen(
                             note = if (reorderTargetId(current) != current.id) {
                                 "Shared delivery updates appear here. Each restaurant replies in its own private thread."
                             } else null,
+                            isActive = isActive,
                         )
                     }
 

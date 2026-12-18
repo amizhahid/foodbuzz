@@ -874,6 +874,14 @@ data class LoyaltyRedeemResult(
     val replayed: Boolean,
 )
 
+/** One replyable private vendor thread in a merged parent order chat. */
+data class ChatVendor(
+    val vendorOrderId: String,
+    val restaurantId: String,
+    val restaurantName: String?,
+    val status: String,
+)
+
 /** One in-app order-chat message (Item 7). [targetId] is a single order id or a parent order id. */
 data class ChatMessage(
     val id: String,
@@ -883,6 +891,18 @@ data class ChatMessage(
     val body: String,
     val createdAt: Long,
     val isMine: Boolean,
+    /** delivery | vendor | order — which thread this message was posted to. */
+    val threadKind: String = "order",
+    val threadId: String = "",
+    /** Sub-order id when [threadKind] is vendor; null for delivery/legacy threads. */
+    val vendorOrderId: String? = null,
+    val vendorName: String? = null,
+)
+
+/** A chat poll/read result: messages plus reply targets for merged parent chats. */
+data class ChatFetchResult(
+    val messages: List<ChatMessage>,
+    val vendors: List<ChatVendor>,
 )
 
 /**
@@ -2160,17 +2180,38 @@ object ApiClient {
         body = json.optString("body"),
         createdAt = json.optLong("createdAt"),
         isMine = json.optBoolean("isMine"),
+        threadKind = json.optStr("threadKind") ?: "order",
+        threadId = json.optStr("threadId") ?: "",
+        vendorOrderId = json.optStr("vendorOrderId"),
+        vendorName = json.optStr("vendorName"),
     )
 
-    suspend fun fetchChatMessages(targetId: String, after: Long = 0L, afterId: String = ""): List<ChatMessage> {
-        val items = request("/v1/chat/$targetId/messages?after=$after&afterId=$afterId&limit=100", auth = true)
-            .optJSONArray("messages") ?: JSONArray()
-        return List(items.length()) { i -> parseChatMessage(items.optJSONObject(i) ?: JSONObject()) }
+    private fun parseChatVendor(json: JSONObject): ChatVendor = ChatVendor(
+        vendorOrderId = json.optStr("vendorOrderId") ?: "",
+        restaurantId = json.optStr("restaurantId") ?: "",
+        restaurantName = json.optStr("restaurantName"),
+        status = json.optStr("status") ?: "",
+    )
+
+    suspend fun fetchChatMessages(targetId: String, after: Long = 0L, afterId: String = ""): ChatFetchResult {
+        val json = request("/v1/chat/$targetId/messages?after=$after&afterId=$afterId&limit=100", auth = true)
+        val items = json.optJSONArray("messages") ?: JSONArray()
+        val messages = List(items.length()) { i -> parseChatMessage(items.optJSONObject(i) ?: JSONObject()) }
+        val vendorItems = json.optJSONArray("vendors") ?: JSONArray()
+        val vendors = List(vendorItems.length()) { i -> parseChatVendor(vendorItems.optJSONObject(i) ?: JSONObject()) }
+            .filter { it.vendorOrderId.isNotBlank() }
+        return ChatFetchResult(messages = messages, vendors = vendors)
     }
 
-    suspend fun sendChatMessage(targetId: String, body: String, clientMessageId: String? = null): ChatMessage {
+    suspend fun sendChatMessage(
+        targetId: String,
+        body: String,
+        clientMessageId: String? = null,
+        vendorOrderId: String? = null,
+    ): ChatMessage {
         val payload = JSONObject().put("body", body)
         if (clientMessageId != null) payload.put("clientMessageId", clientMessageId)
+        if (!vendorOrderId.isNullOrBlank()) payload.put("vendorOrderId", vendorOrderId)
         val json = request(
             "/v1/chat/$targetId/messages", "POST",
             payload, auth = true,

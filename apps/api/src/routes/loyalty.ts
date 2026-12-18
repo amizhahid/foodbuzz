@@ -9,7 +9,7 @@ import {
   redeemValuePoisha,
   redeemablePoints,
 } from "../lib/loyalty";
-import { debitStatement, ensureWalletAccount, reserveWalletFunds } from "../lib/wallet";
+import { debitStatement, ensureWalletAccount, releaseReservation, reserveWalletFunds } from "../lib/wallet";
 
 // Loyalty & subscriptions (Item 8, v1).
 //   GET  /v1/loyalty/me     points balance (derived), active subscription, history, plans
@@ -174,6 +174,14 @@ app.post("/subscribe", async (c) => {
   if (!plan) return c.json({ error: "plan_not_found" }, 404);
 
   const now = Date.now();
+  // Expiry is lazy but purchase concurrency is serialized by the partial
+  // unique index: at most one row may be status='active' per customer.
+  await db.prepare(
+    "UPDATE user_subscriptions SET status = 'expired', updated_at = ? WHERE user_id = ? AND status = 'active' AND ends_at <= ?",
+  ).bind(now, user.id, now).run();
+  const active = await activeSubscription(db, user.id, now);
+  if (active) return c.json({ error: "active_subscription_exists", subscription: serializeSubscription(active) }, 409);
+
   const reservation = await reserveWalletFunds(db, user.id, plan.price_poisha, {
     idempotencyKey: `subscription:${idempotencyKey}`,
   });
@@ -181,14 +189,39 @@ app.post("/subscribe", async (c) => {
 
   const subscriptionId = randomId();
   const endsAt = now + plan.duration_days * DAY_MS;
-  await db.batch([
-    debitStatement(db, user.id, reservation.reservationId, plan.price_poisha, {}),
-    db
+  try {
+    await db.batch([
+      debitStatement(db, user.id, reservation.reservationId, plan.price_poisha, {}),
+      db
+        .prepare(
+          "INSERT INTO user_subscriptions (id, user_id, plan_id, status, starts_at, ends_at, purchase_key, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)",
+        )
+        .bind(subscriptionId, user.id, plan.id, now, endsAt, idempotencyKey, now, now),
+    ]);
+  } catch (e) {
+    // Same-key concurrent winner: report its original purchase as a replay.
+    const winner = await db
       .prepare(
-        "INSERT INTO user_subscriptions (id, user_id, plan_id, status, starts_at, ends_at, purchase_key, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)",
+        `SELECT s.id, s.plan_id, p.name AS plan_name, s.starts_at, s.ends_at, p.earn_multiplier_x100, p.free_delivery_waived
+         FROM user_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
+         WHERE s.user_id = ? AND s.purchase_key = ?`,
       )
-      .bind(subscriptionId, user.id, plan.id, now, endsAt, idempotencyKey, now, now),
-  ]);
+      .bind(user.id, idempotencyKey)
+      .first<ActiveSubRow>()
+      .catch(() => null);
+    if (winner) {
+      if (winner.plan_id !== planId) return c.json({ error: "purchase_key_conflict" }, 409);
+      return c.json({ subscription: serializeSubscription(winner), replayed: true });
+    }
+
+    // A different-key concurrent purchase can win the single-active index.
+    // Release our still-unspent hold; the debit/release triggers arbitrate
+    // safely if the batch outcome is ambiguous.
+    await releaseReservation(db, user.id, reservation.reservationId, "Subscription purchase failed").catch(() => false);
+    const current = await activeSubscription(db, user.id, Date.now()).catch(() => null);
+    if (current) return c.json({ error: "active_subscription_exists", subscription: serializeSubscription(current) }, 409);
+    throw e;
+  }
   return c.json({
     subscription: {
       id: subscriptionId,

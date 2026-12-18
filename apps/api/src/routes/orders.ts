@@ -1855,6 +1855,10 @@ export interface ParentOrderRow {
   scheduled_at: number | null;
   placed_at: number;
   updated_at: number;
+  delivered_at?: number | null;
+  loyalty_points_earned?: number | null;
+  delivered_actor_type?: string | null;
+  delivered_actor_id?: string | null;
 }
 
 export async function loadParentOrder(db: D1Database, parentId: string): Promise<ParentOrderRow | null> {
