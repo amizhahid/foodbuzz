@@ -154,7 +154,13 @@ jobs:
           set -euo pipefail
           test -n "${CLOUDFLARE_API_TOKEN:-}" || { echo "::error::Missing Cloudflare API token."; exit 1; }
           test -n "${CLOUDFLARE_ACCOUNT_ID:-}" || { echo "::error::Missing Cloudflare account ID."; exit 1; }
-          npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging
+          migration_output="$(npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging 2>&1)"
+          printf '%s\n' "$migration_output"
+          if [[ "$migration_output" == *"No migrations to apply!"* ]]; then
+            export MIGRATIONS_ALREADY_APPLIED=true
+          else
+            export MIGRATIONS_ALREADY_APPLIED=false
+          fi
           npx wrangler d1 time-travel info foodbuzz-db-staging --env staging
 
       - name: Audit staging secret names only (read-only)
@@ -238,13 +244,20 @@ jobs:
           created={("table",name) for name in ("order_messages","loyalty_ledger","subscription_plans","user_subscriptions","loyalty_backfill_cursors")}
           created |= {("index",name) for name in ("idx_order_messages_order","idx_order_messages_parent","idx_order_messages_client_order","idx_order_messages_client_parent","idx_loyalty_source","idx_loyalty_user_created","idx_loyalty_order","idx_loyalty_parent","idx_subscription_purchase_key","idx_user_subscriptions_user_status","idx_orders_loyalty_recovery","idx_parent_orders_loyalty_recovery","idx_user_one_active_subscription")}
           created |= {("trigger",name) for name in ("wallet_ledger_debit_requires_active_reservation","wallet_ledger_release_requires_open_reservation","user_subscription_requires_wallet_debit")}
-          conflicts=sorted(created & found)
+          already_applied = __import__("os").environ.get("MIGRATIONS_ALREADY_APPLIED") == "true"
           print("Core prerequisite tables:", ", ".join(sorted(name for typ,name in found if typ=="table" and (typ,name) in required)))
           if missing:
               raise SystemExit("Missing pre-existing core tables: "+", ".join(name for typ,name in missing))
-          if conflicts:
-              raise SystemExit("Objects from pending migrations already exist (possible partial application): "+", ".join(f"{typ}:{name}" for typ,name in conflicts))
-          print("No partial objects from migrations 0027-0032 detected.")
+          if already_applied:
+              absent=sorted(created-found)
+              if absent:
+                  raise SystemExit("Migration ledger says applied but schema objects are missing: "+", ".join(f"{typ}:{name}" for typ,name in absent))
+              print("All expected objects from migrations 0027-0032 are present.")
+          else:
+              conflicts=sorted(created & found)
+              if conflicts:
+                  raise SystemExit("Objects from pending migrations already exist (possible partial application): "+", ".join(f"{typ}:{name}" for typ,name in conflicts))
+              print("No partial objects from migrations 0027-0032 detected.")
           PY
 
           # Check core columns required by the pending SQL and reject partial
@@ -277,16 +290,20 @@ jobs:
           rows=(data.get("result") or [{}])[0].get("results", [])
           if len(rows) != 2:
               raise SystemExit("D1 migration safety query returned an unexpected result shape.")
+          import os
+          already_applied=os.environ.get("MIGRATIONS_ALREADY_APPLIED") == "true"
           failures=[]
           for row in rows:
               name=row.get("check_name")
               count=int(row.get("issue_count",-1))
               print(f"{name}: {count}")
-              if count != 0:
-                  failures.append(name)
+              expected=10 if already_applied and name=="partial_0027_or_0031_columns" else 0
+              if count != expected:
+                  failures.append(f"{name} (expected {expected}, got {count})")
           if failures:
               raise SystemExit("Migration preflight failed: "+", ".join(failures))
-          print("Preflight confirms the core schema is ready for pending migrations 0027-0032.")
+          state="fully applied" if already_applied else "ready for pending migrations"
+          print("Preflight confirms the core schema is "+state+" for migrations 0027-0032.")
           PY
 
   apply-staging:
