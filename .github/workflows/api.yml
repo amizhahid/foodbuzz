@@ -188,69 +188,97 @@ jobs:
           EXPECTED_D1_ID: "24c0ac24-ac14-4427-8fbe-d760d006fe50"
         run: |
           set -euo pipefail
-          python3 - <<'PY' > /tmp/staging-preflight.json
-          import json
-          sql = """WITH required_tables(name) AS (
-            VALUES ('wallet_ledger'), ('user_subscriptions'), ('subscription_plans'), ('orders'), ('parent_orders')
-          ), missing_tables AS (
-            SELECT name FROM required_tables
-            EXCEPT SELECT name FROM sqlite_master WHERE type='table'
-          ), duplicate_subscriptions AS (
-            SELECT user_id FROM user_subscriptions WHERE status='active'
-            GROUP BY user_id HAVING COUNT(*) > 1
-          )
-          SELECT 'missing_required_tables' AS check_name, COUNT(*) AS issue_count FROM missing_tables
-          UNION ALL
-          SELECT 'duplicate_active_subscriptions', COUNT(*) FROM duplicate_subscriptions
-          UNION ALL
-          SELECT 'wallet_ledger_required_columns', (
-            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('kind'), ('source_key'), ('reservation_id'), ('amount_poisha')))
-            WHERE name NOT IN (SELECT name FROM pragma_table_info('wallet_ledger'))
-          )
-          UNION ALL
-          SELECT 'user_subscriptions_required_columns', (
-            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('user_id'), ('status'), ('plan_id'), ('purchase_key')))
-            WHERE name NOT IN (SELECT name FROM pragma_table_info('user_subscriptions'))
-          )
-          UNION ALL
-          SELECT 'subscription_plans_required_columns', (
-            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('price_poisha')))
-            WHERE name NOT IN (SELECT name FROM pragma_table_info('subscription_plans'))
-          )
-          UNION ALL
-          SELECT 'orders_required_columns', (
-            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('status')))
-            WHERE name NOT IN (SELECT name FROM pragma_table_info('orders'))
-          )
-          UNION ALL
-          SELECT 'parent_orders_required_columns', (
-            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('status')))
-            WHERE name NOT IN (SELECT name FROM pragma_table_info('parent_orders'))
-          );"""
-          print(json.dumps({"sql": sql}))
-          PY
-          response="$(curl --silent --show-error --fail-with-body --max-time 30 \
-            --request POST \
-            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            --header "Content-Type: application/json" \
-            --data-binary @/tmp/staging-preflight.json \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$EXPECTED_D1_ID/query")"
-          python3 -c '
+          endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$EXPECTED_D1_ID/query"
+          query() {
+            local sql="$1" output="$2" status
+            python3 - "$sql" > /tmp/staging-query.json <<'PY'
           import json, sys
-          payload = json.loads(sys.stdin.read())
-          if payload.get("success") is not True:
-              raise SystemExit("Cloudflare D1 read-only query failed.")
-          results = payload.get("result") or []
-          rows = results[0].get("results", []) if results else []
+          print(json.dumps({"sql": sys.argv[1], "params": []}))
+          PY
+            status="$(curl --silent --show-error --max-time 30 --output "$output" --write-out '%{http_code}' \
+              --request POST \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              --header "Content-Type: application/json" \
+              --data-binary @/tmp/staging-query.json "$endpoint")"
+            if [[ "$status" != "200" ]]; then
+              echo "::error::Read-only D1 query failed with HTTP $status."
+              python3 - "$output" <<'PY'
+          import json, sys
+          try:
+              data = json.load(open(sys.argv[1], encoding="utf-8"))
+              errors = data.get("errors") or []
+              for error in errors:
+                  print("Cloudflare D1 error code:", error.get("code", "unknown"))
+                  print("Cloudflare D1 error message:", error.get("message", "unavailable"))
+          except Exception:
+              print("Cloudflare D1 returned a non-JSON error response.")
+          PY
+              return 1
+            fi
+            python3 - "$output" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          if data.get("success") is not True:
+              raise SystemExit("Cloudflare D1 query response was not successful.")
+          PY
+          }
+
+          # First inspect sqlite_master only. Do not reference application tables until
+          # their existence is confirmed; otherwise SQLite aborts the whole query.
+          tables_sql="SELECT name FROM sqlite_master WHERE type='table' AND name IN ('wallet_ledger','user_subscriptions','subscription_plans','orders','parent_orders') ORDER BY name;"
+          query "$tables_sql" /tmp/staging-tables.json
+          python3 - /tmp/staging-tables.json <<'PY'
+          import json, sys
+          data=json.load(open(sys.argv[1], encoding="utf-8"))
+          rows=(data.get("result") or [{}])[0].get("results", [])
+          found={row.get("name") for row in rows}
+          required={"wallet_ledger","user_subscriptions","subscription_plans","orders","parent_orders"}
+          missing=sorted(required-found)
+          print("Required tables found:", ", ".join(sorted(found)) or "(none)")
+          if missing:
+              raise SystemExit("Missing required staging tables: " + ", ".join(missing))
+          PY
+
+          # Validate the exact columns needed by 0030-0032 and ensure 0031 has not
+          # already been partially applied before checking duplicate active rows.
+          safety_sql="WITH required(table_name,column_name) AS (VALUES
+            ('wallet_ledger','id'),('wallet_ledger','user_id'),('wallet_ledger','kind'),('wallet_ledger','source_key'),('wallet_ledger','reservation_id'),('wallet_ledger','amount_poisha'),
+            ('user_subscriptions','user_id'),('user_subscriptions','status'),('user_subscriptions','plan_id'),('user_subscriptions','purchase_key'),
+            ('subscription_plans','id'),('subscription_plans','price_poisha'),
+            ('orders','id'),('orders','user_id'),('orders','status'),
+            ('parent_orders','id'),('parent_orders','user_id'),('parent_orders','status')
+          ), missing_columns AS (
+            SELECT table_name || '.' || column_name AS item FROM required
+            EXCEPT SELECT m.name || '.' || p.name FROM sqlite_master AS m, pragma_table_info(m.name) AS p
+            WHERE m.type='table' AND m.name IN ('wallet_ledger','user_subscriptions','subscription_plans','orders','parent_orders')
+          ), loyalty_columns AS (
+            SELECT COUNT(*) AS present_count FROM (
+              SELECT name FROM pragma_table_info('orders') WHERE name IN ('delivered_at','loyalty_points_earned','delivered_actor_type','delivered_actor_id')
+              UNION ALL
+              SELECT name FROM pragma_table_info('parent_orders') WHERE name IN ('delivered_at','loyalty_points_earned','delivered_actor_type','delivered_actor_id')
+            )
+          ), duplicate_subscriptions AS (
+            SELECT COUNT(*) AS duplicate_users FROM (SELECT user_id FROM user_subscriptions WHERE status='active' GROUP BY user_id HAVING COUNT(*) > 1)
+          )
+          SELECT 'missing_required_columns' AS check_name, COUNT(*) AS issue_count FROM missing_columns
+          UNION ALL SELECT 'preexisting_0031_loyalty_columns', present_count FROM loyalty_columns
+          UNION ALL SELECT 'duplicate_active_subscriptions', duplicate_users FROM duplicate_subscriptions
+          UNION ALL SELECT 'preexisting_0032_unique_index', COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_user_subscriptions_one_active';"
+          query "$safety_sql" /tmp/staging-safety.json
+          python3 - /tmp/staging-safety.json <<'PY'
+          import json, sys
+          data=json.load(open(sys.argv[1], encoding="utf-8"))
+          rows=(data.get("result") or [{}])[0].get("results", [])
           if not rows:
-              raise SystemExit("D1 preflight returned no result rows.")
-          failures = []
+              raise SystemExit("D1 schema preflight returned no result rows.")
+          failures=[]
           for row in rows:
-              name, count = row.get("check_name"), int(row.get("issue_count", -1))
+              name=row.get("check_name")
+              count=int(row.get("issue_count", -1))
               print(f"{name}: {count}")
               if count != 0:
                   failures.append(name)
           if failures:
               raise SystemExit("Preflight failed: " + ", ".join(failures))
-          print("Schema and duplicate-subscription prechecks passed.")
-          ' <<< "$response"
+          print("Schema, migration-prerequisite and duplicate-subscription checks passed.")
+          PY
