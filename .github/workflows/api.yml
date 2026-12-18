@@ -12,7 +12,7 @@ on:
         required: true
   push:
     branches: [main]
-    paths: ["apps/api/**"]
+    paths: ["apps/api/**", ".github/workflows/api.yml"]
   pull_request:
     paths: ["apps/api/**", ".github/workflows/api.yml"]
 
@@ -40,7 +40,7 @@ jobs:
   verify-staging:
     name: Read-only staging identity verification
     needs: check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'verify'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'))
     runs-on: ubuntu-latest
     environment: staging
     permissions:
@@ -130,3 +130,127 @@ jobs:
             exit 1
           fi
           echo "Staging Worker health endpoint returned HTTP $status."
+
+
+      - name: Set up Wrangler for read-only staging preflight
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install API dependencies
+        run: npm ci
+        working-directory: apps/api
+
+      - name: Verify staging D1 migration state and Time Travel bookmark (read-only)
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}" || { echo "::error::Missing Cloudflare API token."; exit 1; }
+          test -n "${CLOUDFLARE_ACCOUNT_ID:-}" || { echo "::error::Missing Cloudflare account ID."; exit 1; }
+          npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging
+          npx wrangler d1 time-travel info foodbuzz-db-staging --env staging
+
+      - name: Audit staging secret names only (read-only)
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          output="$(npx wrangler secret list --name foodbuzz-api-staging --env staging --format json)"
+          python3 -c '
+          import json, os, sys
+          try:
+              data = json.loads(sys.stdin.read())
+              names = {item.get("name") for item in data if isinstance(item, dict)}
+          except Exception:
+              raise SystemExit("Could not safely parse secret-name response.")
+          if "JWT_SECRET" not in names:
+              raise SystemExit("Required staging secret JWT_SECRET is missing.")
+          if "ALLOW_DEV_OTP" in names:
+              raise SystemExit("ALLOW_DEV_OTP exists in staging; stop and review before any deployment.")
+          print("Required JWT_SECRET is present; ALLOW_DEV_OTP is absent.")
+          print("Optional secret names present: " + ", ".join(sorted(names - {"JWT_SECRET"})))
+          ' <<< "$output"
+
+      - name: Run read-only staging schema and subscription safety checks
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EXPECTED_D1_ID: "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > /tmp/staging-preflight.json
+          import json
+          sql = """WITH required_tables(name) AS (
+            VALUES ('wallet_ledger'), ('user_subscriptions'), ('subscription_plans'), ('orders'), ('parent_orders')
+          ), missing_tables AS (
+            SELECT name FROM required_tables
+            EXCEPT SELECT name FROM sqlite_master WHERE type='table'
+          ), duplicate_subscriptions AS (
+            SELECT user_id FROM user_subscriptions WHERE status='active'
+            GROUP BY user_id HAVING COUNT(*) > 1
+          )
+          SELECT 'missing_required_tables' AS check_name, COUNT(*) AS issue_count FROM missing_tables
+          UNION ALL
+          SELECT 'duplicate_active_subscriptions', COUNT(*) FROM duplicate_subscriptions
+          UNION ALL
+          SELECT 'wallet_ledger_required_columns', (
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('kind'), ('source_key'), ('reservation_id'), ('amount_poisha')))
+            WHERE name NOT IN (SELECT name FROM pragma_table_info('wallet_ledger'))
+          )
+          UNION ALL
+          SELECT 'user_subscriptions_required_columns', (
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('user_id'), ('status'), ('plan_id'), ('purchase_key')))
+            WHERE name NOT IN (SELECT name FROM pragma_table_info('user_subscriptions'))
+          )
+          UNION ALL
+          SELECT 'subscription_plans_required_columns', (
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('price_poisha')))
+            WHERE name NOT IN (SELECT name FROM pragma_table_info('subscription_plans'))
+          )
+          UNION ALL
+          SELECT 'orders_required_columns', (
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('status')))
+            WHERE name NOT IN (SELECT name FROM pragma_table_info('orders'))
+          )
+          UNION ALL
+          SELECT 'parent_orders_required_columns', (
+            SELECT COUNT(*) FROM (SELECT column1 AS name FROM (VALUES ('id'), ('user_id'), ('status')))
+            WHERE name NOT IN (SELECT name FROM pragma_table_info('parent_orders'))
+          );"""
+          print(json.dumps({"sql": sql}))
+          PY
+          response="$(curl --silent --show-error --fail-with-body --max-time 30 \
+            --request POST \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data-binary @/tmp/staging-preflight.json \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$EXPECTED_D1_ID/query")"
+          python3 -c '
+          import json, sys
+          payload = json.loads(sys.stdin.read())
+          if payload.get("success") is not True:
+              raise SystemExit("Cloudflare D1 read-only query failed.")
+          results = payload.get("result") or []
+          rows = results[0].get("results", []) if results else []
+          if not rows:
+              raise SystemExit("D1 preflight returned no result rows.")
+          failures = []
+          for row in rows:
+              name, count = row.get("check_name"), int(row.get("issue_count", -1))
+              print(f"{name}: {count}")
+              if count != 0:
+                  failures.append(name)
+          if failures:
+              raise SystemExit("Preflight failed: " + ", ".join(failures))
+          print("Schema and duplicate-subscription prechecks passed.")
+          ' <<< "$response"
