@@ -343,7 +343,8 @@ jobs:
         run: npm ci
         working-directory: apps/api
 
-      - name: Recheck exact pending migration set
+      - name: Recheck staging migration state
+        id: migration_check
         working-directory: apps/api
         shell: bash
         env:
@@ -357,10 +358,6 @@ jobs:
           import re, sys
           text=sys.argv[1]
           marker="Migrations to be applied:"
-          if marker not in text:
-              raise SystemExit("Wrangler did not report a pending-migrations section; refusing to apply.")
-          section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
-          found=set(re.findall(r"\b(00(?:27|28|29|30|31|32)_[a-z0-9_]+\.sql)\b",section))
           expected={
             "0027_restaurant_busy_mode.sql",
             "0028_order_messages.sql",
@@ -369,11 +366,29 @@ jobs:
             "0031_loyalty_delivery_intents.sql",
             "0032_single_active_subscription.sql",
           }
-          if found != expected:
-              raise SystemExit("Pending migration set differs from the six reviewed files. Found: "+", ".join(sorted(found)))
-          print("Exact six-file migration set verified.")
+          if "No migrations to apply!" in text:
+              found=set()
+          elif marker in text:
+              section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
+              found=set(re.findall(r"\b(00(?:27|28|29|30|31|32)_[a-z0-9_]+\.sql)\b",section))
+          else:
+              raise SystemExit("Wrangler migration state is unrecognized; refusing to continue.")
+          if found == expected:
+              needed="true"
+              print("Exact six-file pending migration set verified.")
+          elif not found:
+              needed="false"
+              print("All reviewed migrations are already applied; skipping reapplication.")
+          else:
+              raise SystemExit("Unexpected partial pending migration set: "+", ".join(sorted(found)))
+          print("apply_needed="+needed)
+          with open("/tmp/migration-needed","w",encoding="utf-8") as f:
+              f.write(needed)
           PY
+          echo "apply_needed=$(cat /tmp/migration-needed)" >> "$GITHUB_OUTPUT"
 
+      - name: Apply migrations to staging D1 only
+        if: steps.migration_check.outputs.apply_needed == 'true'
       - name: Apply migrations to staging D1 only
         working-directory: apps/api
         shell: bash
@@ -398,12 +413,15 @@ jobs:
           import sys
           text=sys.argv[1]
           marker="Migrations to be applied:"
-          if marker not in text:
-              raise SystemExit("Could not confirm post-migration state.")
-          section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
-          if ".sql" in section:
-              raise SystemExit("Pending migrations remain after apply; refusing to deploy.")
-          print("No pending migrations remain.")
+          if "No migrations to apply!" in text:
+              print("Wrangler confirms no pending migrations remain.")
+          elif marker in text:
+              section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
+              if ".sql" in section:
+                  raise SystemExit("Pending migrations remain after apply; refusing to deploy.")
+              print("No pending migrations remain.")
+          else:
+              raise SystemExit("Could not confirm post-migration state; refusing to deploy.")
           PY
 
       - name: Deploy approved Worker to staging only
