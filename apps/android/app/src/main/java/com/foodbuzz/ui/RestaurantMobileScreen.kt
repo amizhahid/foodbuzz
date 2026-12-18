@@ -329,7 +329,9 @@ fun RestaurantMobileScreen(
                 if (restaurant != null) {
                     loadOrders()
                     if (restaurant?.businessType == "grocery") {
+                        // AI1 L4: never swallow CancellationException.
                         runCatching { groceryOrders = ApiClient.fetchPartnerOrders("all") }
+                            .onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }
                     }
                 }
             }

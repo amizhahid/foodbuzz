@@ -153,7 +153,7 @@ fun OrdersScreen(
             if (syncGate.isCurrent(token)) {
                 orders = fresh
                 hasLoaded = true
-                if (!wasLoaded) error = null
+                error = null // AI1 L6: any successful current fetch clears a prior transient error
                 if (refreshImages) {
                     runCatching {
                         restaurantImages = ApiClient.fetchRestaurants("").associate { it.name to it.imageUrl }
@@ -586,7 +586,7 @@ fun OrderDetailScreen(
             if (syncGate.isCurrent(token)) {
                 order = fresh
                 hasLoaded = true
-                if (!wasLoaded) error = null
+                error = null // AI1 L6: any successful current fetch clears a prior transient error
                 if (fetchReview) {
                     runCatching { ownReview = ApiClient.fetchOwnReview(orderId) }
                         .onFailure { e ->

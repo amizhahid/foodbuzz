@@ -667,7 +667,11 @@ fun RiderParentDetailScreen(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+                // AI1 L7: only the current fetch may surface an error; a
+                // superseded fetch failing late must not banner over newer state.
+                if (syncGate.isCurrent(token)) {
+                    error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+                }
             } finally {
                 syncGate.finish(token)
             }
