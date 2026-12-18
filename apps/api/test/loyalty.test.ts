@@ -55,6 +55,8 @@ interface FixtureData {
   loyaltyEntries: Row[];
   plans: Row[];
   subscriptions: Row[];
+  /** Failure-injection switch: wallet conditional credit throws when true. */
+  failWalletCredit?: boolean;
 }
 
 function walletAvailable(fx: FixtureData, userId: string): number {
@@ -120,7 +122,8 @@ class FakeStmt {
       return { available: walletAvailable(this.fx, String(b[0])), reserved: 0 } as T;
     }
     if (sql.includes("FROM user_subscriptions") && sql.includes("purchase_key")) {
-      const sub = this.fx.subscriptions.find((s) => s.purchase_key === b[0]);
+      // Scoped per user (AI1 M1): binds are [userId, purchaseKey].
+      const sub = this.fx.subscriptions.find((s) => s.user_id === b[0] && s.purchase_key === b[1]);
       return (sub ? joinedSub(this.fx, sub) : null) as T | null;
     }
     if (sql.includes("AS mult")) {
@@ -174,6 +177,16 @@ class FakeStmt {
       fx.walletEntries.push({ id, user_id: userId, kind, amount_poisha: amount, source_key: sourceKey });
       return { meta: { changes: 1 } };
     }
+    if (sql.includes("INSERT INTO wallet_ledger") && sql.includes("EXISTS (SELECT 1 FROM loyalty_ledger")) {
+      // Atomic redeem wallet leg: only lands when this redeem row exists.
+      if (fx.failWalletCredit) throw new Error("injected wallet credit failure");
+      const [id, userId, amount, walletSource, , created, , redeemSource] = b as [string, string, number, string, string, number, string, string];
+      const redeemExists = fx.loyaltyEntries.some((e) => e.user_id === userId && e.kind === "redeem" && e.source_key === redeemSource);
+      const walletExists = fx.walletEntries.some((e) => e.user_id === userId && e.kind === "manual_adjustment" && e.source_key === walletSource);
+      if (!redeemExists || walletExists) return { meta: { changes: 0 } };
+      fx.walletEntries.push({ id, user_id: userId, kind: "manual_adjustment", amount_poisha: amount, source_key: walletSource, created_at: created });
+      return { meta: { changes: 1 } };
+    }
     if (sql.includes("INSERT INTO loyalty_ledger") && sql.includes("SELECT")) {
       const [id, userId, negPoints, sourceKey, created, balUser, needed] = b as [string, string, number, string, number, string, number];
       if (fx.loyaltyEntries.some((e) => e.user_id === userId && e.kind === "redeem" && e.source_key === sourceKey)) {
@@ -206,8 +219,21 @@ function makeDb(fx: FixtureData) {
   return {
     prepare: (sql: string) => new FakeStmt(fx, sql),
     batch: async (stmts: FakeStmt[]) => {
-      for (const s of stmts) s.applyRun();
-      return [];
+      // D1 batch atomicity: snapshot all mutable tables, restore on any throw.
+      const snapshot = {
+        walletEntries: [...fx.walletEntries],
+        loyaltyEntries: [...fx.loyaltyEntries],
+        subscriptions: [...fx.subscriptions],
+      };
+      try {
+        const results = stmts.map((s) => s.applyRun());
+        return results;
+      } catch (e) {
+        fx.walletEntries = snapshot.walletEntries;
+        fx.loyaltyEntries = snapshot.loyaltyEntries;
+        fx.subscriptions = snapshot.subscriptions;
+        throw e;
+      }
     },
   } as unknown as D1Database;
 }
@@ -277,6 +303,41 @@ describe("POST /v1/loyalty/subscribe", () => {
     expect(fx.subscriptions).toHaveLength(1);
     expect(walletAvailable(fx, "cust-1")).toBe(100_000 - 19_900); // not charged twice
   });
+
+  it("M1: purchase keys are scoped per user — another user with the same key gets their OWN subscription", async () => {
+    const fx = baseFixture();
+    fx.users.push({ id: "cust-2", email: "c2@example.com", display_name: "C2", phone: null, role: "customer", is_active: 1, created_at: NOW, updated_at: NOW });
+    fx.walletEntries.push({ id: "w-seed-2", user_id: "cust-2", kind: "manual_adjustment", amount_poisha: 100_000, source_key: "seed-2", created_at: NOW - DAY });
+    const headersA = { Authorization: `Bearer ${await custToken()}`, "Content-Type": "application/json" };
+    const tokenB = await signAccessToken(SECRET, { sub: "cust-2", email: "c2@example.com", role: "customer" });
+    const headersB = { Authorization: `Bearer ${tokenB}`, "Content-Type": "application/json" };
+    const env = { DB: makeDb(fx), JWT_SECRET: SECRET };
+
+    const a = await loyaltyApp.request("/subscribe", { method: "POST", headers: headersA, body: JSON.stringify({ planId: "plan-plus", idempotencyKey: "known-key-123" }) }, env);
+    expect(a.status).toBe(201);
+    const b = await loyaltyApp.request("/subscribe", { method: "POST", headers: headersB, body: JSON.stringify({ planId: "plan-pro", idempotencyKey: "known-key-123" }) }, env);
+    expect(b.status).toBe(201);
+    const bBody = (await b.json()) as { subscription: Row; replayed: boolean };
+    expect(bBody.replayed).toBe(false);
+    expect(bBody.subscription.planId).toBe("plan-pro");
+    expect(fx.subscriptions).toHaveLength(2);
+    expect(new Set(fx.subscriptions.map((s) => s.user_id))).toEqual(new Set(["cust-1", "cust-2"]));
+    expect(walletAvailable(fx, "cust-1")).toBe(100_000 - 19_900);
+    expect(walletAvailable(fx, "cust-2")).toBe(100_000 - 49_900);
+  });
+
+  it("same user + same key + different plan is a 409 purchase_key_conflict (no second charge)", async () => {
+    const fx = baseFixture();
+    const headers = { Authorization: `Bearer ${await custToken()}`, "Content-Type": "application/json" };
+    const env = { DB: makeDb(fx), JWT_SECRET: SECRET };
+    const first = await loyaltyApp.request("/subscribe", { method: "POST", headers, body: JSON.stringify({ planId: "plan-plus", idempotencyKey: "conflict-key-01" }) }, env);
+    expect(first.status).toBe(201);
+    const conflict = await loyaltyApp.request("/subscribe", { method: "POST", headers, body: JSON.stringify({ planId: "plan-pro", idempotencyKey: "conflict-key-01" }) }, env);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: "purchase_key_conflict" });
+    expect(fx.subscriptions).toHaveLength(1);
+    expect(walletAvailable(fx, "cust-1")).toBe(100_000 - 19_900);
+  });
 });
 
 describe("POST /v1/loyalty/redeem", () => {
@@ -309,6 +370,75 @@ describe("POST /v1/loyalty/redeem", () => {
     const poor = await loyaltyApp.request("/redeem", { method: "POST", headers, body: JSON.stringify({ points: 100, idempotencyKey: "redeem-key-04" }) }, env);
     expect(poor.status).toBe(409);
     expect(await poor.json()).toEqual({ error: "insufficient_points" });
+  });
+
+  it("P2 failure injection: wallet-credit failure rolls back the points debit; same-key retry then succeeds exactly once", async () => {
+    const fx = baseFixture();
+    fx.loyaltyEntries.push({ id: "l1", user_id: "cust-1", kind: "earn", points: 250, source_key: "earn:order:o1", order_id: "o1", created_at: NOW - DAY });
+    const headers = { Authorization: `Bearer ${await custToken()}`, "Content-Type": "application/json" };
+    const env = { DB: makeDb(fx), JWT_SECRET: SECRET };
+    const body = JSON.stringify({ points: 200, idempotencyKey: "fail-key-0001" });
+
+    fx.failWalletCredit = true;
+    const failed = await loyaltyApp.request("/redeem", { method: "POST", headers, body }, env);
+    expect(failed.status).toBe(500);
+    // Atomic batch: NO points debited, NO wallet credit — retry is safe.
+    expect(pointsBalance(fx, "cust-1")).toBe(250);
+    expect(walletAvailable(fx, "cust-1")).toBe(100_000);
+    expect(fx.loyaltyEntries.filter((e) => e.kind === "redeem")).toHaveLength(0);
+
+    fx.failWalletCredit = false;
+    const retry = await loyaltyApp.request("/redeem", { method: "POST", headers, body }, env);
+    expect(retry.status).toBe(201);
+    expect(pointsBalance(fx, "cust-1")).toBe(50);
+    expect(walletAvailable(fx, "cust-1")).toBe(100_200);
+  });
+
+  it("P2 concurrency: simultaneous same-key redeems credit exactly once (201 + replayed 200)", async () => {
+    const fx = baseFixture();
+    fx.loyaltyEntries.push({ id: "l1", user_id: "cust-1", kind: "earn", points: 250, source_key: "earn:order:o1", order_id: "o1", created_at: NOW - DAY });
+    const headers = { Authorization: `Bearer ${await custToken()}`, "Content-Type": "application/json" };
+    const env = { DB: makeDb(fx), JWT_SECRET: SECRET };
+    const body = JSON.stringify({ points: 200, idempotencyKey: "conc-key-0001" });
+
+    const [r1, r2] = await Promise.all([
+      loyaltyApp.request("/redeem", { method: "POST", headers, body }, env),
+      loyaltyApp.request("/redeem", { method: "POST", headers, body }, env),
+    ]);
+    expect([r1.status, r2.status].sort()).toEqual([200, 201]);
+    expect(fx.loyaltyEntries.filter((e) => e.kind === "redeem")).toHaveLength(1);
+    expect(pointsBalance(fx, "cust-1")).toBe(50);
+    expect(walletAvailable(fx, "cust-1")).toBe(100_200);
+  });
+
+  it("P2 concurrency: simultaneous different-key redeems cannot overspend points (one 201, one 409)", async () => {
+    const fx = baseFixture();
+    fx.loyaltyEntries.push({ id: "l1", user_id: "cust-1", kind: "earn", points: 250, source_key: "earn:order:o1", order_id: "o1", created_at: NOW - DAY });
+    const headers = { Authorization: `Bearer ${await custToken()}`, "Content-Type": "application/json" };
+    const env = { DB: makeDb(fx), JWT_SECRET: SECRET };
+
+    const [r1, r2] = await Promise.all([
+      loyaltyApp.request("/redeem", { method: "POST", headers, body: JSON.stringify({ points: 200, idempotencyKey: "conc-key-0002" }) }, env),
+      loyaltyApp.request("/redeem", { method: "POST", headers, body: JSON.stringify({ points: 200, idempotencyKey: "conc-key-0003" }) }, env),
+    ]);
+    expect([r1.status, r2.status].sort()).toEqual([201, 409]);
+    expect(pointsBalance(fx, "cust-1")).toBe(50);
+    expect(walletAvailable(fx, "cust-1")).toBe(100_200);
+    expect(fx.loyaltyEntries.filter((e) => e.kind === "redeem")).toHaveLength(1);
+  });
+
+  it("same key with different points is a 409 idempotency_conflict", async () => {
+    const fx = baseFixture();
+    fx.loyaltyEntries.push({ id: "l1", user_id: "cust-1", kind: "earn", points: 500, source_key: "earn:order:o1", order_id: "o1", created_at: NOW - DAY });
+    const headers = { Authorization: `Bearer ${await custToken()}`, "Content-Type": "application/json" };
+    const env = { DB: makeDb(fx), JWT_SECRET: SECRET };
+    const first = await loyaltyApp.request("/redeem", { method: "POST", headers, body: JSON.stringify({ points: 200, idempotencyKey: "conflict-r-01" }) }, env);
+    expect(first.status).toBe(201);
+    const conflict = await loyaltyApp.request("/redeem", { method: "POST", headers, body: JSON.stringify({ points: 100, idempotencyKey: "conflict-r-01" }) }, env);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: "idempotency_conflict" });
+    expect(pointsBalance(fx, "cust-1")).toBe(300);
+    expect(walletAvailable(fx, "cust-1")).toBe(100_200);
   });
 });
 

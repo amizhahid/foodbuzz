@@ -96,6 +96,13 @@ fun WalletScreen(onBack: () -> Unit) {
     var loyalty by remember { mutableStateOf<LoyaltyMe?>(null) }
     var loyaltyBusy by remember { mutableStateOf(false) }
     var loyaltyMsg by remember { mutableStateOf<String?>(null) }
+    // AI1 H5: retain the idempotency key of an ambiguous (possibly
+    // committed-but-response-lost) subscribe/redeem until success is
+    // confirmed, so a retry is the SAME server intent instead of a fresh
+    // charge/redemption. Keys are only consumed server-side on success.
+    var pendingSubscribeKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var pendingRedeemKey by remember { mutableStateOf<String?>(null) }
+    var pendingRedeemPoints by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -122,9 +129,12 @@ fun WalletScreen(onBack: () -> Unit) {
         if (loyaltyBusy) return
         loyaltyBusy = true
         loyaltyMsg = null
+        val key = pendingSubscribeKeys[planId] ?: java.util.UUID.randomUUID().toString()
+            .also { pendingSubscribeKeys = pendingSubscribeKeys + (planId to it) }
         scope.launch {
             try {
-                ApiClient.subscribePlan(planId, java.util.UUID.randomUUID().toString())
+                ApiClient.subscribePlan(planId, key)
+                pendingSubscribeKeys = pendingSubscribeKeys - planId
                 loyaltyMsg = "$planName subscribed — paid from your wallet balance."
                 load()
             } catch (e: ApiException) {
@@ -142,9 +152,21 @@ fun WalletScreen(onBack: () -> Unit) {
         if (loyaltyBusy || me.redeemablePoints <= 0) return
         loyaltyBusy = true
         loyaltyMsg = null
+        // Reuse the pending key only for the same points amount (a changed
+        // balance is a different intent and gets a fresh key).
+        val key = if (pendingRedeemKey != null && pendingRedeemPoints == me.redeemablePoints) {
+            pendingRedeemKey!!
+        } else {
+            java.util.UUID.randomUUID().toString().also {
+                pendingRedeemKey = it
+                pendingRedeemPoints = me.redeemablePoints
+            }
+        }
         scope.launch {
             try {
-                val result = ApiClient.redeemLoyaltyPoints(me.redeemablePoints, java.util.UUID.randomUUID().toString())
+                val result = ApiClient.redeemLoyaltyPoints(me.redeemablePoints, key)
+                pendingRedeemKey = null
+                pendingRedeemPoints = 0
                 loyaltyMsg = "Redeemed ${result.redeemedPoints} points — ${formatTaka(result.creditedPoisha)} added to your wallet."
                 load()
             } catch (e: ApiException) {

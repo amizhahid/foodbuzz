@@ -57,7 +57,9 @@ CREATE TABLE user_subscriptions (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+-- Purchase keys are scoped per user: the same key string from two users is
+-- two independent intents, never a cross-user replay (AI1 M1).
 CREATE UNIQUE INDEX idx_subscription_purchase_key
-  ON user_subscriptions(purchase_key) WHERE purchase_key IS NOT NULL;
+  ON user_subscriptions(user_id, purchase_key) WHERE purchase_key IS NOT NULL;
 CREATE INDEX idx_user_subscriptions_user_status
   ON user_subscriptions(user_id, status, ends_at);

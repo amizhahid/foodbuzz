@@ -9,7 +9,7 @@ import {
   redeemValuePoisha,
   redeemablePoints,
 } from "../lib/loyalty";
-import { creditWalletEntry, debitStatement, reserveWalletFunds } from "../lib/wallet";
+import { debitStatement, ensureWalletAccount, reserveWalletFunds } from "../lib/wallet";
 
 // Loyalty & subscriptions (Item 8, v1).
 //   GET  /v1/loyalty/me     points balance (derived), active subscription, history, plans
@@ -17,9 +17,15 @@ import { creditWalletEntry, debitStatement, reserveWalletFunds } from "../lib/wa
 //   POST /v1/loyalty/subscribe { planId, idempotencyKey } — paid from Wallet
 //        via the existing reservation+debit ledger flow (atomic balance guard)
 //   POST /v1/loyalty/redeem    { points, idempotencyKey } — points -> Wallet credit
+// Redeem is ONE D1 batch: conditional points debit + wallet credit
+// INSERT...SELECT tied to that redeem row (EXISTS guard), so the two legs
+// commit or roll back together and losers of a race credit nothing.
+// Idempotency keys are scoped per user; same key + different payload is a
+// 409 conflict, same key + same payload replays the original result.
 // Earn is credited exactly once on delivery (see lib/loyalty.ts call sites in
-// rider/partner deliver handlers). The free_delivery_waived plan field is
-// stored for a follow-up; checkout fees are unchanged in v1.
+// rider/partner deliver handlers, plus the cron backfill sweep). The
+// free_delivery_waived plan field is stored for a follow-up; checkout fees
+// are unchanged in v1.
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -141,16 +147,21 @@ app.post("/subscribe", async (c) => {
   if (!isValidIdempotencyKey(idempotencyKey)) return c.json({ error: "valid_idempotency_key_required" }, 400);
   const db = c.env.DB;
 
+  // Purchase keys are scoped per user (AI1 M1): another user's identical key
+  // is their own intent, never a replay of this user's subscription.
   const existing = await db
     .prepare(
       `SELECT s.id, s.plan_id, p.name AS plan_name, s.starts_at, s.ends_at, p.earn_multiplier_x100, p.free_delivery_waived
        FROM user_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
-       WHERE s.purchase_key = ?`,
+       WHERE s.user_id = ? AND s.purchase_key = ?`,
     )
-    .bind(idempotencyKey)
+    .bind(user.id, idempotencyKey)
     .first<ActiveSubRow>()
     .catch(() => null);
   if (existing) {
+    if (existing.plan_id !== planId) {
+      return c.json({ error: "purchase_key_conflict" }, 409);
+    }
     return c.json({ subscription: serializeSubscription(existing), replayed: true });
   }
 
@@ -205,39 +216,70 @@ app.post("/redeem", async (c) => {
   const db = c.env.DB;
   const now = Date.now();
   const sourceKey = `redeem:${idempotencyKey}`;
+  const walletSourceKey = `loyalty-redeem:${idempotencyKey}`;
+  const creditedPoisha = redeemValuePoisha(points);
 
-  // Atomic balance guard: the debit row only lands when the derived points
-  // balance covers it (single conditional INSERT...SELECT, like wallet).
-  const debit = await db
-    .prepare(
-      `INSERT INTO loyalty_ledger (id, user_id, kind, points, source_key, reason, created_at)
-       SELECT ?, ?, 'redeem', ?, ?, 'Loyalty points redeemed', ?
-       WHERE (SELECT COALESCE(SUM(points), 0) FROM loyalty_ledger WHERE user_id = ?) >= ?`,
-    )
-    .bind(randomId(), user.id, -points, sourceKey, now, user.id, points)
-    .run()
-    .catch(() => ({ meta: { changes: 0 } }));
-
-  if ((debit.meta?.changes ?? 0) === 0) {
-    const existing = await db
+  const findExistingRedeem = async () =>
+    db
       .prepare("SELECT id, points FROM loyalty_ledger WHERE user_id = ? AND kind = 'redeem' AND source_key = ?")
       .bind(user.id, sourceKey)
       .first<{ id: string; points: number }>()
       .catch(() => null);
-    if (existing) {
-      const credited = redeemValuePoisha(-existing.points);
-      return c.json({ redeemedPoints: -existing.points, creditedPoisha: credited, replayed: true });
+
+  // Replay/conflict pre-check (the batch below re-guards against races).
+  const prior = await findExistingRedeem();
+  if (prior) {
+    if (-prior.points !== points) return c.json({ error: "idempotency_conflict" }, 409);
+    return c.json({ redeemedPoints: -prior.points, creditedPoisha: redeemValuePoisha(-prior.points), replayed: true });
+  }
+
+  await ensureWalletAccount(db, user.id);
+
+  // ONE atomic batch (AI1 H3): the points debit is a conditional
+  // INSERT...SELECT on the derived balance; the wallet credit is an
+  // INSERT...SELECT that only lands when THIS redeem row exists (same
+  // transaction visibility) and no wallet entry for the key exists yet.
+  // Insufficient balance => debit inserts 0 rows => wallet credit inserts
+  // 0 rows. Crash/failure mid-batch rolls both back. A concurrent winner
+  // with the same key makes our debit hit the unique index, aborting the
+  // batch; we then answer as a replay of the winner.
+  const loyaltyDebitStmt = db.prepare(
+    `INSERT INTO loyalty_ledger (id, user_id, kind, points, source_key, reason, created_at)
+     SELECT ?, ?, 'redeem', ?, ?, 'Loyalty points redeemed', ?
+     WHERE (SELECT COALESCE(SUM(points), 0) FROM loyalty_ledger WHERE user_id = ?) >= ?`,
+  ).bind(randomId(), user.id, -points, sourceKey, now, user.id, points);
+  const walletCreditStmt = db.prepare(
+    `INSERT INTO wallet_ledger
+       (id, user_id, kind, amount_poisha, source_key, order_id, parent_order_id, refund_id, admin_id, reason, idempotency_key, created_at)
+     SELECT ?, ?, 'manual_adjustment', ?, ?, NULL, NULL, NULL, NULL, 'Loyalty points redeemed', ?, ?
+     WHERE EXISTS (SELECT 1 FROM loyalty_ledger WHERE user_id = ? AND kind = 'redeem' AND source_key = ?)
+       AND NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE user_id = ? AND kind = 'manual_adjustment' AND source_key = ?)`,
+  ).bind(
+    randomId(), user.id, creditedPoisha, walletSourceKey, walletSourceKey, now,
+    user.id, sourceKey, user.id, walletSourceKey,
+  );
+
+  let results: Array<{ meta?: { changes?: number } }>;
+  try {
+    results = await db.batch([loyaltyDebitStmt, walletCreditStmt]);
+  } catch (e) {
+    const winner = await findExistingRedeem();
+    if (winner) {
+      if (-winner.points !== points) return c.json({ error: "idempotency_conflict" }, 409);
+      return c.json({ redeemedPoints: -winner.points, creditedPoisha: redeemValuePoisha(-winner.points), replayed: true });
+    }
+    throw e;
+  }
+
+  if ((results[0]?.meta?.changes ?? 0) === 0) {
+    const winner = await findExistingRedeem();
+    if (winner) {
+      if (-winner.points !== points) return c.json({ error: "idempotency_conflict" }, 409);
+      return c.json({ redeemedPoints: -winner.points, creditedPoisha: redeemValuePoisha(-winner.points), replayed: true });
     }
     return c.json({ error: "insufficient_points" }, 409);
   }
 
-  const creditedPoisha = redeemValuePoisha(points);
-  await creditWalletEntry(db, user.id, {
-    kind: "manual_adjustment",
-    amountPoisha: creditedPoisha,
-    sourceKey: `loyalty-redeem:${idempotencyKey}`,
-    reason: "Loyalty points redeemed",
-  });
   const balanceRow = await db
     .prepare("SELECT COALESCE(SUM(points), 0) AS balance FROM loyalty_ledger WHERE user_id = ?")
     .bind(user.id)
