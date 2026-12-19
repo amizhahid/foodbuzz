@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import com.foodbuzz.data.ApiException
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -66,32 +68,35 @@ fun deliveryModeLabel(mode: String): String = when (mode) {
     else -> "FoodBuzz delivery"
 }
 
+@Composable
 fun orderStatusLabel(status: String): String = when (status) {
-    "placed" -> "Order placed — waiting for restaurant"
-    "accepted" -> "Restaurant accepted your order"
-    "preparing" -> "Being prepared"
-    "ready" -> "Ready for pickup"
-    "picked_up" -> "Picked up by rider"
-    "on_the_way" -> "On the way"
-    "delivered" -> "Delivered"
-    "cancelled" -> "Cancelled"
+    "placed" -> stringResource(R.string.placed_long)
+    "accepted" -> stringResource(R.string.accepted_long)
+    "preparing" -> stringResource(R.string.preparing_long)
+    "ready" -> stringResource(R.string.ready)
+    "picked_up" -> stringResource(R.string.picked_up_long)
+    "on_the_way" -> stringResource(R.string.on_the_way)
+    "delivered" -> stringResource(R.string.delivered)
+    "cancelled" -> stringResource(R.string.cancelled)
+    "rejected" -> stringResource(R.string.rejected)
     else -> status
 }
 
+@Composable
 fun paymentStatusLabel(status: String): String = when (status) {
-    "cod_due" -> "Pay cash on delivery"
-    "unpaid" -> "Payment pending"
-    "pending_verification" -> "bKash/Nagad payment under verification"
-    "paid" -> "Paid"
-    "refunded" -> "Refunded"
-    "refund_due" -> "Refund due"
+    "cod_due" -> stringResource(R.string.cash_due)
+    "unpaid" -> stringResource(R.string.unpaid)
+    "pending_verification" -> stringResource(R.string.checking)
+    "paid" -> stringResource(R.string.paid)
+    "refunded" -> stringResource(R.string.refunded)
+    "refund_due" -> stringResource(R.string.refund_due)
     else -> status
 }
 
 @Composable
 fun ErrorText(message: String?) {
     if (!message.isNullOrBlank()) {
-        Text(text = friendlyError(message))
+        BuzzNotice(friendlyError(message))
     }
 }
 
@@ -198,23 +203,7 @@ fun BrandLoaderCentered(darkBackground: Boolean = false) {
 /** Small status/payment pill used on order and admin cards (tones follow the brand palette). */
 @Composable
 fun StatusPill(label: String, status: String) {
-    val (bg, fg) = when (status) {
-        "delivered", "paid" -> Color(0xFFDCFCE7) to Color(0xFF166534)
-        "cancelled", "rejected" -> Color(0xFFFEE2E2) to Color(0xFF991B1B)
-        "on_the_way" -> Color(0xFFCCFBF1) to Color(0xFF115E59)
-        "picked_up" -> Color(0xFFFFEDD5) to Color(0xFF9A3412)
-        "preparing", "ready" -> Color(0xFFE0E7FF) to Color(0xFF3730A3)
-        "accepted" -> Color(0xFFDBEAFE) to Color(0xFF1E40AF)
-        else -> Color(0xFFF8EFD9) to Color(0xFF6D4E19)
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(bg)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    ) {
-        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = fg)
-    }
+    BuzzBadge(label, status)
 }
 
 /**
@@ -238,7 +227,7 @@ fun BrandLoader(label: String? = null, modifier: Modifier = Modifier, darkBackgr
         animationSpec = infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse",
     )
-    val gold = Color(0xFFC79A45)
+    val gold = BrandGold
     val goldLight = Color(0xFFF4D58D)
     val track = if (darkBackground) Color(0xFF4A3156) else Color(0xFFF0E8DD)
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -350,7 +339,7 @@ fun BrandLoader(label: String? = null, modifier: Modifier = Modifier, darkBackgr
             Text(
                 label,
                 fontSize = 13.sp,
-                color = if (darkBackground) Color(0xFFD8CFC7) else Color(0xFF756B78),
+                color = if (darkBackground) Color(0xFFD8CFC7) else BuzzSecondary,
             )
         }
     }

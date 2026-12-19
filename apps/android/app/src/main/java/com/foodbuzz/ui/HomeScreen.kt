@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
 import android.util.Log
 import com.foodbuzz.BuildConfig
 
@@ -112,21 +113,22 @@ internal val HOME_CATEGORIES = listOf(
 internal fun categoryIconResForText(text: String): Int {
     val t = text.lowercase()
     return when {
-        "kebab" in t || "grill" in t -> R.drawable.ic_cat_kebab
-        "burger" in t -> R.drawable.ic_cat_burger
-        "pizza" in t -> R.drawable.ic_cat_pizza
-        "street" in t -> R.drawable.ic_cat_street
-        "biryani" in t || "kacchi" in t -> R.drawable.ic_cat_biryani
-        "haleem" in t -> R.drawable.ic_cat_haleem
+        t == "চা" -> R.drawable.ic_cat_tea
+        "kebab" in t || "grill" in t || "কাবাব" in t || "গ্রিল" in t -> R.drawable.ic_cat_kebab
+        "burger" in t || "বার্গার" in t -> R.drawable.ic_cat_burger
+        "pizza" in t || "পিৎজা" in t || "পিজ্জা" in t -> R.drawable.ic_cat_pizza
+        "street" in t || "ফুচকা" in t || "চটপটি" in t -> R.drawable.ic_cat_street
+        "biryani" in t || "kacchi" in t || "biriyani" in t || "বিরিয়ানি" in t || "বিরিয়ানি" in t || "কাচ্চি" in t || "তেহারি" in t || "খিচুড়ি" in t -> R.drawable.ic_cat_biryani
+        "haleem" in t || "হালিম" in t -> R.drawable.ic_cat_haleem
         "bengali" in t || "thali" in t -> R.drawable.ic_cat_bengali
-        "fish" in t || "hilsa" in t || "ilish" in t || "seafood" in t -> R.drawable.ic_cat_fish
-        "chicken" in t || "murgi" in t -> R.drawable.ic_cat_chicken
-        "beef" in t || "gorur" in t || "steak" in t || "mutton" in t -> R.drawable.ic_cat_beef
-        "snack" in t || "nugget" in t || "wings" in t || "fries" in t -> R.drawable.ic_cat_snacks
-        "tea" in t || "coffee" in t -> R.drawable.ic_cat_tea
+        "fish" in t || "hilsa" in t || "ilish" in t || "seafood" in t || "মাছ" in t || "ইলিশ" in t -> R.drawable.ic_cat_fish
+        "chicken" in t || "murgi" in t || "মুরগি" in t || "চিকেন" in t -> R.drawable.ic_cat_chicken
+        "beef" in t || "gorur" in t || "steak" in t || "mutton" in t || "গরু" in t || "বিফ" in t -> R.drawable.ic_cat_beef
+        "snack" in t || "nugget" in t || "wings" in t || "fries" in t || "সিঙ্গারা" in t || "সমুচা" in t || "পিঠা" in t -> R.drawable.ic_cat_snacks
+        "tea" in t || "coffee" in t || "চা " in t || "কফি" in t -> R.drawable.ic_cat_tea
         "salad" in t || "healthy" in t || "bowl" in t -> R.drawable.ic_cat_healthy
-        "drink" in t || "juice" in t || "borhani" in t -> R.drawable.ic_cat_drinks
-        "dessert" in t || "cake" in t || "sweet" in t -> R.drawable.ic_cat_dessert
+        "drink" in t || "juice" in t || "borhani" in t || "বোরহানি" in t || "লাচ্ছি" in t || "শরবত" in t -> R.drawable.ic_cat_drinks
+        "dessert" in t || "cake" in t || "sweet" in t || "মিষ্টি" in t || "দই" in t || "পায়েস" in t -> R.drawable.ic_cat_dessert
         else -> R.drawable.ic_cat_bengali
     }
 }
@@ -524,17 +526,17 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(Buzz.pill)
                         .background(Color.White)
                         .clickable { onSearchSubmitted(query) }
                         .padding(start = 14.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp)
+                    FoodBuzzIcon(FoodBuzzIcons.Search, tint = BuzzSecondary, size = 19.dp)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (query.isBlank()) "Search for food, restaurants, grocery..." else query,
-                        color = if (query.isBlank()) Color(0xFF9A909D) else Color(0xFF24132F),
+                        if (query.isBlank()) stringResource(R.string.search_home) else query,
+                        color = if (query.isBlank()) Color(0xFF9A909D) else BuzzInk,
                         fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -550,7 +552,7 @@ fun HomeScreen(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Buzz.tight)) {
                             repeat(3) { row ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(modifier = Modifier.width(6.dp).height(2.dp).background(Color.White))
@@ -600,13 +602,13 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFFFFF3D9))
+                            .background(Buzz.warm)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Text(
                             msg,
                             fontSize = 12.5.sp,
-                            color = Color(0xFF756B78),
+                            color = BuzzSecondary,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
@@ -646,7 +648,7 @@ fun HomeScreen(
                             "Code $code copied — paste it in your cart at checkout.",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = PandaPinkDark,
+                            color = MaroonDark,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = onOpenCart) { Text("Open cart", fontSize = 12.5.sp) }
@@ -661,9 +663,9 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         FoodBuzzIcon(FoodBuzzIcons.More, tint = BrandOrange, size = 18.dp)
                         Spacer(Modifier.width(6.dp))
-                        Text("Shop by category", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.shop_by), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                         Text(
-                            if (expandedCategories) "Show less ↑" else "See All →",
+                            if (expandedCategories) stringResource(R.string.less) + " ↑" else stringResource(R.string.see_all) + " →",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFF97316),
@@ -672,7 +674,27 @@ fun HomeScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     @Composable
-                    fun CategoryTile(iconRes: Int, label: String, onClick: () -> Unit) {
+                    fun CategoryTile(iconRes: Int, fallback: String, onClick: () -> Unit) {
+                        val label = when (iconRes) {
+                            R.drawable.ic_cat_biryani -> stringResource(R.string.cat_biryani)
+                            R.drawable.ic_cat_kebab -> stringResource(R.string.cat_kebab)
+                            R.drawable.ic_cat_burger -> stringResource(R.string.cat_burger)
+                            R.drawable.ic_cat_pizza -> stringResource(R.string.cat_pizza)
+                            R.drawable.ic_cat_bengali -> stringResource(R.string.cat_bengali)
+                            R.drawable.ic_cat_haleem -> stringResource(R.string.cat_haleem)
+                            R.drawable.ic_cat_tea -> stringResource(R.string.cat_tea)
+                            R.drawable.ic_cat_healthy -> stringResource(R.string.cat_healthy)
+                            R.drawable.ic_cat_drinks -> stringResource(R.string.cat_drinks)
+                            R.drawable.ic_cat_dessert -> stringResource(R.string.cat_dessert)
+                            R.drawable.ic_cat_chicken -> stringResource(R.string.cat_chicken)
+                            R.drawable.ic_cat_beef -> stringResource(R.string.cat_beef)
+                            R.drawable.ic_cat_fish -> stringResource(R.string.cat_fish)
+                            R.drawable.ic_cat_snacks -> stringResource(R.string.cat_snacks)
+                            R.drawable.ic_cat_street -> stringResource(R.string.cat_street)
+                            R.drawable.ic_cat_more -> stringResource(R.string.more)
+                            R.drawable.ic_cat_grocery -> stringResource(R.string.grocery)
+                            else -> fallback
+                        }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -681,14 +703,14 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
-                                    .clip(when (categoryCfg?.iconStyle) { "circle" -> CircleShape; else -> RoundedCornerShape(18.dp) })
+                                    .clip(when (categoryCfg?.iconStyle) { "circle" -> CircleShape; else -> Buzz.card })
                                     .background(if (categoryCfg?.iconStyle == "plain") Color.Transparent else Color.White)
                                     .then(
                                         if (categoryCfg?.iconStyle == "plain") Modifier
                                         else Modifier.border(
                                             1.dp,
                                             Color(0xFFF3E4D8),
-                                            when (categoryCfg?.iconStyle) { "circle" -> CircleShape; else -> RoundedCornerShape(18.dp) },
+                                            when (categoryCfg?.iconStyle) { "circle" -> CircleShape; else -> Buzz.card },
                                         ),
                                     ),
                                 contentAlignment = Alignment.Center,
@@ -775,12 +797,12 @@ fun HomeScreen(
                             FoodBuzzIcon(FoodBuzzIcons.Tag, tint = BrandOrange, size = 19.dp)
                             Spacer(Modifier.width(5.dp))
                             Text("Deals for you", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                            Text("⧉ Tap a code to copy", fontSize = 12.sp, color = Color(0xFF756B78))
+                            Text("⧉ Tap a code to copy", fontSize = 12.sp, color = BuzzSecondary)
                         }
                         Spacer(Modifier.height(12.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                             coupons.chunked(2).forEach { pair ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.inset), modifier = Modifier.fillMaxWidth()) {
                                     pair.forEach { coupon ->
                                         Box(modifier = Modifier.weight(1f)) {
                                             CouponCard(coupon = coupon, onClick = { copyCouponCode(coupon.code) })
@@ -797,18 +819,16 @@ fun HomeScreen(
             // ── Location prompt (no delivery address saved yet) ──────
             if (!loading && !hasDeliveryAddress) {
                 item(key = "location-prompt") {
-                    Card(
+                    BuzzCard(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenAccount?.invoke() },
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        shape = Buzz.card,
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(14.dp),
                         ) {
                             Box(
-                                modifier = Modifier.size(42.dp).clip(CircleShape).background(Color(0xFFFDECEC)),
+                                modifier = Modifier.size(42.dp).clip(CircleShape).background(Buzz.rose),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (deliveryState.detecting) {
@@ -821,9 +841,9 @@ fun HomeScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     if (deliveryState.detecting) "Detecting your location…" else "Set your delivery location",
-                                    fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F),
+                                    fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = BuzzInk,
                                 )
-                                Text("See restaurants that can deliver to you, with real distances.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                                Text("See restaurants that can deliver to you, with real distances.", fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
                             }
                             Text("Add", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
                         }
@@ -845,13 +865,13 @@ fun HomeScreen(
             // (never an error state: a pending request is not a failure)
             if (skeletonVisible) {
                 item(key = "discovery-skeleton") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         repeat(2) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(128.dp)
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(Buzz.card)
                                     .background(Color(0xFFF3E9DC)),
                             )
                         }
@@ -864,11 +884,9 @@ fun HomeScreen(
             // request is still in flight.
             if (discoveryErrorVisible) {
                 item(key = "discovery-error") {
-                    Card(
+                    BuzzCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        shape = Buzz.card,
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -880,17 +898,17 @@ fun HomeScreen(
                                 "Couldn't load featured sections",
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF390014),
+                                color = MaroonDark,
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 "Check your connection and try again.",
                                 fontSize = 12.5.sp,
-                                color = Color(0xFF756B78),
+                                color = BuzzSecondary,
                             )
                             Spacer(Modifier.height(10.dp))
                             FoodBuzzPrimaryButton(
-                                text = "Retry",
+                                text = stringResource(R.string.retry),
                                 onClick = {
                                     load()
                                     refreshDiscovery(force = true)
@@ -919,7 +937,7 @@ fun HomeScreen(
 
             // ── Filter pills (with counts) ───────────────────────────
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                     item {
                         FilterPill(
                             label = if (restaurantsLoaded) "All · ${restaurants.size}" else "All",
@@ -945,9 +963,9 @@ fun HomeScreen(
                         val favSelected = filterMode == "fav"
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(if (favSelected) Maroon else Color.White)
-                                .border(1.dp, if (favSelected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                .border(1.dp, if (favSelected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
                                 .clickable { applyFilter("fav") }
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         ) {
@@ -967,7 +985,7 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("All Restaurants", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.weight(1f))
-                    if (!loading && restaurantsLoaded) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF756B78))
+                    if (!loading && restaurantsLoaded) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = BuzzSecondary)
                 }
             }
 
@@ -981,8 +999,8 @@ fun HomeScreen(
                     Column {
                         ErrorText(error)
                         Spacer(Modifier.height(8.dp))
-                        Button(onClick = { load() }, colors = ButtonDefaults.buttonColors(containerColor = PandaPink)) {
-                            Text("Retry")
+                        Button(onClick = { load() }, colors = ButtonDefaults.buttonColors(containerColor = Maroon)) {
+                            Text(stringResource(R.string.retry))
                         }
                     }
                 }
@@ -1012,9 +1030,9 @@ fun HomeScreen(
 private fun FilterPill(label: String, selected: Boolean, gold: Boolean = false, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(Buzz.pill)
             .background(when { selected -> Maroon; gold -> Color(0xFFF4D58D); else -> Color.White })
-            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
@@ -1022,7 +1040,7 @@ private fun FilterPill(label: String, selected: Boolean, gold: Boolean = false, 
             label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold,
-            color = if (selected) Color.White else Color(0xFF24132F),
+            color = if (selected) Color.White else BuzzInk,
         )
     }
 }
@@ -1032,42 +1050,7 @@ private fun FilterPill(label: String, selected: Boolean, gold: Boolean = false, 
 private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) -> Unit, isActive: Boolean = true) {
     val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
     if (banners.isEmpty()) {
-        // Offline / pre-seed fallback keeps the homepage looking complete.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(MaroonGradient)
-                .padding(20.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append("Biryani") }
-                                                                withStyle(SpanStyle(color = BrandOrange, fontStyle = FontStyle.Italic)) { append("\nFestival") }
-                            },
-                            fontSize = 27.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            lineHeight = 31.sp,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text("Kacchi, Tehri & Kebab — hot and fresh in Chandpur", color = Color.White.copy(alpha = 0.9f), fontSize = 12.5.sp, lineHeight = 17.sp)
-                    Spacer(Modifier.height(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(GoldOrangeBrush)
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                    ) {
-                        Text("Order Biryani →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                }
-                FoodBuzzIcon(FoodBuzzIcons.Biryani, tint = BrandGold, size = 72.dp)
-            }
-        }
+        FoodBuzzBanner()
         return
     }
     val pagerState = rememberPagerState(pageCount = { banners.size })
@@ -1134,11 +1117,11 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                         Spacer(Modifier.height(10.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(GoldOrangeBrush)
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
-                            Text("${banner.ctaLabel} →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("${banner.ctaLabel} →", color = MaroonDark, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
@@ -1162,8 +1145,8 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                             .background(
                                 Brush.horizontalGradient(
                                     listOf(
-                                        Color(0xFF390014).copy(alpha = 0.95f),
-                                        Color(0xFF390014).copy(alpha = 0.25f),
+                                        MaroonDark.copy(alpha = 0.95f),
+                                        MaroonDark.copy(alpha = 0.25f),
                                         Color.Transparent,
                                     ),
                                 ),
@@ -1185,7 +1168,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                             .padding(horizontal = 3.dp)
                             .width(if (selected) 20.dp else 7.dp)
                             .height(7.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
                             .background(if (selected) Maroon else Color(0xFFD8CDBB)),
                     )
                 }
@@ -1276,7 +1259,7 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(Buzz.pill)
                     .background(Color.White)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1285,7 +1268,7 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
                     coupon.code,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF390014),
+                    color = MaroonDark,
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
@@ -1301,8 +1284,8 @@ private fun offerColors(restaurant: RestaurantSummary): Pair<Color, Color> {
     return when {
         "biryani" in text -> Color(0xFFB45309) to Color(0xFFF59E0B)
         "burger" in text -> Color(0xFF9A3412) to Color(0xFFF97316)
-        "salad" in text || "healthy" in text || "bowl" in text -> Color(0xFF166534) to Color(0xFF22C55E)
-        else -> PandaPinkDark to PandaPink
+        "salad" in text || "healthy" in text || "bowl" in text -> Buzz.success to Color(0xFF22C55E)
+        else -> MaroonDark to Maroon
     }
 }
 
@@ -1330,17 +1313,7 @@ private fun RestaurantCard(
                     .background(Brush.horizontalGradient(listOf(dark, light))),
                 contentAlignment = Alignment.Center,
             ) {
-                // Fallback layer stays behind the photo so a slow/failed
-                // image never leaves a blank tile.
-                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 64.dp)
-                com.foodbuzz.data.ApiClient.shopCoverImageUrl(restaurant)?.let { heroUrl ->
-                    AsyncImage(
-                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(heroUrl),
-                        contentDescription = restaurant.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                CatalogPhoto(restaurant.name, ApiClient.shopCoverImageUrl(restaurant), Modifier.matchParentSize(), categoryIconRes(restaurant))
                 if (restaurant.ratingAvg >= 4.5 && restaurant.ratingCount >= 20) {
                     Box(
                         modifier = Modifier
@@ -1351,9 +1324,9 @@ private fun RestaurantCard(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = Color(0xFF24132F), size = 11.dp)
+                        FoodBuzzIcon(FoodBuzzIcons.Star, tint = BuzzInk, size = 11.dp)
                         Spacer(Modifier.width(3.dp))
-                        Text("Top Rated", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                        Text("Top Rated", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                     }
                     }
                 }
@@ -1370,7 +1343,7 @@ private fun RestaurantCard(
                     Text(
                         if (isFavourite) "♥" else "♡",
                         fontSize = 19.sp,
-                        color = if (isFavourite) PandaPink else Color(0xFF9A909D),
+                        color = if (isFavourite) Maroon else Color(0xFF9A909D),
                     )
                 }
             }
@@ -1396,7 +1369,7 @@ private fun RestaurantCard(
                 }
                 restaurant.description?.let {
                     Spacer(Modifier.height(2.dp))
-                    Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(it, fontSize = 12.5.sp, color = BuzzSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1405,14 +1378,14 @@ private fun RestaurantCard(
                     Text(
                         "${deliveryModeLabel(restaurant.deliveryMode)} • Min ${formatTaka(restaurant.minOrderPoisha)}",
                         fontSize = 12.5.sp,
-                        color = Color(0xFF756B78),
+                        color = BuzzSecondary,
                     )
                 }
                 Text(
                     offerText ?: "Check today's deals in the coupons above",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = PandaPinkDark,
+                    color = MaroonDark,
                     modifier = Modifier.padding(top = 5.dp),
                 )
             }

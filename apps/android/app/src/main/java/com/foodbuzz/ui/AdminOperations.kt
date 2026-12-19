@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -91,10 +93,10 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
     }
     val request: (AdminChange) -> Unit = { if (!busy) confirm = it }
     if (active) confirm?.let { action ->
-        AlertDialog(
+        BuzzDialog(
             onDismissRequest = { confirm = null },
             title = { Text(action.label) }, text = { Text(action.explanation) },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.cancel)) } },
             confirmButton = {
                 Button(enabled = !busy, onClick = {
                     if (busy) return@Button
@@ -111,21 +113,21 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                         catch (e: Exception) { error = failure(e) }
                         finally { busy = false }
                     }
-                }, colors = ButtonDefaults.buttonColors(containerColor = Maroon)) { Text("Confirm") }
+                }, colors = ButtonDefaults.buttonColors(containerColor = Maroon)) { Text(stringResource(R.string.confirm)) }
             },
         )
     }
-    Column(Modifier.fillMaxSize().background(Color(0xFFFFF9F2))) {
+    Column(Modifier.fillMaxSize().background(CreamBg)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (detail) TextButton(enabled = !busy, onClick = back) { Text("← List", color = Maroon) }
-            Text(tab.label ?: tab.name, Modifier.weight(1f), color = Maroon, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text(tab.displayName(), Modifier.weight(1f), color = Maroon, style = MaterialTheme.typography.titleMedium)
             TextButton(enabled = !busy, onClick = { reload++; notice = null }) {
-                Text(if (error != null) "Retry" else "Refresh", color = Maroon)
+                Text(stringResource(if (error != null) R.string.retry else R.string.refresh), color = Maroon)
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Maroon)
-        error?.let { Text(it, color = Maroon, fontSize = 13.sp) }
-        notice?.let { Text(it, color = Color(0xFF176236), fontSize = 13.sp) }
+        error?.let { BuzzNotice(it) }
+        notice?.let { BuzzNotice(it, success = true) }
         val result = data
         key(query.selected, query.page, query.detailPage) {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -141,7 +143,7 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                     tab == AdminTab.Intervention -> item { RoutingSettings(result.getJSONObject("config"), true, request) }
                     detail && tab == AdminTab.Support -> {
                         item { TicketEditor(result, request) }
-                        item { Heading("Conversation") }
+                        item { Heading(stringResource(R.string.conversation)) }
                         items(result.rows("messages")) { MessageRecord(it) }
                         if (result.rows("messages").isEmpty()) item { Text("No replies yet.") }
                         item { ReplyEditor(result.getJSONObject("ticket"), request) }
@@ -162,7 +164,7 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                     detail -> {
                         item { AccountEditor(result.getJSONObject("account"), request) }
                         item { Heading("Order history") }
-                        if (result.rows().isEmpty()) item { Text("No orders found.") }
+                        if (result.rows().isEmpty()) item { Text(stringResource(R.string.no_orders)) }
                         items(result.rows()) { order ->
                             Panel {
                                 Heading("${order.text("order_code")} · ${order.text("status").pretty()}")
@@ -187,9 +189,9 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                 if (page > 0 || result.optBoolean("more")) item {
                     fun go(n: Int) { query = if (detail) query.copy(detailPage = n) else query.copy(page = n) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = page > 0 && !busy, onClick = { go(page - 1) }) { Text("Previous") }
+                        TextButton(enabled = page > 0 && !busy, onClick = { go(page - 1) }) { Text(stringResource(R.string.previous)) }
                         Text("Page ${page + 1}")
-                        TextButton(enabled = result.optBoolean("more") && !busy, onClick = { go(page + 1) }) { Text("Next") }
+                        TextButton(enabled = result.optBoolean("more") && !busy, onClick = { go(page + 1) }) { Text(stringResource(R.string.next)) }
                     }
                 }
             }
@@ -223,13 +225,13 @@ private fun AdminFilters(tab: AdminTab, query: AdminQuery, update: (AdminQuery) 
 @Composable
 private fun RecordCard(tab: AdminTab, row: JSONObject, open: () -> Unit) {
     Card(onClick = open, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.tight)) {
             when (tab) {
                 AdminTab.Support -> {
                     Heading("${row.text("ticket_code")} · ${row.text("priority").pretty()}")
                     Text(row.text("subject"), fontWeight = FontWeight.SemiBold)
                     Text(row.text("display_name",row.text("email")))
-                    Status(row.text("status").pretty())
+                    BuzzBadge(row.text("status").pretty(), row.text("status"))
                     if (!row.isNull("requested_refund_poisha")) Text("Refund: ${formatTaka(row.optInt("requested_refund_poisha"))} · ${row.text("refund_status").pretty()}")
                 }
                 AdminTab.Routing -> {
@@ -255,16 +257,15 @@ internal fun riderSummary(row: JSONObject) = listOf(row.text("vehicle_type","Rid
     if (row.optInt("rider_active")==1) "Dispatch enabled" else "Dispatch disabled").joinToString(" · ")
 
 @Composable internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = Color.White) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    BuzzCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(Buzz.inset), verticalArrangement = Arrangement.spacedBy(Buzz.gap), content = content)
     }
 }
 @Composable internal fun Heading(label: String) {
-    Text(label, color = Maroon, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    Text(label, color = Maroon, style = MaterialTheme.typography.titleMedium)
 }
 @Composable internal fun Status(label: String) {
-    Text(label, Modifier.background(Color(0xFFFFEFD0), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
-        color = Color(0xFF4A0015), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    BuzzBadge(label)
 }
 @Composable internal fun Field(label: String, value: String, multi: Boolean = false, change: (String) -> Unit) {
     OutlinedTextField(value, change, Modifier.fillMaxWidth().bringFocusedIntoView(), label = { Text(label) },
@@ -277,7 +278,7 @@ internal fun riderSummary(row: JSONObject) = listOf(row.text("vehicle_type","Rid
     }
 }
 @Composable internal fun Action(label: String, enabled: Boolean = true, click: () -> Unit) {
-    Button(click, Modifier.fillMaxWidth(), enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = Maroon)) { Text(label) }
+    FoodBuzzPrimaryButton(label, click, enabled = enabled)
 }
 @Composable internal fun Choice(
     value: String, options: List<String>, empty: String = "", labels: Map<String,String> = emptyMap(), change: (String) -> Unit,

@@ -1,6 +1,6 @@
 package com.foodbuzz
 
-import com.foodbuzz.ui.PandaPinkDark
+import androidx.compose.ui.res.stringResource
 import com.foodbuzz.R
 import com.foodbuzz.ui.Maroon
 import com.foodbuzz.ui.MaroonGradient
@@ -68,8 +68,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Shapes
-import androidx.compose.material3.lightColorScheme
+import com.foodbuzz.ui.FoodBuzzTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -129,7 +128,6 @@ import com.foodbuzz.ui.LoginScreen
 import com.foodbuzz.ui.LocationExplainer
 import com.foodbuzz.ui.LogoMark
 import com.foodbuzz.ui.BrandLoader
-import com.foodbuzz.ui.PandaPink
 import com.foodbuzz.ui.OrderDetailScreen
 import com.foodbuzz.ui.OrdersScreen
 import com.foodbuzz.ui.RestaurantMobileScreen
@@ -188,40 +186,22 @@ internal fun customerBackStackAfter(
 
 internal enum class Workspace { Picker, Customer, Rider, Partner, Admin }
 
-/**
- * One unified FoodBuzz app: after email-OTP login, the workspace picker shows
- * every service this account qualifies for (probed from the API — the server
- * still enforces permissions on every call).
- */
-private val FoodBuzzColors = lightColorScheme(
-    primary = androidx.compose.ui.graphics.Color(0xFFC79A45),
-    // Gold buttons need dark/plum text for contrast (reference design rule).
-    onPrimary = androidx.compose.ui.graphics.Color(0xFF24132F),
-    primaryContainer = androidx.compose.ui.graphics.Color(0xFFF8EFD9),
-    onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFF6D4E19),
-    secondary = androidx.compose.ui.graphics.Color(0xFF24132F),
-    background = androidx.compose.ui.graphics.Color(0xFFF8F3EA),
-    surface = androidx.compose.ui.graphics.Color.White,
-    surfaceContainerLow = androidx.compose.ui.graphics.Color.White,
-    surfaceContainer = androidx.compose.ui.graphics.Color.White,
-    surfaceContainerHigh = androidx.compose.ui.graphics.Color(0xFFF8F3EA),
-    surfaceVariant = androidx.compose.ui.graphics.Color(0xFFF0E8DD),
-    onSurface = androidx.compose.ui.graphics.Color(0xFF241F27),
-    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFF756B78),
-    error = androidx.compose.ui.graphics.Color(0xFFB3261E),
-)
-
-private val FoodBuzzShapes = Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-    medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-)
-
 private fun formatTakaPublic(poisha: Int): String = com.foodbuzz.ui.formatTaka(poisha)
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        // Android 13+ manages the app locale, including changes from Settings.
+        val language = if (android.os.Build.VERSION.SDK_INT < 33)
+            newBase.getSharedPreferences("foodbuzz_display", Context.MODE_PRIVATE).getString("language", null)
+        else null
+        val localized = language?.let {
+            val config = android.content.res.Configuration(newBase.resources.configuration)
+            config.setLocale(java.util.Locale.forLanguageTag(it))
+            newBase.createConfigurationContext(config)
+        }
+        super.attachBaseContext(localized ?: newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Edge-to-edge, globally: burgundy status-bar scrim with white icons
@@ -241,13 +221,13 @@ class MainActivity : ComponentActivity() {
         // inside the shrunk viewport. Status/nav paddings are separate insets
         // and stay as they are.
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#4A0015")),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#4A0015")),
         )
         val sessionStore = SessionStore(this)
 
         setContent {
-            MaterialTheme(colorScheme = FoodBuzzColors, shapes = FoodBuzzShapes) {
+            FoodBuzzTheme() {
                 Surface(
                     modifier = Modifier.fillMaxSize().imePadding(),
                     color = MaterialTheme.colorScheme.background,
@@ -691,7 +671,7 @@ internal fun WorkspacePicker(
                     ) {
                         Text("↪", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
                         Spacer(Modifier.width(8.dp))
-                        Text("Logout", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                        Text(stringResource(R.string.logout), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon)
                     }
                     Spacer(Modifier.height(18.dp))
                 }
@@ -758,7 +738,7 @@ private fun WorkspaceChoiceCard(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Continue", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(stringResource(R.string.continue_action), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Spacer(Modifier.width(7.dp))
                     Text("→", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
@@ -907,11 +887,11 @@ private fun CustomerShell(
         bottomBar = {
             FoodBuzzBottomNavigation(
                 items = listOf(
-                    CustomerNavItem(R.drawable.ic_nav2_food, "Food"),
-                    CustomerNavItem(R.drawable.ic_nav2_grocery, "Grocery"),
-                    CustomerNavItem(R.drawable.ic_nav2_search, "Search"),
-                    CustomerNavItem(R.drawable.ic_nav2_carts, "Carts"),
-                    CustomerNavItem(R.drawable.ic_nav2_account, "Account"),
+                    CustomerNavItem(R.drawable.ic_nav2_food, stringResource(R.string.food)),
+                    CustomerNavItem(R.drawable.ic_nav2_grocery, stringResource(R.string.grocery)),
+                    CustomerNavItem(R.drawable.ic_nav2_search, stringResource(R.string.search)),
+                    CustomerNavItem(R.drawable.ic_nav2_carts, stringResource(R.string.carts)),
+                    CustomerNavItem(R.drawable.ic_nav2_account, stringResource(R.string.account)),
                 ),
                 selectedIndex = when (screen) {
                     is CustomerScreen.Grocery -> 1

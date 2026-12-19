@@ -1,5 +1,12 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.scale
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -60,16 +67,6 @@ import com.foodbuzz.R
 import com.foodbuzz.ui.profile.FoodBuzzAvatar
 import com.foodbuzz.ui.profile.ProfileRepository
 
-/** Deep maroon palette from the FoodBuzz cloche artwork (workspace screens).
- * Spec: burgundy #780020, deep burgundy #390014, orange #FF7100, gold #FFB629. */
-val BrandGold = Color(0xFFFFB629)
-val BrandOrangeSolid = Color(0xFFFF7100)
-val MaroonDark = Color(0xFF4A0619)
-val Maroon = Color(0xFF780020)
-val MaroonGradient = Brush.horizontalGradient(listOf(Color(0xFF780020), Color(0xFF390014)))
-val CreamBg = Color(0xFFFFF9F2)
-val BrandOrangeHi = Color(0xFFFFB629)
-
 /** White account strip overlapping the maroon header (avatar, email, action pill). */
 @Composable
 fun AccountHeaderCard(
@@ -102,7 +99,7 @@ fun AccountHeaderCard(
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(email, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(roleLabel, fontSize = 12.5.sp, color = Color(0xFF756B78))
+            Text(roleLabel, fontSize = 12.5.sp, color = BuzzSecondary)
         }
         trailing()
     }
@@ -113,17 +110,17 @@ fun AccountHeaderCard(
 fun SwitchWorkspacePill(onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(Buzz.pill)
             .background(Color(0xFFFBE7E8))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = Color(0xFFB4232E), size = 15.dp)
+        FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = Buzz.error, size = 15.dp)
         Spacer(Modifier.width(5.dp))
-        Text("Switch Workspace", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+        Text("Switch Workspace", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
         Spacer(Modifier.width(3.dp))
-        Text("⌄", fontSize = 13.sp, color = Color(0xFFB4232E))
+        Text("⌄", fontSize = 13.sp, color = Buzz.error)
     }
 }
 
@@ -132,16 +129,16 @@ fun SwitchWorkspacePill(onClick: () -> Unit) {
 fun LogoutPill(onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(Buzz.pill)
             .background(Color.White)
-            .border(1.dp, Color(0xFFF3C1C6), RoundedCornerShape(999.dp))
+            .border(1.dp, Color(0xFFF3C1C6), Buzz.pill)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FoodBuzzIcon(FoodBuzzIcons.Logout, tint = Color(0xFFDC2626), size = 15.dp)
         Spacer(Modifier.width(5.dp))
-        Text("Logout", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+        Text(stringResource(R.string.logout), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
     }
 }
 
@@ -161,21 +158,25 @@ fun WorkspaceBottomNav(items: List<BottomNavItem>, selected: Int, onSelect: (Int
         Row(modifier = Modifier.fillMaxWidth()) {
             items.forEachIndexed { index, item ->
                 val isSelected = index == selected
+                val tint by animateColorAsState(if (isSelected) BrandGold else Color.White.copy(alpha = .86f), label = "Workspace tab")
+                val zoom by animateFloatAsState(if (isSelected) 1.08f else 1f, label = "Workspace icon")
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onSelect(index) }
+                        .selectable(isSelected, role = Role.Tab) { onSelect(index) }
+                        .heightIn(min = 48.dp)
                         .padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    FoodBuzzIcon(item.iconRes, tint = if (isSelected) BrandOrangeHi else Color.White.copy(alpha = 0.75f), size = 23.dp)
+                    FoodBuzzIcon(item.iconRes, modifier = Modifier.scale(zoom), tint = tint, size = 23.dp)
                     Spacer(Modifier.height(2.dp))
                     Text(
                         item.label,
                         fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) BrandOrangeHi else Color.White.copy(alpha = 0.75f),
-                        maxLines = 1,
+                        color = tint, lineHeight = 16.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
             }
@@ -196,21 +197,21 @@ fun StatTile(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(Buzz.card)
             .background(background)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.size(42.dp).clip(CircleShape).background(iconBackground),
+            modifier = Modifier.size(34.dp).clip(CircleShape).background(iconBackground),
             contentAlignment = Alignment.Center,
         ) {
             FoodBuzzIcon(iconRes, tint = iconTint, size = 21.dp)
         }
         Spacer(Modifier.width(9.dp))
-        Column {
-            Text(value, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F), maxLines = 1)
-            Text(label, fontSize = 11.5.sp, color = Color(0xFF756B78), lineHeight = 14.sp)
+        Column(Modifier.weight(1f)) {
+            Text(value, style = MaterialTheme.typography.titleMedium, color = BuzzInk)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaroonDark)
         }
     }
 }
@@ -218,15 +219,15 @@ fun StatTile(
 /** Maroon-selected segmented pill row (Active / History style tabs). */
 @Composable
 fun SegmentedPills(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.fillMaxWidth()) {
         labels.forEachIndexed { index, label ->
             val isSelected = index == selected
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(Buzz.pill)
                     .background(if (isSelected) Maroon else Color.White)
-                    .border(1.dp, if (isSelected) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                    .border(1.dp, if (isSelected) Maroon else Buzz.outline, Buzz.pill)
                     .clickable { onSelect(index) }
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
@@ -250,19 +251,15 @@ fun EmptyState(iconRes: Int, title: String, subtitle: String) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier.size(132.dp).clip(CircleShape).background(Color(0xFFFBF0DC)),
-            contentAlignment = Alignment.Center,
-        ) {
-            FoodBuzzIcon(iconRes, tint = Maroon, size = 64.dp)
-        }
+        BrandIllustration(iconRes)
         Spacer(Modifier.height(14.dp))
-        Text(title, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF2D1420))
+        Text(title, style = MaterialTheme.typography.titleLarge, color = BuzzInk, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(5.dp))
         Text(
             subtitle,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             fontSize = 13.5.sp,
-            color = Color(0xFF756B78),
+            color = BuzzSecondary,
             lineHeight = 19.sp,
             modifier = Modifier.padding(horizontal = 24.dp),
         )
@@ -275,7 +272,7 @@ fun SectionHeading(iconRes: Int, title: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         FoodBuzzIcon(iconRes, tint = Maroon, size = 20.dp)
         Spacer(Modifier.width(7.dp))
-        Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
     }
 }
 
@@ -365,7 +362,7 @@ fun FoodBuzzAppHeader(
     titleIcon: Int? = null,
     subtitle: String? = null,
     locationText: String? = null,
-    tagline: String = "GOOD FOOD, GOOD MOOD",
+    tagline: String = BrandSlogan,
     showAvatar: Boolean = true,
     onBack: (() -> Unit)? = null,
     onBellClick: (() -> Unit)? = null,
@@ -523,7 +520,7 @@ fun FoodBuzzAppHeader(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .clip(Buzz.pill)
                                     .background(Color.White.copy(alpha = 0.16f))
                                     .clickable { onWorkspacesClick() }
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -624,7 +621,7 @@ fun FoodBuzzHeader(
     titleIcon: Int? = null,
     subtitle: String? = null,
     locationText: String? = null,
-    tagline: String = "GOOD FOOD, GOOD MOOD",
+    tagline: String = BrandSlogan,
     showAvatar: Boolean = true,
     onBack: (() -> Unit)? = null,
     onBellClick: (() -> Unit)? = null,
@@ -699,24 +696,25 @@ fun FoodBuzzBottomNavigation(
         ) {
             items.forEachIndexed { index, item ->
                 val selected = index == selectedIndex
+                val indicator by animateColorAsState(if (selected) Maroon else Color.Transparent, label = "Customer tab")
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onSelect(index) }
+                        .selectable(selected, role = Role.Tab) { onSelect(index) }
                         .padding(vertical = 2.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) Maroon else Color.Transparent)
-                            .padding(horizontal = 18.dp, vertical = 7.dp),
+                            .clip(Buzz.pill)
+                            .background(indicator)
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(contentAlignment = Alignment.TopEnd) {
                             FoodBuzzIcon(
                                 item.iconRes,
-                                contentDescription = item.label,
+                                contentDescription = null,
                                 tint = Maroon,
                                 active = selected,
                                 size = 28.dp,
@@ -745,6 +743,8 @@ fun FoodBuzzBottomNavigation(
                     Text(
                         item.label,
                         fontSize = 12.sp,
+                        lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) Maroon else Color(0xFF3E2A33),
                     )
@@ -899,12 +899,12 @@ fun FoodBuzzTextField(
         singleLine = singleLine,
         minLines = minLines,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        shape = Buzz.field,
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = Color.White,
             unfocusedContainerColor = Color.White,
-            focusedTextColor = Color(0xFF241F27),
-            unfocusedTextColor = Color(0xFF241F27),
+            focusedTextColor = BuzzInk,
+            unfocusedTextColor = BuzzInk,
             cursorColor = Maroon,
             focusedBorderColor = Maroon,
             unfocusedBorderColor = Color(0xFFEFE3D8),
@@ -943,12 +943,12 @@ fun FoodBuzzPasswordField(
         },
         singleLine = true,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        shape = Buzz.field,
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = Color.White,
             unfocusedContainerColor = Color.White,
-            focusedTextColor = Color(0xFF241F27),
-            unfocusedTextColor = Color(0xFF241F27),
+            focusedTextColor = BuzzInk,
+            unfocusedTextColor = BuzzInk,
             cursorColor = Maroon,
             focusedBorderColor = Maroon,
             unfocusedBorderColor = Color(0xFFEFE3D8),
@@ -977,8 +977,8 @@ fun FoodBuzzPrimaryButton(
             disabledContainerColor = Color(0xFFE8DCD2),
             disabledContentColor = Color(0xFF9A909D),
         ),
-        shape = RoundedCornerShape(999.dp),
-        modifier = modifier.fillMaxWidth().height(54.dp),
+        shape = Buzz.pill,
+        modifier = modifier.fillMaxWidth().heightIn(min = Buzz.actionHeight),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (iconRes != null) {

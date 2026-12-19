@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -40,9 +41,9 @@ internal fun ChatComposer(
     if (attach) {
         // Both APIs accept text only. Never send a local content:// URI.
         var link by remember { mutableStateOf("") }
-        AlertDialog(
+        BuzzDialog(
             onDismissRequest = { attach = false },
-            title = { Text("Attach a link") },
+            title = { Text(stringResource(R.string.attach)) },
             text = {
                 OutlinedTextField(link, { link = it }, singleLine = true, label = { Text("https://…") })
             },
@@ -52,14 +53,14 @@ internal fun ChatComposer(
                     onClick = { insert(" ${link.trim()} "); attach = false },
                 ) { Text("Insert") }
             },
-            dismissButton = { TextButton(onClick = { attach = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { attach = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    val style = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, color = Color(0xFF24152A))
+    val style = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, color = BuzzInk)
     val tooLong = input.trim().length > limit
     Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp, vertical = 9.dp)) {
         if (tooLong) Text("Message exceeds $limit characters", color = Maroon, fontSize = 12.sp)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
             Row(
                 Modifier.weight(1f).border(1.dp, Color(0xFFEADFE2), RoundedCornerShape(25.dp)),
                 verticalAlignment = Alignment.CenterVertically,
@@ -73,7 +74,7 @@ internal fun ChatComposer(
                     textStyle = style, maxLines = 4, cursorBrush = SolidColor(Maroon),
                     decorationBox = { editor ->
                         Box {
-                            if (input.isEmpty()) Text("Type a message...", style = style, color = Color(0xFF77717A),
+                            if (input.isEmpty()) Text(stringResource(R.string.message_hint), style = style, color = BuzzSecondary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             editor()
                         }
@@ -100,7 +101,7 @@ internal fun ChatComposer(
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = Maroon, disabledContainerColor = Maroon),
             ) {
                 if (sending) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                else Icon(painterResource(R.drawable.ic_chat_send), "Send message", tint = Color.White)
+                else Icon(painterResource(R.drawable.ic_chat_send), stringResource(R.string.send_message), tint = Color.White)
             }
         }
     }

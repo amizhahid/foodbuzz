@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,36 +86,36 @@ fun ReviewsTabContent(
                             formatRating(data?.ratingAvg ?: 0.0),
                             fontSize = 30.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF24132F),
+                            color = BuzzInk,
                         )
                         RatingRow(ratingAvg = data?.ratingAvg ?: 0.0, ratingCount = data?.ratingCount ?: 0)
                     }
                     Spacer(Modifier.width(18.dp))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Buzz.tight)) {
                         val total = (data?.ratingCount ?: 0).coerceAtLeast(1)
                         for (stars in 5 downTo 1) {
                             val count = data?.distribution?.get(stars) ?: 0
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("$stars", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78), modifier = Modifier.width(14.dp))
+                                Text("$stars", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary, modifier = Modifier.width(14.dp))
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(8.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xFFF0E2D6)),
+                                        .clip(Buzz.pill)
+                                        .background(Buzz.outline),
                                 ) {
                                     if (count > 0) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth(fraction = count.toFloat() / total)
                                                 .height(8.dp)
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(Buzz.pill)
                                                 .background(BrandGold),
                                         )
                                     }
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                Text("$count", fontSize = 11.5.sp, color = Color(0xFF756B78), modifier = Modifier.width(22.dp))
+                                Text("$count", fontSize = 11.5.sp, color = BuzzSecondary, modifier = Modifier.width(22.dp))
                             }
                         }
                     }
@@ -153,12 +155,12 @@ fun ReviewsTabContent(
                     FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 34.dp)
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("No reviews yet", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                Text("No reviews yet", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Be the first to review this restaurant after a delivered order.",
                     fontSize = 13.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                 )
             }
             return
@@ -171,7 +173,7 @@ fun ReviewsTabContent(
             items(data.items, key = { it.id }) { review ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = Buzz.card,
                     colors = CardDefaults.cardColors(containerColor = Color.White),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 ) {
@@ -181,7 +183,7 @@ fun ReviewsTabContent(
                                 review.customerName,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF24132F),
+                                color = BuzzInk,
                                 maxLines = 1,
                                 modifier = Modifier.weight(1f),
                             )
@@ -197,7 +199,7 @@ fun ReviewsTabContent(
                         ReviewStars(review.rating)
                         review.comment?.takeIf { it.isNotBlank() }?.let {
                             Spacer(Modifier.height(6.dp))
-                            Text(it, fontSize = 13.5.sp, color = Color(0xFF24132F), lineHeight = 19.sp)
+                            Text(it, fontSize = 13.5.sp, color = BuzzInk, lineHeight = 19.sp)
                         }
                         review.ownerReply?.takeIf { it.isNotBlank() }?.let { reply ->
                             Spacer(Modifier.height(8.dp))
@@ -205,8 +207,8 @@ fun ReviewsTabContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFFFF9F2))
-                                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(12.dp))
+                                    .background(CreamBg)
+                                    .border(1.dp, Buzz.outline, RoundedCornerShape(12.dp))
                                     .padding(10.dp),
                             ) {
                                 Column {
@@ -218,12 +220,12 @@ fun ReviewsTabContent(
                         }
                         if (review.mine) {
                             Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.tight)) {
                                 TextButton(onClick = { onEditReview(review) }) {
                                     Text("Edit", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
                                 }
                                 TextButton(onClick = { onDeleteReview(review) }) {
-                                    Text("Delete", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+                                    Text(stringResource(R.string.delete), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
                                 }
                             }
                         }
@@ -239,9 +241,9 @@ fun ReviewsTabContent(
 private fun ExploreSortChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(Buzz.pill)
             .background(if (selected) Maroon else Color.White)
-            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
@@ -249,7 +251,7 @@ private fun ExploreSortChip(label: String, selected: Boolean, onClick: () -> Uni
             label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else Color(0xFF756B78),
+            color = if (selected) Color.White else BuzzSecondary,
             maxLines = 1,
         )
     }
@@ -277,7 +279,7 @@ fun ReviewEditorDialog(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(if (star <= rating) Color(0xFFFFF3D9) else Color(0xFFF6EFE9))
+                                .background(if (star <= rating) Buzz.warm else Color(0xFFF6EFE9))
                                 .clickable { rating = star },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -307,7 +309,7 @@ fun ReviewEditorDialog(
             ) { Text("Submit review", fontWeight = FontWeight.ExtraBold, color = Maroon) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = Color(0xFF756B78)) }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = BuzzSecondary) }
         },
     )
 }

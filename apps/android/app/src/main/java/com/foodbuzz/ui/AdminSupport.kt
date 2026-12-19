@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -17,13 +19,13 @@ import org.json.JSONObject
 @Composable
 internal fun TicketStats(stats: JSONObject) {
     Panel {
-        Heading("Support dashboard")
+        Heading(stringResource(R.string.support_dashboard))
         listOf("total","open","pending","resolved","urgent","refunds").chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                 pair.forEach { key ->
                     Column(Modifier.weight(1f)) {
                         Text(stats.optInt(key).toString(), fontWeight = FontWeight.ExtraBold, fontSize = 20.sp,
-                            color = if (key == "urgent") Color(0xFFFF7100) else Maroon)
+                            color = if (key == "urgent") BrandOrange else Maroon)
                         Text(if (key == "refunds") "Pending refunds" else key.pretty(), fontSize = 13.sp)
                     }
                 }
@@ -100,9 +102,9 @@ internal fun TicketEditor(data: JSONObject, request: (AdminChange) -> Unit) {
         }
         Panel {
             Heading("Ticket management")
-            Text("Status")
+            Text(stringResource(R.string.status))
             Choice(status,ticketStates) { status = it }
-            Text("Priority")
+            Text(stringResource(R.string.priority))
             Choice(priority,priorities) { priority = it }
             Text("Assigned administrator")
             Choice(owner,listOf("") + staff.keys,"Unassigned",staff) { owner = it }

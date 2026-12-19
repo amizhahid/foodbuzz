@@ -1,5 +1,9 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.foodbuzz.R
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +33,7 @@ fun LocationExplainer(onContinue: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(28.dp),
     ) {
         Spacer(Modifier.height(36.dp))
@@ -37,7 +42,7 @@ fun LocationExplainer(onContinue: () -> Unit) {
         }
         Spacer(Modifier.height(36.dp))
         Text(
-            "Allow location access on the next screen for:",
+            stringResource(R.string.location_title),
             fontSize = 21.sp,
             fontWeight = FontWeight.ExtraBold,
             lineHeight = 27.sp,
@@ -47,8 +52,8 @@ fun LocationExplainer(onContinue: () -> Unit) {
             FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 26.dp)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Searching the best restaurants and shops near you", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
-                Text("So we only show places that can actually deliver to you.", fontSize = 13.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.location_search), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
+                Text(stringResource(R.string.location_help), fontSize = 13.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -56,22 +61,15 @@ fun LocationExplainer(onContinue: () -> Unit) {
             FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 26.dp)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Receiving more accurate and faster delivery", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
-                Text("Your rider's live location helps us estimate arrival times.", fontSize = 13.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.location_delivery), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
+                Text(stringResource(R.string.location_eta), fontSize = 13.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Spacer(Modifier.weight(1f))
-        Button(
-            onClick = onContinue,
-            colors = ButtonDefaults.buttonColors(containerColor = PandaPink),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(54.dp),
-        ) {
-            Text("Continue", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        }
+        Spacer(Modifier.height(28.dp))
+        FoodBuzzPrimaryButton(stringResource(R.string.continue_action), onContinue, iconRes = FoodBuzzIcons.Pin)
         Spacer(Modifier.height(10.dp))
         Text(
-            "You can also set your pin manually at checkout.",
+            stringResource(R.string.manual_pin),
             fontSize = 12.5.sp,
             color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally),

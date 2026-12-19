@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.FoodBuzz" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/dark_burgundy</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowBackground">@color/dark_burgundy</item>
+        <item name="android:statusBarColor">@color/dark_burgundy</item>
+        <item name="android:navigationBarColor">@color/dark_burgundy</item>
+    </style>
+</resources>

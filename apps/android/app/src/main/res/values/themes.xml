@@ -4,10 +4,10 @@
          Runtime edge-to-edge (MainActivity) refines these per API level;
          these values are the consistent fallback (light icons on burgundy). -->
     <style name="Theme.FoodBuzz" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#390014</item>
-        <item name="android:navigationBarColor">#390014</item>
+        <item name="android:statusBarColor">@color/dark_burgundy</item>
+        <item name="android:navigationBarColor">@color/dark_burgundy</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowBackground">#390014</item>
+        <item name="android:windowBackground">@drawable/buzz_launch</item>
     </style>
 </resources>

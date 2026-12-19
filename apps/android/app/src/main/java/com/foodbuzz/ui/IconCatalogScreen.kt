@@ -141,12 +141,12 @@ fun IconCatalogScreen(onClose: () -> Unit) {
                 Text(
                     "One family: burgundy outline, 3.2dp round strokes, white when active.",
                     fontSize = 13.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                 )
             }
             items(sections, key = { it.first }) { (title, icons) ->
                 Column {
-                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                     Spacer(Modifier.height(10.dp))
                     icons.chunked(4).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -156,8 +156,8 @@ fun IconCatalogScreen(onClose: () -> Unit) {
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Box(
-                                        modifier = Modifier.size(62.dp).clip(RoundedCornerShape(18.dp)).background(Color.White)
-                                            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp)),
+                                        modifier = Modifier.size(62.dp).clip(Buzz.card).background(Color.White)
+                                            .border(1.dp, Buzz.outline, Buzz.card),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         FoodBuzzIcon(res, contentDescription = name, tint = Maroon, size = 34.dp)
@@ -181,7 +181,7 @@ fun IconCatalogScreen(onClose: () -> Unit) {
             }
             item {
                 Column {
-                    Text("Active state (white on burgundy)", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                    Text("Active state (white on burgundy)", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf(FoodBuzzIcons.Food, FoodBuzzIcons.Grocery, FoodBuzzIcons.Search, FoodBuzzIcons.Carts, FoodBuzzIcons.Account)
@@ -189,9 +189,9 @@ fun IconCatalogScreen(onClose: () -> Unit) {
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(Buzz.pill)
                                         .background(if (idx == 2) Maroon else Color.White)
-                                        .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                        .border(1.dp, Buzz.outline, Buzz.pill)
                                         .padding(vertical = 12.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -201,14 +201,14 @@ fun IconCatalogScreen(onClose: () -> Unit) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Box(
-                        modifier = Modifier.clip(CircleShape).background(Color(0xFFFDECEC))
+                        modifier = Modifier.clip(CircleShape).background(Buzz.rose)
                             .border(1.dp, Color(0xFFF6E8DC), CircleShape)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Bell, tint = BrandOrange, size = 15.dp)
                             Spacer(Modifier.width(6.dp))
-                            Text("Badge 1", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+                            Text("Badge 1", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
                         }
                     }
                 }

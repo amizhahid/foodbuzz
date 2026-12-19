@@ -2,7 +2,6 @@ package com.foodbuzz.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -114,7 +113,7 @@ class ProductFavoritesScreenshotTest {
         )
         paparazzi.snapshot {
             CompositionLocalProvider(LocalProductFavorites provides state) {
-                MaterialTheme {
+                FoodBuzzTheme {
                     Column(Modifier.fillMaxSize().background(CreamBg).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             DiscoveryProductCard(item, 0, {}, {}, {}, {})

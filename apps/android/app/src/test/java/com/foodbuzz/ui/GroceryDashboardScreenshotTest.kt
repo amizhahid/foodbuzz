@@ -153,7 +153,7 @@ class RestaurantOrderCardScreenshotTest {
             paparazzi.snapshot(name = if (multiStore) "multi" else "single") {
                 val density = androidx.compose.ui.unit.Density(LocalDensity.current.density, scale)
                 androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides density) {
-                    MaterialTheme {
+                    FoodBuzzTheme {
                         Column(Modifier.width(width.dp).background(CreamBg).verticalScroll(rememberScrollState())) {
                             Column(Modifier.padding(16.dp).onSizeChanged { measured = it.height / density.density }) {
                                 PartnerOrderCard(

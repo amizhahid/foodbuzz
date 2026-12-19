@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,9 +34,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-private val cream = Color(0xFFFFF9F2)
-private val ink = Color(0xFF24152A)
-private val muted = Color(0xFF77717A)
+private val cream = CreamBg
+private val ink = BuzzInk
+private val muted = BuzzSecondary
 private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
 private val clockFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 private fun ChatMessage.localTime() = Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault())
@@ -64,22 +65,22 @@ internal fun OrderChatContent(
     listState: LazyListState = rememberLazyListState(),
 ) {
     var details by remember { mutableStateOf(false) }
-    if (details) AlertDialog(
+    if (details) BuzzDialog(
         onDismissRequest = { details = false },
         title = { Text("Chat · $orderCode") },
         text = { Text(note ?: "Messages are visible to the participants in this conversation.") },
-        confirmButton = { TextButton(onClick = { details = false }) { Text("Close") } },
+        confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(R.string.close)) } },
     )
     // Reserve the bottom bar FIRST, even with a multiline draft or a small
     // IME viewport. This dialog alone owns its safe areas.
     Scaffold(
-        modifier = Modifier.background(Color(0xFF4A0015)).statusBarsPadding()
+        modifier = Modifier.background(MaroonDark).statusBarsPadding()
             .background(cream).windowInsetsPadding(bottomInsets.union(WindowInsets.displayCutout)),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = cream,
         bottomBar = {
             if (closed) {
-                Text("Conversation closed", Modifier.fillMaxWidth().background(Color.White).padding(18.dp), color = muted)
+                Text(stringResource(R.string.chat_closed), Modifier.fillMaxWidth().background(Color.White).padding(18.dp), color = muted)
             } else {
                 ChatComposer(input, onInputChange, onSend, sending, limit, enabled = !loading && (messages.isNotEmpty() || error == null))
             }
@@ -116,7 +117,7 @@ internal fun OrderChatContent(
             if (error != null && messages.isNotEmpty()) {
                 Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Couldn't refresh messages", Modifier.weight(1f), color = Maroon, fontSize = 13.sp)
-                    TextButton(onClick = onRetry) { Text("Retry", color = Maroon) }
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.retry), color = Maroon) }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth().foodPattern(), contentAlignment = Alignment.Center) {
@@ -128,13 +129,13 @@ internal fun OrderChatContent(
                     else -> Column(
                         Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(Buzz.gap),
                     ) {
-                        FoodBuzzIcon(FoodBuzzIcons.Chat, size = 36.dp)
-                        Text(if (error == null) "No messages yet" else "Couldn't load this conversation",
+                        BrandIllustration(FoodBuzzIcons.Chat)
+                        Text(if (error == null) stringResource(R.string.chat_empty) else "Couldn't load this conversation",
                             fontWeight = FontWeight.Bold, color = ink)
-                        Text(error ?: "Send a message to start the conversation.", color = muted, fontSize = 14.sp)
-                        if (error != null) TextButton(onClick = onRetry) { Text("Retry", color = Maroon) }
+                        Text(error ?: stringResource(R.string.chat_hint), color = muted, fontSize = 14.sp)
+                        if (error != null) TextButton(onClick = onRetry) { Text(stringResource(R.string.retry), color = Maroon) }
                     }
                 }
             }

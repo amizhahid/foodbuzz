@@ -63,9 +63,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 // Shared brush instances: allocating a gradient per list item per
 // recomposition churns shader objects during scroll; these are constant.
-private val GroceryPlaceholderBrush = Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))
+private val GroceryPlaceholderBrush = Brush.horizontalGradient(listOf(Color(0xFFFB923C), Maroon))
 private val GroceryGoldOrangeBrush = Brush.horizontalGradient(listOf(BrandGold, BrandOrange))
-private val ShopThumbBrush = Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))
+private val ShopThumbBrush = Brush.horizontalGradient(listOf(MaroonDark, Maroon))
 
 /**
  * Grocery tab (foodpanda-style): shop-style browsing over the same catalog —
@@ -281,13 +281,13 @@ fun GroceryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFFFFF3D9))
+                            .background(Buzz.warm)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Text(
                             msg,
                             fontSize = 12.5.sp,
-                            color = Color(0xFF756B78),
+                            color = BuzzSecondary,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
@@ -302,13 +302,13 @@ fun GroceryScreen(
             }
 
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                     items(listOf(null to "All", "healthy" to "Healthy", "drinks" to "Drinks", "snacks" to "Snacks", "desserts" to "Desserts")) { (cuisineId, label) ->
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(if (groceryCuisine == cuisineId) BrandGold else Color.White)
-                                .border(1.dp, if (groceryCuisine == cuisineId) BrandGold else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                .border(1.dp, if (groceryCuisine == cuisineId) BrandGold else Buzz.outline, Buzz.pill)
                                 .clickable { groceryCuisine = cuisineId }
                                 .padding(horizontal = 15.dp, vertical = 9.dp),
                         ) {
@@ -316,7 +316,7 @@ fun GroceryScreen(
                                 label,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (groceryCuisine == cuisineId) Color(0xFF390014) else Color(0xFF6B6159),
+                                color = if (groceryCuisine == cuisineId) MaroonDark else Color(0xFF6B6159),
                             )
                         }
                     }
@@ -394,8 +394,8 @@ fun GroceryScreen(
                                             .background(
                                                 Brush.horizontalGradient(
                                                     listOf(
-                                                        Color(0xFF390014).copy(alpha = 0.9f),
-                                                        Color(0xFF390014).copy(alpha = 0.2f),
+                                                        MaroonDark.copy(alpha = 0.9f),
+                                                        MaroonDark.copy(alpha = 0.2f),
                                                         Color.Transparent,
                                                     ),
                                                 ),
@@ -422,29 +422,21 @@ fun GroceryScreen(
                                     )
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                                     items(products, key = { it.id }) { item ->
                                         Column(
                                             modifier = Modifier
                                                 .width(152.dp)
                                                 .clip(RoundedCornerShape(20.dp))
                                                 .background(Color.White)
-                                                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(20.dp)),
+                                                .border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
                                         ) {
                                             Box(
                                                 modifier = Modifier.fillMaxWidth().height(94.dp)
                                                     .background(GroceryPlaceholderBrush),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Color.White, size = 44.dp)
-                                                if (!item.imageUrl.isNullOrBlank()) {
-                                                    AsyncImage(
-                                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
-                                                        contentDescription = item.name,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize(),
-                                                    )
-                                                }
+                                                CatalogPhoto(item.name, item.imageUrl, Modifier.matchParentSize().clip(Buzz.field))
                                             }
                                             Column(modifier = Modifier.padding(10.dp)) {
                                             Text(
@@ -456,12 +448,12 @@ fun GroceryScreen(
                                                 modifier = Modifier.height(34.dp),
                                             )
                                             Spacer(Modifier.height(2.dp))
-                                            Text(formatTaka(item.pricePoisha), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                                            Text(formatTaka(item.pricePoisha), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                                             Spacer(Modifier.height(8.dp))
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clip(Buzz.pill)
                                                     .background(GroceryGoldOrangeBrush)
                                                     .clickable(enabled = busyItemId != item.id) {
                                                         busyItemId = item.id
@@ -484,14 +476,14 @@ fun GroceryScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 if (busyItemId != item.id) {
-                                                    FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color(0xFF390014), size = 15.dp)
+                                                    FoodBuzzIcon(FoodBuzzIcons.Carts, tint = MaroonDark, size = 15.dp)
                                                     Spacer(Modifier.width(5.dp))
                                                 }
                                                 Text(
                                                     if (busyItemId == item.id) "Adding…" else "Add",
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    color = Color(0xFF390014),
+                                                    color = MaroonDark,
                                                 )
                                             }
                                             Text(
@@ -508,7 +500,7 @@ fun GroceryScreen(
                                 }
                                 addedNote?.let {
                                     Spacer(Modifier.height(8.dp))
-                                    Text(it, fontSize = 13.sp, color = PandaPink, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onOpenCart() })
+                                    Text(it, fontSize = 13.sp, color = Maroon, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onOpenCart() })
                                 }
                             }
                         }
@@ -537,9 +529,9 @@ fun GroceryScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(Buzz.card)
                                 .background(Color.White)
-                                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
+                                .border(1.dp, Buzz.outline, Buzz.card)
                                 .clickable { onOpenRestaurant(shop) }
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -549,16 +541,7 @@ fun GroceryScreen(
                                     .background(ShopThumbBrush),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Maroon, size = 30.dp)
-                                val thumbUrl = com.foodbuzz.data.ApiClient.shopLogoImageUrl(shop)
-                                if (!thumbUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(thumbUrl),
-                                        contentDescription = shop.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
-                                    )
-                                }
+                                CatalogPhoto(shop.name, ApiClient.shopLogoImageUrl(shop), Modifier.matchParentSize().clip(Buzz.field), categoryIconRes(shop))
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {

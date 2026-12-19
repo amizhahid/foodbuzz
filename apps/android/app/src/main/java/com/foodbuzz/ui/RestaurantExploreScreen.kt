@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import com.foodbuzz.BuildConfig
 
 import androidx.compose.foundation.background
@@ -181,13 +183,13 @@ fun RestaurantExploreScreen(
         if (filtersEnabled) {
         // ── Filter bar ────────────────────────────────────────────────
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(Buzz.gap),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
             item {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(Buzz.pill)
                         .background(Maroon)
                         .clickable { showFilters = true }
                         .padding(horizontal = 13.dp, vertical = 9.dp),
@@ -195,7 +197,7 @@ fun RestaurantExploreScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FoodBuzzIcon(FoodBuzzIcons.Filter, tint = Color.White, size = 15.dp)
                         Spacer(Modifier.width(5.dp))
-                        Text("Filters", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text(stringResource(R.string.filter), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
                     }
                 }
             }
@@ -228,7 +230,7 @@ fun RestaurantExploreScreen(
                 ) { showFilters = true }
             }
             item {
-                ExploreChip(label = "Open now", selected = state.openOnly) {
+                ExploreChip(label = stringResource(R.string.open_now), selected = state.openOnly) {
                     state.openOnly = !state.openOnly
                 }
             }
@@ -247,9 +249,9 @@ fun RestaurantExploreScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(error ?: "", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB4232E))
+                Text(error ?: "", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Buzz.error)
                 Spacer(Modifier.height(12.dp))
-                FoodBuzzPrimaryButton(text = "Retry", onClick = { loadPage(0, append = false) }, modifier = Modifier.width(180.dp))
+                FoodBuzzPrimaryButton(text = stringResource(R.string.retry), onClick = { loadPage(0, append = false) }, modifier = Modifier.width(180.dp))
             }
             items.isEmpty() -> Column(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
@@ -258,9 +260,9 @@ fun RestaurantExploreScreen(
             ) {
                 FoodBuzzIcon(FoodBuzzIcons.Search, tint = Maroon, size = 44.dp)
                 Spacer(Modifier.height(10.dp))
-                Text("No restaurants match your filters", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                Text("No restaurants match your filters", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 Spacer(Modifier.height(6.dp))
-                Text("Try removing a filter or two.", fontSize = 13.sp, color = Color(0xFF756B78))
+                Text("Try removing a filter or two.", fontSize = 13.sp, color = BuzzSecondary)
                 Spacer(Modifier.height(12.dp))
                 FoodBuzzPrimaryButton(
                     text = "Reset filters",
@@ -308,9 +310,9 @@ fun RestaurantExploreScreen(
 private fun ExploreChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(Buzz.pill)
             .background(if (selected) Maroon else Color.White)
-            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
             .clickable { onClick() }
             .padding(horizontal = 13.dp, vertical = 9.dp),
     ) {
@@ -318,7 +320,7 @@ private fun ExploreChip(label: String, selected: Boolean, onClick: () -> Unit) {
             label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else Color(0xFF756B78),
+            color = if (selected) Color.White else BuzzSecondary,
             maxLines = 1,
         )
     }
@@ -340,12 +342,12 @@ private fun ExploreFiltersDialog(
     var openOnly by remember { mutableStateOf(state.openOnly) }
     var priceChoice by remember { mutableStateOf(state.maxMinOrder) }
 
-    AlertDialog(
+    BuzzSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Filters", fontWeight = FontWeight.ExtraBold) },
+        title = { Text(stringResource(R.string.filter), fontWeight = FontWeight.ExtraBold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Text("Sort by", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                Text(stringResource(R.string.sort_by), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 for ((value, label) in listOf(
                     "recommended" to "Recommended",
                     "rating" to "Highest rating",
@@ -358,21 +360,21 @@ private fun ExploreFiltersDialog(
                             onClick = { sort = value },
                             colors = RadioButtonDefaults.colors(selectedColor = Maroon),
                         )
-                        Text(label, fontSize = 14.sp, color = Color(0xFF24132F))
+                        Text(label, fontSize = 14.sp, color = BuzzInk)
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
-                Text("Minimum rating", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                Text(stringResource(R.string.rating), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.padding(top = 6.dp)) {
                     for (option in listOf(0f to "Any", 3.5f to "3.5+", 4.0f to "4.0+", 4.5f to "4.5+")) {
                         ExploreChip(label = option.second, selected = minRating == option.first) { minRating = option.first }
                     }
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Text("Minimum order", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                Text(stringResource(R.string.minimum_order), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.padding(top = 6.dp)) {
                     ExploreChip(label = "Any", selected = priceChoice == null) { priceChoice = null }
                     ExploreChip(label = "Under ৳200", selected = priceChoice == 20000) { priceChoice = 20000 }
                     ExploreChip(label = "Under ৳500", selected = priceChoice == 50000) { priceChoice = 50000 }
@@ -380,9 +382,9 @@ private fun ExploreFiltersDialog(
 
                 if (cuisines.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    Text("Cuisine", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        item { ExploreChip(label = "All", selected = cuisine == null) { cuisine = null } }
+                    Text(stringResource(R.string.cuisine), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.padding(top = 6.dp)) {
+                        item { ExploreChip(label = stringResource(R.string.all), selected = cuisine == null) { cuisine = null } }
                         items(cuisines, key = { it.id }) { c ->
                             ExploreChip(label = c.name, selected = cuisine == c.id) { cuisine = c.id }
                         }
@@ -390,9 +392,9 @@ private fun ExploreFiltersDialog(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                FilterSwitchRow("Offers only", offersOnly) { offersOnly = it }
-                FilterSwitchRow("Open now", openOnly) { openOnly = it }
-                FilterSwitchRow("Free delivery offers", freeDelivery) { freeDelivery = it }
+                FilterSwitchRow(stringResource(R.string.offers), offersOnly) { offersOnly = it }
+                FilterSwitchRow(stringResource(R.string.open_now), openOnly) { openOnly = it }
+                FilterSwitchRow(stringResource(R.string.free_delivery), freeDelivery) { freeDelivery = it }
             }
         },
         confirmButton = {
@@ -405,10 +407,10 @@ private fun ExploreFiltersDialog(
                 state.openOnly = openOnly
                 state.maxMinOrder = priceChoice
                 onApply()
-            }) { Text("Apply", fontWeight = FontWeight.ExtraBold, color = Maroon) }
+            }) { Text(stringResource(R.string.apply), fontWeight = FontWeight.ExtraBold, color = Maroon) }
         },
         dismissButton = {
-            TextButton(onClick = onReset) { Text("Reset", color = Color(0xFF756B78)) }
+            TextButton(onClick = onReset) { Text(stringResource(R.string.reset), color = BuzzSecondary) }
         },
     )
 }
@@ -416,7 +418,7 @@ private fun ExploreFiltersDialog(
 @Composable
 private fun FilterSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(vertical = 4.dp)) {
-        Text(label, fontSize = 14.sp, color = Color(0xFF24132F), modifier = Modifier.weight(1f))
+        Text(label, fontSize = 14.sp, color = BuzzInk, modifier = Modifier.weight(1f))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -436,11 +438,9 @@ internal fun RestaurantListCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    BuzzCard(
         modifier = modifier.fillMaxWidth().clickable { onClick() },
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column {
             Box(
@@ -451,21 +451,13 @@ internal fun RestaurantListCard(
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 56.dp)
-                AsyncImage(
-                    model = ApiClient.absoluteImageUrl(
-                        com.foodbuzz.data.ApiClient.shopCoverImageUrl(restaurant),
-                    ),
-                    contentDescription = restaurant.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                CatalogPhoto(restaurant.name, ApiClient.shopCoverImageUrl(restaurant), Modifier.matchParentSize(), categoryIconRes(restaurant))
                 restaurant.offer?.let { offer ->
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
                             .background(BrandGold)
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                     ) {
@@ -473,7 +465,7 @@ internal fun RestaurantListCard(
                             offerHeadline(offer),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF390014),
+                            color = MaroonDark,
                             maxLines = 1,
                         )
                     }
@@ -485,7 +477,7 @@ internal fun RestaurantListCard(
                         restaurant.name,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF24132F),
+                        color = BuzzInk,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -495,15 +487,15 @@ internal fun RestaurantListCard(
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     restaurant.etaMinutes?.let { eta ->
-                        FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF756B78), size = 13.dp)
+                        FoodBuzzIcon(FoodBuzzIcons.Clock, tint = BuzzSecondary, size = 13.dp)
                         Spacer(Modifier.width(3.dp))
-                        Text("~$eta min", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                        Text("~$eta min", fontSize = 12.5.sp, color = BuzzSecondary)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("Min ${formatTaka(restaurant.minOrderPoisha)}", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                    Text("Min ${formatTaka(restaurant.minOrderPoisha)}", fontSize = 12.5.sp, color = BuzzSecondary)
                     restaurant.cuisine?.let { cuisine ->
                         Spacer(Modifier.width(8.dp))
-                        Text("• $cuisine", fontSize = 12.5.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("• $cuisine", fontSize = 12.5.sp, color = BuzzSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 restaurant.description?.let { desc ->

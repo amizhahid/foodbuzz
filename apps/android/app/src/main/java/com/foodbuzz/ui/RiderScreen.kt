@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import com.foodbuzz.ui.profile.ProfileUi
 
 import com.foodbuzz.ui.profile.ProfileRepository
@@ -325,8 +327,15 @@ fun RiderScreen(
     var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
     LaunchedEffect(Unit) { runCatching { unifiedProfile = ProfileRepository.load(email) } }
 
+    var support by remember { mutableStateOf(false) }
+    if (support) {
+        androidx.activity.compose.BackHandler(enabled = isActive) { support = false }
+        SupportCenterScreen(onBack = { support = false }, isActive = isActive)
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        MaroonHeader(subtitle = "Rider Panel", collapseProgress = headerCollapse)
+        MaroonHeader(subtitle = stringResource(R.string.rider_panel), collapseProgress = headerCollapse)
         AccountHeaderCard(
             email = email,
             roleLabel = "Rider workspace",
@@ -367,7 +376,7 @@ fun RiderScreen(
                         OutlinedTextField(
                             value = vehicleType,
                             onValueChange = { vehicleType = it },
-                            label = { Text("Vehicle type") },
+                            label = { Text(stringResource(R.string.vehicle_type)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
@@ -375,7 +384,7 @@ fun RiderScreen(
                         OutlinedTextField(
                             value = vehicleNumber,
                             onValueChange = { vehicleNumber = it },
-                            label = { Text("Vehicle number") },
+                            label = { Text(stringResource(R.string.vehicle_id)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
@@ -405,19 +414,14 @@ fun RiderScreen(
 
                 @Composable
                 fun EarningsCard() {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    ) {
+                    BuzzCard(Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                SectionHeading(FoodBuzzIcons.Chart, "Earnings snapshot")
+                                SectionHeading(FoodBuzzIcons.Chart, stringResource(R.string.snapshot))
                                 Spacer(Modifier.weight(1f))
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(Buzz.pill)
                                         .background(Color(0xFFF6EFE9))
                                         .clickable { scope.launch { loadAll() } }
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -436,8 +440,8 @@ fun RiderScreen(
                                         modifier = Modifier.weight(1f),
                                         iconRes = FoodBuzzIcons.Bag,
                                         value = "${earn?.deliveredCount ?: 0}",
-                                        label = "Delivered orders",
-                                        background = Color(0xFFFDECEC),
+                                        label = stringResource(R.string.delivered_orders),
+                                        background = Buzz.rose,
                                         iconBackground = Color(0xFFF8CDD2),
                                     )
                                     StatTile(
@@ -445,7 +449,7 @@ fun RiderScreen(
                                         iconRes = FoodBuzzIcons.Coins, iconTint = Color(0xFFD97706),
                                         value = formatTaka(earn?.deliveryFeePoisha ?: 0),
                                         label = "Delivery fees\n(all time)",
-                                        background = Color(0xFFFFF3D9),
+                                        background = Buzz.warm,
                                         iconBackground = Color(0xFFFCE3AC),
                                     )
                                 }
@@ -476,7 +480,7 @@ fun RiderScreen(
                 fun OffersSection() {
                     val liveOffers = offers.filter { it.expiresAt > offerNowMs }
                     if (liveOffers.isEmpty()) return
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         SectionHeading(FoodBuzzIcons.Scooter, "New delivery offer")
                         liveOffers.forEach { offer ->
                             val secondsLeft = ((offer.expiresAt - offerNowMs) / 1000).coerceAtLeast(0)
@@ -496,7 +500,7 @@ fun RiderScreen(
                                         Text(
                                             "⏱ ${secondsLeft / 60}:${"%02d".format(secondsLeft % 60)}",
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = if (secondsLeft <= 10) Color(0xFFB4232E) else Maroon,
+                                            color = if (secondsLeft <= 10) Buzz.error else Maroon,
                                         )
                                     }
                                     Text(offer.restaurantName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -514,27 +518,27 @@ fun RiderScreen(
                                                 "${(stop.pickupSequence ?: (pIndex + 1))}. ${stop.businessName}" +
                                                     (stop.pickupAddress?.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""),
                                                 fontSize = 13.sp,
-                                                color = Color(0xFF24152A),
+                                                color = BuzzInk,
                                             )
                                             val stopItems = stop.items.joinToString(", ") { "${it.qty} × ${it.name}" }
                                             if (stopItems.isNotBlank()) {
-                                                Text("    $stopItems", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                                Text("    $stopItems", fontSize = 12.5.sp, color = BuzzSecondary)
                                             }
                                         }
                                     } else {
                                         offer.pickupAddress?.takeIf { it.isNotBlank() }?.let {
-                                            Text("Pickup: $it", fontSize = 13.sp, color = Color(0xFF756B78))
+                                            Text("Pickup: $it", fontSize = 13.sp, color = BuzzSecondary)
                                         }
                                     }
                                     offer.deliveryAddress?.takeIf { it.isNotBlank() }?.let {
-                                        Text("Deliver to: $it", fontSize = 13.sp, color = Color(0xFF756B78))
+                                        Text("Deliver to: $it", fontSize = 13.sp, color = BuzzSecondary)
                                     }
                                     val distText = listOfNotNull(
                                         offer.distanceKm?.let { "Pickup ~${"%.1f".format(it)} km" },
                                         offer.deliveryDistanceKm?.let { "Delivery ~${"%.1f".format(it)} km" },
                                     ).joinToString(" • ")
                                     if (distText.isNotBlank()) {
-                                        Text(distText, fontSize = 13.sp, color = Color(0xFF756B78))
+                                        Text(distText, fontSize = 13.sp, color = BuzzSecondary)
                                     }
                                     Text(
                                         "You earn ${formatTaka(offer.estimatedEarningsPoisha)} delivery fee",
@@ -543,18 +547,18 @@ fun RiderScreen(
                                         color = Color(0xFF15803D),
                                     )
                                     Spacer(Modifier.height(10.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.fillMaxWidth()) {
                                         OutlinedButton(
                                             enabled = respondingOfferId == null,
                                             onClick = { respondOffer(offer, accept = false) },
                                             modifier = Modifier.weight(1f),
-                                        ) { Text("Decline") }
+                                        ) { Text(stringResource(R.string.decline)) }
                                         Button(
                                             enabled = respondingOfferId == null,
                                             colors = ButtonDefaults.buttonColors(containerColor = Maroon),
                                             onClick = { respondOffer(offer, accept = true) },
                                             modifier = Modifier.weight(1f),
-                                        ) { Text(if (respondingOfferId == offer.id) "Accepting…" else "Accept") }
+                                        ) { Text(if (respondingOfferId == offer.id) "Accepting…" else stringResource(R.string.accept)) }
                                     }
                                 }
                             }
@@ -564,7 +568,7 @@ fun RiderScreen(
 
                 @Composable
                 fun OrdersSection() {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         SegmentedPills(
                             labels = listOf("Active Orders", "Completed Orders"),
                             selected = if (showHistory) 1 else 0,
@@ -598,7 +602,7 @@ fun RiderScreen(
                                             Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold, color = Maroon)
                                         }
                                         Text(order.restaurantName, fontSize = 13.sp)
-                                        Text(orderStatusLabel(order.status), fontSize = 13.sp, color = Color(0xFF756B78))
+                                        OrderBadge(order.status)
                                         if (order.paymentMethod == "cod" && !showHistory) {
                                             Text("Collect ${formatTaka(order.totalPoisha)} cash on delivery", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
                                         }
@@ -644,7 +648,7 @@ fun RiderScreen(
                                             // Online pill toggle (custom, screenshot-style)
                                             Row(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clip(Buzz.pill)
                                                     .background(if (currentRider.isOnline) Color(0xFF22C55E) else Color(0xFF6B7280))
                                                     .clickable(enabled = currentRider.isVerified) {
                                                         setOnline(!currentRider.isOnline)
@@ -668,11 +672,11 @@ fun RiderScreen(
                                             Spacer(Modifier.height(2.dp))
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clip(Buzz.pill)
                                                     .background(Color(0xFFFBBF24))
                                                     .padding(horizontal = 8.dp, vertical = 2.dp),
                                             ) {
-                                                Text("✓ Verified", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                                                Text("✓ Verified", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                                             }
                                         }
                                         Spacer(Modifier.height(10.dp))
@@ -705,7 +709,7 @@ fun RiderScreen(
                                             Text("Location permission is needed for live tracking during deliveries.", fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.8f))
                                             TextButton(onClick = {
                                                 permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                                            }) { Text("Allow location", color = BrandOrangeHi, fontWeight = FontWeight.Bold) }
+                                            }) { Text(stringResource(R.string.allow_location), color = BrandGold, fontWeight = FontWeight.Bold) }
                                         }
                                     }
                                 }
@@ -717,11 +721,9 @@ fun RiderScreen(
                         1 -> item { OrdersSection() }
                         2 -> item { EarningsCard() }
                         3 -> item {
-                            Card(
+                            BuzzCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color.White),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                             ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SectionHeading(FoodBuzzIcons.Person, "Profile")
@@ -741,18 +743,18 @@ fun RiderScreen(
                                             colors = ButtonDefaults.buttonColors(containerColor = Maroon),
                                             onClick = { permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
                                             modifier = Modifier.fillMaxWidth(),
-                                        ) { Text("Allow location") }
+                                        ) { Text(stringResource(R.string.allow_location)) }
                                     }
                                 }
                             }
                         }
                         else -> item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                                 if (onSwitchWorkspace != null) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(999.dp))
+                                            .clip(Buzz.pill)
                                             .background(Maroon)
                                             .clickable(onClick = onSwitchWorkspace)
                                             .padding(vertical = 14.dp),
@@ -764,7 +766,7 @@ fun RiderScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(Buzz.pill)
                                         .background(Color.White)
                                         .clickable { scope.launch { loading = true; loadAll() } }
                                         .padding(vertical = 14.dp),
@@ -772,21 +774,22 @@ fun RiderScreen(
                                 ) {
                                     Text("↻ Refresh", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
                                 }
+                                FoodBuzzPrimaryButton(stringResource(R.string.help), { support = true }, iconRes = FoodBuzzIcons.Chat)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(Buzz.pill)
                                         .background(Color.White)
                                         .clickable(onClick = onLogout)
                                         .padding(vertical = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("Logout", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                    Text(stringResource(R.string.logout), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                                 }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .clip(Buzz.card)
                                         .background(Color(0xFFFFF1DE))
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -796,7 +799,7 @@ fun RiderScreen(
                                     Text(
                                         "While a delivery is active, your location is shared with the customer every 20 seconds so they can follow you live.",
                                         fontSize = 13.sp,
-                                        color = Color(0xFF756B78),
+                                        color = BuzzSecondary,
                                         lineHeight = 18.sp,
                                     )
                                 }
@@ -807,11 +810,11 @@ fun RiderScreen(
 
                 WorkspaceBottomNav(
                     items = listOf(
-                        BottomNavItem(FoodBuzzIcons.Food, "Home"),
-                        BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
-                        BottomNavItem(FoodBuzzIcons.Coins, "Earnings"),
-                        BottomNavItem(FoodBuzzIcons.Person, "Profile"),
-                        BottomNavItem(FoodBuzzIcons.More, "More"),
+                        BottomNavItem(FoodBuzzIcons.Food, stringResource(R.string.home)),
+                        BottomNavItem(FoodBuzzIcons.Receipt, stringResource(R.string.orders)),
+                        BottomNavItem(FoodBuzzIcons.Coins, stringResource(R.string.earnings)),
+                        BottomNavItem(FoodBuzzIcons.Person, stringResource(R.string.profile)),
+                        BottomNavItem(FoodBuzzIcons.More, stringResource(R.string.more)),
                     ),
                     selected = tab,
                     onSelect = { idx ->
@@ -827,8 +830,8 @@ fun RiderScreen(
 @Composable
 private fun ProfileRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, fontSize = 14.sp, color = Color(0xFF756B78))
-        Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+        Text(label, fontSize = 14.sp, color = BuzzSecondary)
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
     }
 }
 
@@ -836,7 +839,7 @@ private fun ProfileRow(label: String, value: String) {
 @Composable
 private fun RiderDetailIconChip(iconRes: Int) {
     Box(
-        modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFFFF3D9)),
+        modifier = Modifier.size(36.dp).clip(CircleShape).background(Buzz.warm),
         contentAlignment = Alignment.Center,
     ) {
         FoodBuzzIcon(iconRes, tint = Maroon, size = 20.dp)
@@ -844,32 +847,6 @@ private fun RiderDetailIconChip(iconRes: Int) {
 }
 
 /** Cream status badge with scooter icon (reference treatment; label follows the real order status). */
-@Composable
-private fun RiderStatusBadge(status: String) {
-    val label = when (status) {
-        "placed" -> "Order Placed"
-        "accepted" -> "Accepted"
-        "preparing" -> "Preparing"
-        "ready" -> "Ready for Pickup"
-        "picked_up" -> "Picked Up"
-        "on_the_way" -> "On the Way"
-        "delivered" -> "Delivered"
-        "cancelled" -> "Cancelled"
-        "rejected" -> "Rejected"
-        else -> orderStatusLabel(status)
-    }
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xFFFFF3D9))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = BrandOrangeSolid, size = 18.dp)
-        Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Maroon, maxLines = 1)
-    }
-}
 
 /** Vertical icon-over-label action button (Call / Navigate reference treatment). */
 @Composable
@@ -1075,11 +1052,9 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                         contentAlignment = Alignment.Center,
                     ) { BrandLoader() }
                     current == null -> {
-                        Card(
+                        BuzzCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 ErrorText(error)
@@ -1087,18 +1062,16 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                     "Order not found.",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF24152A),
+                                    color = BuzzInk,
                                 )
                             }
                         }
                     }
                     else -> {
                         // ── Order information card ──
-                        Card(
+                        BuzzCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1110,7 +1083,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                             current.orderCode,
                                             fontSize = 19.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFF24152A),
+                                            color = BuzzInk,
                                             maxLines = 1,
                                         )
                                         Spacer(Modifier.width(6.dp))
@@ -1124,13 +1097,13 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                             current.restaurantName,
                                             fontSize = 14.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF24152A),
+                                            color = BuzzInk,
                                             maxLines = 2,
                                         )
                                     }
                                 }
                                 Spacer(Modifier.width(10.dp))
-                                RiderStatusBadge(current.status)
+                                OrderBadge(current.status)
                             }
                         }
                         if (!error.isNullOrBlank()) {
@@ -1144,17 +1117,15 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                         }
 
                         // ── Customer card ──
-                        Card(
+                        BuzzCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RiderDetailIconChip(FoodBuzzIcons.Person)
                                     Spacer(Modifier.width(10.dp))
-                                    Text("Customer", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                                    Text("Customer", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -1163,7 +1134,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                             current.customerName ?: "Customer",
                                             fontSize = 18.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFF24152A),
+                                            color = BuzzInk,
                                             maxLines = 2,
                                         )
                                         current.customerPhone?.let { phone ->
@@ -1175,7 +1146,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                     phone,
                                                     fontSize = 14.5.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFF24152A),
+                                                    color = BuzzInk,
                                                     maxLines = 1,
                                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                                 )
@@ -1190,7 +1161,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                     address,
                                                     fontSize = 14.5.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFF24152A),
+                                                    color = BuzzInk,
                                                     lineHeight = 19.sp,
                                                 )
                                             }
@@ -1203,7 +1174,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                 RiderDetailActionButton(
                                                     iconRes = FoodBuzzIcons.Phone,
                                                     label = "Call",
-                                                    containerColor = Color(0xFFFDECEC),
+                                                    containerColor = Buzz.rose,
                                                     contentColor = Maroon,
                                                     onClick = {
                                                         runCatching {
@@ -1238,7 +1209,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFFFDECEC))
+                                        .background(Buzz.rose)
                                         .padding(12.dp),
                                 ) {
                                     Row(verticalAlignment = Alignment.Top) {
@@ -1252,7 +1223,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                     "Device location is turned off — the customer can't see you. Turn on location to resume sharing.",
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFFB4232E),
+                                                    color = Buzz.error,
                                                     lineHeight = 18.sp,
                                                 )
                                                 status == "on_the_way" && liveFix != null -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1267,7 +1238,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                         "Live location sharing with customer",
                                                         fontSize = 13.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = Color(0xFF166534),
+                                                        color = Buzz.success,
                                                         lineHeight = 18.sp,
                                                     )
                                                 }
@@ -1275,14 +1246,14 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                     "Starting live location…",
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFF24152A),
+                                                    color = BuzzInk,
                                                     lineHeight = 18.sp,
                                                 )
                                                 hasPermission -> Text(
                                                     "Your location will be shared with the customer once you confirm On The Way.",
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFF24152A),
+                                                    color = BuzzInk,
                                                     lineHeight = 18.sp,
                                                 )
                                                 else -> {
@@ -1290,7 +1261,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                         "Live tracking is off — location permission needed so the customer can follow you.",
                                                         fontSize = 13.5.sp,
                                                         fontWeight = FontWeight.Medium,
-                                                        color = Color(0xFF24152A),
+                                                        color = BuzzInk,
                                                         lineHeight = 18.sp,
                                                     )
                                                     TextButton(onClick = {
@@ -1309,7 +1280,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(Maroon)
                                 .clickable { showChat = true },
                             contentAlignment = Alignment.Center,
@@ -1332,11 +1303,9 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             val custLat = current.lat
                             val custLng = current.lng
                             if (custLat != null && custLng != null) {
-                                Card(
+                                BuzzCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 ) {
                                     Column {
                                         Box(modifier = Modifier.padding(8.dp)) {
@@ -1358,7 +1327,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                 "Customer location — tap Navigate for turn-by-turn directions.",
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Medium,
-                                                color = Color(0xFF24152A),
+                                                color = BuzzInk,
                                             )
                                         }
                                     }
@@ -1367,11 +1336,9 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                         }
 
                         // ── Items card ──
-                        Card(
+                        BuzzCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1381,12 +1348,12 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                         "Items (${current.items.size})",
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF24152A),
+                                        color = BuzzInk,
                                     )
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 if (current.items.isEmpty()) {
-                                    Text("No items on this order.", fontSize = 14.sp, color = Color(0xFF77717A))
+                                    Text("No items on this order.", fontSize = 14.sp, color = BuzzSecondary)
                                 }
                                 current.items.forEachIndexed { index, item ->
                                     if (index > 0) {
@@ -1411,7 +1378,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                     .background(Color(0xFFF8EFD9)),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                FoodBuzzIcon(FoodBuzzIcons.Bag, tint = Color(0xFFC79A45), size = 26.dp)
+                                                FoodBuzzIcon(FoodBuzzIcons.Bag, tint = BrandGold, size = 26.dp)
                                             }
                                         }
                                         Spacer(Modifier.width(12.dp))
@@ -1420,18 +1387,18 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                 item.name,
                                                 fontSize = 15.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF24152A),
+                                                color = BuzzInk,
                                                 lineHeight = 20.sp,
                                             )
                                             Spacer(Modifier.height(3.dp))
-                                            Text("Qty: ${item.qty}", fontSize = 13.5.sp, color = Color(0xFF77717A))
+                                            Text("Qty: ${item.qty}", fontSize = 13.5.sp, color = BuzzSecondary)
                                         }
                                         Spacer(Modifier.width(10.dp))
                                         Text(
                                             formatTaka(item.lineTotalPoisha),
                                             fontSize = 15.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF24152A),
+                                            color = BuzzInk,
                                         )
                                     }
                                 }
@@ -1439,26 +1406,24 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                         }
 
                         // ── Bill summary card (server-provided total only) ──
-                        Card(
+                        BuzzCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RiderDetailIconChip(FoodBuzzIcons.Receipt)
                                     Spacer(Modifier.width(10.dp))
-                                    Text("Bill Summary", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                                    Text("Bill Summary", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                                 }
                                 Spacer(Modifier.height(14.dp))
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Total", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF24152A))
+                                    Text(stringResource(R.string.total), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = BuzzInk)
                                     Text(
                                         formatTaka(current.totalPoisha),
                                         fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF24152A),
+                                        color = BuzzInk,
                                     )
                                 }
                                 Spacer(Modifier.height(12.dp))
@@ -1467,7 +1432,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0xFFFFF3D9))
+                                            .background(Buzz.warm)
                                             .padding(horizontal = 14.dp, vertical = 13.dp),
                                     ) {
                                         Row(
@@ -1492,7 +1457,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                     Text(
                                         "Paid online (${current.paymentMethod.uppercase()}) — no cash to collect.",
                                         fontSize = 13.5.sp,
-                                        color = Color(0xFF77717A),
+                                        color = BuzzSecondary,
                                     )
                                 }
                             }
@@ -1511,7 +1476,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             else -> Text(
                                 "Waiting for status: ${current.status}",
                                 fontSize = 14.sp,
-                                color = Color(0xFF77717A),
+                                color = BuzzSecondary,
                             )
                         }
                     }
@@ -1545,8 +1510,8 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(58.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Brush.verticalGradient(listOf(Color(0xFFFF9A1F), BrandOrangeSolid)))
+                        .clip(Buzz.pill)
+                        .background(Brush.verticalGradient(listOf(Color(0xFFFF9A1F), BrandOrange)))
                         .clickable(enabled = !busy) { transition(action) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1579,7 +1544,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                     pendingGoOnTheWay = false
                 },
                 containerColor = Color.White,
-                title = { Text("Turn On Your Location", fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A)) },
+                title = { Text("Turn On Your Location", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
                 text = {
                     Text(
                         "Your device location is currently turned off. Please enable location to share your live delivery position with the customer.",
@@ -1600,7 +1565,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                     TextButton(onClick = {
                         showLocationOffDialog = false
                         pendingGoOnTheWay = false
-                    }) { Text("Cancel", fontWeight = FontWeight.Bold, color = Maroon) }
+                    }) { Text(stringResource(R.string.cancel), fontWeight = FontWeight.Bold, color = Maroon) }
                 },
             )
         }
@@ -1611,7 +1576,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                     pendingGoOnTheWay = false
                 },
                 containerColor = Color.White,
-                title = { Text("Location Permission Needed", fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A)) },
+                title = { Text("Location Permission Needed", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
                 text = {
                     Text(
                         "FoodBuzz needs your device location only while you are delivering, so the customer can follow your order live. Your location is never shared outside an active delivery.",
@@ -1642,7 +1607,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                         TextButton(onClick = {
                             showPermDeniedDialog = false
                             pendingGoOnTheWay = false
-                        }) { Text("Cancel", fontWeight = FontWeight.Bold, color = Maroon) }
+                        }) { Text(stringResource(R.string.cancel), fontWeight = FontWeight.Bold, color = Maroon) }
                     }
                 },
             )

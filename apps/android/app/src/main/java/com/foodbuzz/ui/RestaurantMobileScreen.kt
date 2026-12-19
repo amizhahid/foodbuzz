@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import com.foodbuzz.BuildConfig
 
 import com.foodbuzz.ui.profile.ProfileUi
@@ -50,6 +52,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
@@ -992,9 +995,16 @@ fun RestaurantMobileScreen(
         runCatching { partnerReviews = ApiClient.fetchPartnerReviews() }
     }
 
+    var support by remember { mutableStateOf(false) }
+    if (support) {
+        androidx.activity.compose.BackHandler(enabled = isActive) { support = false }
+        SupportCenterScreen(onBack = { support = false }, isActive = isActive)
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         MaroonHeader(
-            subtitle = if (restaurant?.businessType == "grocery") "Grocery Shop" else "Business Partner",
+            subtitle = if (restaurant?.businessType == "grocery") "Grocery Shop" else stringResource(R.string.business_partner),
             collapseProgress = headerCollapse,
         )
         AccountHeaderCard(
@@ -1034,11 +1044,11 @@ fun RestaurantMobileScreen(
 
                 @Composable
                 fun OrdersTabsRow() {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier
                                 .weight(1.15f)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(if (!showHistory) Maroon else Color.White)
                                 .clickable { showHistory = false }
                                 .padding(vertical = 12.dp),
@@ -1058,7 +1068,7 @@ fun RestaurantMobileScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(if (showHistory) Maroon else Color.White)
                                 .clickable { showHistory = true }
                                 .padding(vertical = 12.dp),
@@ -1068,7 +1078,7 @@ fun RestaurantMobileScreen(
                                 FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = if (showHistory) Color.White else Color(0xFF4A4450), size = 15.dp)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "History",
+                                    stringResource(R.string.history),
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (showHistory) Color.White else Color(0xFF4A4450),
@@ -1077,7 +1087,7 @@ fun RestaurantMobileScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(Color.White)
                                 .clickable { scope.launch { loading = true; loadAll() } }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1262,7 +1272,7 @@ fun RestaurantMobileScreen(
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .clip(Buzz.pill)
                                                         .background(if (rest.isOpen) Color(0xFFD9F5E3) else Color(0xFFFDE3E5))
                                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                                 ) {
@@ -1270,7 +1280,7 @@ fun RestaurantMobileScreen(
                                                         "● ${if (rest.isOpen) "Open" else "Closed"}",
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = if (rest.isOpen) Color(0xFF15803D) else Color(0xFFB4232E),
+                                                        color = if (rest.isOpen) Color(0xFF15803D) else Buzz.error,
                                                     )
                                                 }
                                             }
@@ -1325,7 +1335,7 @@ fun RestaurantMobileScreen(
                                         iconRes = FoodBuzzIcons.Bag,
                                         value = "$activeOrdersCount",
                                         label = "Active orders",
-                                        background = Color(0xFFFDECEC),
+                                        background = Buzz.rose,
                                         iconBackground = Color(0xFFF8CDD2),
                                     )
                                     StatTile(
@@ -1341,7 +1351,7 @@ fun RestaurantMobileScreen(
                                         iconRes = FoodBuzzIcons.Bell,
                                         value = "${menuItems.size}",
                                         label = "Menu items",
-                                        background = Color(0xFFFFF3D9),
+                                        background = Buzz.warm,
                                         iconBackground = Color(0xFFFCE3AC),
                                     )
                                 }
@@ -1370,13 +1380,13 @@ fun RestaurantMobileScreen(
                                             if (menuItems.isEmpty()) "No menu items yet — add them from the web dashboard."
                                             else "${menuItems.size} items live — tap Menu below to manage prices & availability.",
                                             fontSize = 13.sp,
-                                            color = Color(0xFF756B78),
+                                            color = BuzzSecondary,
                                             lineHeight = 18.sp,
                                         )
                                         Spacer(Modifier.height(10.dp))
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(Buzz.pill)
                                                 .background(Maroon)
                                                 .clickable { tab = 2 }
                                                 .padding(horizontal = 16.dp, vertical = 11.dp),
@@ -1408,14 +1418,14 @@ fun RestaurantMobileScreen(
                                 0 -> {
                                     item {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Receipt, value = "${menuItems.size}", label = "Total items", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
-                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D), value = "${menuItems.count { it.derivedStatus == "available" }}", label = "Available", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Receipt, value = "${menuItems.size}", label = stringResource(R.string.total_items), background = Buzz.rose, iconBackground = Color(0xFFF8CDD2))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D), value = "${menuItems.count { it.derivedStatus == "available" }}", label = stringResource(R.string.available), background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
                                         }
                                     }
                                     item {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Blocked, iconTint = Color(0xFFB4232E), value = "${menuItems.count { it.derivedStatus == "out_of_stock" }}", label = "Out of stock", background = Color(0xFFFFF3D9), iconBackground = Color(0xFFFCE3AC))
-                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.EyeOff, iconTint = Color(0xFF6B6159), value = "${menuItems.count { it.derivedStatus == "hidden" }}", label = "Hidden", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Blocked, iconTint = Buzz.error, value = "${menuItems.count { it.derivedStatus == "out_of_stock" }}", label = stringResource(R.string.out_of_stock), background = Buzz.warm, iconBackground = Color(0xFFFCE3AC))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.EyeOff, iconTint = Color(0xFF6B6159), value = "${menuItems.count { it.derivedStatus == "hidden" }}", label = stringResource(R.string.hidden), background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
                                         }
                                     }
                                     item {
@@ -1423,14 +1433,14 @@ fun RestaurantMobileScreen(
                                             value = menuSearch,
                                             onValueChange = { menuSearch = it },
                                             placeholder = { Text("Search food by name") },
-                                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
+                                            leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = BuzzSecondary, size = 19.dp) },
                                             singleLine = true,
-                                            shape = RoundedCornerShape(999.dp),
+                                            shape = Buzz.pill,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                     item {
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                             val filters = listOf(
                                                 "all" to "All · ${menuItems.size}",
                                                 "available" to "Available · ${menuItems.count { it.derivedStatus == "available" }}",
@@ -1440,9 +1450,9 @@ fun RestaurantMobileScreen(
                                             items(filters, key = { it.first }) { (key, label) ->
                                                 Box(
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .clip(Buzz.pill)
                                                         .background(if (menuFilter == key) Maroon else Color.White)
-                                                        .border(1.dp, if (menuFilter == key) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                                        .border(1.dp, if (menuFilter == key) Maroon else Buzz.outline, Buzz.pill)
                                                         .clickable { menuFilter = key }
                                                         .padding(horizontal = 14.dp, vertical = 9.dp),
                                                 ) {
@@ -1460,7 +1470,7 @@ fun RestaurantMobileScreen(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(Buzz.pill)
                                                 .background(MaroonGradient)
                                                 .clickable { openNewItem() }
                                                 .padding(vertical = 14.dp),
@@ -1480,11 +1490,9 @@ fun RestaurantMobileScreen(
                                         }
                                     }
                                     items(filteredMenuItems, key = { it.id }) { item ->
-                                        Card(
+                                        BuzzCard(
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(20.dp),
-                                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                         ) {
                                             Column(modifier = Modifier.padding(12.dp)) {
                                                 Row(verticalAlignment = Alignment.Top) {
@@ -1508,7 +1516,7 @@ fun RestaurantMobileScreen(
                                                         Text(
                                                             categories.firstOrNull { it.id == item.categoryId }?.name ?: "Uncategorized",
                                                             fontSize = 12.5.sp,
-                                                            color = Color(0xFF756B78),
+                                                            color = BuzzSecondary,
                                                         )
                                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
                                                             Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold, color = Color(0xFFD97706))
@@ -1529,11 +1537,11 @@ fun RestaurantMobileScreen(
                                                     }
                                                     Box(
                                                         modifier = Modifier
-                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .clip(Buzz.pill)
                                                             .background(
                                                                 when (item.derivedStatus) {
                                                                     "available" -> Color(0xFFDCFCE7)
-                                                                    "out_of_stock" -> Color(0xFFFFF3D9)
+                                                                    "out_of_stock" -> Buzz.warm
                                                                     else -> Color(0xFFF1EDE8)
                                                                 },
                                                             )
@@ -1556,7 +1564,7 @@ fun RestaurantMobileScreen(
                                                         )
                                                     }
                                                 }
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.tight), modifier = Modifier.padding(top = 4.dp)) {
                                                     TextButton(onClick = { openEditItem(item) }) {
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                                         FoodBuzzIcon(FoodBuzzIcons.Edit, tint = Color(0xFFD97706), size = 15.dp)
@@ -1569,13 +1577,13 @@ fun RestaurantMobileScreen(
                                                             runCatching { ApiClient.duplicatePartnerMenuItem(item.id); refreshMenu() }
                                                                 .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                                                         }
-                                                    }) { Text("Duplicate", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F)) }
+                                                    }) { Text("Duplicate", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk) }
                                                     Spacer(Modifier.weight(1f))
                                                     TextButton(onClick = { confirmDeleteItem = item }) {
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                                         FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 15.dp)
                                                         Spacer(Modifier.width(4.dp))
-                                                        Text("Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                                        Text(stringResource(R.string.delete), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                                                     }
                                                     }
                                                 }
@@ -1586,13 +1594,13 @@ fun RestaurantMobileScreen(
                                 1 -> {
                                     item {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Ticket, value = "${coupons.size}", label = "Total coupons", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
-                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D), value = "${coupons.count { it.status == "active" }}", label = "Active", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Ticket, value = "${coupons.size}", label = "Total coupons", background = Buzz.rose, iconBackground = Color(0xFFF8CDD2))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D), value = "${coupons.count { it.status == "active" }}", label = stringResource(R.string.active), background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
                                         }
                                     }
                                     item {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Clock, value = "${coupons.count { it.status == "scheduled" }}", label = "Scheduled", background = Color(0xFFFFF3D9), iconBackground = Color(0xFFFCE3AC))
+                                            StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Clock, value = "${coupons.count { it.status == "scheduled" }}", label = "Scheduled", background = Buzz.warm, iconBackground = Color(0xFFFCE3AC))
                                             StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Pause, value = "${coupons.count { it.status == "paused" }}", label = "Paused", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
                                         }
                                     }
@@ -1601,18 +1609,18 @@ fun RestaurantMobileScreen(
                                             "${coupons.sumOf { it.usedCount }} redemptions · ${formatTaka(coupons.sumOf { it.discountGivenPoisha })} discounts given · ${coupons.count { it.status == "expired" }} expired",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF756B78),
+                                            color = BuzzSecondary,
                                         )
                                     }
                                     item {
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                             val tabs = listOf("all" to "All Coupons", "active" to "Active", "scheduled" to "Scheduled", "expired" to "Expired", "paused" to "Paused")
                                             items(tabs, key = { it.first }) { (key, label) ->
                                                 Box(
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .clip(Buzz.pill)
                                                         .background(if (couponFilter == key) Maroon else Color.White)
-                                                        .border(1.dp, if (couponFilter == key) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                                        .border(1.dp, if (couponFilter == key) Maroon else Buzz.outline, Buzz.pill)
                                                         .clickable { couponFilter = key }
                                                         .padding(horizontal = 14.dp, vertical = 9.dp),
                                                 ) {
@@ -1630,7 +1638,7 @@ fun RestaurantMobileScreen(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(Buzz.pill)
                                                 .background(MaroonGradient)
                                                 .clickable { openNewCoupon() }
                                                 .padding(vertical = 14.dp),
@@ -1650,16 +1658,14 @@ fun RestaurantMobileScreen(
                                         }
                                     }
                                     items(filteredCoupons, key = { it.id }) { coupon ->
-                                        Card(
+                                        BuzzCard(
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(20.dp),
-                                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                         ) {
                                             Column(modifier = Modifier.padding(14.dp)) {
                                                 Row(verticalAlignment = Alignment.Top) {
                                                     Box(
-                                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFFDECEC)),
+                                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(Buzz.rose),
                                                         contentAlignment = Alignment.Center,
                                                     ) {
                                                         FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 26.dp)
@@ -1667,16 +1673,16 @@ fun RestaurantMobileScreen(
                                                     Spacer(Modifier.width(12.dp))
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            Text(coupon.code, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF390014), modifier = Modifier.weight(1f))
+                                                            Text(coupon.code, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = MaroonDark, modifier = Modifier.weight(1f))
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .clip(RoundedCornerShape(999.dp))
+                                                                    .clip(Buzz.pill)
                                                                     .background(
                                                                         when (coupon.status) {
                                                                             "active" -> Color(0xFFDCFCE7)
-                                                                            "scheduled" -> Color(0xFFFFF3D9)
+                                                                            "scheduled" -> Buzz.warm
                                                                             "expired" -> Color(0xFFF1EDE8)
-                                                                            else -> Color(0xFFFDECEC)
+                                                                            else -> Buzz.rose
                                                                         },
                                                                     )
                                                                     .padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1689,18 +1695,18 @@ fun RestaurantMobileScreen(
                                                                         "active" -> Color(0xFF15803D)
                                                                         "scheduled" -> Color(0xFF92400E)
                                                                         "expired" -> Color(0xFF6B6159)
-                                                                        else -> Color(0xFFB4232E)
+                                                                        else -> Buzz.error
                                                                     },
                                                                 )
                                                             }
                                                         }
                                                         coupon.campaignName?.let {
-                                                            Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+                                                            Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
                                                         }
                                                         Text(
                                                             couponSummaryText(coupon),
                                                             fontSize = 13.sp,
-                                                            color = Color(0xFF756B78),
+                                                            color = BuzzSecondary,
                                                         )
                                                         Text(
                                                             "Uses ${coupon.usedCount}${coupon.usageLimit?.let { "/$it" } ?: ""} · ${formatTaka(coupon.discountGivenPoisha)} given · " +
@@ -1710,7 +1716,7 @@ fun RestaurantMobileScreen(
                                                         )
                                                     }
                                                 }
-                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.tight), modifier = Modifier.padding(top = 4.dp)) {
                                                     TextButton(onClick = { analyticsCoupon = coupon }) {
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                                         FoodBuzzIcon(FoodBuzzIcons.Chart, tint = Color(0xFFD97706), size = 15.dp)
@@ -1722,7 +1728,7 @@ fun RestaurantMobileScreen(
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                                         FoodBuzzIcon(FoodBuzzIcons.Edit, tint = Maroon, size = 15.dp)
                                                         Spacer(Modifier.width(5.dp))
-                                                        Text("Edit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                                        Text("Edit", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                                                     }
                                                     }
                                                     TextButton(onClick = {
@@ -1744,7 +1750,7 @@ fun RestaurantMobileScreen(
                                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                                         FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 15.dp)
                                                         Spacer(Modifier.width(4.dp))
-                                                        Text("Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                                        Text(stringResource(R.string.delete), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                                                     }
                                                     }
                                                 }
@@ -1754,11 +1760,9 @@ fun RestaurantMobileScreen(
                                 }
                                 else -> {
                                     item {
-                                        Card(
+                                        BuzzCard(
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(20.dp),
-                                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                         ) {
                                             Column(modifier = Modifier.padding(14.dp)) {
                                                 Text("Add category", fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -1774,7 +1778,7 @@ fun RestaurantMobileScreen(
                                                     )
                                                     Box(
                                                         modifier = Modifier
-                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .clip(Buzz.pill)
                                                             .background(Maroon)
                                                             .clickable(enabled = newCategoryName.isNotBlank()) {
                                                                 val n = newCategoryName.trim()
@@ -1803,18 +1807,16 @@ fun RestaurantMobileScreen(
                                     }
                                     items(categories, key = { it.id }) { cat ->
                                         val count = menuItems.count { it.categoryId == cat.id }
-                                        Card(
+                                        BuzzCard(
                                             modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(18.dp),
-                                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                            shape = Buzz.card,
                                         ) {
                                             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 FoodBuzzIcon(FoodBuzzIcons.Grid, tint = Maroon, size = 22.dp)
                                                 Spacer(Modifier.width(10.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(cat.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                                    Text("$count items", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                                    Text("$count items", fontSize = 12.5.sp, color = BuzzSecondary)
                                                 }
                                                 TextButton(
                                                     enabled = count == 0,
@@ -1827,7 +1829,7 @@ fun RestaurantMobileScreen(
                                                 ) { Row(verticalAlignment = Alignment.CenterVertically) {
                                                     FoodBuzzIcon(FoodBuzzIcons.Trash, tint = if (count == 0) Color(0xFFDC2626) else Color(0xFFC9BFB4), size = 15.dp)
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text("Delete", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (count == 0) Color(0xFFDC2626) else Color(0xFFC9BFB4))
+                                                    Text(stringResource(R.string.delete), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (count == 0) Color(0xFFDC2626) else Color(0xFFC9BFB4))
                                                 } }
                                             }
                                         }
@@ -1837,14 +1839,12 @@ fun RestaurantMobileScreen(
                         }
                         3 -> {
                             item {
-                                Card(
+                                BuzzCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        SectionHeading(FoodBuzzIcons.Chart, "Reports")
+                                        SectionHeading(FoodBuzzIcons.Chart, stringResource(R.string.reports))
                                         ReportRow("Active orders", "$activeOrdersCount")
                                         ReportRow("Delivered (all time)", "$deliveredTotal")
                                         ReportRow("Menu items", "${menuItems.size}")
@@ -1855,32 +1855,30 @@ fun RestaurantMobileScreen(
                                 }
                             }
                             item {
-                                Card(
+                                BuzzCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        SectionHeading(FoodBuzzIcons.Star, "Customer reviews")
+                                        SectionHeading(FoodBuzzIcons.Star, stringResource(R.string.customer_reviews))
                                         val prev = partnerReviews
                                         if (prev == null) {
-                                            Text("Loading reviews…", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                            Text("Loading reviews…", fontSize = 12.5.sp, color = BuzzSecondary)
                                         } else if (prev.ratingCount == 0) {
-                                            Text("No reviews yet. Ratings appear here after delivered orders.", fontSize = 13.sp, color = Color(0xFF756B78))
+                                            Text("No reviews yet. Ratings appear here after delivered orders.", fontSize = 13.sp, color = BuzzSecondary)
                                         } else {
                                             RatingRow(ratingAvg = prev.ratingAvg, ratingCount = prev.ratingCount)
                                             Text(
                                                 (5 downTo 1).joinToString("  ") { star -> "$star★ ${prev.distribution[star] ?: 0}" },
                                                 fontSize = 12.sp,
-                                                color = Color(0xFF756B78),
+                                                color = BuzzSecondary,
                                             )
                                             prev.items.take(10).forEach { review ->
                                                 Column(modifier = Modifier.fillMaxWidth()) {
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                                         ReviewStars(review.rating, size = 13.dp)
                                                         Spacer(Modifier.width(8.dp))
-                                                        Text(review.customerName, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F), maxLines = 1, modifier = Modifier.weight(1f))
+                                                        Text(review.customerName, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk, maxLines = 1, modifier = Modifier.weight(1f))
                                                         Text(formatTime(review.createdAt), fontSize = 11.sp, color = Color(0xFF9A909D))
                                                     }
                                                     review.comment?.takeIf { it.isNotBlank() }?.let {
@@ -1927,7 +1925,7 @@ fun RestaurantMobileScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .clip(Buzz.card)
                                         .background(Color(0xFFFFF1DE))
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1937,7 +1935,7 @@ fun RestaurantMobileScreen(
                                     Text(
                                         "Delivered orders are counted automatically as you complete them. Detailed revenue reports live in the web dashboard.",
                                         fontSize = 13.sp,
-                                        color = Color(0xFF756B78),
+                                        color = BuzzSecondary,
                                         lineHeight = 18.sp,
                                     )
                                 }
@@ -1959,25 +1957,28 @@ fun RestaurantMobileScreen(
                                 }
                             }
                             item {
-                                Card(
+                                BuzzCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                 ) {
-                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        SectionHeading(FoodBuzzIcons.Gear, "Settings")
+                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
+                                        SectionHeading(FoodBuzzIcons.Gear, stringResource(R.string.settings))
+                                        OutlinedButton(onClick = { support = true }) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Chat, size = Buzz.icon)
+                                            Spacer(Modifier.width(Buzz.gap))
+                                            Text(stringResource(R.string.help))
+                                        }
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(rest.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                                Text(partnerModeLabel(rest.deliveryMode), fontSize = 13.sp, color = Color(0xFF756B78))
-                                                Text("Commission ${rest.commissionPercent}%", fontSize = 13.sp, color = Color(0xFF756B78))
+                                                Text(partnerModeLabel(rest.deliveryMode), fontSize = 13.sp, color = BuzzSecondary)
+                                                Text("Commission ${rest.commissionPercent}%", fontSize = 13.sp, color = BuzzSecondary)
                                                 Spacer(Modifier.height(8.dp))
                                                     Text(
                                                         if (isGroceryShop) "Shop photo" else "Restaurant photo",
                                                         fontSize = 12.5.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFF390014),
+                                                        color = MaroonDark,
                                                     )
                                                     com.foodbuzz.ui.profile.FoodBuzzImagePicker(
                                                         onImage = { bytes, mime ->
@@ -2020,7 +2021,7 @@ fun RestaurantMobileScreen(
                                             } else if (rest.isOpen) "Your restaurant is open — customers can place orders."
                                             else "Your restaurant is closed — it won't appear as orderable.",
                                             fontSize = 13.sp,
-                                            color = Color(0xFF756B78),
+                                            color = BuzzSecondary,
                                         )
                                     }
                                 }
@@ -2047,7 +2048,7 @@ fun RestaurantMobileScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(999.dp))
+                                            .clip(Buzz.pill)
                                             .background(Maroon)
                                             .clickable(onClick = onSwitchWorkspace)
                                             .padding(vertical = 14.dp),
@@ -2061,13 +2062,13 @@ fun RestaurantMobileScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(Buzz.pill)
                                         .background(Color.White)
                                         .clickable(onClick = onLogout)
                                         .padding(vertical = 14.dp),
                                         contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("Logout", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                    Text(stringResource(R.string.logout), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                                 }
                             }
                         }
@@ -2077,11 +2078,11 @@ fun RestaurantMobileScreen(
 
                 WorkspaceBottomNav(
                     items = listOf(
-                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Home else FoodBuzzIcons.Food, "Home"),
-                        BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
-                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Package else FoodBuzzIcons.Fork, if (restaurant?.businessType == "grocery") "Products" else "Menu"),
-                        BottomNavItem(FoodBuzzIcons.Chart, "Reports"),
-                        BottomNavItem(FoodBuzzIcons.Gear, "Settings"),
+                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Home else FoodBuzzIcons.Food, stringResource(R.string.home)),
+                        BottomNavItem(FoodBuzzIcons.Receipt, stringResource(R.string.orders)),
+                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Package else FoodBuzzIcons.Fork, if (restaurant?.businessType == "grocery") "Products" else stringResource(R.string.menu)),
+                        BottomNavItem(FoodBuzzIcons.Chart, stringResource(R.string.reports)),
+                        BottomNavItem(FoodBuzzIcons.Gear, stringResource(R.string.settings)),
                     ),
                     selected = tab,
                     onSelect = { tab = it },
@@ -2125,15 +2126,15 @@ fun RestaurantMobileScreen(
                             }
                         }
                     }
-                }) { Text("Save") }
+                }) { Text(stringResource(R.string.save)) }
             },
             dismissButton = {
-                TextButton(onClick = { editingItem = null }) { Text("Cancel") }
+                TextButton(onClick = { editingItem = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
     confirmDeleteItem?.let { item ->
-        AlertDialog(
+        BuzzDialog(
             onDismissRequest = { confirmDeleteItem = null },
             title = { Text("Delete food?") },
             text = { Text("'${item.name}' will be removed from your menu and customers' carts. Items already ordered stay in order history (they become hidden instead).") },
@@ -2144,10 +2145,10 @@ fun RestaurantMobileScreen(
                         runCatching { ApiClient.deletePartnerMenuItem(item.id); refreshMenu() }
                             .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                     }
-                }) { Text("Delete", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
+                }) { Text(stringResource(R.string.delete), color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeleteItem = null }) { Text("Cancel") }
+                TextButton(onClick = { confirmDeleteItem = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -2164,10 +2165,10 @@ fun RestaurantMobileScreen(
                         runCatching { ApiClient.deletePartnerCoupon(coupon.id); refreshCoupons() }
                             .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                     }
-                }) { Text("Delete", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
+                }) { Text(stringResource(R.string.delete), color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeleteCoupon = null }) { Text("Cancel") }
+                TextButton(onClick = { confirmDeleteCoupon = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -2191,7 +2192,7 @@ fun RestaurantMobileScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { analyticsCoupon = null }) { Text("Close") }
+                TextButton(onClick = { analyticsCoupon = null }) { Text(stringResource(R.string.close)) }
             },
         )
     }
@@ -2200,8 +2201,8 @@ fun RestaurantMobileScreen(
 @Composable
 private fun ReportRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, fontSize = 14.sp, color = Color(0xFF756B78))
-        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+        Text(label, fontSize = 14.sp, color = BuzzSecondary)
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
     }
 
 }
@@ -2211,11 +2212,11 @@ private fun AssignmentStatusLine(order: com.foodbuzz.data.Order) {
     if (order.deliveryType != "platform") return
     val text = when {
         order.assignmentStatus == "assigned" ->
-            order.riderName?.takeIf { it.isNotBlank() }?.let { "Rider assigned: $it" } ?: "Rider assigned"
-        order.status in listOf("placed", "accepted", "preparing", "ready") -> "Finding a rider\u2026"
+            order.riderName?.takeIf { it.isNotBlank() }?.let { "Rider assigned: $it" } ?: stringResource(R.string.rider_assigned)
+        order.status in listOf("placed", "accepted", "preparing", "ready") -> stringResource(R.string.find_rider)
         else -> return
     }
-    Text(text, fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(top = 6.dp))
+    Text(text, fontSize = 12.5.sp, color = BuzzSecondary, modifier = Modifier.padding(top = 6.dp))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2240,11 +2241,9 @@ internal fun PartnerOrderCard(
 ) {
     val context = LocalContext.current
     var showChat by remember { mutableStateOf(false) }
-    Card(
+    BuzzCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             // Header: code (+ grocery multi-store chip) left, total right.
@@ -2257,7 +2256,7 @@ internal fun PartnerOrderCard(
                 fun MultiStoreChip() {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
                             .background(Color(0xFFEDE9FE))
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                     ) {
@@ -2306,31 +2305,23 @@ internal fun PartnerOrderCard(
             // squeezed into a sliver by long order and payment statuses.
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(Buzz.gap),
+                verticalArrangement = Arrangement.spacedBy(Buzz.tight),
             ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterVertically)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFFFFF3D9))
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                ) {
-                    Text(orderStatusLabel(order.status), fontSize = 11.sp, color = Color(0xFF92400E), fontWeight = FontWeight.SemiBold)
-                }
+                StatusPill(orderStatusLabel(order.status), order.status)
                 Text(
                     paymentStatusLabel(order.paymentStatus),
                     modifier = Modifier.align(Alignment.CenterVertically),
                     fontSize = 12.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                 )
                 if (order.parentOrderId != null && !groceryStyle) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterVertically)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xFFFDECEC))
-                            .border(1.dp, Maroon, RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
+                            .background(Buzz.rose)
+                            .border(1.dp, Maroon, Buzz.pill)
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
                         Text("Multi-store order", fontSize = 11.sp, color = Maroon, fontWeight = FontWeight.SemiBold)
@@ -2345,7 +2336,7 @@ internal fun PartnerOrderCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFFFFF9F2))
+                        .background(CreamBg)
                         .padding(10.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2368,11 +2359,11 @@ internal fun PartnerOrderCard(
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.name, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(item.name, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         "${item.qty} × ${formatTaka(item.unitPricePoisha)}",
                                         fontSize = 12.5.sp,
-                                        color = Color(0xFF756B78),
+                                        color = BuzzSecondary,
                                     )
                                     if (item.modifiers.isNotEmpty()) {
                                         Text(
@@ -2384,7 +2375,7 @@ internal fun PartnerOrderCard(
                                         )
                                     }
                                 }
-                                Text(formatTaka(item.lineTotalPoisha), fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                                Text(formatTaka(item.lineTotalPoisha), fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                             }
                         }
                     }
@@ -2397,7 +2388,7 @@ internal fun PartnerOrderCard(
                 val withImages = order.items.filter { !it.imageUrl.isNullOrBlank() }
                 if (withImages.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                         items(withImages.take(4)) { item ->
                             AsyncImage(
                                 model = ApiClient.absoluteImageUrl(item.imageUrl),
@@ -2425,20 +2416,20 @@ internal fun PartnerOrderCard(
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFFDECEC)),
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(Buzz.rose),
                             contentAlignment = Alignment.Center,
                         ) {
                             FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 19.dp)
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(address, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                            Text(address, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                             // distanceKm is the shop→customer distance for
                             // single-vendor orders; omit it for multi-store
                             // subs where it holds the whole route distance.
                             if (order.parentOrderId == null) {
                                 order.distanceKm?.let { dist ->
-                                    Text("Approx. ${"%.1f".format(dist)} km", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                    Text("Approx. ${"%.1f".format(dist)} km", fontSize = 12.5.sp, color = BuzzSecondary)
                                 }
                             }
                         }
@@ -2449,7 +2440,7 @@ internal fun PartnerOrderCard(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFDECEC))
+                                    .background(Buzz.rose)
                                     .clickable {
                                         val navUri = Uri.parse("google.navigation:q=$navLat,$navLng&mode=driving")
                                         val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$navLat,$navLng")
@@ -2489,7 +2480,7 @@ internal fun PartnerOrderCard(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                     TextButton(
                         enabled = !busy && riderName.isNotBlank() && riderPhone.isNotBlank(),
                         onClick = { onAssignRider(riderName.trim(), riderPhone.trim()) },
@@ -2509,7 +2500,7 @@ internal fun PartnerOrderCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFFFF9F2))
+                            .background(CreamBg)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 20.dp)
@@ -2532,6 +2523,7 @@ internal fun PartnerOrderCard(
             }
 
             val awaitingPayment = order.paymentMethod != "cod" && order.paymentStatus != "paid"
+            AssignmentStatusLine(order)
             if (groceryStyle) {
                 var expanded by remember { mutableStateOf(false) }
                 Spacer(Modifier.height(10.dp))
@@ -2540,9 +2532,9 @@ internal fun PartnerOrderCard(
                         modifier = Modifier
                             .weight(1f)
                             .height(52.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
                             .background(Color.White)
-                            .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                            .border(1.5.dp, Maroon, Buzz.pill)
                             .clickable { expanded = !expanded },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2565,7 +2557,7 @@ internal fun PartnerOrderCard(
                             enabled = enabled,
                             onClick = onClick,
                             colors = btnColors,
-                            shape = RoundedCornerShape(999.dp),
+                            shape = Buzz.pill,
                         ) {
                             if (busy) {
                                 CircularProgressIndicator(
@@ -2580,7 +2572,6 @@ internal fun PartnerOrderCard(
                             }
                         }
                     }
-                    AssignmentStatusLine(order)
                     when (order.status) {
                         "placed" -> GroceryPrimary("Accept", FoodBuzzIcons.Check, !busy && !awaitingPayment) { onAction("accept") }
                         "accepted" -> GroceryPrimary("Start Preparing", FoodBuzzIcons.Package, !busy) { onAction("preparing") }
@@ -2595,7 +2586,7 @@ internal fun PartnerOrderCard(
                 if (order.status == "placed") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(enabled = !busy, onClick = { onAction("reject") }) {
-                            Text("Reject order", color = Color(0xFFB4232E), fontWeight = FontWeight.SemiBold)
+                            Text("Reject order", color = Buzz.error, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -2605,15 +2596,15 @@ internal fun PartnerOrderCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFFFF9F2))
+                            .background(CreamBg)
                             .padding(12.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Buzz.tight)) {
                             Text(
                                 "Order ${order.orderCode} · Placed ${formatTime(order.placedAt)}",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF24152A),
+                                color = BuzzInk,
                             )
                             Text(
                                 "Payment: ${if (order.paymentMethod == "cod") "Cash on delivery" else order.paymentMethod.uppercase()} · ${paymentStatusLabel(order.paymentStatus)}",
@@ -2640,25 +2631,24 @@ internal fun PartnerOrderCard(
                     }
                 }
             } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.padding(top = 6.dp)) {
                 val btnColors = ButtonDefaults.buttonColors(containerColor = Maroon)
-                AssignmentStatusLine(order)
                 when (order.status) {
                     "placed" -> {
-                        Button(enabled = !busy && !awaitingPayment, onClick = { onAction("accept") }, colors = btnColors) { Text("Accept") }
-                        TextButton(enabled = !busy, onClick = { onAction("reject") }) { Text("Reject") }
+                        Button(modifier = Modifier.weight(1f), enabled = !busy && !awaitingPayment, onClick = { onAction("accept") }, colors = btnColors) { Text(stringResource(R.string.accept)) }
+                        TextButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { onAction("reject") }) { Text(stringResource(R.string.reject)) }
                     }
-                    "accepted" -> Button(enabled = !busy, onClick = { onAction("preparing") }, colors = btnColors) { Text("Start preparing") }
-                    "preparing" -> Button(enabled = !busy, onClick = { onAction("ready") }, colors = btnColors) { Text("Mark ready") }
+                    "accepted" -> Button(enabled = !busy, onClick = { onAction("preparing") }, colors = btnColors) { Text(stringResource(R.string.start)) }
+                    "preparing" -> Button(enabled = !busy, onClick = { onAction("ready") }, colors = btnColors) { Text(stringResource(R.string.mark_ready)) }
                     "ready" -> if (order.deliveryType == "restaurant") {
                         Button(
                             enabled = !busy && order.restaurantRiderName != null,
                             onClick = { onAction("handover") },
                             colors = btnColors,
-                        ) { Text("Hand over to rider") }
+                        ) { Text(stringResource(R.string.handover)) }
                     }
-                    "picked_up" -> Button(enabled = !busy, onClick = { onAction("on-the-way") }, colors = btnColors) { Text("On the way") }
-                    "on_the_way" -> Button(enabled = !busy, onClick = { onAction("delivered") }, colors = btnColors) { Text("Mark delivered") }
+                    "picked_up" -> Button(enabled = !busy, onClick = { onAction("on-the-way") }, colors = btnColors) { Text(stringResource(R.string.on_the_way)) }
+                    "on_the_way" -> Button(enabled = !busy, onClick = { onAction("delivered") }, colors = btnColors) { Text(stringResource(R.string.mark_delivered)) }
                 }
             }
             }
@@ -2666,7 +2656,7 @@ internal fun PartnerOrderCard(
                 TextButton(onClick = { showChat = true }) {
                     FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Maroon, size = 16.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("Chat", fontWeight = FontWeight.Bold, color = Maroon)
+                    Text(stringResource(R.string.chat), fontWeight = FontWeight.Bold, color = Maroon)
                 }
                 // P5: partners always use THIS order's thread (their sub-order
                 // thread for parents) — never the shared parent delivery thread.
@@ -2705,7 +2695,7 @@ internal fun FormTextField(
     minLines: Int = 1,
 ) {
     Column(modifier = modifier) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
         Spacer(Modifier.height(5.dp))
         OutlinedTextField(
             value = value,
@@ -2727,7 +2717,7 @@ internal fun FormHeader(title: String, subtitle: String, onBack: () -> Unit) {
             .background(MaroonGradient, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
     ) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { onBack() }.padding(6.dp)) {
+            Box(modifier = Modifier.clip(Buzz.pill).clickable { onBack() }.padding(6.dp)) {
                 Text("←", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
             }
             Spacer(Modifier.width(10.dp))
@@ -2782,11 +2772,9 @@ private fun MenuItemFormScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Card(
+                BuzzCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Box(
@@ -2805,9 +2793,9 @@ private fun MenuItemFormScreen(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                             Box(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                                modifier = Modifier.weight(1f).clip(Buzz.pill)
                                     .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
                                     .clickable { onFindImages() }.padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center,
@@ -2819,7 +2807,7 @@ private fun MenuItemFormScreen(
                                 }
                             }
                             Box(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Maroon)
+                                modifier = Modifier.weight(1f).clip(Buzz.pill).background(Maroon)
                                     .clickable { onGallery() }.padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -2830,23 +2818,23 @@ private fun MenuItemFormScreen(
                                 }
                             }
                             Box(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Color.White)
-                                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                modifier = Modifier.weight(1f).clip(Buzz.pill).background(Color.White)
+                                    .border(1.dp, Buzz.outline, Buzz.pill)
                                     .clickable { onCamera() }.padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     FoodBuzzIcon(FoodBuzzIcons.Camera, tint = Maroon, size = 16.dp)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Camera", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                    Text("Camera", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                                 }
                             }
                             if (pickedUri != null || imageUrl.isNotBlank()) {
                                 Box(
-                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFFDECEC))
+                                    modifier = Modifier.clip(Buzz.pill).background(Buzz.rose)
                                         .clickable { onRemoveImage() }.padding(horizontal = 14.dp, vertical = 11.dp),
                                     contentAlignment = Alignment.Center,
-                                ) { Text("Remove", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626)) }
+                                ) { Text(stringResource(R.string.remove), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626)) }
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -2862,25 +2850,23 @@ private fun MenuItemFormScreen(
                 }
             }
             item {
-                Card(
+                BuzzCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         FormTextField("Food name *", name, onName, placeholder = "e.g. Kacchi Biryani")
                         FormTextField("Description", desc, onDesc, placeholder = "What makes it special?", singleLine = false, minLines = 3)
-                        Text("Category", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
-                        Text("Global categories", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Category", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                        Text("Global categories", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                             items(globalCategories, key = { it.id }) { gcat ->
                                 val selected = selectedGlobalCategoryId == gcat.id
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(Buzz.pill)
                                         .background(if (selected) Maroon else Color.White)
-                                        .border(1.dp, if (selected) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                        .border(1.dp, if (selected) Maroon else Buzz.outline, Buzz.pill)
                                         .clickable { onSelectGlobalCategory(if (selected) null else gcat.id) }
                                         .padding(horizontal = 13.dp, vertical = 8.dp),
                                 ) {
@@ -2889,16 +2875,16 @@ private fun MenuItemFormScreen(
                             }
                         }
                         if (categories.isNotEmpty()) {
-                            Text("Your categories", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                            Text("Your categories", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                             items(categories, key = { it.id }) { cat ->
                                 val selected = selectedCategoryId == cat.id
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(Buzz.pill)
                                         .background(if (selected) Maroon else Color.White)
-                                        .border(1.dp, if (selected) Maroon else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                        .border(1.dp, if (selected) Maroon else Buzz.outline, Buzz.pill)
                                         .clickable { onSelectCategory(if (selected) null else cat.id) }
                                         .padding(horizontal = 13.dp, vertical = 8.dp),
                                 ) {
@@ -2911,7 +2897,7 @@ private fun MenuItemFormScreen(
                             FormTextField("Regular price (৳) *", regularPrice, onRegularPrice, modifier = Modifier.weight(1f), placeholder = "320")
                             FormTextField("Discounted price (৳)", discountPrice, onDiscountPrice, modifier = Modifier.weight(1f), placeholder = "Optional")
                         }
-                        Text("Availability status", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                        Text("Availability status", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                         SegmentedPills(
                             labels = listOf("Available", "Out of stock", "Hidden"),
                             selected = statusIndex,
@@ -2934,17 +2920,15 @@ private fun MenuItemFormScreen(
                 }
             }
             item {
-                Card(
+                BuzzCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Variants (sizes)", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
-                        Text("Optional — e.g. Regular ৳250, Large ৳350. Customers pick one size.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                        Text("Variants (sizes)", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                        Text("Optional — e.g. Regular ৳250, Large ৳350. Customers pick one size.", fontSize = 12.5.sp, color = BuzzSecondary)
                         variants.forEachIndexed { index, variant ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
                                     value = variant.name,
                                     onValueChange = { variant.name = it },
@@ -2974,21 +2958,19 @@ private fun MenuItemFormScreen(
                 }
             }
             item {
-                Card(
+                BuzzCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Add-ons", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
-                        Text("Optional extras with selection limits — e.g. Extra meat +৳60.", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                        Text("Add-ons", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                        Text("Optional extras with selection limits — e.g. Extra meat +৳60.", fontSize = 12.5.sp, color = BuzzSecondary)
                         addonGroups.forEachIndexed { gi, group ->
                             Column(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFF9F2)).padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CreamBg).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(Buzz.gap),
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     OutlinedTextField(
                                         value = group.name,
                                         onValueChange = { group.name = it },
@@ -3000,7 +2982,7 @@ private fun MenuItemFormScreen(
                                     FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color(0xFFDC2626), size = 17.dp,
                                         modifier = Modifier.clickable { addonGroups.removeAt(gi) }.padding(6.dp))
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedTextField(
                                         value = group.min,
                                         onValueChange = { group.min = it.filter(Char::isDigit) },
@@ -3019,7 +3001,7 @@ private fun MenuItemFormScreen(
                                     )
                                 }
                                 group.options.forEachIndexed { oi, opt ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                         OutlinedTextField(
                                             value = opt.name,
                                             onValueChange = { opt.name = it },
@@ -3103,17 +3085,15 @@ private fun CouponFormScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Card(
+                BuzzCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         FormTextField("Coupon code *", code, onCode, placeholder = "e.g. KACCHI20")
                         FormTextField("Campaign name (optional)", campaign, onCampaign, placeholder = "e.g. Kacchi Fridays")
                         FormTextField("Description", desc, onDesc, placeholder = "Shown to customers on your menu page", singleLine = false, minLines = 2)
-                        Text("Discount type", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                        Text("Discount type", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                         SegmentedPills(
                             labels = listOf("% Percentage", "৳ Fixed amount"),
                             selected = typeIndex,
@@ -3140,20 +3120,20 @@ private fun CouponFormScreen(
                             FormTextField("Per customer", maxPerCust, onMaxPerCust, modifier = Modifier.weight(1f), placeholder = "Blank = unlimited")
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text("Status", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(stringResource(R.string.status), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             Text(
                                 if (active) "● Active" else "● Paused",
                                 fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                                color = if (active) Color(0xFF15803D) else Color(0xFFB4232E),
-                                modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                                    .background(if (active) Color(0xFFDCFCE7) else Color(0xFFFDECEC))
+                                color = if (active) Color(0xFF15803D) else Buzz.error,
+                                modifier = Modifier.clip(Buzz.pill)
+                                    .background(if (active) Color(0xFFDCFCE7) else Buzz.rose)
                                     .clickable { onActive(!active) }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                             )
                         }
                         Text(
                             "This coupon only discounts orders from your restaurant. Platform coupons set by FoodBuzz admin stay separate.",
-                            fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp,
+                            fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp,
                         )
                     }
                 }

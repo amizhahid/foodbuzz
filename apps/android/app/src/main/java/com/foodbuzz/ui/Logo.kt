@@ -27,18 +27,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Brand orange gradient used by the logo mark, buttons and accents. */
-val BrandGradient = Brush.linearGradient(listOf(Color(0xFFF4D58D), Color(0xFFC79A45)))
-val BrandOrange = Color(0xFFFF7100)
-
-/** Deep maroon from the FoodBuzz cloche logo artwork. */
-val BrandMaroon = Color(0xFF7D0A2B)
-
-/** Customer accent (Warm Gold in the premium palette; name kept for compatibility). */
-val PandaPink = Color(0xFFC79A45)
-val PandaPinkDark = Color(0xFF24132F)
-val PandaGradient = Brush.horizontalGradient(listOf(Color(0xFF24132F), Color(0xFF4A3156)))
-
 /**
  * FoodBuzz logo mark: the gold serving-cloche artwork on maroon
  * (same artwork as the launcher icon).
