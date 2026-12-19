@@ -9,6 +9,7 @@ import { randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { serializeGlobalCategory, slugifyCategory } from "./categories";
 import { purgePublicCaches } from "../lib/cache";
+import { getOrderRoutingConfig, saveOrderRoutingConfig } from "../lib/orderRouting";
 import { parseCuisineIds } from "./discovery";
 import {
   applyManualAdjustment,
@@ -44,6 +45,23 @@ async function requireAdmin(c: Ctx): Promise<{ user: UserRow | null; status: 200
 }
 
 const app = new Hono<{ Bindings: Env }>();
+app.get("/order-routing", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  return c.json({ config: await getOrderRoutingConfig(c.env.DB,c.env) });
+});
+app.patch("/order-routing", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const body = await c.req.json().catch(() => ({})) as Record<string,unknown>;
+  if (body.strategy !== undefined && !["restaurant_first","rider_first","parallel"].includes(String(body.strategy))) return c.json({error:"invalid_routing_strategy"},422);
+  if (body.autoCancelUnresponsiveOrders === true) return c.json({error:"automatic_cancellation_disabled"},422);
+  try {
+    const config = await saveOrderRoutingConfig(c.env.DB,c.env,user.id,body as any);
+    return c.json({config});
+  } catch (e) { return c.json({error:e instanceof Error?e.message:"invalid_routing_config"},422); }
+});
+
 
 app.get("/stats", async (c) => {
   const { status } = await requireAdmin(c);
