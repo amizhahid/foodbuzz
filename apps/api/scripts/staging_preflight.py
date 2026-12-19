@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 WORKER = "foodbuzz-api-staging"
 DATABASE = "foodbuzz-db-staging"
 DB_ID = "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+CLIENT = {"User-Agent": "FoodBuzz-Staging-Verification/1.0", "Accept": "application/json"}
 REVIEWED = [
     "0034_customer_support.sql",
     "0035_smart_order_routing.sql",
@@ -53,7 +54,7 @@ def cf(path, sql=None):
     require(re.fullmatch("[0-9a-f]{32}", account), "Missing or invalid account")
     request = Request("https://api.cloudflare.com/client/v4/accounts/" + account + path,
                       data=json.dumps({"sql": sql, "params": []}).encode() if sql else None,
-                      headers={"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"],
+                      headers={**CLIENT, "Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"],
                                "Content-Type": "application/json"})
     with urlopen(request, timeout=30) as response:
         body = json.load(response)
@@ -90,7 +91,15 @@ def identity():
             "Live tracking binding mismatch")
     names = {item["name"] for item in json.loads(wrangler("secret", "list", "--name", WORKER, "--format", "json"))}
     require("JWT_SECRET" in names and "ALLOW_DEV_OTP" not in names, "Invalid staging secret configuration")
-    with urlopen(f"https://{WORKER}.amiz.workers.dev/health", timeout=20) as response:
+    deployments = cf(f"/workers/scripts/{WORKER}/deployments")["deployments"]
+    versions = deployments[0]["versions"]
+    require(len(versions) == 1 and versions[0]["percentage"] == 100, "Unexpected staging traffic split")
+    version = versions[0]["version_id"]
+    require(re.fullmatch("[0-9a-f-]{36}", version), "Invalid live version ID")
+    print(f"Active staging Worker version (100%): {version}")
+    if os.environ.get("EXPECTED_VERSION"):
+        require(version == os.environ["EXPECTED_VERSION"], "Live deployment version differs from Wrangler")
+    with urlopen(Request(f"https://{WORKER}.amiz.workers.dev/health", headers=CLIENT), timeout=20) as response:
         health = json.load(response)
     require(health.get("env") == "staging" and health.get("status") == "ok", "Unexpected health response")
     print("Staging Worker, live DB and tracking bindings, secrets and health verified.")
@@ -98,8 +107,9 @@ def identity():
 
 def schema(files, rows, read):
     history = [r["name"] for r in rows]
-    require(len(history) in (33, 37) and history == [f.name for f in files[:len(history)]],
-            f"Unexpected or partially applied staging migration ledger ({len(history)} rows)")
+    require(len(history) in (33, 37), f"Unexpected or partially applied staging migration ledger ({len(history)} rows)")
+    for index, name in enumerate(history):
+        require(name == files[index].name, f"Unexpected migration at position {index+1}; expected {files[index].name}")
     pending = [f.name for f in files[len(history):]]
     # Compare required structural objects/columns with the reviewed chain
     # without copying customer data. Reject already-present pending objects.
