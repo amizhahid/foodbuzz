@@ -162,12 +162,20 @@ fun AccountScreen(
     LazyColumn(
         state = listState,
         modifier = Modifier.weight(1f).fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { ErrorText(error) }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { showProfileSettings = true }) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(24.dp))
+                    .clickable { showProfileSettings = true }
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+            ) {
                 FoodBuzzAvatar(
                     avatarUrl = unifiedProfile?.avatarUrl,
                     name = displayName,
@@ -177,181 +185,128 @@ fun AccountScreen(
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(displayName, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text(email, fontSize = 13.sp, color = Color(0xFF756B78))
-                    Text("View profile →", fontSize = 12.5.sp, color = BrandOrange, fontWeight = FontWeight.SemiBold)
+                    Text(displayName, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                    Text(email, fontSize = 13.sp, color = Color(0xFF77717A))
+                    Spacer(Modifier.height(3.dp))
+                    Text("View profile →", fontSize = 13.sp, color = BrandOrange, fontWeight = FontWeight.Bold)
                 }
-                me?.role?.takeIf { it.isNotBlank() && it != "customer" }?.let { role ->
-                    Box(
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF3EDE6))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(role.replaceFirstChar { it.uppercase() }, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF756B78))
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    me?.role?.takeIf { it.isNotBlank() && it != "customer" }?.let { role ->
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xFFFFE7D5))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandOrange, size = 15.dp)
+                                Spacer(Modifier.width(5.dp))
+                                Text(role.replaceFirstChar { it.uppercase() }, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                            }
+                        }
                     }
+                    FoodBuzzIcon(FoodBuzzIcons.Edit, tint = Maroon, size = 18.dp)
                 }
             }
         }
         item {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaroonGradient)
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF780020), Color(0xFF4A0015), Color(0xFF92002D))))
                     .clickable { onOpenPro() },
             ) {
                 Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 44.dp, y = 52.dp)
-                        .size(150.dp)
-                        .clip(CircleShape)
-                        .background(BrandOrange.copy(alpha = 0.16f)),
+                    modifier = Modifier.align(Alignment.BottomEnd).offset(x = 35.dp, y = 48.dp)
+                        .size(150.dp).clip(CircleShape).background(BrandOrange.copy(alpha = 0.13f)),
                 )
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandGold, size = 28.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Save on your future orders with FoodBuzz Pro", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 21.sp)
-                            Spacer(Modifier.height(4.dp))
-                            Text("See Plus & Pro plans →", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                        }
-                        FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandGold, size = 44.dp)
-                    }
-                }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Receipt, label = "Orders") { onOpenOrders() }
-                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Heart, label = "Favourites", iconTint = Color(0xFFE11D48)) { onOpenFavourites() }
-                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Pin, label = "Addresses") { onOpenAddresses() }
-            }
-        }
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().clickable { onOpenWallet() },
-            ) {
-                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 28.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandGold, size = 34.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            walletAvailable?.let { "Available ${formatTaka(it)} — tap to view history" } ?: "Tap to view balance & history",
-                            fontSize = 12.5.sp,
-                            color = Color(0xFF756B78),
-                            lineHeight = 17.sp,
-                        )
+                        Text("FoodBuzz Pro", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                        Spacer(Modifier.height(5.dp))
+                        Text("Save more, earn more & enjoy exclusive member benefits", color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
+                        Spacer(Modifier.height(12.dp))
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                .padding(horizontal = 15.dp, vertical = 9.dp),
+                        ) {
+                            Text("See Plus & Pro Plans →", color = Color(0xFF390014), fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                     }
-                    Text(walletAvailable?.let { formatTaka(it) } ?: "—", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BrandOrange)
+                    FoodBuzzIcon(FoodBuzzIcons.Gift, tint = BrandGold, size = 48.dp)
                 }
             }
         }
         item {
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Receipt, label = "Orders", subtitle = "Track & reorder") { onOpenOrders() }
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Heart, label = "Favourites", subtitle = "Your saved items", iconTint = Color(0xFFE11D48)) { onOpenFavourites() }
+                AccountShortcut(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Pin, label = "Addresses", subtitle = "Manage delivery") { onOpenAddresses() }
+            }
+        }
+        item {
             Card(
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth().clickable { onOpenWallet() },
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEEE6)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FoodBuzzIcon(FoodBuzzIcons.Email, tint = Maroon, size = 20.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Email verification", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (me?.emailVerified == true) {
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFDCFCE7))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text("Verified ✓", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF166534))
-                            }
-                        }
+                Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 31.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Wallet", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(walletAvailable?.let { "Available balance · tap to view history" } ?: "Tap to view balance & history", fontSize = 12.5.sp, color = Color(0xFF77717A))
                     }
-                    Spacer(Modifier.height(4.dp))
-                    if (me?.emailVerified == true) {
-                        Text("Your email is verified. Thanks!", fontSize = 13.sp, color = Color(0xFF756B78))
-                    } else if (!verifySent) {
-                        Text(
-                            "Optional — your account works without it. Verify to enable password resets by email code.",
-                            fontSize = 13.sp,
-                            color = Color(0xFF756B78),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
-                                .clickable(enabled = !verifyBusy) {
-                                verifyBusy = true
-                                scope.launch {
-                                    try {
-                                        verifyDevCode = ApiClient.requestEmailVerification()
-                                        verifySent = true
-                                    } catch (e: ApiException) {
-                                        error = friendlyError(e.code)
-                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                                        error = e.message ?: "Couldn't send verification code"
-                                    } finally {
-                                        verifyBusy = false
-                                    }
-                                }
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("➤", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
-                                Spacer(Modifier.width(7.dp))
-                                Text("Send verification code", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF390014))
-                            }
+                    Text(walletAvailable?.let { formatTaka(it) } ?: "—", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = BrandOrange)
+                }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 20.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Perks for you", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                AccountPerkRowWithSubtitle(
+                    iconRes = FoodBuzzIcons.Crown,
+                    title = "Become a Pro",
+                    subtitle = loyaltyMe?.subscription?.let { sub -> "Active: ${sub.planName} until ${formatTime(sub.endsAt)}" }
+                        ?: loyaltyMe?.plans?.minByOrNull { it.pricePoisha }?.let { plan -> "Plus & Pro plans from ${formatTaka(plan.pricePoisha)}" }
+                        ?: "Plus & Pro membership plans",
+                    onClick = onOpenPro,
+                )
+                AccountPerkRowWithSubtitle(
+                    iconRes = FoodBuzzIcons.Star,
+                    title = "FoodBuzz Rewards",
+                    subtitle = loyaltyMe?.let { "${it.pointsBalance} points · Redeem & view history" } ?: "Points, redeem & history",
+                    onClick = onOpenRewards,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
+                    AccountCompactAction(Modifier.weight(1f), FoodBuzzIcons.Ticket, "Vouchers") { showVouchers = !showVouchers }
+                    AccountCompactAction(Modifier.weight(1f), FoodBuzzIcons.Gift, "Invite friends") {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "Hungry? Order on FoodBuzz with code WELCOME10 for 10% off your first order!")
                         }
-                    } else {
-                        Text("Enter the 6-digit code sent to your email.", fontSize = 13.sp, color = Color(0xFF756B78))
-                        verifyDevCode?.let { Text("Dev mode code: $it", fontSize = 13.sp) }
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = verifyCode,
-                            onValueChange = { verifyCode = it.filter(Char::isDigit).take(6) },
-                            label = { Text("Verification code") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    brush = if (verifyBusy || verifyCode.length != 6) SolidColor(Color(0xFFF3E4D8))
-                                    else Brush.horizontalGradient(listOf(BrandGold, BrandOrange)),
-                                )
-                                .clickable(enabled = !verifyBusy && verifyCode.length == 6) {
-                                verifyBusy = true
-                                scope.launch {
-                                    try {
-                                        ApiClient.verifyEmailCode(verifyCode.trim())
-                                        me = me?.copy(emailVerified = true)
-                                        verifySent = false
-                                        verifyCode = ""
-                                    } catch (e: ApiException) {
-                                        error = friendlyError(e.code)
-                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                                        error = e.message ?: "Couldn't verify email"
-                                    } finally {
-                                        verifyBusy = false
-                                    }
-                                }
-                            }
-                        ) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
-                                Text("Verify email", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF390014))
-                            }
+                        runCatching { context.startActivity(Intent.createChooser(intent, "Invite friends")) }
+                    }
+                }
+                if (showVouchers) {
+                    Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp)) {
+                        VoucherRow("WELCOME10", "10% off up to ৳100 (min. order ৳300)") { code ->
+                            clipboard.setText(AnnotatedString(code)); copiedCode = code
                         }
+                        VoucherRow("FREEDEL", "Free delivery (min. order ৳500)") { code ->
+                            clipboard.setText(AnnotatedString(code)); copiedCode = code
+                        }
+                        copiedCode?.let { Text("Copied $it — paste it in your cart", fontSize = 12.5.sp, color = PandaPink) }
                     }
                 }
             }
@@ -359,82 +314,25 @@ fun AccountScreen(
         item {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 19.dp)
-                    Spacer(Modifier.width(7.dp))
-                    Text("Perks for you", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    FoodBuzzIcon(FoodBuzzIcons.Settings, tint = Maroon, size = 20.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("General", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                 }
-                Spacer(Modifier.height(8.dp))
-                // Test 24: "Become a pro" opens the dedicated FoodBuzz Pro
-                // membership screen (same destination as the banner above) —
-                // no inline "Coming soon" duplicate.
-                AccountPerkRowWithSubtitle(
-                    iconRes = FoodBuzzIcons.Crown,
-                    title = "Become a pro",
-                    subtitle = loyaltyMe?.subscription?.let { sub ->
-                        "Active: ${sub.planName} until ${formatTime(sub.endsAt)}"
-                    } ?: loyaltyMe?.plans?.minByOrNull { it.pricePoisha }?.let { plan ->
-                        "Plus & Pro plans from ${formatTaka(plan.pricePoisha)}"
-                    } ?: "Plus & Pro membership plans",
-                    onClick = onOpenPro,
-                )
-                PerkRow(FoodBuzzIcons.Ticket, "Vouchers") { showVouchers = !showVouchers }
-                if (showVouchers) {
-                    Column(modifier = Modifier.padding(start = 44.dp, bottom = 6.dp)) {
-                        VoucherRow("WELCOME10", "10% off up to ৳100 (min. order ৳300)") { code ->
-                            clipboard.setText(AnnotatedString(code))
-                            copiedCode = code
-                        }
-                        VoucherRow("FREEDEL", "Free delivery (min. order ৳500)") { code ->
-                            clipboard.setText(AnnotatedString(code))
-                            copiedCode = code
-                        }
-                        copiedCode?.let { Text("Copied $it — paste it in your cart", fontSize = 12.5.sp, color = PandaPink) }
-                    }
+                Spacer(Modifier.height(9.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Chat, "Help center") { showHelpCenter = !showHelpCenter }
+                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Bell, "Order updates") { onOpenOrders() }
+                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Store, "Become a partner") { showPartner = !showPartner }
+                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Receipt, "Terms & policies") { showTerms = !showTerms }
                 }
-                PerkRow(FoodBuzzIcons.Gift, "Invite friends") {
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "Hungry? Order on FoodBuzz with code WELCOME10 for 10% off your first order!")
-                    }
-                    runCatching { context.startActivity(Intent.createChooser(intent, "Invite friends")) }
-                }
-                // Test 23/24: rewards are live and points-only — show the real
-                // balance and open the Rewards screen (subscriptions moved to
-                // FoodBuzz Pro above; no duplicate subscription row).
-                AccountPerkRowWithSubtitle(
-                    iconRes = FoodBuzzIcons.Star,
-                    title = "FoodBuzz rewards",
-                    subtitle = loyaltyMe?.let { "${it.pointsBalance} points · tap to redeem & view history" }
-                        ?: "Points, redeem & history",
-                    onClick = onOpenRewards,
-                )
-            }
-        }
-        item {
-            Column {
-                Text("General", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.height(8.dp))
-                PerkRow(FoodBuzzIcons.Chat, "Help center") { showHelpCenter = !showHelpCenter }
                 if (showHelpCenter) {
-                    Text(
-                        "Need help with an order? Open Orders, tap your order, then Chat — the restaurant and your rider reply there. For payment issues, mention your order code (for example FB-XXXXXX) in that chat.",
-                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
-                    )
+                    Text("Need help with an order? Open Orders, tap your order, then Chat — the restaurant and your rider reply there. For payment issues, mention your order code in that chat.", fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(8.dp))
                 }
-                PerkRow(FoodBuzzIcons.Bell, "Order updates") { onOpenOrders() }
-                PerkRow(FoodBuzzIcons.Store, "Become a partner") { showPartner = !showPartner }
                 if (showPartner) {
-                    Text(
-                        "Partner and rider accounts are created at registration: sign out, tap sign up, and choose Restaurant, Grocery or Rider — then switch workspaces after signing in. Existing customer accounts can't be upgraded from here yet.",
-                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
-                    )
+                    Text("Partner and rider accounts are created at registration: sign out, tap sign up, and choose Restaurant, Grocery or Rider — then switch workspaces after signing in.", fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(8.dp))
                 }
-                PerkRow(FoodBuzzIcons.Receipt, "Terms & policies") { showTerms = !showTerms }
                 if (showTerms) {
-                    Text(
-                        "Demo terms: prices include all charges shown at checkout. bKash/Nagad payments are confirmed by TrxID verification before preparation; COD is collected on delivery. Scheduled orders are prepared at their scheduled time where possible.",
-                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
-                    )
+                    Text("Prices include charges shown at checkout. bKash/Nagad payments are confirmed by TrxID verification before preparation; COD is collected on delivery.", fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(8.dp))
                 }
             }
         }
@@ -453,19 +351,48 @@ fun AccountScreen(
 }
 
 @Composable
-private fun AccountShortcut(modifier: Modifier = Modifier, iconRes: Int, label: String, iconTint: Color = Maroon, onClick: () -> Unit) {
+private fun AccountShortcut(modifier: Modifier = Modifier, iconRes: Int, label: String, subtitle: String, iconTint: Color = Maroon, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Color.White)
-            .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 16.dp),
+            .padding(horizontal = 5.dp, vertical = 13.dp),
     ) {
-        FoodBuzzIcon(iconRes, tint = iconTint, size = 27.dp)
+        FoodBuzzIcon(iconRes, tint = iconTint, size = 26.dp)
         Spacer(Modifier.height(6.dp))
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(subtitle, fontSize = 10.5.sp, color = Color(0xFF77717A), maxLines = 1)
+    }
+}
+
+@Composable
+private fun AccountCompactAction(modifier: Modifier, iconRes: Int, label: String, onClick: () -> Unit) {
+    Row(
+        modifier = modifier.clip(RoundedCornerShape(18.dp)).background(Color.White)
+            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FoodBuzzIcon(iconRes, tint = Maroon, size = 23.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun AccountGeneralAction(modifier: Modifier, iconRes: Int, label: String, onClick: () -> Unit) {
+    Column(
+        modifier = modifier.clip(RoundedCornerShape(15.dp)).background(Color.White)
+            .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(15.dp))
+            .clickable(onClick = onClick).padding(horizontal = 3.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        FoodBuzzIcon(iconRes, tint = Maroon, size = 21.dp)
+        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
