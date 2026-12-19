@@ -86,6 +86,7 @@ fun AccountScreen(
     onOpenWallet: () -> Unit = {},
     onOpenRewards: () -> Unit = {},
     onOpenPro: () -> Unit = {},
+    onOpenSupport: () -> Unit = {},
 ) {
     var me by remember { mutableStateOf<Me?>(null) }
     var walletAvailable by remember { mutableStateOf<Int?>(null) }
@@ -161,6 +162,7 @@ fun AccountScreen(
             onOpenWallet = onOpenWallet,
             onOpenRewards = onOpenRewards,
             onOpenPro = onOpenPro,
+            onOpenSupport = onOpenSupport,
             onOpenProfileSettings = { showProfileSettings = true },
             onEmailVerified = { me = me?.copy(emailVerified = true) },
         )
@@ -185,6 +187,7 @@ internal fun AccountContent(
     onOpenWallet: () -> Unit,
     onOpenRewards: () -> Unit,
     onOpenPro: () -> Unit,
+    onOpenSupport: () -> Unit = {},
     onOpenProfileSettings: () -> Unit,
     onEmailVerified: () -> Unit = {},
 ) {
@@ -364,13 +367,10 @@ internal fun AccountContent(
                 }
                 Spacer(Modifier.height(9.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
-                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Chat, "Help center") { showHelpCenter = !showHelpCenter }
+                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Chat, "Help & Support") { onOpenSupport() }
                     AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Bell, "Order updates") { onOpenOrders() }
                     AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Store, "Become a partner") { showPartner = !showPartner }
                     AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Receipt, "Terms & policies") { showTerms = !showTerms }
-                }
-                if (showHelpCenter) {
-                    Text("Need help with an order? Open Orders, tap your order, then Chat — the restaurant and your rider reply there. For payment issues, mention your order code in that chat.", fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(8.dp))
                 }
                 if (showPartner) {
                     Text("Partner and rider accounts are created at registration: sign out, tap sign up, and choose Restaurant, Grocery or Rider — then switch workspaces after signing in.", fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(8.dp))
