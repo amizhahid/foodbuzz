@@ -6,6 +6,10 @@ import androidx.compose.ui.res.painterResource
 import com.foodbuzz.BuildConfig
 
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -561,6 +565,9 @@ internal fun DiscoveryProductCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val favorites = LocalProductFavorites.current
+    val saved = product.id in favorites.ids
+    val heartScale by animateFloatAsState(if (saved) 1.1f else 1f, label = "Product favourite")
     Card(
         modifier = modifier.width(168.dp).clickable { onClick() },
         shape = RoundedCornerShape(18.dp),
@@ -591,6 +598,21 @@ internal fun DiscoveryProductCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("Sold out", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
+                }
+                IconToggleButton(
+                    checked = saved,
+                    onCheckedChange = { favorites.toggle("food", product.id) },
+                    modifier = Modifier.align(Alignment.TopEnd),
+                ) {
+                    Box(Modifier.size(32.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
+                        FoodBuzzIcon(
+                            if (saved) com.foodbuzz.R.drawable.ic_fb_heart_filled else FoodBuzzIcons.Heart,
+                            contentDescription = if (saved) "Remove ${product.name} from favourites" else "Save ${product.name} to favourites",
+                            modifier = Modifier.scale(heartScale),
+                            tint = Maroon,
+                            size = 23.dp,
+                        )
                     }
                 }
             }

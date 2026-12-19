@@ -794,7 +794,6 @@ private fun CustomerShell(
     // Tab-level screens stay composed once visited (see ScreenContent stack
     // below) so loaded data, scroll positions and filters survive navigation.
     var visitedScreens by remember { mutableStateOf(setOf<CustomerScreen>(CustomerScreen.Home)) }
-    var cartRefreshTick by remember { mutableStateOf(0) }
     // Central cart state + sync (owned here, NOT per-screen): pending adds
     // survive navigation between Home/Grocery/Detail/Cart, and every
     // screen renders the same confirmed cart plus optimistic overlays.
@@ -836,6 +835,16 @@ private fun CustomerShell(
         self
     }
     val cartToastContext = LocalContext.current
+    val favorites = remember(email, cartScope) {
+        com.foodbuzz.ui.ProductFavorites(cartScope, onError = { message ->
+            android.widget.Toast.makeText(cartToastContext, message, android.widget.Toast.LENGTH_SHORT).show()
+        })
+    }
+    val inFavorites = screen == CustomerScreen.Favourites
+    val waitingForWrites = inFavorites && favorites.writing
+    LaunchedEffect(favorites, isActive, inFavorites, waitingForWrites) {
+        if (isActive && !waitingForWrites && (inFavorites || favorites.data == null)) favorites.refresh()
+    }
     LaunchedEffect(cartOpError) {
         cartOpError?.let { msg ->
             android.widget.Toast.makeText(cartToastContext, msg, android.widget.Toast.LENGTH_LONG).show()
@@ -975,6 +984,7 @@ private fun CustomerShell(
 
         @Composable
         fun ScreenContent(s: CustomerScreen, active: Boolean) {
+            androidx.compose.runtime.CompositionLocalProvider(com.foodbuzz.ui.LocalProductFavorites provides favorites) {
             when (s) {
         is CustomerScreen.Home -> HomeScreen(
             email = email,
@@ -1017,7 +1027,6 @@ private fun CustomerShell(
             cartState = confirmedCart,
             onCartStateChange = { confirmedCart = it },
             sync = cartSync,
-            cartRefreshTick = cartRefreshTick,
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
@@ -1089,7 +1098,9 @@ private fun CustomerShell(
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             onOpenCart = { screen = CustomerScreen.Cart },
             isActive = active,
-            onCartChanged = { acceptCart(it); cartRefreshTick++ },
+            cart = confirmedCart,
+            sync = cartSync,
+            onCartChanged = ::acceptCart,
         )
         is CustomerScreen.Explore -> RestaurantExploreScreen(
             state = exploreState,
@@ -1108,6 +1119,7 @@ private fun CustomerShell(
             onCartConfirmed = ::acceptCart,
             isActive = active,
         )
+            }
             }
         }
 
