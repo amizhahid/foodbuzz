@@ -344,7 +344,11 @@ export type ResolveAddLineResult =
 export interface KnownProductRow {
   id: string; restaurant_id: string; name: string; price_poisha: number;
   is_available: number; stock_status: string; is_hidden: number; stock_quantity: number | null;
+  required_groups: number;
 }
+export const CART_PRODUCT_SELECT = `SELECT id, restaurant_id, name, price_poisha, is_available,
+  stock_status, is_hidden, stock_quantity, (SELECT COUNT(*) FROM modifier_groups g
+    WHERE g.menu_item_id=menu_items.id AND g.min_select>0) AS required_groups FROM menu_items`;
 export interface KnownVendorRow { id: string; name: string; is_open: number; is_active: number }
 export interface KnownOptionRow {
   option_id: string; name: string; price_delta_poisha: number;
@@ -378,7 +382,7 @@ export async function resolveAddLine(
   const item: KnownProductRow | null | undefined = known?.productsById
     ? known.productsById.get(menuItemId)
     : await db.prepare(
-        "SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id = ?",
+        `${CART_PRODUCT_SELECT} WHERE id = ?`,
       )
         .bind(menuItemId)
         .first<KnownProductRow>();
@@ -397,7 +401,8 @@ export async function resolveAddLine(
   if (restaurant.is_open !== 1) return { ok: false, status: 409, error: "restaurant_closed" };
 
   // Modifiers: validate against this item's groups, enforce min/max per group.
-  let snapshot: ModifierSnapshot[] = [];
+  const snapshot: ModifierSnapshot[] = [];
+  let requiredSelected = 0;
   if (optionIds.length > 0) {
     const uniqueIds = [...new Set(optionIds)];
     let opts: KnownOptionRow[];
@@ -432,8 +437,12 @@ export async function resolveAddLine(
     }
     for (const g of byGroup.values()) {
       if (g.count < g.min || g.count > g.max) return { ok: false, status: 422, error: "invalid_modifier_selection" };
+      if (g.min > 0) requiredSelected++;
     }
     snapshot.sort((a, b2) => a.optionId.localeCompare(b2.optionId));
+  }
+  if (requiredSelected < item.required_groups) {
+    return { ok: false, status: 422, error: "invalid_modifier_selection" };
   }
 
   const cart = known?.cartId ? { id: known.cartId } : await ensureCart(db, userId);
@@ -532,7 +541,12 @@ export async function addLineToCart(
   for (let attempt = 0; attempt < 2; attempt++) {
     if (await keyApplied()) return { ok: true };
     const resolved = await resolveAddLine(db, userId, line);
-    if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
+    if (!resolved.ok) {
+      // A simultaneous retry may have committed the last unit since the
+      // first key lookup, making a new add fail the stock or quantity guard.
+      if (await keyApplied()) return { ok: true };
+      return { ok: false, status: resolved.status, error: resolved.error };
+    }
     const extras = idemKey
       ? [db.prepare(
           "INSERT INTO cart_add_requests (user_id, idempotency_key, menu_item_id, qty, created_at) SELECT ?, ?, ?, ?, ? WHERE changes()=1",
@@ -541,6 +555,7 @@ export async function addLineToCart(
     try {
       const applied = await executeAddLine(db, resolved.resolved, { syncRestaurant: opts?.syncRestaurant, extraStatements: extras });
       if (!applied) {
+        if (await keyApplied()) return { ok: true };
         return { ok: false, status: 422, error: "qty_limit_exceeded" };
       }
       return { ok: true };

@@ -12,6 +12,7 @@ import {
 } from "../lib/pricing";
 import { isValidLatLng, isValidPhone } from "../lib/validate";
 import {
+  CART_PRODUCT_SELECT,
   ensureCart,
   executeAddLine,
   isPromoCurrentlyValid,
@@ -20,6 +21,7 @@ import {
   resolveAddLine,
   serializeCart,
   type KnownOptionRow,
+  type KnownProductRow,
   syncCartRestaurant,
   validatePromoEligibility,
   type PromoRow,
@@ -31,7 +33,6 @@ import {
   type PlannedReorderAdd,
   type PlannedReorderSkip,
   type ReorderOptionRow,
-  type ReorderProductRow,
   type ReorderVendorRow,
 } from "../lib/reorder";
 import { getOrderLocation } from "../lib/tracking";
@@ -1468,7 +1469,7 @@ app.post("/:id/reorder", async (c) => {
 
   let plan: PlanShape | null = null;
   let knownCartId: string | null = null;
-  let knownProductsById: Map<string, ReorderProductRow> | null = null;
+  let knownProductsById: Map<string, KnownProductRow> | null = null;
   let knownVendorsById: Map<string, ReorderVendorRow> | null = null;
   let knownOptionsByMenuItemId: Map<string, KnownOptionRow[]> | null = null;
   let knownExistingByExactMergeKey: Map<string, { id: string; qty: number }> | null = null;
@@ -1511,7 +1512,7 @@ app.post("/:id/reorder", async (c) => {
     // Cart creation overlaps the resolution batches (independent reads).
     const cartPromise = ensureCart(db, user.id);
     const [products, vendors, optionRows] = await Promise.all([
-      fetchIds<ReorderProductRow>(productIds, `SELECT id, restaurant_id, name, price_poisha, is_available, stock_status, is_hidden, stock_quantity FROM menu_items WHERE id IN (${inList(productIds)})`),
+      fetchIds<KnownProductRow>(productIds, `${CART_PRODUCT_SELECT} WHERE id IN (${inList(productIds)})`),
       fetchIds<ReorderVendorRow>(vendorIds, `SELECT id, name, is_open, is_active FROM restaurants WHERE id IN (${inList(vendorIds)})`),
       fetchIds<KnownOptionRow & { menu_item_id: string }>(optionIds, `SELECT o.id AS option_id, o.name AS name, o.price_delta_poisha, g.menu_item_id AS menu_item_id, g.id AS group_id, g.name AS group_name, g.min_select, g.max_select FROM modifier_options o JOIN modifier_groups g ON g.id = o.group_id WHERE o.id IN (${inList(optionIds)}) AND o.is_available = 1`),
     ]);
@@ -1629,20 +1630,16 @@ app.post("/:id/reorder", async (c) => {
     }
     const makeExtras = () => idemKey
       ? [db.prepare(
-          "INSERT INTO reorder_line_progress (user_id, idempotency_key, line_key, created_at) VALUES (?, ?, ?, ?)",
+          "INSERT INTO reorder_line_progress (user_id, idempotency_key, line_key, created_at) SELECT ?, ?, ?, ? WHERE changes()=1",
         ).bind(user.id, idemKey, lineKeyOf(add), Date.now())]
       : undefined;
-    const deleteProgress = async () => {
-      if (!idemKey) return;
-      await db.prepare(
-        "DELETE FROM reorder_line_progress WHERE user_id = ? AND idempotency_key = ? AND line_key = ?",
-      ).bind(user.id, idemKey, lineKeyOf(add)).run().catch(() => undefined);
-    };
+    const appliedElsewhere = async () => idemKey && await db.prepare(
+      "SELECT line_key FROM reorder_line_progress WHERE user_id = ? AND idempotency_key = ? AND line_key = ?",
+    ).bind(user.id, idemKey, lineKey).first();
     try {
       const applied = await executeAddLine(db, resolved.resolved, { syncRestaurant: false, extraStatements: makeExtras() });
-      if (!applied) {
+      if (!applied && !await appliedElsewhere()) {
         // Merge guard tripped (quantity ceiling under concurrency).
-        await deleteProgress();
         outcomes[idx] = {
           kind: "skipped",
           skip: { menuItemId: add.menuItemId, name: add.name, restaurantName: add.restaurantName, reason: "qty_limit" },
@@ -1654,14 +1651,7 @@ app.post("/:id/reorder", async (c) => {
       // Batch conflict means a concurrent executor already applied this
       // line atomically (its progress row exists); anything else is a
       // genuine failure. Confirm via the progress table before deciding.
-      let appliedElsewhere = false;
-      if (idemKey) {
-        const check = await db.prepare(
-          "SELECT line_key FROM reorder_line_progress WHERE user_id = ? AND idempotency_key = ? AND line_key = ?",
-        ).bind(user.id, idemKey, lineKeyOf(add)).first<{ line_key: string }>();
-        appliedElsewhere = !!check;
-      }
-      if (appliedElsewhere) {
+      if (await appliedElsewhere()) {
         outcomes[idx] = { kind: "added", add };
         return;
       }
@@ -1683,10 +1673,9 @@ app.post("/:id/reorder", async (c) => {
         return;
       }
       const applied2 = await executeAddLine(db, retry.resolved, { syncRestaurant: false, extraStatements: makeExtras() });
-      if (applied2) {
+      if (applied2 || await appliedElsewhere()) {
         outcomes[idx] = { kind: "added", add };
       } else {
-        await deleteProgress();
         outcomes[idx] = {
           kind: "skipped",
           skip: { menuItemId: add.menuItemId, name: add.name, restaurantName: add.restaurantName, reason: "qty_limit" },

@@ -193,7 +193,7 @@ export async function expireStaleOffer(db: D1Database, orderId: string, now = Da
     .prepare(
       `UPDATE rider_assignment_offers SET status = 'expired', responded_at = ?, updated_at = ? WHERE ${col} = ? AND status = 'offered' AND expires_at <= ?`,
     )
-    .bind(now, now, orderId, now)
+    .bind(now, now, target.id, now)
     .run();
   return (res.meta?.changes ?? 0) > 0;
 }
@@ -243,12 +243,15 @@ export async function createNextOffer(
   db: D1Database,
   env: Env,
   ctx: PushCtx,
-  orderId: string,
+  requestedId: string,
   opts?: { force?: boolean; allowPlaced?: boolean },
 ): Promise<CreateOfferResult> {
   const cfg = await getAssignmentConfig(db, env);
-  const target = await loadTarget(db, orderId);
+  const target = await loadTarget(db, requestedId);
   if (!target) return { status: "not_found" };
+  // Every offer lookup, insert and notification must address the same
+  // delivery, even when the operator selected an individual kitchen.
+  const orderId = target.id;
   const order = {
     order_code: target.orderCode,
     r_name: target.firstName,
@@ -354,12 +357,14 @@ export async function cancelActiveOffer(
   db: D1Database,
   env: Env,
   ctx: PushCtx,
-  orderId: string,
+  requestedId: string,
   notifyRider = true,
 ): Promise<boolean> {
   const now = Date.now();
-  const target = await loadTarget(db, orderId);
-  const col = offerColumn(target?.kind ?? "order");
+  const target = await loadTarget(db, requestedId);
+  if (!target) return false;
+  const orderId = target.id;
+  const col = offerColumn(target.kind);
   const active = await db
     .prepare(`SELECT * FROM rider_assignment_offers WHERE ${col} = ? AND status = 'offered' LIMIT 1`)
     .bind(orderId)
@@ -538,9 +543,10 @@ export async function declineOffer(
   return { ok: true, next };
 }
 
-export async function getAssignmentView(db: D1Database, orderId: string) {
-  const target = await loadTarget(db, orderId);
+export async function getAssignmentView(db: D1Database, requestedId: string) {
+  const target = await loadTarget(db, requestedId);
   if (!target) return null;
+  const orderId = target.id;
   const col = offerColumn(target.kind);
   const offers = await db
     .prepare(

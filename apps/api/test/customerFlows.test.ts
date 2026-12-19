@@ -10,7 +10,8 @@ import supportApp from "../src/routes/support";
 import social from "../src/routes/social";
 import cart from "../src/routes/cart";
 import admin from "../src/routes/admin";
-import { createNextOffer } from "../src/lib/assignment";
+import orders from "../src/routes/orders";
+import { cancelActiveOffer, createNextOffer, getAssignmentView, kickPendingAssignmentsForRider } from "../src/lib/assignment";
 import {
   DEFAULT_ORDER_ROUTING, getOrderRoutingConfig, processRestaurantEscalations,
   responseStatements, responseWindowStatements, awaitingRestaurant,
@@ -209,6 +210,20 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
     expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
+  it("stops 0036 before touching either original line when a duplicate sum exceeds 20", () => {
+    const { raw } = openSqlite(35);
+    catalog(raw);
+    raw.exec(`INSERT INTO carts(id,user_id,created_at,updated_at) VALUES ('c','cust-1',1,1);
+      INSERT INTO cart_items(id,cart_id,menu_item_id,qty,modifiers_json,created_at)
+      VALUES ('a','c','food',14,NULL,1),('b','c','food',7,'[]',2);`);
+    const rows = () => raw.prepare("SELECT * FROM cart_items ORDER BY id").all();
+    const before = rows();
+    const sql = readFileSync(join(MIGRATIONS_DIR, "0036_atomic_cart_item_identity.sql"), "utf8");
+    expect(() => raw.exec(sql)).toThrow(/CHECK constraint failed/);
+    expect(rows()).toEqual(before);
+    expect(raw.prepare("SELECT * FROM cart_identity_legacy").all()).toHaveLength(0);
+  });
+
   it("rejects invalid amounts, isolates messages and audits manual refunds exactly once", async () => {
     const { raw, db } = openSqlite();
     seed(raw);
@@ -255,6 +270,33 @@ function catalog(raw: DatabaseSync) {
 }
 
 describe("authenticated favourites and cart", () => {
+  it("requires every mandatory option group, including on reorder, and replays only committed lines", async () => {
+    const {raw,db} = openSqlite();
+    catalog(raw);
+    raw.exec(`UPDATE modifier_groups SET min_select=1 WHERE id='g';
+      INSERT INTO modifier_groups(id,menu_item_id,name,min_select) VALUES ('s','food','Side',1);
+      INSERT INTO modifier_options(id,group_id,name) VALUES ('z','s','Salad');
+      UPDATE orders SET status='delivered' WHERE id='o1';
+      INSERT INTO order_items(id,order_id,menu_item_id,name,qty,unit_price_poisha)
+        VALUES ('old','o1','food','Rice',2,5000);`);
+    const headers = await authHeaders();
+    const add = (optionIds:string[]) => cart.request("/items",{
+      method:"POST",headers,body:JSON.stringify({menuItemId:"food",optionIds}),
+    },envFor(db));
+    for (const options of [[], ["x"], ["x","y","z"]]) {
+      expect((await add(options)).status).toBe(422);
+    }
+    const reorder = async (idempotencyKey:string) => (await orders.request("/o1/reorder",{
+      method:"POST",headers,body:JSON.stringify({idempotencyKey}),
+    },envFor(db))).json();
+    expect(await reorder("missing-option")).toMatchObject({added:[],skipped:[{reason:"modifier_unavailable"}]});
+    expect(await (await add(["z","x"])).json()).toMatchObject({items:[{qty:1,unitPricePoisha:5050}]});
+    raw.exec("UPDATE order_items SET modifiers_json=(SELECT modifiers_json FROM cart_items)");
+    expect(await reorder("with-options")).toMatchObject({cart:{itemCount:3},skipped:[]});
+    expect(await reorder("with-options")).toMatchObject({cart:{itemCount:3},replayed:true});
+    expect(raw.prepare("SELECT idempotency_key FROM reorder_line_progress").all()).toEqual([{idempotency_key:"with-options"}]);
+  });
+
   it("shares legacy saves, returns live prices and availability, enforces type and ownership", async () => {
     const {raw,db} = openSqlite();
     catalog(raw);
@@ -323,10 +365,13 @@ describe("restaurant response routing", () => {
       INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,parent_order_id,placed_at,updated_at)
       VALUES ('o2','FB-O2','cust-1','r2','platform','placed','parent',1,1)`);
     const cfg = await getOrderRoutingConfig(db,env);
+    raw.prepare(`INSERT INTO riders(id,user_id,is_verified,is_online,current_lat,current_lng,last_seen_at,created_at,updated_at)
+      VALUES ('local-rider','admin-1',1,1,23.81,90.41,?,1,1)`).run(Date.now());
     await db.batch(responseWindowStatements(db,"parent",cfg,NOW));
     await db.batch(responseWindowStatements(db,"parent",cfg,NOW+1));
     expect((await set({strategy:"rider_first",reminderAfterSec:60})).status).toBe(200);
     expect((await createNextOffer(db,env,{},"o1",{allowPlaced:true})).status).toBe("not_ready");
+    expect(await kickPendingAssignmentsForRider(db,env,{},"local-rider")).toBe(0);
     const tick = (sec:number) => processRestaurantEscalations(db,env,{},NOW+sec*1000);
     expect((await tick(119)).reminders).toBe(0);
     expect((await tick(120)).reminders).toBe(2);
@@ -341,6 +386,11 @@ describe("restaurant response routing", () => {
     expect(await awaitingRestaurant(db,"parent")).toBe(true);
     raw.exec("UPDATE orders SET status='accepted' WHERE id='o2'");
     expect(await awaitingRestaurant(db,"parent")).toBe(false);
+    const offer = await createNextOffer(db,env,{},"o2");
+    expect(offer).toMatchObject({status:"offered",offer:{parent_order_id:"parent",order_id:null}});
+    expect((await createNextOffer(db,env,{},"parent")).offer?.id).toBe(offer.offer?.id);
+    expect(await getAssignmentView(db,"o1")).toMatchObject({orderId:"parent",status:"offered",history:[{id:offer.offer?.id}]});
+    expect(await cancelActiveOffer(db,env,{},"o2",false)).toBe(true);
     expect(raw.prepare("SELECT COUNT(*) n FROM order_routing_events WHERE event_type='admin_intervention_resolved'").get()).toEqual({n:1});
     expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
