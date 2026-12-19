@@ -863,6 +863,7 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             isActive = active,
+            cartRefreshTick = cartRefreshTick,
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
