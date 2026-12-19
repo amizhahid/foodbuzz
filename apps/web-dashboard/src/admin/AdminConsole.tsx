@@ -547,6 +547,7 @@ export default function AdminConsole() {
                 </td>
                 <td>
                   <StatusPill status={order.status} />
+                  {order.routing?.intervention_at && !order.routing?.resolved_at ? <div className="error" style={{fontSize:12,marginTop:5}}>Admin intervention required</div> : order.routing?.admin_alert_sent_at && !order.routing?.resolved_at ? <div style={{fontSize:12,color:"#B7791F",marginTop:5}}>Restaurant response overdue</div> : null}
                 </td>
                 <td>
                   {order.paymentMethod.toUpperCase()} • {order.paymentStatus}
@@ -559,6 +560,8 @@ export default function AdminConsole() {
                 <td>{formatTaka(order.totalPoisha)}</td>
                 <td>
                   <div className="row">
+                    {order.routing && !order.routing.resolved_at && order.status === "placed" && <button className="small secondary" disabled={busyId===order.id} onClick={()=>void act(order.id,()=>api.post(`/v1/admin/orders/${order.id}/routing/remind`,{}),"Restaurant reminder sent.")}>Remind restaurant</button>}
+                    {order.routing?.intervention_at && !order.routing?.resolved_at && <button className="small" disabled={busyId===order.id} onClick={()=>void act(order.id,()=>api.post(`/v1/admin/orders/${order.id}/routing/resolve`,{note:"Reviewed by admin"}),"Intervention marked resolved.")}>Resolve alert</button>}
                     {order.deliveryType === "platform" &&
                       ["accepted", "preparing", "ready"].includes(order.status) &&
                       !order.riderId && (
