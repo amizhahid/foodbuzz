@@ -376,6 +376,7 @@ fun FoodBuzzAppHeader(
     bellBadgeCount: Int = 0,
     collapseProgress: Float = 0f,
     compact: Boolean = false,
+    titleAction: (@Composable () -> Unit)? = null,
     bottomContent: (@Composable () -> Unit)? = null,
 ) {
     val p = collapseProgress.coerceIn(0f, 1f)
@@ -566,7 +567,7 @@ fun FoodBuzzAppHeader(
                         FoodBuzzIcon(titleIcon, tint = Color.White, size = headerLerp(if (compact) 20f else 24f, 18f, p).dp)
                         Spacer(Modifier.width(9.dp))
                     }
-                    Column {
+                    Column(if (titleAction == null) Modifier else Modifier.weight(1f)) {
                         if (title != null) {
                             Text(
                                 title,
@@ -591,6 +592,7 @@ fun FoodBuzzAppHeader(
                             }
                         }
                     }
+                    titleAction?.invoke()
                 }
             }
 

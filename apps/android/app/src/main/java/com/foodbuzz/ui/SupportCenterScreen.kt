@@ -27,17 +27,16 @@ fun SupportCenterScreen(
     onBack: () -> Unit,
     initialOrderId: String? = null,
     fetchTickets: suspend () -> List<JSONObject> = ApiClient::fetchSupportTickets,
+    isActive: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var tickets by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var selected by remember { mutableStateOf<JSONObject?>(null) }
-    var messages by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var category by remember { mutableStateOf("other") }
     var subject by remember { mutableStateOf(if (initialOrderId == null) "" else "Help with my order") }
     var description by remember { mutableStateOf("") }
     var refund by remember { mutableStateOf(false) }
     var refundAmount by remember { mutableStateOf("") }
-    var reply by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -46,16 +45,17 @@ fun SupportCenterScreen(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     fun loadTickets() { scope.launch { runCatching { fetchTickets() }.onSuccess { tickets = it }.onFailure { error = it.message } } }
     LaunchedEffect(Unit) { loadTickets() }
-    LaunchedEffect(selected?.optString("id")) {
-        val id = selected?.optString("id").orEmpty()
-        messages = emptyList()
-        reply = ""
-        if (id.isNotBlank()) {
-            listState.scrollToItem(tickets.size + 3)
-            runCatching { ApiClient.fetchSupportMessages(id) }.onSuccess { messages = it }.onFailure { error = it.message }
-        }
+    selected?.takeIf { isActive }?.let { ticket ->
+        ConversationDialog(
+            targetId = ticket.getString("id"),
+            orderCode = ticket.optString("ticket_code"),
+            note = ticket.optString("subject"),
+            support = true,
+            closed = ticket.optString("status") == "closed",
+            onDismiss = { selected = null; loadTickets() },
+        )
     }
-    Column(Modifier.fillMaxSize().background(CreamBg).imePadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(title = "Help & Support", titleIcon = FoodBuzzIcons.Chat, onBack = onBack, onBellClick = null, onAvatarClick = null)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
@@ -107,28 +107,6 @@ fun SupportCenterScreen(
                         Text(ticket.optString("subject"), fontWeight = FontWeight.SemiBold)
                         Text("Status: " + ticket.optString("status").replace('_',' '), color = Color(0xFF756B78), fontSize = 13.sp)
                         if (ticket.optString("refund_status") != "not_requested") Text("Refund: " + ticket.optString("refund_status").replace('_',' '), color = Color(0xFF756B78), fontSize = 13.sp)
-                    }
-                }
-            }
-            selected?.let { ticket ->
-                item {
-                    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Ticket conversation", fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                                TextButton(enabled = !busy, onClick = { selected = null; messages = emptyList() }) { Text("Close") }
-                            }
-                            messages.forEach { m ->
-                                Text((if (m.optString("sender_role") == "admin") "FoodBuzz Support" else "You") + ": " + m.optString("body"), color = Color(0xFF24152A))
-                            }
-                            if (ticket.optString("status") != "closed") {
-                            OutlinedTextField(value = reply, onValueChange = { reply = it }, label = { Text("Write a reply") }, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                            Button(enabled = !busy && reply.isNotBlank(), onClick = {
-                                busy = true
-                                scope.launch { try { ApiClient.sendSupportMessage(ticket.optString("id"), reply.trim()); reply = ""; messages = ApiClient.fetchSupportMessages(ticket.optString("id")) } catch(e:Exception) { error = e.message } finally { busy = false } }
-                            }, colors = ButtonDefaults.buttonColors(containerColor = Maroon)) { Text("Send reply", color = Color.White) }
-                            }
-                        }
                     }
                 }
             }

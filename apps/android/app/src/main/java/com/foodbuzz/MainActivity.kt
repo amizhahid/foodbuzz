@@ -1066,6 +1066,7 @@ private fun CustomerShell(
         is CustomerScreen.Support -> com.foodbuzz.ui.SupportCenterScreen(
             onBack = { screen = s.orderId?.let { CustomerScreen.OrderDetail(it) } ?: CustomerScreen.Account },
             initialOrderId = s.orderId,
+            isActive = active,
         )
         is CustomerScreen.Wallet -> com.foodbuzz.ui.WalletScreen(
             onBack = { screen = CustomerScreen.Account },

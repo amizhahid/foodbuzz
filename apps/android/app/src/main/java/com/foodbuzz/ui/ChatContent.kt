@@ -1,0 +1,289 @@
+package com.foodbuzz.ui
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.foodbuzz.R
+import com.foodbuzz.data.ChatMessage
+import com.foodbuzz.data.ChatVendor
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+private val cream = Color(0xFFFFF9F2)
+private val ink = Color(0xFF24152A)
+private val muted = Color(0xFF77717A)
+private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
+private val clockFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+private fun ChatMessage.localTime() = Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault())
+
+@Composable
+internal fun OrderChatContent(
+    orderCode: String,
+    onBack: () -> Unit,
+    note: String?,
+    messages: List<ChatMessage>,
+    optimistic: ChatMessage?,
+    vendors: List<ChatVendor>,
+    selectedVendorOrderId: String?,
+    onSelectVendor: (String?) -> Unit,
+    input: String,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    sending: Boolean,
+    loading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    bottomInsets: WindowInsets = WindowInsets.ime.union(WindowInsets.navigationBars),
+    closed: Boolean = false,
+    sendError: String? = null,
+    limit: Int = 1000,
+    listState: LazyListState = rememberLazyListState(),
+) {
+    var details by remember { mutableStateOf(false) }
+    if (details) AlertDialog(
+        onDismissRequest = { details = false },
+        title = { Text("Chat · $orderCode") },
+        text = { Text(note ?: "Messages are visible to the participants in this conversation.") },
+        confirmButton = { TextButton(onClick = { details = false }) { Text("Close") } },
+    )
+    // Reserve the bottom bar FIRST, even with a multiline draft or a small
+    // IME viewport. This dialog alone owns its safe areas.
+    Scaffold(
+        modifier = Modifier.background(Color(0xFF4A0015)).statusBarsPadding()
+            .background(cream).windowInsetsPadding(bottomInsets.union(WindowInsets.displayCutout)),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = cream,
+        bottomBar = {
+            if (closed) {
+                Text("Conversation closed", Modifier.fillMaxWidth().background(Color.White).padding(18.dp), color = muted)
+            } else {
+                ChatComposer(input, onInputChange, onSend, sending, limit, enabled = !loading && (messages.isNotEmpty() || error == null))
+            }
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            FoodBuzzAppHeader(
+                title = "Chat", titleIcon = FoodBuzzIcons.Chat, subtitle = orderCode, onBack = onBack,
+                titleAction = {
+                    IconButton(onClick = { details = true }) {
+                        FoodBuzzIcon(FoodBuzzIcons.Info, "Conversation details", tint = Color.White, size = 21.dp)
+                    }
+                },
+            )
+            if (vendors.isNotEmpty()) {
+                val recipients = rememberLazyListState()
+                LaunchedEffect(selectedVendorOrderId, vendors) {
+                    recipients.scrollToItem(vendors.indexOfFirst { it.vendorOrderId == selectedVendorOrderId } + 1)
+                }
+                LazyRow(
+                    state = recipients,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    item {
+                        Recipient("Delivery updates", selectedVendorOrderId == null, !sending) { onSelectVendor(null) }
+                    }
+                    items(vendors, key = { it.vendorOrderId }) { vendor ->
+                        Recipient("Private · ${vendor.restaurantName ?: "Restaurant"}",
+                            selectedVendorOrderId == vendor.vendorOrderId, !sending) { onSelectVendor(vendor.vendorOrderId) }
+                    }
+                }
+            }
+            if (error != null && messages.isNotEmpty()) {
+                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Couldn't refresh messages", Modifier.weight(1f), color = Maroon, fontSize = 13.sp)
+                    TextButton(onClick = onRetry) { Text("Retry", color = Maroon) }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().foodPattern(), contentAlignment = Alignment.Center) {
+                when {
+                    messages.isNotEmpty() || optimistic != null -> MessageList(
+                        messages, optimistic, sending, sendError, selectedVendorOrderId, onSelectVendor, listState,
+                    )
+                    loading -> BrandLoader()
+                    else -> Column(
+                        Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FoodBuzzIcon(FoodBuzzIcons.Chat, size = 36.dp)
+                        Text(if (error == null) "No messages yet" else "Couldn't load this conversation",
+                            fontWeight = FontWeight.Bold, color = ink)
+                        Text(error ?: "Send a message to start the conversation.", color = muted, fontSize = 14.sp)
+                        if (error != null) TextButton(onClick = onRetry) { Text("Retry", color = Maroon) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Recipient(label: String, selected: Boolean, enabled: Boolean, select: () -> Unit) {
+    FilterChip(
+        selected, select, label = { Text(label, maxLines = 1) }, enabled = enabled,
+        shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Maroon, selectedLabelColor = Color.White),
+    )
+}
+
+@Composable
+private fun Modifier.foodPattern(): Modifier {
+    val icons = listOf(painterResource(R.drawable.ic_cat_pizza), painterResource(R.drawable.ic_cat_burger))
+    return drawBehind {
+        val step = 96.dp.toPx()
+        val icon = 26.dp.toPx()
+        for (row in 0..(size.height / step).toInt()) {
+            for (col in 0..(size.width / step).toInt()) {
+                val i = (row + col) % 2
+                translate((col + if (row % 2 == 0) .15f else .55f) * step, (row + .25f) * step) {
+                    rotate(if (i == 0) 18f else -18f, androidx.compose.ui.geometry.Offset.Zero) {
+                        with(icons[i]) { draw(androidx.compose.ui.geometry.Size(icon, icon), alpha = .055f) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageList(
+    messages: List<ChatMessage>, optimistic: ChatMessage?, sending: Boolean, sendError: String?,
+    selected: String?, onSelect: (String?) -> Unit, list: LazyListState,
+) {
+    val scope = rememberCoroutineScope()
+    val rows = remember(messages, optimistic) { (messages + listOfNotNull(optimistic)).asReversed() }
+    // Index zero is the newest bubble. Reverse layout keeps it at the bottom
+    // through keyboard resizes; keys anchor readers higher up in the history.
+    val newest = rows.first().id
+    val lastPresented = remember { mutableStateOf<String?>(null) }
+    SideEffect {
+        if (lastPresented.value != newest) {
+            if (!list.isScrollInProgress) {
+                val index = list.firstVisibleItemIndex
+                val offset = list.firstVisibleItemScrollOffset
+                if (index == 0 && offset == 0) {
+                    list.requestScrollToItem(0)
+                } else {
+                    // Preserve the exact visible message even after a list
+                    // remount or replacement of a pending row by a receipt.
+                    val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
+                    val movedTo = rows.indexOfFirst { it.id == anchor }
+                    if (movedTo >= 0 && movedTo != index) list.requestScrollToItem(movedTo, offset)
+                }
+            }
+            lastPresented.value = newest
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = list, reverseLayout = true, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Top),
+        ) {
+            itemsIndexed(rows, key = { _, message -> message.id }) { index, message ->
+                val time = message.localTime()
+                Column(Modifier.fillMaxWidth()) {
+                    if (time.toLocalDate() != rows.getOrNull(index + 1)?.localTime()?.toLocalDate()) {
+                        Text(dayFormat.format(time), Modifier.align(Alignment.CenterHorizontally)
+                            .padding(bottom = 12.dp).background(Color(0xFFF6E9DE), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            color = Color(0xFF67545B), fontSize = 12.sp, lineHeight = 16.sp)
+                    }
+                    val pending = message == optimistic
+                    Bubble(message, if (pending) {
+                        if (sending) "Sending…" else "Unconfirmed · Retry with Send"
+                    } else clockFormat.format(time), !pending)
+                    if (pending && sendError != null) {
+                        Text(sendError, Modifier.align(Alignment.End), color = Maroon, fontSize = 12.sp)
+                    }
+                    val vendor = message.vendorOrderId
+                    if (!pending && vendor != null && selected != vendor) {
+                        TextButton(onClick = { onSelect(vendor) }, enabled = !sending) {
+                            Text("Reply privately to ${message.vendorName ?: "restaurant"}", color = Maroon, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+        if (list.canScrollBackward) {
+            FilledIconButton(
+                onClick = { scope.launch { list.scrollToItem(0) } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                    .semantics { contentDescription = "Jump to newest message" },
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Maroon),
+            ) { Text("↓", color = Color.White, fontSize = 22.sp) }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(message: ChatMessage, caption: String, confirmed: Boolean) {
+    val mine = message.isMine
+    val name = when (message.senderRole) {
+        "admin" -> "FoodBuzz Support"
+        "rider" -> "Rider"
+        "restaurant" -> message.vendorName ?: "Restaurant"
+        else -> "Customer"
+    }
+    Row(
+        Modifier.fillMaxWidth().wrapContentWidth(if (mine) Alignment.End else Alignment.Start).fillMaxWidth(.86f),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+    ) {
+        if (!mine) {
+            Box(Modifier.size(34.dp).background(Maroon, CircleShape), contentAlignment = Alignment.Center) {
+                if (message.senderRole == "admin") {
+                    Image(painterResource(R.drawable.logo_cloche), null, Modifier.size(27.dp))
+                } else Text(name.take(1), color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(7.dp))
+        }
+        val shape = RoundedCornerShape(
+            topStart = if (mine) 18.dp else 4.dp, topEnd = if (mine) 4.dp else 18.dp,
+            bottomStart = 18.dp, bottomEnd = 18.dp,
+        )
+        Surface(
+            modifier = Modifier.weight(1f, fill = false), shape = shape,
+            color = if (mine) Maroon else Color.White, shadowElevation = 1.dp,
+        ) {
+            Column(Modifier.width(IntrinsicSize.Max).padding(horizontal = 13.dp, vertical = 8.dp)) {
+                if (!mine) Text(name, color = Maroon, fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 18.sp)
+                if (message.vendorOrderId != null) Text(if (!mine && message.senderRole == "restaurant") "Private" else "Private · ${message.vendorName ?: "Restaurant"}",
+                    color = if (mine) BrandGold else Maroon, fontSize = 12.sp, lineHeight = 16.sp)
+                Text(message.body, color = if (mine) Color.White else ink, fontSize = 15.sp, lineHeight = 21.sp)
+                Row(Modifier.align(Alignment.End).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val tint = if (mine) Color.White.copy(alpha = .83f) else muted
+                    Text(caption, color = tint, fontSize = 11.sp, lineHeight = 15.sp)
+                    if (mine && confirmed) {
+                        Spacer(Modifier.width(4.dp))
+                        FoodBuzzIcon(FoodBuzzIcons.Check, "Sent", tint = tint, size = 14.dp)
+                    }
+                }
+            }
+        }
+    }
+}
