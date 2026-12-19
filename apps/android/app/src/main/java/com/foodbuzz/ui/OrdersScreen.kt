@@ -512,6 +512,7 @@ fun OrderDetailScreen(
     onOpenRestaurant: ((RestaurantSummary) -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
     onOpenCart: () -> Unit = {},
+    onOpenSupport: (() -> Unit)? = null,
     onCartCountChanged: (Int) -> Unit = {},
     isActive: Boolean = true,
 ) {
@@ -695,6 +696,9 @@ fun OrderDetailScreen(
                         }
                     }
                     ErrorText(error)
+                    OutlinedButton(onClick = { onOpenSupport?.invoke() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Report a problem / Request a refund", color = Maroon, fontWeight = FontWeight.Bold)
+                    }
 
                     // ── Order information card ─────────────────────────────
                     Card(
