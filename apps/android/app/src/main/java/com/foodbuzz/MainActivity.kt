@@ -895,24 +895,11 @@ private fun CustomerShell(
         is CustomerScreen.Addresses -> com.foodbuzz.ui.AddressesScreen(
             onBack = { screen = CustomerScreen.Account },
         )
-        is CustomerScreen.Favourites -> HomeScreen(
-            email = email,
-            onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
+        is CustomerScreen.Favourites -> com.foodbuzz.ui.FavouritesHubScreen(
+            onBack = { screen = CustomerScreen.Account },
+            onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             onOpenCart = { screen = CustomerScreen.Cart },
-            onOpenOrders = { screen = CustomerScreen.Orders },
-            onLogout = onLogout,
-            onSwitchWorkspace = onSwitchWorkspace,
-            onOpenAccount = { screen = CustomerScreen.Account },
-            onOpenGrocery = { screen = CustomerScreen.Grocery },
-            initialFavouritesOnly = true,
-            onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             onCartChanged = { cartRefreshTick++ },
-            isActive = active,
-            onSearchSubmitted = { text ->
-                searchHandoffTick++
-                searchHandoff = text to searchHandoffTick
-                screen = CustomerScreen.Search
-            },
         )
         is CustomerScreen.Explore -> RestaurantExploreScreen(
             state = exploreState,
