@@ -794,7 +794,6 @@ private fun CustomerShell(
     // Tab-level screens stay composed once visited (see ScreenContent stack
     // below) so loaded data, scroll positions and filters survive navigation.
     var visitedScreens by remember { mutableStateOf(setOf<CustomerScreen>(CustomerScreen.Home)) }
-    var cartCount by remember { mutableStateOf(0) }
     var cartRefreshTick by remember { mutableStateOf(0) }
     // Central cart state + sync (owned here, NOT per-screen): pending adds
     // survive navigation between Home/Grocery/Detail/Cart, and every
@@ -847,7 +846,10 @@ private fun CustomerShell(
     // never a separately-fetched count.
     val derivedCartCount = (confirmedCart?.withOptimisticQtys(cartSync.optimisticQty)?.itemCount ?: 0) +
         cartSync.optimisticAdds.values.sumOf { it }
-    LaunchedEffect(derivedCartCount) { cartCount = derivedCartCount }
+    fun acceptCart(cart: com.foodbuzz.data.CartState) {
+        confirmedCart = cart
+        cartSync.noteConfirmed(cart)
+    }
     val exploreState = remember { ExploreFilterState() }
     val context = LocalContext.current
     var showExplainer by remember { mutableStateOf(false) }
@@ -881,23 +883,10 @@ private fun CustomerShell(
         showExplainer = false
     }
 
-    // Initial cart load seeds the shell-owned confirmed cart. Entering
-    // Cart/Checkout flushes pending optimistic writes first, then
-    // reconciles from the server — checkout always sees settled state.
+    // Cart flushes before entering Checkout. Checkout does its own
+    // authoritative read, so the shell only needs the initial snapshot.
     LaunchedEffect(Unit) {
-        runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
-            confirmedCart = fresh
-            cartSync.noteConfirmed(fresh)
-        }
-    }
-    LaunchedEffect(screen) {
-        if (screen is CustomerScreen.Checkout) {
-            runCatching { cartSync.flush() }
-            runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
-                confirmedCart = fresh
-                cartSync.noteConfirmed(fresh)
-            }
-        }
+        runCatching { ApiClient.fetchCart() }.onSuccess(::acceptCart)
     }
 
     // Load the unified profile once so the shared header avatar (and later
@@ -923,7 +912,7 @@ private fun CustomerShell(
                     is CustomerScreen.Orders, is CustomerScreen.OrderDetail, is CustomerScreen.Favourites -> 4
                     else -> 0
                 },
-                cartBadgeCount = cartCount,
+                cartBadgeCount = derivedCartCount,
                 onSelect = { idx ->
                     screen = when (idx) {
                         1 -> CustomerScreen.Grocery
@@ -997,9 +986,8 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
-            onCartChanged = { count -> cartCount = count },
             cartState = confirmedCart,
-            onCartStateChange = { confirmedCart = it },
+            onCartStateChange = ::acceptCart,
             cartSync = cartSync,
             isActive = active,
             onSearchSubmitted = { text ->
@@ -1033,14 +1021,19 @@ private fun CustomerShell(
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
-            onOrderPlaced = { orderId -> screen = CustomerScreen.OrderDetail(orderId) },
+            onOrderPlaced = { orderId ->
+                confirmedCart = null
+                cartScope.launch { runCatching { ApiClient.fetchCart() }.onSuccess(::acceptCart) }
+                screen = CustomerScreen.OrderDetail(orderId)
+            },
             onOpenOrders = { screen = CustomerScreen.Orders },
         )
         is CustomerScreen.Orders -> OrdersScreen(
             onBack = { screen = CustomerScreen.Home },
             onOpenOrder = { screen = CustomerScreen.OrderDetail(it) },
             onOpenCart = { screen = CustomerScreen.Cart },
-            onCartCountChanged = { cartCount = it },
+            beforeReorder = { cartSync.flush() },
+            onCartConfirmed = ::acceptCart,
             isActive = active,
         )
         is CustomerScreen.Search -> com.foodbuzz.ui.SearchScreen(
@@ -1055,8 +1048,7 @@ private fun CustomerShell(
             onOpenCart = { screen = CustomerScreen.Cart },
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
-            onCartCountChanged = { cartCount = it },
-            onCartConfirmed = { confirmedCart = it; cartSync.noteConfirmed(it) },
+            onCartConfirmed = ::acceptCart,
             isActive = active,
         )
         is CustomerScreen.Account -> com.foodbuzz.ui.AccountScreen(
@@ -1096,7 +1088,7 @@ private fun CustomerShell(
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             onOpenCart = { screen = CustomerScreen.Cart },
             isActive = active,
-            onCartChanged = { confirmedCart = it; cartSync.noteConfirmed(it); cartRefreshTick++ },
+            onCartChanged = { acceptCart(it); cartRefreshTick++ },
         )
         is CustomerScreen.Explore -> RestaurantExploreScreen(
             state = exploreState,
@@ -1111,7 +1103,8 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenCart = { screen = CustomerScreen.Cart },
             onOpenSupport = { screen = CustomerScreen.Support(s.id) },
-            onCartCountChanged = { cartCount = it },
+            beforeReorder = { cartSync.flush() },
+            onCartConfirmed = ::acceptCart,
             isActive = active,
         )
             }

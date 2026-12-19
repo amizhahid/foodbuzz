@@ -80,7 +80,6 @@ fun GroceryScreen(
     onOpenCart: () -> Unit,
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
-    onCartCountChanged: (Int) -> Unit = {},
     onCartConfirmed: (com.foodbuzz.data.CartState) -> Unit = {},
     isActive: Boolean = true,
 ) {
@@ -479,7 +478,6 @@ fun GroceryScreen(
                                                             try {
                                                                 val cart = ApiClient.addToCart(item.id, 1, null, emptyList(), java.util.UUID.randomUUID().toString())
                                                                 onCartConfirmed(cart)
-                                                                onCartCountChanged(cart.itemCount)
                                                                 addedNote = "${item.name} added — tap Carts to check out"
                                                             } catch (e: ApiException) {
                                                                 addedNote = friendlyError(e.code)

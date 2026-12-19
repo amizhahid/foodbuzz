@@ -2217,7 +2217,7 @@ object ApiClient {
      * The idempotency key makes repeated taps/retries replay the stored
      * result instead of double-adding.
      */
-    suspend fun reorderOrder(orderId: String, idempotencyKey: String): ReorderResult {
+    suspend fun reorderOrder(orderId: String, idempotencyKey: String): ReorderResult = cartRequestMutex.withLock {
         // Sanitized diagnostics: id kind + prefix only (never tokens/PII).
         android.util.Log.d(
             "FBReorder",
@@ -2256,7 +2256,7 @@ object ApiClient {
                 reason = o.optString("reason"),
             )
         }
-        return ReorderResult(added, skipped, json.optJSONObject("cart")?.let { parseCart(it) }, json.optBoolean("replayed"))
+        ReorderResult(added, skipped, json.optJSONObject("cart")?.let { parseCart(it) }, json.optBoolean("replayed"))
     }
 
     suspend fun fetchWallet(): WalletSummary {

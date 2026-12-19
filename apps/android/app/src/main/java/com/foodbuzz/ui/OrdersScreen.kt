@@ -87,7 +87,8 @@ fun OrdersScreen(
     onBack: () -> Unit,
     onOpenOrder: (orderId: String) -> Unit,
     onOpenCart: () -> Unit = {},
-    onCartCountChanged: (Int) -> Unit = {},
+    beforeReorder: suspend () -> Unit = {},
+    onCartConfirmed: (com.foodbuzz.data.CartState) -> Unit = {},
     isActive: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
@@ -116,9 +117,10 @@ fun OrdersScreen(
         reorderBusyId = orderId
         scope.launch {
             try {
+                beforeReorder()
                 val result = ApiClient.reorderOrder(orderId, key)
                 reorderKeys.remove(orderId)
-                result.cart?.let { onCartCountChanged(it.itemCount) }
+                result.cart?.let(onCartConfirmed)
                 reorderResult = result
             } catch (e: ApiException) {
                 error = if (e.code == "order_not_delivered") {
@@ -514,7 +516,8 @@ fun OrderDetailScreen(
     onOpenAccount: (() -> Unit)? = null,
     onOpenCart: () -> Unit = {},
     onOpenSupport: (() -> Unit)? = null,
-    onCartCountChanged: (Int) -> Unit = {},
+    beforeReorder: suspend () -> Unit = {},
+    onCartConfirmed: (com.foodbuzz.data.CartState) -> Unit = {},
     isActive: Boolean = true,
 ) {
     var order by remember(orderId) { mutableStateOf<Order?>(null) }
@@ -552,9 +555,10 @@ fun OrderDetailScreen(
         reorderBusy = true
         scope.launch {
             try {
+                beforeReorder()
                 val result = ApiClient.reorderOrder(targetId, key)
                 reorderKey = null
-                result.cart?.let { onCartCountChanged(it.itemCount) }
+                result.cart?.let(onCartConfirmed)
                 reorderResult = result
             } catch (e: ApiException) {
                 error = if (e.code == "order_not_delivered") {

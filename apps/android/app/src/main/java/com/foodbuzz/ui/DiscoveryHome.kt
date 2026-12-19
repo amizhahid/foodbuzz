@@ -80,7 +80,6 @@ fun DiscoverySectionBlock(
     section: DiscoverySection,
     onOpenRestaurant: (RestaurantSummary) -> Unit,
     onOpenExplore: (sortPreset: String) -> Unit,
-    onCartChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
     cartState: com.foodbuzz.data.CartState? = null,
     onCartStateChange: (com.foodbuzz.data.CartState) -> Unit = {},
@@ -100,10 +99,6 @@ fun DiscoverySectionBlock(
     val cartEntryByItem = remember(cartState) {
         cartState?.items?.filter { it.isPlainLine() }?.associate { it.menuItemId to it.id } ?: emptyMap()
     }
-    fun applyCartLocal(cart: com.foodbuzz.data.CartState) {
-        onCartStateChange(cart)
-        onCartChanged(cart.itemCount)
-    }
 
     // Fallback only for previews/tests that render without a shell host.
     val fallbackSync = remember(scope) {
@@ -111,7 +106,7 @@ fun DiscoverySectionBlock(
             scope = scope,
             patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
             addQty = { menuItemId, delta, key -> ApiClient.addToCart(menuItemId, delta, null, emptyList(), key) },
-            onConfirmed = { server -> applyCartLocal(server) },
+            onConfirmed = onCartStateChange,
             onError = { e ->
                 Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()
             },
@@ -159,7 +154,7 @@ fun DiscoverySectionBlock(
         scope.launch {
             try {
                 val cart = ApiClient.addToCart(product.id, qty, note, optionIds)
-                applyCartLocal(cart)
+                onCartStateChange(cart)
                 Toast.makeText(context, "Added to cart", Toast.LENGTH_SHORT).show()
             } catch (e: ApiException) {
                 if (e.code == "cart_has_other_restaurant") {
