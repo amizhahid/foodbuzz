@@ -29,6 +29,7 @@ import supportApp from "./routes/support";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
 import { runMaintenanceCron } from "./lib/cron";
+import { processRestaurantEscalations } from "./lib/orderRouting";
 
 export { OrderTracker } from "./lib/tracking";
 
@@ -564,9 +565,10 @@ app.onError((err, c) => {
 
 const scheduled = (_event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {
   ctx.waitUntil(
-    runMaintenanceCron(env.DB)
-      .then((result) => console.log(JSON.stringify({ evt: "maintenance_cron", ...result })))
-      .catch((error) => console.error("maintenance cron failed", error instanceof Error ? error.message : String(error))),
+    Promise.all([
+      runMaintenanceCron(env.DB).then((result) => console.log(JSON.stringify({ evt: "maintenance_cron", ...result }))),
+      processRestaurantEscalations(env.DB, env, { executionCtx: ctx }).then((result) => console.log(JSON.stringify({ evt: "restaurant_escalation_cron", ...result }))),
+    ]).catch((error) => console.error("maintenance cron failed", error instanceof Error ? error.message : String(error))),
   );
 };
 
