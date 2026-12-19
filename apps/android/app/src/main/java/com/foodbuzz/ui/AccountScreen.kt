@@ -96,6 +96,7 @@ fun AccountScreen(
     var verifyCode by remember { mutableStateOf("") }
     var verifyDevCode by remember { mutableStateOf<String?>(null) }
     var verifyBusy by remember { mutableStateOf(false) }
+    var showVerifiedEmailOnce by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -107,6 +108,20 @@ fun AccountScreen(
             error = friendlyError(e.code)
         } catch (e: Exception) {
             error = e.message ?: "Couldn't load profile"
+        }
+    }
+
+    // Show the verified confirmation once per account, then hide the card.
+    LaunchedEffect(me?.emailVerified, email) {
+        if (me?.emailVerified == true) {
+            val prefs = context.getSharedPreferences("foodbuzz_account_ui", android.content.Context.MODE_PRIVATE)
+            val key = "email_verified_notice_seen_" + email.trim().lowercase()
+            if (!prefs.getBoolean(key, false)) {
+                showVerifiedEmailOnce = true
+                prefs.edit().putBoolean(key, true).apply()
+            } else {
+                showVerifiedEmailOnce = false
+            }
         }
     }
 
@@ -239,6 +254,7 @@ fun AccountScreen(
                 }
             }
         }
+        if (me?.emailVerified != true || showVerifiedEmailOnce) {
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -345,6 +361,7 @@ fun AccountScreen(
                     }
                 }
             }
+        }
         }
         item {
             Column {
