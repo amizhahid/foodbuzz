@@ -21,6 +21,7 @@ export interface Env {
 }
 
 export interface UserRow {
+  access_version?: number;
   id: string;
   email: string;
   display_name: string | null;

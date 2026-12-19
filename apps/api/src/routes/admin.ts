@@ -23,6 +23,7 @@ import {
 } from "../lib/wallet";
 import { walletTxnStatus, type WalletTxnRow } from "./wallet";
 import { listStuckOrders } from "../lib/cron";
+import operations from "./adminOperations";
 import { getAdminSettlements } from "../lib/settlement";
 import { CLAIM_SLA_MINUTES, claimAgeMinutes, isClaimSlaOverdue } from "../lib/paymentClaims";
 import { recomputeRestaurantRating } from "./social";
@@ -45,6 +46,7 @@ async function requireAdmin(c: Ctx): Promise<{ user: UserRow | null; status: 200
 }
 
 const app = new Hono<{ Bindings: Env }>();
+app.route("/operations", operations);
 app.get("/order-routing", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
@@ -54,9 +56,20 @@ app.patch("/order-routing", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const body = await c.req.json().catch(() => ({})) as Record<string,unknown>;
-  if (body.strategy !== undefined && !["restaurant_first","rider_first","parallel"].includes(String(body.strategy))) return c.json({error:"invalid_routing_strategy"},422);
+  if(!body || typeof body!=="object" || !Object.keys(body).length || Object.keys(body).some(k=>![
+    "strategy","autoEscalation","autoCancelUnresponsiveOrders","enabled","assignmentPaused","version","offerTimeoutSec","offerDistanceKm","offerRetries",
+    "restaurantResponseTimeoutSec","reminderAfterSec","adminAlertAfterSec","interventionAfterSec",
+  ].includes(k))) return c.json({error:"invalid_routing_config"},422);
+  if (body.strategy !== undefined && (typeof body.strategy!=="string" || !["restaurant_first","rider_first","parallel"].includes(body.strategy))) return c.json({error:"invalid_routing_strategy"},422);
+  if (["enabled","assignmentPaused","autoCancelUnresponsiveOrders"].some(k=>body[k]!==undefined && typeof body[k]!=="boolean")) return c.json({error:"invalid_switch"},422);
   if (body.autoCancelUnresponsiveOrders === true) return c.json({error:"automatic_cancellation_disabled"},422);
   if (body.autoEscalation !== undefined && typeof body.autoEscalation !== "boolean") return c.json({error:"invalid_auto_escalation"},422);
+  if(!Number.isSafeInteger(body.version)) return c.json({error:"routing_version_required"},422);
+  for(const [key,min,max] of [["offerTimeoutSec",10,300],["offerDistanceKm",1,100],["offerRetries",0,10]] as const) {
+    const value=body[key];
+    if(value!=null && (typeof value!=="number" || !Number.isFinite(value) || (key!=="offerDistanceKm" && !Number.isInteger(value)) || value<min || value>max))
+      return c.json({error:"invalid_assignment_limit",field:key},422);
+  }
   for (const [field, min, max] of [
     ["restaurantResponseTimeoutSec",30,1800],["reminderAfterSec",30,1800],
     ["adminAlertAfterSec",60,3600],["interventionAfterSec",60,7200],
@@ -69,7 +82,10 @@ app.patch("/order-routing", async (c) => {
   try {
     const config = await saveOrderRoutingConfig(c.env.DB,c.env,user.id,body as any);
     return c.json({config});
-  } catch (e) { return c.json({error:e instanceof Error?e.message:"invalid_routing_config"},422); }
+  } catch (e) {
+    if(e instanceof Error && e.message==="routing_changed") return c.json({error:"routing_changed"},409);
+    return c.json({error:"invalid_routing_config"},422);
+  }
 });
 
 
@@ -283,15 +299,21 @@ app.post("/orders/:id/routing/remind", async (c) => {
     AND (p.id IS NULL OR p.status NOT IN ('cancelled','delivered','rejected'))`).bind(id).first<{order_code:string;owner_user_id:string|null}>();
   if(!row) return c.json({error:"order_not_found"},404);
   if(!row.owner_user_id) return c.json({error:"restaurant_owner_unavailable"},409);
+  const now=Date.now();
+  const sent=await c.env.DB.prepare(`INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,note,created_at)
+    SELECT ?,?,'manual_restaurant_reminder','admin',?,'Admin requested a reminder',?
+    WHERE NOT EXISTS(SELECT 1 FROM order_routing_events WHERE order_id=? AND event_type='manual_restaurant_reminder' AND created_at>?)`)
+    .bind(randomId(),id,user.id,now,id,now-60000).run();
+  if(!sent.meta.changes) return c.json({error:"reminder_already_requested"},409);
   pushInBackground(c,sendPushToUser(c.env.DB,c.env,row.owner_user_id,"Order response requested",`Please respond to FoodBuzz order ${row.order_code}`,{orderId:id,type:"order_manual_reminder"}));
-  await c.env.DB.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,note,created_at) VALUES (?,?,?,'admin',?,?,?)").bind(randomId(),id,"manual_restaurant_reminder",user.id,"Admin sent a manual reminder",Date.now()).run();
   return c.json({ok:true});
 });
 app.post("/orders/:id/routing/resolve", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({error:status===401?"unauthorized":"admin_only"},status);
   const id=c.req.param("id"), body=await c.req.json().catch(()=>({})) as Record<string,unknown>;
-  const note=typeof body.note==="string"?body.note.trim().slice(0,300):"Resolved by admin";
+  const note=typeof body?.note==="string"?body.note.trim():"";
+  if(note.length<3||note.length>300) return c.json({error:"resolution_note_required"},400);
   const now=Date.now();
   const [result] = await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE order_routing_state SET resolved_at=?,updated_at=?
@@ -348,26 +370,22 @@ async function assignRiderToOrder(
   riderId: string,
   adminId: string,
   note: string,
+  expectedRider: string | null = null,
 ) {
   const now = Date.now();
   const resolvedId = await resolveDeliveryTargetId(db, orderId);
   const parent = await loadParentOrder(db, resolvedId);
-  if (parent) {
-    const anchor = await db
-      .prepare("SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC LIMIT 1")
-      .bind(resolvedId)
-      .first<{ id: string }>();
-    const stmts: D1PreparedStatement[] = [
-      db.prepare("UPDATE parent_orders SET rider_id = ?, updated_at = ? WHERE id = ?").bind(riderId, now, resolvedId),
-    ];
-    if (anchor) stmts.push(eventStatement(db, anchor.id, "rider_assigned", note, "admin", adminId, now));
-    await db.batch(stmts);
-    return;
-  }
-  await db.batch([
-    db.prepare("UPDATE orders SET rider_id = ?, updated_at = ? WHERE id = ?").bind(riderId, now, orderId),
-    eventStatement(db, orderId, "rider_assigned", note, "admin", adminId, now),
+  const [result] = await db.batch([
+    db.prepare(`UPDATE ${parent?"parent_orders":"orders"} SET rider_id=?,updated_at=?
+      WHERE id=? AND rider_id IS ? AND status IN ('accepted','preparing','ready')
+      AND EXISTS(SELECT 1 FROM riders r JOIN users u ON u.id=r.user_id
+        WHERE r.id=? AND r.is_verified=1 AND r.is_active=1 AND u.is_active=1)`)
+      .bind(riderId,now,resolvedId,expectedRider,riderId),
+    db.prepare(`INSERT INTO order_events(id,order_id,status,note,actor_type,actor_id,created_at)
+      SELECT ?,id,'rider_assigned',?,'admin',?,? FROM orders WHERE ${parent?"parent_order_id":"id"}=?
+      AND changes()=1 ORDER BY pickup_sequence,id LIMIT 1`).bind(randomId(),note,adminId,now,resolvedId),
   ]);
+  return result.meta.changes===1;
 }
 
 app.post("/orders/:id/auto-dispatch", async (c) => {
@@ -405,8 +423,9 @@ app.post("/orders/:id/auto-dispatch", async (c) => {
         if (best == null || d < best) { best = d; pChosen = rider; pDistance = d; }
       }
     }
+    if (!await assignRiderToOrder(c.env.DB, parentDispatch.id, pChosen.id, user.id, "Rider auto-assigned (nearest available)"))
+      return c.json({error:"assignment_changed"},409);
     await cancelActiveOffer(c.env.DB, c.env, c, parentDispatch.id);
-    await assignRiderToOrder(c.env.DB, parentDispatch.id, pChosen.id, user.id, "Rider auto-assigned (nearest available)");
     const updatedParent = await loadParentOrder(c.env.DB, parentDispatch.id);
     return c.json({
       order: updatedParent ? await serializeParentAsOrder(c.env.DB, updatedParent) : null,
@@ -453,8 +472,9 @@ app.post("/orders/:id/auto-dispatch", async (c) => {
     }
   }
 
+  if (!await assignRiderToOrder(c.env.DB, orderId, chosen.id, user.id, "Rider auto-assigned (nearest available)"))
+    return c.json({error:"assignment_changed"},409);
   await cancelActiveOffer(c.env.DB, c.env, c, orderId);
-  await assignRiderToOrder(c.env.DB, orderId, chosen.id, user.id, "Rider auto-assigned (nearest available)");
   return c.json({
     order: await serializeOrder(c.env.DB, orderId),
     rider: { id: chosen.id, userId: chosen.user_id, distanceKm: chosenDistance != null ? Math.round(chosenDistance * 100) / 100 : null },
@@ -469,6 +489,8 @@ app.post("/orders/:id/assign-rider", async (c) => {
   if (!riderId) return c.json({ error: "rider_id_required" }, 400);
   const parentAssign = await loadParentOrder(c.env.DB, await resolveDeliveryTargetId(c.env.DB, c.req.param("id")));
   if (parentAssign) {
+    if ("expectedRiderId" in body && body.expectedRiderId !== parentAssign.rider_id)
+      return c.json({error:"assignment_changed"},409);
     if (!["accepted", "preparing", "ready"].includes(parentAssign.status)) {
       return c.json({ error: "order_not_ready_for_dispatch", status: parentAssign.status }, 409);
     }
@@ -494,8 +516,9 @@ app.post("/orders/:id/assign-rider", async (c) => {
       pPreviousUserId = prev?.user_id ?? null;
       pNote = `Rider reassigned by admin: ${prev?.display_name ?? parentAssign.rider_id} -> ${parentRider.display_name ?? riderId}${pReason ? ` (${pReason})` : ""}`;
     }
+    if (!await assignRiderToOrder(c.env.DB, parentAssign.id, riderId, user.id, pNote,parentAssign.rider_id??null))
+      return c.json({error:"assignment_changed"},409);
     await cancelActiveOffer(c.env.DB, c.env, c, parentAssign.id);
-    await assignRiderToOrder(c.env.DB, parentAssign.id, riderId, user.id, pNote);
     pushInBackground(
       c,
       sendPushToUser(c.env.DB, c.env, parentRider.user_id, "Delivery assigned", "An admin assigned a delivery order to you", { orderId: parentAssign.id, type: "rider_assigned" }),
@@ -527,6 +550,8 @@ app.post("/orders/:id/assign-rider", async (c) => {
     ? ((body as Record<string, unknown>).reason as string).trim().slice(0, 200)
     : "";
   const previousRiderId = (order as { rider_id: string | null }).rider_id;
+  if ("expectedRiderId" in body && body.expectedRiderId !== previousRiderId)
+    return c.json({error:"assignment_changed"},409);
   // Idempotent re-assign of the same rider: no duplicate event or push.
   if (previousRiderId === riderId) return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
   let previousRiderUserId: string | null = null;
@@ -539,8 +564,9 @@ app.post("/orders/:id/assign-rider", async (c) => {
     previousRiderUserId = prev?.user_id ?? null;
     note = `Rider reassigned by admin: ${prev?.display_name ?? previousRiderId} -> ${rider.display_name ?? riderId}${reason ? ` (${reason})` : ""}`;
   }
+  if (!await assignRiderToOrder(c.env.DB, c.req.param("id"), riderId, user.id, note,previousRiderId))
+    return c.json({error:"assignment_changed"},409);
   await cancelActiveOffer(c.env.DB, c.env, c, c.req.param("id"));
-  await assignRiderToOrder(c.env.DB, c.req.param("id"), riderId, user.id, note);
   pushInBackground(
     c,
     sendPushToUser(c.env.DB, c.env, rider.user_id, "Delivery assigned", "An admin assigned a delivery order to you", { orderId: c.req.param("id"), type: "rider_assigned" }),
@@ -898,10 +924,12 @@ app.get("/riders", async (c) => {
 });
 
 app.patch("/riders/:id", async (c) => {
-  const { status } = await requireAdmin(c);
-  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const body = await c.req.json().catch(() => ({}));
   const b = body as Record<string, unknown>;
+  if (!b || Object.keys(b).some(k=>!["isVerified","isActive"].includes(k) || typeof b[k]!=="boolean"))
+    return c.json({error:"invalid_rider_update"},400);
   const updates: string[] = [];
   const values: Array<number | string> = [];
   if (typeof b.isVerified === "boolean") { updates.push("is_verified = ?"); values.push(b.isVerified ? 1 : 0); }
@@ -909,7 +937,14 @@ app.patch("/riders/:id", async (c) => {
   if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
   updates.push("updated_at = ?");
   values.push(Date.now(), c.req.param("id"));
-  await c.env.DB.prepare(`UPDATE riders SET ${updates.join(", ")} WHERE id = ?`).bind(...values).run();
+  const [result] = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE riders SET ${updates.join(", ")} WHERE id = ?
+      AND user_id IN (SELECT id FROM users WHERE is_active=1 AND deleted_at IS NULL)`).bind(...values),
+    c.env.DB.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,entity_type,entity_id,metadata_json,created_at)
+      SELECT ?,'admin',?,'rider_updated','rider',?,?,? WHERE changes()=1`)
+      .bind(randomId(),user.id,c.req.param("id"),JSON.stringify(b),Date.now()),
+  ]);
+  if (!result.meta.changes) return c.json({error:"rider_account_unavailable"},409);
   return c.json({ ok: true });
 });
 

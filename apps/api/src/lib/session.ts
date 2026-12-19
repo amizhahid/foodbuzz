@@ -23,14 +23,15 @@ export async function issueSession(db: D1Database, env: Env, user: UserRow) {
   const refreshToken = randomToken(32);
   await db
     .prepare(
-      "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+      `INSERT INTO refresh_tokens (id,user_id,token_hash,expires_at,created_at)
+       SELECT ?,id,?,?,? FROM users WHERE id=? AND is_active=1 AND access_version=?`,
     )
-    .bind(randomId(), user.id, await sha256Hex(refreshToken), now + REFRESH_TTL_MS, now)
+    .bind(randomId(), await sha256Hex(refreshToken), now + REFRESH_TTL_MS, now, user.id, user.access_version ?? 0)
     .run();
 
   const accessToken = await signAccessToken(
     env.JWT_SECRET,
-    { sub: user.id, email: user.email, role: user.role },
+    { sub: user.id, email: user.email, role: user.role, version: user.access_version ?? 0 },
     ACCESS_TTL_SEC,
   );
 

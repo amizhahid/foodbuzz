@@ -11,7 +11,7 @@ import social from "../src/routes/social";
 import cart from "../src/routes/cart";
 import admin from "../src/routes/admin";
 import orders from "../src/routes/orders";
-import { cancelActiveOffer, createNextOffer, getAssignmentView, kickPendingAssignmentsForRider } from "../src/lib/assignment";
+import { cancelActiveOffer, createNextOffer, getAssignmentView, getAssignmentConfig, kickPendingAssignmentsForRider } from "../src/lib/assignment";
 import {
   DEFAULT_ORDER_ROUTING, getOrderRoutingConfig, processRestaurantEscalations,
   responseStatements, responseWindowStatements, awaitingRestaurant,
@@ -59,7 +59,7 @@ class SqliteStatement {
   }
 }
 
-function openSqlite(through = 37): { raw: DatabaseSync; db: D1Database } {
+function openSqlite(through = 38): { raw: DatabaseSync; db: D1Database } {
   const raw = new NodeSqliteDatabaseSync(":memory:");
   raw.exec("PRAGMA foreign_keys = ON");
   for (const file of readdirSync(MIGRATIONS_DIR).filter((name) => name.endsWith(".sql")).sort()) {
@@ -168,7 +168,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
 
     const patched = await supportApp.request(`/admin/tickets/${(listJson.tickets[0] as unknown as { id: string }).id}`, {
       method: "PATCH", headers: adminHeaders,
-      body: JSON.stringify({ status: "under_review", refundStatus: "approved", refundReference: "manual-ref-1" }),
+      body: JSON.stringify({ status: "under_review", version:(listJson.tickets[0] as any).updated_at }),
     }, envFor(db));
     expect(patched.status).toBe(200);
 
@@ -196,7 +196,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(4);
+    expect(applied.size).toBe(5);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -224,7 +224,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
     expect(raw.prepare("SELECT * FROM cart_identity_legacy").all()).toHaveLength(0);
   });
 
-  it("rejects invalid amounts, isolates messages and audits manual refunds exactly once", async () => {
+  it("rejects fake completion, isolates messages and credits an approved parent refund exactly once", async () => {
     const { raw, db } = openSqlite();
     seed(raw);
     raw.exec(`INSERT INTO users(id,email,role,created_at,updated_at) VALUES ('other','other@example.test','customer',1,1);
@@ -242,21 +242,128 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
     const attempts = await Promise.all([1,2].map(() => supportApp.request("/",{method:"POST",headers,body},envFor(db))));
     expect(attempts.map(r=>r.status).sort()).toEqual([200,201]);
     const id = (await attempts[0].json() as {ticket:{id:string}}).ticket.id;
-    raw.prepare("INSERT INTO support_messages VALUES ('private',?,'admin-1','admin','Internal only',1,1)").run(id);
+    raw.prepare("INSERT INTO support_messages VALUES ('private',?,'admin-1','admin','Internal only',1,1,NULL)").run(id);
     const messages = (h:Record<string,string>) => supportApp.request(`/${id}/messages`,{headers:h},envFor(db));
     const staff = await authHeaders("admin-1","admin");
     expect((await messages(other)).status).toBe(404);
     expect(await (await messages(headers)).text()).not.toContain("Internal only");
     expect(await (await messages(staff)).text()).toContain("Internal only");
+    const version=()=> (raw.prepare("SELECT updated_at FROM support_tickets WHERE id=?").get(id) as {updated_at:number}).updated_at;
     const update = (refundAmountPoisha:number,refundReference?:string) => supportApp.request(`/admin/tickets/${id}`,{
-      method:"PATCH",headers:staff,body:JSON.stringify({status:"closed",refundStatus:"completed",refundAmountPoisha,refundReference}),
+      method:"PATCH",headers:staff,body:JSON.stringify({status:"closed",version:version(),refundStatus:"completed",refundAmountPoisha,refundReference}),
     },envFor(db));
     expect((await update(115)).status).toBe(400);
     expect((await update(116,"manual")).status).toBe(400);
-    expect((await update(115,"manual")).status).toBe(200);
-    expect((await update(115,"again")).status).toBe(409);
-    expect(raw.prepare("SELECT admin_user_id FROM support_audit").all()).toEqual([{admin_user_id:"admin-1"}]);
+    expect((await update(115,"manual")).status).toBe(400);
+    const patch=(fields:object)=>supportApp.request(`/admin/tickets/${id}`,{method:"PATCH",headers:staff,
+      body:JSON.stringify({status:"closed",version:version(),...fields})},envFor(db));
+    const approval={refundStatus:"approved",refundAmountPoisha:115};
+    expect((await patch(approval)).status).toBe(409);
+    raw.exec(`UPDATE orders SET parent_order_id='parent',total_poisha=120,status='delivered',payment_status='paid';
+      UPDATE parent_orders SET total_poisha=120,status='delivered',payment_status='paid'`);
+    expect((await patch({...approval,refundAmountPoisha:116})).status).toBe(400);
+    expect((await patch(approval)).status).toBe(200);
+    expect(raw.prepare("SELECT * FROM wallet_ledger").all()).toHaveLength(0);
+    const credit={refundStatus:"completed",creditWallet:true};
+    expect((await Promise.all([patch(credit),patch(credit)])).map(r=>r.status).sort()).toEqual([200,409]);
+    expect((await patch(credit)).status).toBe(409);
+    expect(raw.prepare("SELECT amount_poisha FROM wallet_ledger").all()).toEqual([{amount_poisha:115}]);
+    expect(raw.prepare("SELECT admin_user_id FROM support_audit").all()).toEqual([{admin_user_id:"admin-1"},{admin_user_id:"admin-1"}]);
     expect((await supportApp.request(`/${id}/messages`,{method:"POST",headers,body:'{"body":"closed"}'},envFor(db))).status).toBe(409);
+  });
+});
+
+describe("admin operations",()=>{
+  it("isolates private notes, deduplicates replies, enforces revisions and audits rejection reasons",async()=>{
+    const {db,raw}=openSqlite(); seed(raw);
+    const env=envFor(db),customer=await authHeaders(),staff=await authHeaders("admin-1","admin");
+    const created=await supportApp.request("/",{method:"POST",headers:customer,body:JSON.stringify({
+      category:"refund",subject:"Missing item",description:"Missing rice",orderId:"o1",requestedRefundPoisha:50,
+    })},env);
+    const {ticket:{id}}=await created.json() as {ticket:{id:string}};
+    const send=(headers:Record<string,string>,internal:boolean)=>supportApp.request(`/${id}/messages`,{
+      headers,method:"POST",body:JSON.stringify({body:internal?"private":"reply",internal,clientKey:internal?"private-key":"public-key"}),
+    },env);
+    expect((await send(customer,true)).status).toBe(403);
+    expect((await send(staff,true)).status).toBe(201);
+    expect((await send(staff,false)).status).toBe(201);
+    expect((await send(staff,false)).status).toBe(200);
+    const visible=await (await supportApp.request(`/${id}/messages`,{headers:customer},env)).json() as {messages:{body:string}[]};
+    expect(visible.messages.map(m=>m.body)).toEqual(["Missing rice","reply"]);
+    const detail=()=>supportApp.request(`/admin/tickets/${id}`,{headers:staff},env);
+    const data=await (await detail()).json() as {ticket:{updated_at:number};messages:object[]};
+    expect(data.messages).toHaveLength(3);
+    const patch=(fields:object)=>supportApp.request(`/admin/tickets/${id}`,{method:"PATCH",headers:staff,
+      body:JSON.stringify({status:"resolved",priority:"urgent",assignedAdminId:"admin-1",version:data.ticket.updated_at,refundStatus:"rejected",...fields})},env);
+    expect((await patch({})).status).toBe(400);
+    expect((await patch({rejectionReason:"Duplicate request"})).status).toBe(200);
+    expect((await patch({rejectionReason:"Duplicate request"})).status).toBe(409);
+    const list=await supportApp.request("/admin/tickets?q=FB-O1&priority=urgent&refunds=1&page=0",{headers:staff},env);
+    expect(await list.json()).toMatchObject({stats:{total:1,resolved:1,refunds:0},tickets:[{assigned_admin_id:"admin-1",refund_status:"rejected"}]});
+    expect(await (await detail()).text()).toContain("Duplicate request");
+  });
+
+  it("protects admins, blocks active riders, revokes tokens and preserves order history",async()=>{
+    const {db,raw}=openSqlite();seed(raw);
+    const env=envFor(db),headers=await authHeaders("admin-1","admin"),customer=await authHeaders();
+    raw.exec(`INSERT INTO users(id,email,role,created_at,updated_at) VALUES('driver','r@example.test','rider',1,1);
+      INSERT INTO riders(id,user_id,is_verified,is_online,created_at,updated_at) VALUES('rd','driver',1,1,1,1);
+      UPDATE orders SET rider_id='rd';
+      INSERT INTO refresh_tokens(id,user_id,token_hash,expires_at,created_at) VALUES('rt','driver','hash',999,1)`);
+    const patch=(id:string,action="delete",version=0,reason="Account request")=>admin.request(`/operations/accounts/${id}`,{
+      method:"PATCH",headers,body:JSON.stringify({action,version,reason})},env);
+    expect((await admin.request("/operations/accounts?kind=rider",{headers:customer},env)).status).toBe(403);
+    expect((await admin.request("/operations/accounts/driver",{},env)).status).toBe(401);
+    expect((await admin.request("/operations/accounts/driver",{headers},env)).status).toBe(200);
+    expect((await patch("admin-1")).status).toBe(409);
+    expect((await patch("driver")).status).toBe(409);
+    expect((await patch("cust-1")).status).toBe(409);
+    raw.exec("UPDATE orders SET status='delivered',payment_status='pending_verification'");
+    expect((await patch("cust-1")).status).toBe(409);
+    raw.exec("UPDATE orders SET status='delivered',payment_status='paid'");
+    expect((await patch("driver","delete",0,"")).status).toBe(400);
+    expect((await patch("driver")).status).toBe(200);
+    expect((await supportApp.request("/mine",{headers:await authHeaders("driver","rider")},env)).status).toBe(401);
+    expect(()=>raw.exec(`INSERT INTO rider_assignment_offers(id,rider_id,order_id,status,offered_at,expires_at,created_at,updated_at)
+      VALUES('bad','rd','o1','offered',1,100,1,1)`)).toThrow(/inactive_rider/);
+    expect((await patch("driver","reactivate",1)).status).toBe(409);
+    expect((await admin.request("/riders/rd",{headers,method:"PATCH",body:'{"isActive":true}'},env)).status).toBe(409);
+    expect(raw.prepare("SELECT is_active,is_online FROM riders").get()).toEqual({is_active:0,is_online:0});
+    expect(raw.prepare("SELECT id FROM refresh_tokens WHERE revoked_at IS NULL").all()).toHaveLength(0);
+    expect((await patch("cust-1","suspend")).status).toBe(200);
+    expect((await patch("cust-1","reactivate",1)).status).toBe(200);
+    expect((await supportApp.request("/mine",{headers:customer},env)).status).toBe(401);
+    raw.exec(`INSERT INTO support_tickets(id,user_id,subject,status,refund_status,created_at,updated_at)
+      VALUES('t','cust-1','refund','submitted','requested',1,1)`);
+    expect((await patch("cust-1","delete",2)).status).toBe(409);
+    raw.exec(`UPDATE support_tickets SET refund_status='rejected';
+      INSERT INTO wallet_ledger(id,user_id,kind,amount_poisha,created_at) VALUES('w','cust-1','manual_adjustment',50,1)`);
+    expect((await patch("cust-1","delete",2)).status).toBe(409);
+    raw.exec(`INSERT INTO wallet_ledger(id,user_id,kind,amount_poisha,created_at) VALUES('w2','cust-1','manual_adjustment',-50,2)`);
+    expect((await Promise.all([patch("cust-1","delete",2),patch("cust-1","delete",2)])).map(r=>r.status).sort()).toEqual([200,409]);
+    expect(raw.prepare("SELECT id FROM orders").all()).toEqual([{id:"o1"}]);
+    expect(raw.prepare("SELECT action FROM audit_logs WHERE action='delete'").all()).toHaveLength(2);
+    expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("persists intervention controls, rejects stale writes and exposes only authorized decision history",async()=>{
+    const {db,raw}=openSqlite();seed(raw);
+    const env=envFor(db),headers=await authHeaders("admin-1","admin");
+    const set=()=>admin.request("/order-routing",{headers,method:"PATCH",body:JSON.stringify({
+      version:0,assignmentPaused:true,enabled:false,autoEscalation:false,interventionAfterSec:600,
+      offerTimeoutSec:60,offerDistanceKm:12.5,offerRetries:4,
+    })},env);
+    expect((await set()).status).toBe(200);
+    expect((await set()).status).toBe(409);
+    const cfg=await getOrderRoutingConfig(db,env);
+    expect(cfg).toMatchObject({assignmentPaused:true,enabled:false,autoEscalation:false,interventionAfterSec:600});
+    expect(responseWindowStatements(db,"o1",cfg,NOW)).toHaveLength(0);
+    expect((await createNextOffer(db,env,{},"o1")).status).toBe("disabled");
+    expect(await getAssignmentConfig(db,env)).toEqual({enabled:false,timeoutSec:60,maxDistanceKm:12.5,maxRetries:4});
+    expect(raw.prepare("SELECT * FROM audit_logs WHERE entity_type='order_routing'").all()).toHaveLength(1);
+    expect((await admin.request("/operations/routing/o1",{headers:await authHeaders()},env)).status).toBe(403);
+    expect(await (await admin.request("/operations/routing?filter=unassigned",{headers},env)).json()).toMatchObject({items:[{id:"o1"}]});
+    expect(await (await admin.request("/operations/routing/o1",{headers},env)).json()).toMatchObject({order:{restaurant:"K"}});
   });
 });
 
@@ -354,7 +461,9 @@ describe("restaurant response routing", () => {
     const staff = await authHeaders("admin-1","admin");
     expect(await getOrderRoutingConfig(db,env)).toEqual(DEFAULT_ORDER_ROUTING);
     expect((await admin.request("/order-routing",{headers:await authHeaders()},env)).status).toBe(403);
-    const set = (config:object) => admin.request("/order-routing",{method:"PATCH",headers:staff,body:JSON.stringify(config)},env);
+    const set = async (config:object) => admin.request("/order-routing",{method:"PATCH",headers:staff,
+      body:JSON.stringify({version:(await getOrderRoutingConfig(db,env)).version,...config})},env);
+    expect((await set({offerTimeoutSec:9})).status).toBe(422);
     expect((await set({reminderAfterSec:180})).status).toBe(422);
     expect((await set({autoCancelUnresponsiveOrders:true})).status).toBe(422);
     expect((await set({strategy:"restaurant_first"})).status).toBe(200);
@@ -380,7 +489,7 @@ describe("restaurant response routing", () => {
     expect(await tick(300)).toEqual({reminders:0,alerts:1,interventions:0});
     expect((await tick(420)).interventions).toBe(1);
     expect(await tick(421)).toEqual({reminders:0,alerts:0,interventions:0});
-    const resolve = () => admin.request("/orders/o2/routing/resolve",{method:"POST",headers:staff,body:"{}"},env);
+    const resolve = () => admin.request("/orders/o2/routing/resolve",{method:"POST",headers:staff,body:JSON.stringify({note:"Contacted kitchen"})},env);
     expect((await resolve()).status).toBe(200);
     expect((await resolve()).status).toBe(409);
     expect(await awaitingRestaurant(db,"parent")).toBe(true);
