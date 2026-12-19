@@ -3,6 +3,7 @@ import { api, API_BASE, fetchAdminSettlements, formatTaka, formatTime, friendlyE
 import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
 import { StatusPill } from "../ui";
 import SupportManagement from "./SupportManagement";
+import OrderRoutingSettings from "./OrderRoutingSettings";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRow = any;
@@ -266,6 +267,7 @@ export default function AdminConsole() {
   return (
     <div>
       {error && <p className="error">{error}</p>}
+      <OrderRoutingSettings />
       <SupportManagement />
       {success && <p className="success">{success}</p>}
 
