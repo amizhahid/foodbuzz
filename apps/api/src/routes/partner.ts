@@ -946,10 +946,10 @@ app.post("/orders/:id/transition", async (c) => {
   }
   await c.env.DB.batch(statements);
   if (action === "accept" && order.delivery_type === "platform") {
-    await markRestaurantAccepted(c.env.DB, orderId, user.id, now).catch(() => undefined);
+    const targetId = typeof order.parent_order_id === "string" ? order.parent_order_id : orderId;
+    await markRestaurantAccepted(c.env.DB, targetId, user.id, now).catch(() => undefined);
     const routing = await getOrderRoutingConfig(c.env.DB,c.env);
     if (routing.strategy === "restaurant_first") {
-      const targetId = typeof order.parent_order_id === "string" ? order.parent_order_id : orderId;
       pushInBackground(c, (async () => {
         try {
           const result = await createNextOffer(c.env.DB,c.env,c,targetId,{allowPlaced:true});
