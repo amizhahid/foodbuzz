@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { awaitingRestaurant } from "./orderRouting";
 import { randomId } from "./crypto";
 import { haversineKm } from "./pricing";
 import { eventStatement } from "./orderStatus";
@@ -31,7 +32,7 @@ export const ASSIGNMENT_DEFAULTS: AssignmentConfig = {
   maxRetries: 3,
 };
 
-const GPS_FRESH_MS = 120_000;
+export const GPS_FRESH_MS = 120_000;
 
 /** Structured assignment logs (Workers logs; no metrics infra on free tier). */
 function alog(event: string, fields: Record<string, unknown>): void {
@@ -80,7 +81,8 @@ type PushCtx = { executionCtx?: { waitUntil: (p: Promise<unknown>) => void } } |
 
 interface OfferRow {
   id: string;
-  order_id: string;
+  order_id: string | null;
+  parent_order_id?: string | null;
   rider_id: string;
   status: string;
   offered_at: number;
@@ -99,12 +101,99 @@ interface Candidate {
   lastSeenAt: number | null;
 }
 
+type TargetKind = "order" | "parent";
+
+interface DeliveryTarget {
+  kind: TargetKind;
+  id: string;
+  anchorOrderId: string;
+  orderCode: string;
+  status: string;
+  deliveryType: string;
+  riderId: string | null;
+  userId: string;
+  firstLat: number | null;
+  firstLng: number | null;
+  firstName: string;
+}
+
+function offerColumn(kind: TargetKind): string {
+  return kind === "parent" ? "parent_order_id" : "order_id";
+}
+
+async function loadTarget(db: D1Database, id: string): Promise<DeliveryTarget | null> {
+  const toParentTarget = async (parent: Record<string, unknown>): Promise<DeliveryTarget> => {
+    const first = await db
+      .prepare(
+        `SELECT o.id AS sub_id, r.name AS r_name, r.lat AS r_lat, r.lng AS r_lng
+         FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+         WHERE o.parent_order_id = ?
+         ORDER BY CASE WHEN o.status IN ('rejected','cancelled') THEN 1 ELSE 0 END, o.pickup_sequence ASC, o.placed_at ASC LIMIT 1`,
+      )
+      .bind(parent.id as string)
+      .first<{ sub_id: string; r_name: string; r_lat: number | null; r_lng: number | null }>();
+    return {
+      kind: "parent",
+      id: parent.id as string,
+      anchorOrderId: first?.sub_id ?? (parent.id as string),
+      orderCode: parent.order_code as string,
+      status: parent.status as string,
+      deliveryType: "platform",
+      riderId: (parent.rider_id as string | null) ?? null,
+      userId: parent.user_id as string,
+      firstLat: first?.r_lat ?? null,
+      firstLng: first?.r_lng ?? null,
+      firstName: first?.r_name ?? "store",
+    };
+  };
+  const parent = await db
+    .prepare("SELECT * FROM parent_orders WHERE id = ?")
+    .bind(id)
+    .first<Record<string, unknown>>();
+  if (parent) return toParentTarget(parent);
+  const order = await db
+    .prepare(
+      "SELECT o.id, o.order_code, o.status, o.delivery_type, o.rider_id, o.user_id, o.parent_order_id, r.lat AS r_lat, r.lng AS r_lng, r.name AS r_name FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
+    )
+    .bind(id)
+    .first<Record<string, unknown>>();
+  if (!order) return null;
+  // A sub-order id must always resolve to its PARENT delivery target
+  // (one rider per parent). Without this, callers passing a sub id (admin
+  // panels list subs individually) created/accepted offers against the sub,
+  // stranding the rider with a sub-only assignment the parent flow rejects.
+  const subParentId = order.parent_order_id as string | null;
+  if (subParentId) {
+    const subParent = await db
+      .prepare("SELECT * FROM parent_orders WHERE id = ?")
+      .bind(subParentId)
+      .first<Record<string, unknown>>();
+    if (subParent) return toParentTarget(subParent);
+  }
+  return {
+    kind: "order",
+    id: order.id as string,
+    anchorOrderId: order.id as string,
+    orderCode: order.order_code as string,
+    status: order.status as string,
+    deliveryType: order.delivery_type as string,
+    riderId: (order.rider_id as string | null) ?? null,
+    userId: order.user_id as string,
+    firstLat: (order.r_lat as number | null) ?? null,
+    firstLng: (order.r_lng as number | null) ?? null,
+    firstName: order.r_name as string,
+  };
+}
+
 export async function expireStaleOffer(db: D1Database, orderId: string, now = Date.now()): Promise<boolean> {
+  const target = await loadTarget(db, orderId);
+  if (!target) return false;
+  const col = offerColumn(target.kind);
   const res = await db
     .prepare(
-      "UPDATE rider_assignment_offers SET status = 'expired', responded_at = ?, updated_at = ? WHERE order_id = ? AND status = 'offered' AND expires_at <= ?",
+      `UPDATE rider_assignment_offers SET status = 'expired', responded_at = ?, updated_at = ? WHERE ${col} = ? AND status = 'offered' AND expires_at <= ?`,
     )
-    .bind(now, now, orderId, now)
+    .bind(now, now, target.id, now)
     .run();
   return (res.meta?.changes ?? 0) > 0;
 }
@@ -120,12 +209,14 @@ async function rankCandidates(
   const rows = await db
     .prepare(
       `SELECT rd.id, rd.user_id, rd.current_lat, rd.current_lng, rd.last_seen_at, u.display_name,
-        (SELECT COUNT(*) FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
+        (SELECT COUNT(*) FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('accepted','preparing','ready','picked_up','on_the_way'))
+         + (SELECT COUNT(*) FROM parent_orders p2 WHERE p2.rider_id = rd.id AND p2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
        FROM riders rd JOIN users u ON u.id = rd.user_id
        WHERE rd.is_verified = 1 AND rd.is_active = 1 AND rd.is_online = 1
          AND rd.current_lat IS NOT NULL AND rd.current_lng IS NOT NULL
          AND rd.last_seen_at IS NOT NULL AND rd.last_seen_at >= ?
-         AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.rider_id = rd.id AND o3.status IN ('picked_up','on_the_way'))`,
+         AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.rider_id = rd.id AND o3.status IN ('picked_up','on_the_way'))
+         AND NOT EXISTS (SELECT 1 FROM parent_orders p3 WHERE p3.rider_id = rd.id AND p3.status IN ('picked_up','on_the_way'))`,
     )
     .bind(now - GPS_FRESH_MS)
     .all<{ id: string; user_id: string; display_name: string | null; current_lat: number; current_lng: number; last_seen_at: number | null; workload: number }>();
@@ -152,40 +243,44 @@ export async function createNextOffer(
   db: D1Database,
   env: Env,
   ctx: PushCtx,
-  orderId: string,
-  opts?: { force?: boolean },
+  requestedId: string,
+  opts?: { force?: boolean; allowPlaced?: boolean },
 ): Promise<CreateOfferResult> {
   const cfg = await getAssignmentConfig(db, env);
-  const order = await db
-    .prepare(
-      "SELECT o.id, o.order_code, o.status, o.delivery_type, o.rider_id, o.user_id, r.lat AS r_lat, r.lng AS r_lng, r.name AS r_name FROM orders o JOIN restaurants r ON r.id = o.restaurant_id WHERE o.id = ?",
-    )
-    .bind(orderId)
-    .first<Record<string, unknown>>();
-  if (!order) return { status: "not_found" };
-  if (order.delivery_type !== "platform") return { status: "not_platform" };
-  if (order.rider_id) {
+  const target = await loadTarget(db, requestedId);
+  if (!target) return { status: "not_found" };
+  // Every offer lookup, insert and notification must address the same
+  // delivery, even when the operator selected an individual kitchen.
+  const orderId = target.id;
+  const order = {
+    order_code: target.orderCode,
+    r_name: target.firstName,
+  };
+  if (target.deliveryType !== "platform") return { status: "not_platform" };
+  if (target.riderId) {
     await cancelActiveOffer(db, env, ctx, orderId);
     return { status: "assigned" };
   }
-  if (!["accepted", "preparing", "ready"].includes(String(order.status))) return { status: "not_ready" };
+  if (["delivered", "cancelled", "rejected"].includes(target.status)) return { status: "not_ready" };
+  if (await awaitingRestaurant(db, target.id)) return { status: "not_ready" };
+  const col = offerColumn(target.kind);
   if (!cfg.enabled && !opts?.force) return { status: "disabled" };
 
   const now = Date.now();
   await expireStaleOffer(db, orderId, now);
   const existing = await db
-    .prepare("SELECT * FROM rider_assignment_offers WHERE order_id = ? AND status = 'offered' LIMIT 1")
+    .prepare(`SELECT * FROM rider_assignment_offers WHERE ${col} = ? AND status = 'offered' LIMIT 1`)
     .bind(orderId)
     .first<OfferRow>();
   if (existing) return { status: "offered", offer: existing };
 
   const retryRow = await db
     .prepare("SELECT MAX(created_at) AS m FROM order_events WHERE order_id = ? AND note LIKE 'assignment_retry%'")
-    .bind(orderId)
+    .bind(target.anchorOrderId)
     .first<{ m: number | null }>();
   const chainStart = retryRow?.m ?? 0;
   const countRow = await db
-    .prepare("SELECT COUNT(*) AS n FROM rider_assignment_offers WHERE order_id = ? AND created_at > ?")
+    .prepare(`SELECT COUNT(*) AS n FROM rider_assignment_offers WHERE ${col} = ? AND created_at > ?`)
     .bind(orderId, chainStart)
     .first<{ n: number }>();
   if (!opts?.force && (countRow?.n ?? 0) >= cfg.maxRetries) {
@@ -198,15 +293,15 @@ export async function createNextOffer(
 
   const excludedRows = await db
     .prepare(
-      "SELECT rider_id FROM rider_assignment_offers WHERE order_id = ? AND created_at > ? AND status IN ('declined','expired','cancelled')",
+      `SELECT rider_id FROM rider_assignment_offers WHERE ${col} = ? AND created_at > ? AND status IN ('declined','expired','cancelled')`,
     )
     .bind(orderId, chainStart)
     .all<{ rider_id: string }>();
   const excluded = new Set((excludedRows.results ?? []).map((r) => r.rider_id));
   const candidates = await rankCandidates(
     db,
-    (order.r_lat as number | null) ?? null,
-    (order.r_lng as number | null) ?? null,
+    target.firstLat,
+    target.firstLng,
     cfg,
     excluded,
     now,
@@ -215,7 +310,7 @@ export async function createNextOffer(
     pushInBackground(ctx ?? {},
       sendPushToAdmins(db, env, "Waiting for a rider", `Order ${String(order.order_code)} from ${String(order.r_name)} has no eligible rider`, { orderId, type: "assignment_waiting" }),
     );
-    alog("assignment_waiting_no_candidate", { orderId });
+    alog("assignment_waiting_no_candidate", { orderId, eligibleCount: 0, maxDistanceKm: cfg.maxDistanceKm, freshWindowSec: GPS_FRESH_MS / 1000 });
     return { status: "waiting" };
   }
 
@@ -225,15 +320,20 @@ export async function createNextOffer(
   try {
     await db
       .prepare(
-        "INSERT INTO rider_assignment_offers (id, order_id, rider_id, status, offered_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'offered', ?, ?, ?, ?)",
+        "INSERT INTO rider_assignment_offers (id, order_id, parent_order_id, rider_id, status, offered_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'offered', ?, ?, ?, ?)",
       )
-      .bind(offerId, orderId, candidate.id, now, expiresAt, now, now)
+      .bind(
+        offerId,
+        target.kind === "order" ? orderId : null,
+        target.kind === "parent" ? orderId : null,
+        candidate.id, now, expiresAt, now, now,
+      )
       .run();
   } catch {
     // Lost the race to a concurrent offer creation (partial unique index):
     // return whoever's active offer now exists.
     const raced = await db
-      .prepare("SELECT * FROM rider_assignment_offers WHERE order_id = ? AND status = 'offered' LIMIT 1")
+      .prepare(`SELECT * FROM rider_assignment_offers WHERE ${col} = ? AND status = 'offered' LIMIT 1`)
       .bind(orderId)
       .first<OfferRow>();
     return raced ? { status: "offered", offer: raced } : { status: "waiting" };
@@ -257,12 +357,16 @@ export async function cancelActiveOffer(
   db: D1Database,
   env: Env,
   ctx: PushCtx,
-  orderId: string,
+  requestedId: string,
   notifyRider = true,
 ): Promise<boolean> {
   const now = Date.now();
+  const target = await loadTarget(db, requestedId);
+  if (!target) return false;
+  const orderId = target.id;
+  const col = offerColumn(target.kind);
   const active = await db
-    .prepare("SELECT * FROM rider_assignment_offers WHERE order_id = ? AND status = 'offered' LIMIT 1")
+    .prepare(`SELECT * FROM rider_assignment_offers WHERE ${col} = ? AND status = 'offered' LIMIT 1`)
     .bind(orderId)
     .first<OfferRow & { user_id?: string }>();
   if (!active) return false;
@@ -300,16 +404,18 @@ export async function riderWentOffline(
   riderId: string,
 ): Promise<string[]> {
   const rows = await db
-    .prepare("SELECT order_id FROM rider_assignment_offers WHERE rider_id = ? AND status = 'offered'")
+    .prepare("SELECT order_id, parent_order_id FROM rider_assignment_offers WHERE rider_id = ? AND status = 'offered'")
     .bind(riderId)
-    .all<{ order_id: string }>();
+    .all<{ order_id: string | null; parent_order_id: string | null }>();
   const advanced: string[] = [];
   for (const r of rows.results ?? []) {
-    const cancelled = await cancelActiveOffer(db, env, ctx, r.order_id, false);
+    const targetId = r.parent_order_id ?? r.order_id;
+    if (!targetId) continue;
+    const cancelled = await cancelActiveOffer(db, env, ctx, targetId, false);
     if (cancelled) {
-      alog("assignment_offer_cancelled_rider_offline", { orderId: r.order_id, riderId });
-      await createNextOffer(db, env, ctx, r.order_id);
-      advanced.push(r.order_id);
+      alog("assignment_offer_cancelled_rider_offline", { orderId: targetId, riderId });
+      await createNextOffer(db, env, ctx, targetId);
+      advanced.push(targetId);
     }
   }
   return advanced;
@@ -327,6 +433,8 @@ export async function acceptOffer(
   if (!offer) return { error: "offer_not_found", status: 404 };
   if (offer.rider_id !== riderId) return { error: "not_your_offer", status: 403 };
   const now = Date.now();
+  const isParent = !!offer.parent_order_id;
+  const targetId = offer.parent_order_id ?? offer.order_id!;
   const acceptRes = await db
     .prepare(
       "UPDATE rider_assignment_offers SET status = 'accepted', responded_at = ?, updated_at = ? WHERE id = ? AND status = 'offered' AND expires_at > ?",
@@ -340,41 +448,66 @@ export async function acceptOffer(
   }
   // Atomic confirm: order must still be dispatchable and unassigned, and
   // this rider must not already be mid-delivery on another order.
-  const orderRes = await db
-    .prepare(
-      `UPDATE orders SET rider_id = ?, updated_at = ?
-       WHERE id = ? AND rider_id IS NULL AND status IN ('accepted','preparing','ready')
-         AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = ? AND o2.status IN ('picked_up','on_the_way'))`,
-    )
-    .bind(riderId, now, offer.order_id, riderId)
-    .run();
+  const orderRes = isParent
+    ? await db
+        .prepare(
+          `UPDATE parent_orders SET rider_id = ?, updated_at = ?
+           WHERE id = ? AND rider_id IS NULL AND status IN ('placed','accepted','preparing','ready')
+             AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = ? AND o2.status IN ('picked_up','on_the_way'))
+             AND NOT EXISTS (SELECT 1 FROM parent_orders p2 WHERE p2.rider_id = ? AND p2.status IN ('picked_up','on_the_way'))`,
+        )
+        .bind(riderId, now, targetId, riderId, riderId)
+        .run()
+    : await db
+        .prepare(
+          `UPDATE orders SET rider_id = ?, updated_at = ?
+           WHERE id = ? AND rider_id IS NULL AND status IN ('placed','accepted','preparing','ready')
+             AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = ? AND o2.status IN ('picked_up','on_the_way'))`,
+        )
+        .bind(riderId, now, targetId, riderId)
+        .run();
   if ((orderRes.meta?.changes ?? 0) === 0) {
     // Lost a race: compensate the offer back to expired, then classify.
     await db
       .prepare("UPDATE rider_assignment_offers SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'accepted'")
       .bind(now, offerId)
       .run();
-    const state = await db
-      .prepare("SELECT rider_id, status FROM orders WHERE id = ?")
-      .bind(offer.order_id)
-      .first<{ rider_id: string | null; status: string }>();
+    const state = isParent
+      ? await db
+          .prepare("SELECT rider_id, status FROM parent_orders WHERE id = ?")
+          .bind(targetId)
+          .first<{ rider_id: string | null; status: string }>()
+      : await db
+          .prepare("SELECT rider_id, status FROM orders WHERE id = ?")
+          .bind(targetId)
+          .first<{ rider_id: string | null; status: string }>();
     if (state?.rider_id) return { error: "order_already_assigned", status: 409 };
     if (state && !["accepted", "preparing", "ready"].includes(state.status)) {
       return { error: "order_not_ready_for_dispatch", status: 409 };
     }
     return { error: "rider_busy", status: 409 };
   }
-  alog("assignment_accepted", { orderId: offer.order_id, offerId, riderId });
+  alog("assignment_accepted", { orderId: targetId, offerId, riderId });
+  let anchorOrderId = targetId;
+  if (isParent) {
+    const firstSub = await db
+      .prepare("SELECT id FROM orders WHERE parent_order_id = ? ORDER BY pickup_sequence ASC, placed_at ASC LIMIT 1")
+      .bind(targetId)
+      .first<{ id: string }>();
+    anchorOrderId = firstSub?.id ?? targetId;
+  }
   await db
     .prepare(
       "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) SELECT ?, id, status, 'Rider accepted automatic assignment', 'rider', ?, ? FROM orders WHERE id = ?",
     )
-    .bind(randomId(), riderUserId, now, offer.order_id)
+    .bind(randomId(), riderUserId, now, anchorOrderId)
     .run();
-  const order = await db.prepare("SELECT user_id, order_code FROM orders WHERE id = ?").bind(offer.order_id).first<{ user_id: string; order_code: string }>();
+  const order = isParent
+    ? await db.prepare("SELECT user_id, order_code FROM parent_orders WHERE id = ?").bind(targetId).first<{ user_id: string; order_code: string }>()
+    : await db.prepare("SELECT user_id, order_code FROM orders WHERE id = ?").bind(targetId).first<{ user_id: string; order_code: string }>();
   if (order) {
     pushInBackground(ctx ?? {},
-      sendPushToUser(db, env, order.user_id, "Rider assigned", `A rider accepted order ${order.order_code}`, { orderId: offer.order_id, type: "rider_assigned" }),
+      sendPushToUser(db, env, order.user_id, "Rider assigned", `A rider accepted order ${order.order_code}`, { orderId: targetId, type: "rider_assigned" }),
     );
   }
   return { ok: true };
@@ -390,6 +523,7 @@ export async function declineOffer(
   const offer = await db.prepare("SELECT * FROM rider_assignment_offers WHERE id = ?").bind(offerId).first<OfferRow>();
   if (!offer) return { error: "offer_not_found", status: 404 };
   if (offer.rider_id !== riderId) return { error: "not_your_offer", status: 403 };
+  const targetId = offer.parent_order_id ?? offer.order_id!;
   const now = Date.now();
   const res = await db
     .prepare("UPDATE rider_assignment_offers SET status = 'declined', responded_at = ?, updated_at = ? WHERE id = ? AND status = 'offered' AND expires_at > ?")
@@ -398,44 +532,117 @@ export async function declineOffer(
   if ((res.meta?.changes ?? 0) === 0) {
     const fresh = await db.prepare("SELECT status, expires_at FROM rider_assignment_offers WHERE id = ?").bind(offerId).first<OfferRow>();
     if (fresh && fresh.expires_at <= now && fresh.status === "offered") {
-      await expireStaleOffer(db, offer.order_id, now);
-      const next = await createNextOffer(db, env, ctx, offer.order_id);
+      await expireStaleOffer(db, targetId, now);
+      const next = await createNextOffer(db, env, ctx, targetId);
       return { ok: true, next };
     }
     return { error: "offer_not_active", status: 409 };
   }
-  alog("assignment_declined", { orderId: offer.order_id, offerId, riderId });
-  const next = await createNextOffer(db, env, ctx, offer.order_id);
+  alog("assignment_declined", { orderId: targetId, offerId, riderId });
+  const next = await createNextOffer(db, env, ctx, targetId);
   return { ok: true, next };
 }
 
-export async function getAssignmentView(db: D1Database, orderId: string) {
-  const order = await db
-    .prepare(
-      "SELECT o.id, o.order_code, o.status, o.rider_id, o.user_id, r.name AS restaurant_name, u.display_name AS rider_name, u.avatar_url AS rider_avatar_url FROM orders o JOIN restaurants r ON r.id = o.restaurant_id LEFT JOIN riders rd ON rd.id = o.rider_id LEFT JOIN users u ON u.id = rd.user_id WHERE o.id = ?",
-    )
-    .bind(orderId)
-    .first<Record<string, unknown>>();
-  if (!order) return null;
+export async function getAssignmentView(db: D1Database, requestedId: string) {
+  const target = await loadTarget(db, requestedId);
+  if (!target) return null;
+  const orderId = target.id;
+  const col = offerColumn(target.kind);
   const offers = await db
     .prepare(
-      "SELECT a.id, a.rider_id, a.status, a.offered_at, a.expires_at, a.responded_at, u.display_name AS rider_name FROM rider_assignment_offers a JOIN riders rd ON rd.id = a.rider_id JOIN users u ON u.id = rd.user_id WHERE a.order_id = ? ORDER BY a.created_at ASC",
+      `SELECT a.id, a.rider_id, a.status, a.offered_at, a.expires_at, a.responded_at, u.display_name AS rider_name FROM rider_assignment_offers a JOIN riders rd ON rd.id = a.rider_id JOIN users u ON u.id = rd.user_id WHERE a.${col} = ? ORDER BY a.created_at ASC`,
     )
     .bind(orderId)
     .all<Record<string, unknown>>();
   const history = offers.results ?? [];
   const currentOffer = history.find((o) => o.status === "offered") ?? null;
-  const dispatchable = ["accepted", "preparing", "ready"].includes(String(order.status));
-  const status = order.rider_id ? "assigned" : currentOffer ? "offered" : dispatchable ? "waiting" : "none";
-  return {
+  const dispatchable = ["accepted", "preparing", "ready"].includes(target.status);
+  const status = target.riderId ? "assigned" : currentOffer ? "offered" : dispatchable ? "waiting" : "none";
+
+  let assignedRider: { id: string; name: string | null; avatarUrl: string | null } | null = null;
+  if (target.riderId) {
+    const riderRow = await db
+      .prepare(
+        "SELECT u.display_name AS rider_name, u.avatar_url AS rider_avatar_url FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?",
+      )
+      .bind(target.riderId)
+      .first<{ rider_name: string | null; rider_avatar_url: string | null }>();
+    assignedRider = {
+      id: target.riderId,
+      name: riderRow?.rider_name ?? null,
+      avatarUrl: riderRow?.rider_avatar_url ?? null,
+    };
+  }
+
+  const base = {
     orderId,
-    orderCode: order.order_code,
-    orderStatus: order.status,
+    orderCode: target.orderCode,
+    orderStatus: target.status,
+    kind: target.kind,
     status,
-    assignedRider: order.rider_id
-      ? { id: order.rider_id, name: order.rider_name ?? null, avatarUrl: order.rider_avatar_url ?? null }
-      : null,
+    assignedRider,
     currentOffer,
     history,
   };
+  if (target.kind !== "parent") return base;
+
+  const subs = await db
+    .prepare(
+      `SELECT o.id, o.status, o.pickup_sequence, r.name AS business_name
+       FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+       WHERE o.parent_order_id = ? ORDER BY o.pickup_sequence ASC, o.placed_at ASC`,
+    )
+    .bind(orderId)
+    .all<Record<string, unknown>>();
+  return {
+    ...base,
+    pickups: (subs.results ?? []).map((r) => ({
+      subOrderId: r.id,
+      businessName: r.business_name,
+      status: r.status,
+      pickupSequence: r.pickup_sequence,
+    })),
+  };
+}
+
+/**
+ * Recovery matching for a rider who just became eligible (went online or
+ * refreshed a stale GPS ping): offers dispatch-pending platform targets
+ * (placed+ and unassigned, oldest first, bounded batch). Each target goes
+ * through the normal createNextOffer gates (eligibility ranking, retry
+ * budget, existing-offer idempotency), so this can never double-offer or
+ * double-assign — it only re-runs matching that placement missed while
+ * the rider was offline/stale.
+ */
+export async function kickPendingAssignmentsForRider(
+  db: D1Database,
+  env: Env,
+  ctx: PushCtx,
+  riderId: string,
+): Promise<number> {
+  const singles = await db.prepare(
+    `SELECT id FROM orders o
+     WHERE o.rider_id IS NULL AND o.delivery_type = 'platform' AND o.parent_order_id IS NULL
+       AND o.status IN ('placed', 'accepted', 'preparing', 'ready')
+       AND NOT EXISTS (SELECT 1 FROM rider_assignment_offers a WHERE a.order_id = o.id AND a.status = 'offered')
+     ORDER BY o.placed_at ASC LIMIT 50`,
+  ).all<{ id: string }>();
+  const parents = await db.prepare(
+    `SELECT id FROM parent_orders p
+     WHERE p.rider_id IS NULL AND p.status IN ('placed', 'accepted', 'preparing', 'ready')
+       AND NOT EXISTS (SELECT 1 FROM rider_assignment_offers a WHERE a.parent_order_id = p.id AND a.status = 'offered')
+     ORDER BY p.placed_at ASC LIMIT 50`,
+  ).all<{ id: string }>();
+  let kicked = 0;
+  for (const row of [...(singles.results ?? []), ...(parents.results ?? [])]) {
+    const res = await createNextOffer(db, env, ctx, row.id, { allowPlaced: true });
+    if (res.status === "offered") kicked++;
+  }
+  alog("assignment_kick_online", {
+    riderId,
+    kicked,
+    pendingSingles: singles.results?.length ?? 0,
+    pendingParents: parents.results?.length ?? 0,
+  });
+  return kicked;
 }

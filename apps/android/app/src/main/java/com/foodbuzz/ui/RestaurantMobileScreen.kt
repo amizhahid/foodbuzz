@@ -10,6 +10,7 @@ import com.foodbuzz.ui.profile.FoodBuzzProfileSettings
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.layout.ContentScale
@@ -31,13 +32,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,8 +49,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -76,7 +79,11 @@ import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Order
 import com.foodbuzz.data.PartnerMenuItem
+import com.foodbuzz.data.PartnerReports
 import com.foodbuzz.data.PartnerRestaurant
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -107,7 +114,7 @@ private class AddonGroupDraft(name: String = "", min: String = "0", max: String 
 }
 
 /** Downscales a picked/camera photo to a JPEG byte array for upload. */
-private fun compressImage(context: android.content.Context, uri: Uri): ByteArray? {
+internal fun compressImage(context: android.content.Context, uri: Uri): ByteArray? {
     val bmp = runCatching {
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
     }.getOrNull() ?: return null
@@ -127,6 +134,14 @@ private fun compressImage(context: android.content.Context, uri: Uri): ByteArray
     scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
     return out.toByteArray()
 }
+
+/**
+ * [compressImage] off the main thread: full-resolution decode + JPEG
+ * re-encode froze the UI on partner saves. IO dispatcher only; callers
+ * already run inside coroutines.
+ */
+internal suspend fun compressImageAsync(context: android.content.Context, uri: Uri): ByteArray? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { compressImage(context, uri) }
 
 /** Parses "yyyy-MM-dd HH:mm" (blank -> null); throws on invalid input. */
 private fun parseDateTime(text: String): Long? {
@@ -175,6 +190,18 @@ fun RestaurantMobileScreen(
     var menuFilter by remember { mutableStateOf("all") }
     var couponFilter by remember { mutableStateOf("all") }
     var showItemForm by remember { mutableStateOf(false) }
+    var showPixabayPicker by remember { mutableStateOf(false) }
+    // Grocery panel state (only used when business_type == grocery).
+    var groceryOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var groceryReports by remember { mutableStateOf<PartnerReports?>(null) }
+    var groceryToday by remember { mutableStateOf<PartnerReports?>(null) }
+    var groceryReportDays by remember { mutableStateOf(30) }
+    var showGroceryForm by remember { mutableStateOf(false) }
+    var groceryEditingItem by remember { mutableStateOf<PartnerMenuItem?>(null) }
+    var groceryFormSaving by remember { mutableStateOf(false) }
+    var groceryFormError by remember { mutableStateOf<String?>(null) }
+    var showGroceryCategories by remember { mutableStateOf(false) }
+    var groceryCatsSeeded by remember { mutableStateOf(false) }
     var editingItemId by remember { mutableStateOf<String?>(null) }
     var confirmDeleteItem by remember { mutableStateOf<PartnerMenuItem?>(null) }
     var confirmDeleteCoupon by remember { mutableStateOf<PartnerCoupon?>(null) }
@@ -217,32 +244,85 @@ fun RestaurantMobileScreen(
     var cActive by remember { mutableStateOf(true) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Phase 11: single-flight gate for board loads so the 10s poll, filter
+    // switches, and transition follow-ups can never overlap or resurrect
+    // stale lists over a newer transition response.
+    val ordersGate = remember { OrderSyncGate() }
+    // AI1 L5: grocery orders have their own gated loader so the 10s poll /
+    // initial load / manual refresh can never overwrite a transition update.
+    val groceryOrdersGate = remember { OrderSyncGate() }
 
-    suspend fun loadOrders() {
-        runCatching {
-            orders = ApiClient.fetchPartnerOrders(if (showHistory) "history" else "active")
+    suspend fun loadOrders(supersede: Boolean = false) {
+        val filter = if (showHistory) "history" else "active"
+        val token = ordersGate.tryBegin(supersede = supersede) ?: return
+        try {
+            val fresh = ApiClient.fetchPartnerOrders(filter)
+            // Discard when superseded (filter switch / manual reload) or
+            // when a transition response was applied locally meanwhile.
+            if (ordersGate.isCurrent(token) &&
+                filter == if (showHistory) "history" else "active"
+            ) {
+                orders = fresh
+                if (filter == "active") activeOrdersCount = fresh.size else deliveredTotal = fresh.size
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Keep the current board: poll/load failures never clear orders.
+        } finally {
+            ordersGate.finish(token)
+        }
+    }
+
+    suspend fun loadGroceryOrders(supersede: Boolean = false) {
+        val token = groceryOrdersGate.tryBegin(supersede = supersede) ?: return
+        try {
+            val fresh = ApiClient.fetchPartnerOrders("all")
+            if (groceryOrdersGate.isCurrent(token)) groceryOrders = fresh
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Keep the current grocery board on poll/refresh failure.
+        } finally {
+            groceryOrdersGate.finish(token)
         }
     }
 
     suspend fun loadAll() {
         error = null
+        val filterAtStart = if (showHistory) "history" else "active"
+        // AI1 L5: gate the whole-screen load's board snapshot too so a
+        // transition or filter switch during the parallel fetch cannot be
+        // overwritten by a stale board result.
+        val boardToken = ordersGate.tryBegin(supersede = true) ?: return
         try {
             // Independent fetches in parallel; the active-orders count is
             // derived from the already-fetched active list (no duplicate call).
             coroutineScope {
                 val restD = async { ApiClient.fetchPartnerRestaurant() }
-                val ordersD = async { runCatching { ApiClient.fetchPartnerOrders(if (showHistory) "history" else "active") } }
+                val ordersD = async { runCatching { ApiClient.fetchPartnerOrders(filterAtStart) } }
                 val historyD = async { runCatching { ApiClient.fetchPartnerOrders("history") } }
                 val menuD = async { runCatching { ApiClient.fetchPartnerMenu() } }
                 val couponsD = async { runCatching { ApiClient.fetchPartnerCoupons() } }
                 restaurant = restD.await()
+                if (restaurant?.businessType == "grocery") {
+                    loadGroceryOrders(supersede = true)
+                    runCatching { groceryToday = ApiClient.fetchPartnerReports(1) }
+                    runCatching { groceryReports = ApiClient.fetchPartnerReports(groceryReportDays) }
+                }
                 notPartner = false
                 loading = false
-                ordersD.await().onSuccess {
-                    orders = it
-                    if (!showHistory) activeOrdersCount = it.size
+                ordersD.await().onSuccess { fresh ->
+                    if (ordersGate.isCurrent(boardToken) &&
+                        filterAtStart == if (showHistory) "history" else "active"
+                    ) {
+                        orders = fresh
+                        if (filterAtStart == "active") activeOrdersCount = fresh.size
+                    }
                 }
-                historyD.await().onSuccess { deliveredTotal = it.size }
+                historyD.await().onSuccess { fresh ->
+                    if (ordersGate.isCurrent(boardToken)) deliveredTotal = fresh.size
+                }
                 menuD.await().onSuccess { pm ->
                     menuItems = pm.items
                     categories = pm.categories
@@ -252,45 +332,86 @@ fun RestaurantMobileScreen(
             }
         } catch (e: ApiException) {
             if (e.code == "not_a_partner") notPartner = true else error = friendlyError(e.code)
-        } catch (e: Exception) {
-            error = e.message ?: "Couldn't load your restaurant"
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            error = e.message ?: "Couldn't load your business"
         } finally {
+            ordersGate.finish(boardToken)
             loading = false
         }
     }
 
     LaunchedEffect(Unit) { loadAll() }
     LaunchedEffect(showHistory) {
-        if (restaurant != null) loadOrders()
+        if (restaurant != null) loadOrders(supersede = true)
     }
-    // Gentle polling for new orders while the board is open (paused while
-    // this workspace is hidden behind another preserved workspace).
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(20_000)
-            if (restaurant != null && isActiveNow.value) loadOrders()
+    // Order board polling every 10s while this workspace is the active,
+    // foreground layer (paused while hidden behind another preserved
+    // workspace or while the app is backgrounded). Refreshes immediately
+    // on (re)entry/resume so returning partners see fresh orders at once.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(isActive) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (restaurant != null) loadOrders(supersede = true)
+            while (true) {
+                delay(PARTNER_ORDERS_POLL_MS)
+                if (restaurant != null) {
+                    loadOrders()
+                    if (restaurant?.businessType == "grocery") {
+                        loadGroceryOrders()
+                    }
+                }
+            }
         }
     }
 
     fun transition(orderId: String, action: String, riderName: String? = null, riderPhone: String? = null) {
         busyId = orderId
         error = null
+        val wasHistoryView = showHistory
         scope.launch {
             try {
-                ApiClient.partnerTransition(
+                val updated = ApiClient.partnerTransition(
                     orderId = orderId,
                     action = action,
                     prepTimeMin = if (action == "accept") 25 else null,
                     riderName = riderName,
                     riderPhone = riderPhone,
                 )
-                loadOrders()
+                if (restaurant?.businessType == "grocery") {
+                    groceryOrdersGate.noteLocalUpdate()
+                    groceryOrders = groceryOrders.map { if (it.id == updated.id) updated else it }
+                }
+                // Apply the transition response immediately (no sequential
+                // refetch): accept/prep/ready/pickup show at once, terminal
+                // orders leave the active board, and any poll fetch that
+                // started earlier is discarded instead of overwriting this.
+                // AI1 L2: if the Active/History toggle changed while the
+                // transition was in flight, reload the currently displayed
+                // view instead of mutating it with old-view logic.
+                val wasPresent = orders.any { it.id == updated.id }
+                val nextOrders = applyPartnerTransitionToOrders(
+                    orders = orders,
+                    updated = updated,
+                    wasHistoryView = wasHistoryView,
+                    showHistory = showHistory,
+                )
+                if (nextOrders == null) {
+                    loadOrders(supersede = true)
+                } else {
+                    ordersGate.noteLocalUpdate()
+                    orders = nextOrders
+                    if (!wasHistoryView) {
+                        activeOrdersCount = orders.size
+                        if (wasPresent && isTerminalOrderStatus(updated.status)) deliveredTotal += 1
+                    }
+                }
             } catch (e: ApiException) {
                 error = when (e.code) {
                     "payment_not_verified" -> "Waiting for the customer's bKash/Nagad payment to be verified by admin."
                     else -> friendlyError(e.code)
                 }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Action failed"
             } finally {
                 busyId = null
@@ -307,6 +428,22 @@ fun RestaurantMobileScreen(
         }
     }
 
+    // Shared save path for both Settings store-details cards (grocery +
+    // restaurant): PATCHes via the existing partner API and reports the
+    // outcome to the card's inline saving/success/error states.
+    val saveBusinessDetails: (org.json.JSONObject, (String?) -> Unit) -> Unit = { fields, done ->
+        scope.launch {
+            runCatching { restaurant = ApiClient.patchPartnerRestaurantFields(fields) }
+                .onSuccess { done(null) }
+                .onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    val msg = friendlyNetworkError(e)
+                    error = msg
+                    done(msg)
+                }
+        }
+    }
+
 
     // ── Menu/coupon management helpers ──────────────────────────────────────
     fun refreshMenu() {
@@ -317,6 +454,14 @@ fun RestaurantMobileScreen(
                 categories = pm.categories
                 globalCategories = pm.globalCategories
             }
+            // Coupons are NOT refetched here: they only change via coupon
+            // mutations (refreshCoupons) or the initial parallel load.
+            // This removes one GET from every menu refresh.
+        }
+    }
+
+    fun refreshCoupons() {
+        scope.launch {
             runCatching { coupons = ApiClient.fetchPartnerCoupons() }
         }
     }
@@ -390,6 +535,114 @@ fun RestaurantMobileScreen(
         return Math.round(v * 100).toInt()
     }
 
+    fun saveGroceryForm(draft: GroceryProductDraft) {
+        groceryFormSaving = true
+        groceryFormError = null
+        scope.launch {
+            try {
+                val fields = JSONObject()
+                    .put("name", draft.name)
+                    .put("description", draft.description)
+                    .put("pricePoisha", draft.pricePoisha)
+                    .put("unit", draft.unit)
+                    .put("isAvailable", draft.isAvailable)
+                    .put("isHidden", draft.isHidden)
+                    .put("isVeg", draft.isVeg)
+                if (draft.categoryId != null) fields.put("categoryId", draft.categoryId)
+                else fields.put("categoryId", JSONObject.NULL)
+                draft.stockQuantity?.let { fields.put("stockQuantity", it) }
+                val editing = groceryEditingItem
+                if (draft.imageBytes != null) {
+                    fields.put("imageUrl", ApiClient.uploadMenuImage(draft.imageBytes, draft.imageMime))
+                } else if (!draft.imageUrl.isNullOrBlank()) {
+                    // Pixabay selection (already permanent FoodBuzz storage URL)
+                    fields.put("imageUrl", draft.imageUrl)
+                } else if (draft.removeImage) {
+                    fields.put("imageUrl", JSONObject.NULL)
+                }
+                val resp = if (editing == null) ApiClient.createPartnerMenuItem(fields)
+                else ApiClient.patchPartnerMenuItemFull(editing.id, fields)
+                showGroceryForm = false
+                groceryEditingItem = null
+                // Apply the mutation response locally; full refresh only
+                // as fallback when the response carries no item.
+                val updated = ApiClient.partnerItemFromResponse(resp)
+                if (updated != null) {
+                    menuItems = if (editing == null) menuItems + updated
+                    else menuItems.map { if (it.id == updated.id) updated else it }
+                } else {
+                    refreshMenu()
+                }
+            } catch (e: ApiException) {
+                groceryFormError = when (e.code) {
+                    "invalid_stock_quantity" -> "Please enter a valid stock quantity (0 or more)."
+                    "valid_name_and_price_required" -> "Please enter a product name and a valid price."
+                    else -> friendlyError(e.code)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                groceryFormError = e.message ?: "Couldn't save the product"
+            } finally {
+                groceryFormSaving = false
+            }
+        }
+    }
+
+    fun groceryCategoryError(e: Throwable) {
+        error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message
+    }
+
+    fun groceryAddCategory(name: String, imageBytes: ByteArray?) {
+        scope.launch {
+            runCatching {
+                val url = imageBytes?.let { ApiClient.uploadMenuImage(it, "image/jpeg") }
+                ApiClient.createPartnerCategory(name, url)
+                refreshMenu()
+            }.onFailure { groceryCategoryError(it) }
+        }
+    }
+
+    fun groceryEditCategory(cat: MenuCategory, name: String, imageBytes: ByteArray?) {
+        scope.launch {
+            runCatching {
+                val fields = JSONObject().put("name", name)
+                if (imageBytes != null) fields.put("imageUrl", ApiClient.uploadMenuImage(imageBytes, "image/jpeg"))
+                ApiClient.patchPartnerCategory(cat.id, fields)
+                refreshMenu()
+            }.onFailure { groceryCategoryError(it) }
+        }
+    }
+
+    fun groceryToggleCategoryHidden(cat: MenuCategory) {
+        scope.launch {
+            runCatching {
+                ApiClient.patchPartnerCategory(cat.id, JSONObject().put("isHidden", !cat.isHidden))
+                refreshMenu()
+            }.onFailure { groceryCategoryError(it) }
+        }
+    }
+
+    fun groceryDeleteCategory(cat: MenuCategory) {
+        scope.launch {
+            runCatching {
+                ApiClient.deletePartnerCategory(cat.id)
+                refreshMenu()
+            }.onFailure { groceryCategoryError(it) }
+        }
+    }
+
+    // Seed suggested grocery categories once for shops that have none yet.
+    LaunchedEffect(showGroceryCategories, categories.isEmpty(), restaurant?.businessType) {
+        if (showGroceryCategories && restaurant?.businessType == "grocery" && categories.isEmpty() && !groceryCatsSeeded) {
+            groceryCatsSeeded = true
+            val defaults = listOf(
+                "Vegetables", "Fruits", "Rice & Grains", "Dairy & Eggs", "Cooking",
+                "Snacks", "Beverages", "Household", "Personal Care",
+            )
+            for (n in defaults) runCatching { ApiClient.createPartnerCategory(n) }
+            refreshMenu()
+        }
+    }
+
     fun saveItemForm() {
         val name = fName.trim()
         if (name.isEmpty()) { formError = "Food name is required"; return }
@@ -416,7 +669,7 @@ fun RestaurantMobileScreen(
                 val useGlobalId = if (fNewCategory.isBlank()) fGlobalCategoryId else null
                 var imageUrl: String? = fImageUrl.trim().ifBlank { null }
                 fPickedUri?.let { uri ->
-                    val bytes = compressImage(context, uri)
+                    val bytes = compressImageAsync(context, uri)
                         ?: throw IllegalStateException("Could not read that image — try another photo")
                     imageUrl = ApiClient.uploadMenuImage(bytes, "image/jpeg")
                 }
@@ -467,12 +720,20 @@ fun RestaurantMobileScreen(
                 body.put("ingredients", if (fIngredients.isBlank()) JSONObject.NULL else fIngredients.trim())
                 body.put("dietaryInfo", if (fDietary.isBlank()) JSONObject.NULL else fDietary.trim())
                 val editId = editingItemId
-                if (editId == null) ApiClient.createPartnerMenuItem(body) else ApiClient.patchPartnerMenuItemFull(editId, body)
+                val resp = if (editId == null) ApiClient.createPartnerMenuItem(body) else ApiClient.patchPartnerMenuItemFull(editId, body)
                 showItemForm = false
-                refreshMenu()
+                // Local apply unless a brand-new category was created inline
+                // (the category list itself changed and needs a refresh).
+                val updated = if (fNewCategory.isBlank()) ApiClient.partnerItemFromResponse(resp) else null
+                if (updated != null) {
+                    menuItems = if (editId == null) menuItems + updated
+                    else menuItems.map { if (it.id == updated.id) updated else it }
+                } else {
+                    refreshMenu()
+                }
             } catch (e: ApiException) {
                 formError = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 formError = e.message ?: "Couldn't save food"
             } finally {
                 formSaving = false
@@ -485,11 +746,16 @@ fun RestaurantMobileScreen(
         val (avail, stock, hidden) = statusFields(next)
         scope.launch {
             runCatching {
-                ApiClient.patchPartnerMenuItemFull(
+                val resp = ApiClient.patchPartnerMenuItemFull(
                     item.id,
                     JSONObject().put("isAvailable", avail).put("stockStatus", stock).put("isHidden", hidden),
                 )
-                refreshMenu()
+                val updated = ApiClient.partnerItemFromResponse(resp)
+                if (updated != null) {
+                    menuItems = menuItems.map { if (it.id == updated.id) updated else it }
+                } else {
+                    refreshMenu()
+                }
             }.onFailure { e ->
                 error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message
             }
@@ -539,8 +805,8 @@ fun RestaurantMobileScreen(
         } else {
             Math.round(rawValue * 100).toInt()
         }
-        val startsAt = try { parseDateTime(cStarts) } catch (e: Exception) { formError = "Start date must look like 2026-12-20 18:00"; return }
-        val endsAt = try { parseDateTime(cEnds) } catch (e: Exception) { formError = "Expiry date must look like 2026-12-20 18:00"; return }
+        val startsAt = try { parseDateTime(cStarts) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { formError = "Start date must look like 2026-12-20 18:00"; return }
+        val endsAt = try { parseDateTime(cEnds) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { formError = "Expiry date must look like 2026-12-20 18:00"; return }
         if (startsAt != null && endsAt != null && endsAt <= startsAt) { formError = "Expiry must be after start"; return }
         formSaving = true
         formError = null
@@ -567,10 +833,10 @@ fun RestaurantMobileScreen(
                 val editId = editingCouponId
                 if (editId == null) ApiClient.createPartnerCoupon(body) else ApiClient.patchPartnerCoupon(editId, body)
                 showCouponForm = false
-                refreshMenu()
+                refreshCoupons()
             } catch (e: ApiException) {
                 formError = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 formError = e.message ?: "Couldn't save coupon"
             } finally {
                 formSaving = false
@@ -595,6 +861,67 @@ fun RestaurantMobileScreen(
             .onFailure { formError = "Camera is unavailable on this device — use Gallery instead" }
     }
 
+    // System Back for the partner workspace (active layer only — hidden
+    // preserved workspaces must not steal it). Registered BEFORE the
+    // full-screen overlay returns below so those screens are covered:
+    // topmost overlay first, then back to the dashboard tab; at the
+    // dashboard root Back follows the system default. Confirmation
+    // dialogs compose later and win via LIFO (they dismiss themselves).
+    BackHandler(
+        enabled = isActive && (showGroceryCategories || showGroceryForm || showItemForm || showCouponForm || tab != 0),
+    ) {
+        when {
+            showGroceryCategories -> showGroceryCategories = false
+            showGroceryForm -> {
+                showGroceryForm = false
+                groceryEditingItem = null
+                groceryFormError = null
+            }
+            showItemForm -> showItemForm = false
+            showCouponForm -> showCouponForm = false
+            else -> tab = 0
+        }
+    }
+
+    // Pixabay picker (restaurant menu item photo): selection imports the
+    // photo into permanent FoodBuzz storage server-side and returns its URL.
+    if (showPixabayPicker) {
+        PixabayImagePickerDialog(
+            initialQuery = fName,
+            onDismiss = { showPixabayPicker = false },
+            onSelected = { url ->
+                fImageUrl = url
+                fPickedUri = null
+                showPixabayPicker = false
+            },
+        )
+    }
+
+
+    if (showGroceryCategories) {
+        GroceryCategoriesScreen(
+            categories = categories,
+            itemCounts = menuItems.groupingBy { it.categoryId ?: "" }.eachCount(),
+            onBack = { showGroceryCategories = false },
+            onAddCategory = { name, bytes -> groceryAddCategory(name, bytes) },
+            onEditCategory = { cat, name, bytes -> groceryEditCategory(cat, name, bytes) },
+            onToggleHidden = { cat -> groceryToggleCategoryHidden(cat) },
+            onDeleteCategory = { cat -> groceryDeleteCategory(cat) },
+        )
+        return
+    }
+    if (showGroceryForm) {
+        GroceryProductFormScreen(
+            isEditing = groceryEditingItem != null,
+            initial = groceryEditingItem,
+            categories = categories,
+            saving = groceryFormSaving,
+            error = groceryFormError,
+            onBack = { showGroceryForm = false; groceryEditingItem = null; groceryFormError = null },
+            onSave = { draft -> saveGroceryForm(draft) },
+        )
+        return
+    }
     if (showItemForm) {
         MenuItemFormScreen(
             isEditing = editingItemId != null,
@@ -610,6 +937,10 @@ fun RestaurantMobileScreen(
             onGallery = { galleryLauncher.launch("image/*") },
             onCamera = { launchCamera() },
             onRemoveImage = { fPickedUri = null; fImageUrl = "" },
+            onFindImages = {
+                android.util.Log.d("FBPixabay", "find_images_click (restaurant form)")
+                showPixabayPicker = true
+            },
             regularPrice = fPrice, onRegularPrice = { fPrice = it },
             discountPrice = fDiscount, onDiscountPrice = { fDiscount = it },
             statusIndex = fStatus, onStatus = { fStatus = it },
@@ -661,20 +992,12 @@ fun RestaurantMobileScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         MaroonHeader(
-            subtitle = if (BuildConfig.IS_NEXT) {
-                if (restaurant?.businessType == "grocery") "Grocery Shop" else "Business Partner"
-            } else {
-                "Restaurant Partner"
-            },
+            subtitle = if (restaurant?.businessType == "grocery") "Grocery Shop" else "Business Partner",
             collapseProgress = headerCollapse,
         )
         AccountHeaderCard(
             email = email,
-            roleLabel = if (BuildConfig.IS_NEXT) {
-                if (restaurant?.businessType == "grocery") "Grocery shop partner" else "Business partner"
-            } else {
-                "Restaurant partner"
-            },
+            roleLabel = if (restaurant?.businessType == "grocery") "Grocery shop partner" else "Business partner",
             avatarIconRes = FoodBuzzIcons.Person,
             avatarUrl = unifiedProfile?.avatarUrl,
             avatarName = unifiedProfile?.displayName,
@@ -683,9 +1006,7 @@ fun RestaurantMobileScreen(
             },
         )
         Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorText(error) }
-        if (BuildConfig.IS_NEXT) {
-            Spacer(Modifier.height(12.dp))
-        }
+        Spacer(Modifier.height(12.dp))
 
         when {
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -699,12 +1020,15 @@ fun RestaurantMobileScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("No restaurant linked", fontWeight = FontWeight.Bold)
-                        Text("This account isn't the owner of a FoodBuzz restaurant yet. Ask FoodBuzz ops to link your restaurant, then sign in again.")
+                        Text(
+                            "This account isn't linked to a FoodBuzz business yet. Ask FoodBuzz ops to link your restaurant or grocery shop, then sign in again.",
+                        )
                     }
                 }
             }
             restaurant != null -> {
                 val rest = restaurant!!
+                val isGroceryShop = rest.businessType == "grocery"
 
                 @Composable
                 fun OrdersTabsRow() {
@@ -775,6 +1099,7 @@ fun RestaurantMobileScreen(
                             orders.forEach { order ->
                                 PartnerOrderCard(
                                     order = order,
+                                    isActive = isActive,
                                     busy = busyId == order.id,
                                     riderName = riderInputs[order.id]?.first ?: order.restaurantRiderName.orEmpty(),
                                     riderPhone = riderInputs[order.id]?.second ?: order.restaurantRiderPhone.orEmpty(),
@@ -811,11 +1136,82 @@ fun RestaurantMobileScreen(
 
                 LazyColumn(
                     state = headerListState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    when (tab) {
+                    when {
+                        isGroceryShop && tab == 0 -> item {
+                            GroceryDashboardScreen(
+                                shopName = rest.name,
+                                shopImageUrl = rest.imageUrl,
+                                isOpen = rest.isOpen,
+                                isActive = isActive,
+                                onToggleOpen = { setOpen(it) },
+                                commissionPercent = rest.commissionPercent,
+                                deliveryMode = rest.deliveryMode,
+                                ratingAvg = rest.ratingAvg,
+                                ratingCount = rest.ratingCount,
+                                totalProducts = menuItems.size,
+                                orders = groceryOrders,
+                                busyId = busyId,
+                                onOrderAction = { orderId, action -> transition(orderId, action) },
+                                onAssignRider = { orderId, name, phone -> transition(orderId, "assign-rider", name, phone) },
+                                // Reload everything without the full-screen
+                                // loader so current content stays visible.
+                                onRefresh = { scope.launch { loadAll() } },
+                            )
+                        }
+                        isGroceryShop && tab == 1 -> item {
+                            GroceryOrdersScreen(
+                                orders = groceryOrders,
+                                busyId = busyId,
+                                isActive = isActive,
+                                onAction = { orderId, action -> transition(orderId, action) },
+                                onAssignRider = { orderId, name, phone -> transition(orderId, "assign-rider", name, phone) },
+                                onRefresh = { scope.launch { loadGroceryOrders(supersede = true) } },
+                            )
+                        }
+                        isGroceryShop && tab == 2 -> item {
+                            GroceryProductsScreen(
+                                items = menuItems,
+                                categories = categories,
+                                onAddProduct = { groceryEditingItem = null; groceryFormError = null; showGroceryForm = true },
+                                onOpenCategories = { showGroceryCategories = true },
+                                onEditItem = { item -> groceryEditingItem = item; groceryFormError = null; showGroceryForm = true },
+                                onToggleHidden = { item ->
+                                    scope.launch {
+                                        runCatching {
+                                            ApiClient.patchPartnerMenuItemFull(item.id, JSONObject().put("isHidden", !item.isHidden))
+                                            refreshMenu()
+                                        }.onFailure { e -> groceryCategoryError(e) }
+                                    }
+                                },
+                                onDeleteItem = { item -> confirmDeleteItem = item },
+                                onUpdateStock = { item, qty ->
+                                    scope.launch {
+                                        runCatching {
+                                            ApiClient.patchPartnerMenuItemFull(item.id, JSONObject().put("stockQuantity", qty))
+                                            refreshMenu()
+                                        }.onFailure { e -> groceryCategoryError(e) }
+                                    }
+                                },
+                            )
+                        }
+                        isGroceryShop && tab == 3 -> item {
+                            GroceryReportsScreen(
+                                reports = groceryReports,
+                                selectedDays = groceryReportDays,
+                                onRangeChange = { days ->
+                                    groceryReportDays = days
+                                    scope.launch {
+                                        runCatching { groceryReports = ApiClient.fetchPartnerReports(days) }
+                                    }
+                                },
+                                loading = groceryReports == null,
+                            )
+                        }
+                        else -> when (tab) {
                         0 -> {
                             item {
                                 // ── Maroon restaurant card ───────────────────
@@ -853,15 +1249,13 @@ fun RestaurantMobileScreen(
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(rest.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                                            if (BuildConfig.IS_NEXT) {
-                                                Spacer(Modifier.height(3.dp))
-                                                Text(
-                                                    if (rest.businessType == "grocery") "Grocery Shop · stacks grocery products" else "Restaurant · food menu",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color.White.copy(alpha = 0.85f),
-                                                )
-                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                if (rest.businessType == "grocery") "Grocery Shop · stacks grocery products" else "Restaurant · food menu",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White.copy(alpha = 0.85f),
+                                            )
                                             Spacer(Modifier.height(4.dp))
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Box(
@@ -966,7 +1360,7 @@ fun RestaurantMobileScreen(
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            if (BuildConfig.IS_NEXT && restaurant?.businessType == "grocery") "Products" else "Menu",
+                                            if (restaurant?.businessType == "grocery") "Products" else "Menu",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                         )
@@ -1333,7 +1727,7 @@ fun RestaurantMobileScreen(
                                                         scope.launch {
                                                             runCatching {
                                                                 ApiClient.patchPartnerCoupon(coupon.id, JSONObject().put("isActive", !coupon.isActive))
-                                                                refreshMenu()
+                                                                refreshCoupons()
                                                             }.onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                                                         }
                                                     }) {
@@ -1552,8 +1946,12 @@ fun RestaurantMobileScreen(
                                 item {
                                     FoodBuzzProfileSettings(
                                         profile = prof,
-                                        showHeader = !BuildConfig.IS_NEXT,
+                                        showHeader = false,
                                         brandingRestaurants = listOfNotNull(prof.ownBrandingTarget()),
+                                        // Verification section is admin-oriented
+                                        // (Admin → Riders/Payments own it); hide
+                                        // its UI in partner settings only.
+                                        showVerification = false,
                                         onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } },
                                     )
                                 }
@@ -1572,9 +1970,13 @@ fun RestaurantMobileScreen(
                                                 Text(rest.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                                 Text(partnerModeLabel(rest.deliveryMode), fontSize = 13.sp, color = Color(0xFF756B78))
                                                 Text("Commission ${rest.commissionPercent}%", fontSize = 13.sp, color = Color(0xFF756B78))
-                                                if (BuildConfig.IS_NEXT) {
-                                                    Spacer(Modifier.height(8.dp))
-                                                    Text("Restaurant photo", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                                                Spacer(Modifier.height(8.dp))
+                                                    Text(
+                                                        if (isGroceryShop) "Shop photo" else "Restaurant photo",
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFF390014),
+                                                    )
                                                     com.foodbuzz.ui.profile.FoodBuzzImagePicker(
                                                         onImage = { bytes, mime ->
                                                             scope.launch {
@@ -1600,7 +2002,6 @@ fun RestaurantMobileScreen(
                                                             },
                                                         )
                                                     }
-                                                }
                                             }
                                             Switch(
                                                 checked = rest.isOpen,
@@ -1612,12 +2013,31 @@ fun RestaurantMobileScreen(
                                             )
                                         }
                                         Text(
-                                            if (rest.isOpen) "Your restaurant is open — customers can place orders."
+                                            if (isGroceryShop) {
+                                                if (rest.isOpen) "Your shop is open — customers can place orders." else "Your shop is closed — it won't appear as orderable."
+                                            } else if (rest.isOpen) "Your restaurant is open — customers can place orders."
                                             else "Your restaurant is closed — it won't appear as orderable.",
                                             fontSize = 13.sp,
                                             color = Color(0xFF756B78),
                                         )
                                     }
+                                }
+                            }
+                            item {
+                                if (isGroceryShop) {
+                                    BusinessStoreSettingsCard(
+                                        rest = rest,
+                                        onSaveFields = saveBusinessDetails,
+                                    )
+                                } else {
+                                    BusinessStoreSettingsCard(
+                                        rest = rest,
+                                        onSaveFields = saveBusinessDetails,
+                                        title = "Restaurant details",
+                                        nameLabel = "Restaurant name",
+                                        saveLabel = "Save restaurant details",
+                                        hoursHint = "Leave hours blank if your restaurant has no fixed hours. Contact details and logo are managed in Profile settings above.",
+                                    )
                                 }
                             }
                             if (onSwitchWorkspace != null) {
@@ -1649,14 +2069,15 @@ fun RestaurantMobileScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
                 WorkspaceBottomNav(
                     items = listOf(
-                        BottomNavItem(FoodBuzzIcons.Food, "Home"),
+                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Home else FoodBuzzIcons.Food, "Home"),
                         BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
-                        BottomNavItem(FoodBuzzIcons.Fork, if (BuildConfig.IS_NEXT && restaurant?.businessType == "grocery") "Products" else "Menu"),
+                        BottomNavItem(if (restaurant?.businessType == "grocery") FoodBuzzIcons.Package else FoodBuzzIcons.Fork, if (restaurant?.businessType == "grocery") "Products" else "Menu"),
                         BottomNavItem(FoodBuzzIcons.Chart, "Reports"),
                         BottomNavItem(FoodBuzzIcons.Gear, "Settings"),
                     ),
@@ -1697,7 +2118,7 @@ fun RestaurantMobileScreen(
                                 menuItems = ApiClient.fetchPartnerMenu().items
                             } catch (e: ApiException) {
                                 error = friendlyError(e.code)
-                            } catch (e: Exception) {
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                 error = e.message ?: "Couldn't update price"
                             }
                         }
@@ -1738,7 +2159,7 @@ fun RestaurantMobileScreen(
                 TextButton(onClick = {
                     confirmDeleteCoupon = null
                     scope.launch {
-                        runCatching { ApiClient.deletePartnerCoupon(coupon.id); refreshMenu() }
+                        runCatching { ApiClient.deletePartnerCoupon(coupon.id); refreshCoupons() }
                             .onFailure { e -> error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message }
                     }
                 }) { Text("Delete", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
@@ -1784,7 +2205,19 @@ private fun ReportRow(label: String, value: String) {
 }
 
 @Composable
-private fun PartnerOrderCard(
+private fun AssignmentStatusLine(order: com.foodbuzz.data.Order) {
+    if (order.deliveryType != "platform") return
+    val text = when {
+        order.assignmentStatus == "assigned" ->
+            order.riderName?.takeIf { it.isNotBlank() }?.let { "Rider assigned: $it" } ?: "Rider assigned"
+        order.status in listOf("placed", "accepted", "preparing", "ready") -> "Finding a rider\u2026"
+        else -> return
+    }
+    Text(text, fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(top = 6.dp))
+}
+
+@Composable
+internal fun PartnerOrderCard(
     order: Order,
     busy: Boolean,
     riderName: String,
@@ -1794,7 +2227,16 @@ private fun PartnerOrderCard(
     onAction: (String) -> Unit,
     onAssignRider: (String, String) -> Unit,
     onTrackingLink: () -> Unit,
+    showItemThumbs: Boolean = false,
+    // Grocery Shop presentation (reference design): header multi-store chip,
+    // inset item rows with thumbnails, address+navigation row, rider note
+    // strip, View Details + primary action buttons. Default false keeps the
+    // Restaurant Partner card rendering unchanged.
+    groceryStyle: Boolean = false,
+    isActive: Boolean = true,
 ) {
+    val context = LocalContext.current
+    var showChat by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -1802,9 +2244,58 @@ private fun PartnerOrderCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(order.orderCode, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold, color = Maroon)
+            // Header: code (+ grocery multi-store chip) left, total right.
+            // On narrow grocery cards code+chip+total exceed the width, so
+            // the chip drops to its own line under the code row.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val compactHeader = groceryStyle && maxWidth < 340.dp
+
+                @Composable
+                fun MultiStoreChip() {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFFEDE9FE))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Grid, tint = Color(0xFF6D28D9), size = 12.dp)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Multi-store Order", fontSize = 11.5.sp, color = Color(0xFF6D28D9), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                Column {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = if (groceryStyle) Modifier.weight(1f) else Modifier) {
+                            Text(
+                                order.orderCode,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (groceryStyle) Modifier.weight(1f, fill = false) else Modifier,
+                            )
+                            if (groceryStyle && !compactHeader && order.parentOrderId != null) {
+                                Spacer(Modifier.width(8.dp))
+                                MultiStoreChip()
+                            }
+                        }
+                        Text(
+                            formatTaka(order.totalPoisha),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Maroon,
+                            fontSize = if (groceryStyle) 17.sp else 14.sp,
+                            maxLines = if (groceryStyle) 1 else Int.MAX_VALUE,
+                            softWrap = !groceryStyle,
+                        )
+                    }
+                    if (compactHeader && order.parentOrderId != null) {
+                        Spacer(Modifier.height(6.dp))
+                        MultiStoreChip()
+                    }
+                }
             }
             Spacer(Modifier.height(3.dp))
             Text("${order.customerName ?: "Customer"} • ${order.customerPhone ?: ""}", fontSize = 13.sp)
@@ -1819,12 +2310,153 @@ private fun PartnerOrderCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(paymentStatusLabel(order.paymentStatus), fontSize = 12.sp, color = Color(0xFF756B78))
+                if (order.parentOrderId != null && !groceryStyle) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFFFDECEC))
+                            .border(1.dp, Maroon, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text("Multi-store order", fontSize = 11.sp, color = Maroon, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
             Text(formatTime(order.placedAt), fontSize = 12.sp, color = Color(0xFF9A909D))
+            if (groceryStyle) {
+                // Grocery items: inset rows with thumbnail, qty × unit price, line total.
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFFFF9F2))
+                        .padding(10.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        order.items.forEach { item ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF8EFD9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (!item.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = ApiClient.absoluteImageUrl(item.imageUrl),
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        FoodBuzzIcon(FoodBuzzIcons.GroceryCat, tint = Maroon, size = 24.dp)
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.name, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${item.qty} × ${formatTaka(item.unitPricePoisha)}",
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFF756B78),
+                                    )
+                                    if (item.modifiers.isNotEmpty()) {
+                                        Text(
+                                            item.modifiers.joinToString(", ") { m ->
+                                                m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
+                                            },
+                                            fontSize = 11.5.sp,
+                                            color = Color(0xFF9A909D),
+                                        )
+                                    }
+                                }
+                                Text(formatTaka(item.lineTotalPoisha), fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                            }
+                        }
+                    }
+                }
+            } else {
             for (item in order.items) {
                 Text("${item.qty} × ${item.name} — ${formatTaka(item.lineTotalPoisha)}", fontSize = 14.sp)
             }
-            order.addressText?.let { Text(it, fontSize = 13.sp) }
+            if (showItemThumbs) {
+                val withImages = order.items.filter { !it.imageUrl.isNullOrBlank() }
+                if (withImages.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(withImages.take(4)) { item ->
+                            AsyncImage(
+                                model = ApiClient.absoluteImageUrl(item.imageUrl),
+                                contentDescription = item.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+                            )
+                        }
+                        if (withImages.size > 4) {
+                            item {
+                                Box(
+                                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFF8EFD9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("+${withImages.size - 4}", fontWeight = FontWeight.Bold, color = Maroon)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            }
+            if (groceryStyle) {
+                order.addressText?.let { address ->
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFFDECEC)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 19.dp)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(address, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                            // distanceKm is the shop→customer distance for
+                            // single-vendor orders; omit it for multi-store
+                            // subs where it holds the whole route distance.
+                            if (order.parentOrderId == null) {
+                                order.distanceKm?.let { dist ->
+                                    Text("Approx. ${"%.1f".format(dist)} km", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                }
+                            }
+                        }
+                        val navLat = order.lat
+                        val navLng = order.lng
+                        if (navLat != null && navLng != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFDECEC))
+                                    .clickable {
+                                        val navUri = Uri.parse("google.navigation:q=$navLat,$navLng&mode=driving")
+                                        val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$navLat,$navLng")
+                                        runCatching {
+                                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, navUri))
+                                        }.onFailure {
+                                            runCatching {
+                                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, webUri))
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 19.dp)
+                            }
+                        }
+                    }
+                }
+            } else {
+                order.addressText?.let { Text(it, fontSize = 13.sp) }
+            }
 
             if (order.status == "ready" && order.deliveryType == "restaurant") {
                 Spacer(Modifier.height(8.dp))
@@ -1833,7 +2465,7 @@ private fun PartnerOrderCard(
                     onValueChange = { onRiderChange(it, riderPhone) },
                     label = { Text("Your rider's name") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
@@ -1841,7 +2473,7 @@ private fun PartnerOrderCard(
                     onValueChange = { onRiderChange(riderName, it) },
                     label = { Text("Rider phone") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
@@ -1856,16 +2488,147 @@ private fun PartnerOrderCard(
                 }
             }
             if (order.status == "ready" && order.deliveryType == "platform") {
-                Text(
-                    if (order.riderId != null) "FoodBuzz rider assigned — they'll pick up from you."
-                    else "Waiting for FoodBuzz dispatch…",
-                    fontSize = 13.sp,
-                )
+                if (groceryStyle) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFFF9F2))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 20.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (order.riderId != null) "FoodBuzz rider assigned — they'll pick up from you."
+                            else "Waiting for FoodBuzz dispatch…",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF4A4450),
+                        )
+                    }
+                } else {
+                    Text(
+                        if (order.riderId != null) "FoodBuzz rider assigned — they'll pick up from you."
+                        else "Waiting for FoodBuzz dispatch…",
+                        fontSize = 13.sp,
+                    )
+                }
             }
 
             val awaitingPayment = order.paymentMethod != "cod" && order.paymentStatus != "paid"
+            if (groceryStyle) {
+                var expanded by remember { mutableStateOf(false) }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White)
+                            .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                            .clickable { expanded = !expanded },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 18.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                if (expanded) "Hide Details" else "View Details",
+                                color = Maroon,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                            )
+                        }
+                    }
+                    val btnColors = ButtonDefaults.buttonColors(containerColor = Maroon)
+                    @Composable
+                    fun GroceryPrimary(text: String, iconRes: Int, enabled: Boolean, onClick: () -> Unit) {
+                        Button(
+                            modifier = Modifier.weight(1f).height(52.dp),
+                            enabled = enabled,
+                            onClick = onClick,
+                            colors = btnColors,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp,
+                                )
+                            } else {
+                                FoodBuzzIcon(iconRes, tint = Color.White, size = 18.dp)
+                                Spacer(Modifier.width(7.dp))
+                                Text(text, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                            }
+                        }
+                    }
+                    AssignmentStatusLine(order)
+                    when (order.status) {
+                        "placed" -> GroceryPrimary("Accept", FoodBuzzIcons.Check, !busy && !awaitingPayment) { onAction("accept") }
+                        "accepted" -> GroceryPrimary("Start Preparing", FoodBuzzIcons.Package, !busy) { onAction("preparing") }
+                        "preparing" -> GroceryPrimary("Mark Ready", FoodBuzzIcons.Package, !busy) { onAction("ready") }
+                        "ready" -> if (order.deliveryType == "restaurant") {
+                            GroceryPrimary("Hand Over to Rider", FoodBuzzIcons.Scooter, !busy && order.restaurantRiderName != null) { onAction("handover") }
+                        }
+                        "picked_up" -> GroceryPrimary("On the way", FoodBuzzIcons.Scooter, !busy) { onAction("on-the-way") }
+                        "on_the_way" -> GroceryPrimary("Mark Delivered", FoodBuzzIcons.Check, !busy) { onAction("delivered") }
+                    }
+                }
+                if (order.status == "placed") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(enabled = !busy, onClick = { onAction("reject") }) {
+                            Text("Reject order", color = Color(0xFFB4232E), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (expanded) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFFF9F2))
+                            .padding(12.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Order ${order.orderCode} · Placed ${formatTime(order.placedAt)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF24152A),
+                            )
+                            Text(
+                                "Payment: ${if (order.paymentMethod == "cod") "Cash on delivery" else order.paymentMethod.uppercase()} · ${paymentStatusLabel(order.paymentStatus)}",
+                                fontSize = 13.sp,
+                                color = Color(0xFF4A4450),
+                            )
+                            Text(
+                                "Delivery: ${if (order.deliveryType == "platform") "FoodBuzz rider pick-up" else "Shop rider"}",
+                                fontSize = 13.sp,
+                                color = Color(0xFF4A4450),
+                            )
+                            order.promoCode?.let {
+                                Text("Promo: $it", fontSize = 13.sp, color = Color(0xFF4A4450))
+                            }
+                            order.deliveryInstructions?.takeIf { it.isNotBlank() }?.let {
+                                Text("Instructions: $it", fontSize = 13.sp, color = Color(0xFF4A4450))
+                            }
+                            Text(
+                                "Customer: ${order.customerName ?: "Customer"}${order.customerPhone?.let { " · $it" } ?: ""}",
+                                fontSize = 13.sp,
+                                color = Color(0xFF4A4450),
+                            )
+                        }
+                    }
+                }
+            } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 val btnColors = ButtonDefaults.buttonColors(containerColor = Maroon)
+                AssignmentStatusLine(order)
                 when (order.status) {
                     "placed" -> {
                         Button(enabled = !busy && !awaitingPayment, onClick = { onAction("accept") }, colors = btnColors) { Text("Accept") }
@@ -1884,6 +2647,23 @@ private fun PartnerOrderCard(
                     "on_the_way" -> Button(enabled = !busy, onClick = { onAction("delivered") }, colors = btnColors) { Text("Mark delivered") }
                 }
             }
+            }
+            if (order.status !in listOf("cancelled", "rejected")) {
+                TextButton(onClick = { showChat = true }) {
+                    FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Maroon, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Chat", fontWeight = FontWeight.Bold, color = Maroon)
+                }
+                // P5: partners always use THIS order's thread (their sub-order
+                // thread for parents) — never the shared parent delivery thread.
+                OrderChatDialog(
+                    targetId = if (showChat) order.id else null,
+                    orderCode = order.orderCode,
+                    onDismiss = { showChat = false },
+                    note = "Private thread with the customer for this order.",
+                    isActive = isActive,
+                )
+            }
             if (order.status == "placed" && awaitingPayment) {
                 Text("Waiting for admin to verify the customer's ${order.paymentMethod.uppercase()} payment.", fontSize = 13.sp)
             }
@@ -1901,7 +2681,7 @@ private fun couponSummaryText(coupon: PartnerCoupon): String {
 }
 
 @Composable
-private fun FormTextField(
+internal fun FormTextField(
     label: String,
     value: String,
     onValue: (String) -> Unit,
@@ -1920,13 +2700,13 @@ private fun FormTextField(
             singleLine = singleLine,
             minLines = minLines,
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
         )
     }
 }
 
 @Composable
-private fun FormHeader(title: String, subtitle: String, onBack: () -> Unit) {
+internal fun FormHeader(title: String, subtitle: String, onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1960,6 +2740,7 @@ private fun MenuItemFormScreen(
     onGallery: () -> Unit,
     onCamera: () -> Unit,
     onRemoveImage: () -> Unit,
+    onFindImages: () -> Unit,
     regularPrice: String, onRegularPrice: (String) -> Unit,
     discountPrice: String, onDiscountPrice: (String) -> Unit,
     statusIndex: Int, onStatus: (Int) -> Unit,
@@ -1982,7 +2763,7 @@ private fun MenuItemFormScreen(
             onBack = onBack,
         )
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -2011,6 +2792,18 @@ private fun MenuItemFormScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                                    .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                    .clickable { onFindImages() }.padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color.White, size = 16.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Find Images", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                                }
+                            }
                             Box(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Maroon)
                                     .clickable { onGallery() }.padding(vertical = 11.dp),

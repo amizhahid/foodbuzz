@@ -98,9 +98,11 @@ export function computeTotals(input: {
   subtotalPoisha: number;
   deliveryFeePoisha: number;
   promo: PromoLike | null;
+  /** Subtotal the promo applies to (vendor-scoped promos in multi-vendor carts). */
+  promoBaseSubtotalPoisha?: number;
 }) {
   const promoResult = input.promo
-    ? computePromo(input.promo, input.subtotalPoisha, input.deliveryFeePoisha)
+    ? computePromo(input.promo, input.promoBaseSubtotalPoisha ?? input.subtotalPoisha, input.deliveryFeePoisha)
     : { applicable: false, itemDiscountPoisha: 0, feeWaivedPoisha: 0 };
   const discountPoisha = promoResult.itemDiscountPoisha + promoResult.feeWaivedPoisha;
   const deliveryFeeCharged = input.deliveryFeePoisha - promoResult.feeWaivedPoisha;

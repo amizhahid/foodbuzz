@@ -294,3 +294,27 @@ input:focus, select:focus, textarea:focus { outline-color: rgba(199,154,69,.32);
 /* Tables stay usable on phones via horizontal scroll inside cards. */
 .table-scroll { overflow-x: auto; }
 .table-scroll table { min-width: 640px; }
+
+.support-layout {
+  display: grid; gap: 16px; margin-top: 14px; overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.4fr);
+}
+.support-tickets {
+  display: grid; gap: 8px; align-content: start;
+  max-height: 70vh; overflow-y: auto; padding: 4px;
+}
+.support-tickets button, .routing-option { text-align: left; padding: 12px; overflow-wrap: anywhere; }
+.support-tickets button[aria-pressed="true"], .routing-option[aria-pressed="true"] {
+  background: var(--accent-soft); color: var(--text); border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.support-layout :is(label, select, input) { min-width: 0; max-width: 100%; }
+.support-messages {
+  display: grid; gap: 8px; padding: 8px; background: var(--bg);
+  max-height: 260px; overflow-y: auto; border-radius: 10px;
+}
+.support-messages > div { padding: 10px; background: white; border-radius: 8px; }
+@media (max-width: 860px) {
+  .support-layout { grid-template-columns: minmax(0, 1fr); }
+  .support-tickets { max-height: 30vh; }
+}

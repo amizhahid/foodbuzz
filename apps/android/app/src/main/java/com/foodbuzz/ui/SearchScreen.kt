@@ -59,6 +59,8 @@ private val POPULAR_RESTAURANT_SEARCHES = listOf("biryani", "burger", "pizza", "
 private val POPULAR_SHOP_SEARCHES = listOf("chips", "biscuit", "coffee", "drinks", "snacks")
 
 /** Search tab (foodpanda-style): cuisines, featured, popular searches, results. */
+private val SearchThumbBrush = Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))
+
 @Composable
 fun SearchScreen(
     onOpenRestaurant: (RestaurantSummary) -> Unit,
@@ -108,7 +110,7 @@ fun SearchScreen(
                 lastSearchKey = key
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Search failed"
             } finally {
                 loading = false
@@ -188,7 +190,7 @@ fun SearchScreen(
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { doSearch(query) }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester).bringFocusedIntoView(),
                 )
                     Spacer(Modifier.height(14.dp))
                 }
@@ -251,10 +253,9 @@ fun SearchScreen(
 
         LazyColumn(
             state = listState,
-            // No imePadding here: the activity window is adjustResize, so the
-            // window already shrinks for the keyboard and weight(1f) fills
-            // exactly the space above it. Padding again for IME insets would
-            // double-count the keyboard height and leave a blank block.
+            // No imePadding here: IME insets are consumed once at the activity
+            // root (MainActivity), so weight(1f) fills exactly the space above
+            // the keyboard. Padding again here would double-count.
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -443,13 +444,14 @@ fun SearchScreen(
                                             ) {
                                                 Box(
                                                     modifier = Modifier.fillMaxWidth().height(92.dp)
-                                                        .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                                        .background(SearchThumbBrush),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 48.dp)
-                                                    if (!restaurant.imageUrl.isNullOrBlank()) {
+                                                    val cardUrl = com.foodbuzz.data.ApiClient.shopCoverImageUrl(restaurant)
+                                                    if (!cardUrl.isNullOrBlank()) {
                                                         AsyncImage(
-                                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
+                                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(cardUrl),
                                                             contentDescription = restaurant.name,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize(),
@@ -576,13 +578,14 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
     ) {
         Box(
             modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
-                .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                .background(SearchThumbBrush),
             contentAlignment = Alignment.Center,
         ) {
             FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 32.dp)
-            if (!restaurant.imageUrl.isNullOrBlank()) {
+            val thumbUrl = com.foodbuzz.data.ApiClient.shopLogoImageUrl(restaurant)
+            if (!thumbUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
+                    model = com.foodbuzz.data.ApiClient.absoluteImageUrl(thumbUrl),
                     contentDescription = restaurant.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),

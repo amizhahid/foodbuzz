@@ -64,6 +64,9 @@ fun FoodBuzzProfileSettings(
     onProfileChanged: () -> Unit = {},
     modifier: Modifier = Modifier,
     showHeader: Boolean = true,
+    // Partner (restaurant/grocery) settings hide the admin-oriented
+    // Verification section; customer/admin surfaces keep the default.
+    showVerification: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -87,7 +90,7 @@ fun FoodBuzzProfileSettings(
                 block()
                 status = success
                 onProfileChanged()
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Something went wrong"
             } finally {
                 busy = false
@@ -378,7 +381,7 @@ fun FoodBuzzProfileSettings(
         }
 
         // ── Verification management (authorized admins) ───────────────
-        if (profile.canManageVerification) {
+        if (showVerification && profile.canManageVerification) {
             SettingsCard {
                 SectionHeading(FoodBuzzIcons.Shield, "Verification")
                 Text(

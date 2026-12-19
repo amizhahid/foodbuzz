@@ -69,6 +69,8 @@ import com.foodbuzz.data.CartItem
 import com.foodbuzz.data.MenuData
 import com.foodbuzz.data.MenuItem
 import com.foodbuzz.data.ReviewsData
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 private data class PendingAdd(
@@ -86,6 +88,69 @@ private enum class RestaurantTab { Menu, Offers, Reviews, Info }
  * tabs, category chips, item rows with quantity steppers tied to the real
  * cart, and a sticky View-cart bar.
  */
+
+/**
+ * Builds menu detail sections from parsed menu data: global categories first
+ * (in global order), then deactivated-global leftovers by their payload name,
+ * then restaurant-local categories, then uncategorized items under "Popular".
+ * Only non-empty sections are returned, so category chips derived from the
+ * sections never show empty filters.
+ *
+ * Ids are normalized defensively: org.json can surface JSON-null as the
+ * literal string "null" through optString parse paths, and such values must
+ * count as absent — an item with no global assignment must fall through to
+ * its local category, never collapse into an "Other" bucket.
+ */
+internal fun menuSections(
+    items: List<com.foodbuzz.data.MenuItem>,
+    categories: List<com.foodbuzz.data.MenuCategory>,
+    globalCategories: List<com.foodbuzz.data.GlobalCategory>,
+): List<Pair<String, List<com.foodbuzz.data.MenuItem>>> {
+    fun cleanTitle(raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+    fun normId(raw: String?): String? =
+        raw?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("undefined", ignoreCase = true)
+        }
+
+    return buildList {
+        val assignedGlobalIds = mutableSetOf<String>()
+        for (global in globalCategories) {
+            val gid = normId(global.id) ?: continue
+            val group = items.filter { normId(it.globalCategoryId) == gid }
+            if (group.isNotEmpty()) {
+                add((cleanTitle(global.name) ?: "Other") to group)
+                assignedGlobalIds += group.map { it.id }
+            }
+        }
+        val leftoverGlobal = items.filter { normId(it.globalCategoryId) != null && it.id !in assignedGlobalIds }
+        for ((gName, group) in leftoverGlobal.groupBy { cleanTitle(it.globalCategoryName) ?: "Other" }) {
+            add(gName to group)
+        }
+        for (category in categories) {
+            val cid = normId(category.id) ?: continue
+            val group = items.filter { normId(it.globalCategoryId) == null && normId(it.categoryId) == cid }
+            if (group.isNotEmpty()) add((cleanTitle(category.name) ?: "Other") to group)
+        }
+        val knownIds = categories.mapNotNull { normId(it.id) }.toSet()
+        val other = items.filter {
+            normId(it.globalCategoryId) == null && (normId(it.categoryId) == null || normId(it.categoryId) !in knownIds)
+        }
+        if (other.isNotEmpty()) add("Popular" to other)
+    }
+}
+
+/** Sections visible under the selected category chip (null selection = All). */
+internal fun visibleMenuSections(
+    sections: List<Pair<String, List<com.foodbuzz.data.MenuItem>>>,
+    selectedCategory: String?,
+): List<Pair<String, List<com.foodbuzz.data.MenuItem>>> =
+    if (selectedCategory == null) sections else sections.filter { it.first == selectedCategory }
+
+// ── Restaurant / grocery shop detail ─────────────────────────────────────
+
+private val PromoFreeDeliveryBrush = Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+
 @Composable
 fun RestaurantScreen(
     restaurantId: String,
@@ -93,15 +158,19 @@ fun RestaurantScreen(
     onOpenCart: () -> Unit,
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
+    cartState: com.foodbuzz.data.CartState?,
+    onCartStateChange: (com.foodbuzz.data.CartState) -> Unit,
+    sync: CartQuantitySync,
 ) {
     var menu by remember { mutableStateOf<MenuData?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var cartCount by remember { mutableStateOf(0) }
-    var cartSubtotal by remember { mutableStateOf(0) }
-    var cartByMenuItem by remember { mutableStateOf<Map<String, CartItem>>(emptyMap()) }
+    val cartByMenuItem = remember(cartState) {
+        cartState?.items?.filter { it.isPlainLine() }?.associateBy { it.menuItemId } ?: emptyMap()
+    }
     var isFavourite by remember { mutableStateOf(false) }
     var favoriteFoodIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var savingFavorite by remember { mutableStateOf(false) }
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
     var restaurantCoupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -110,7 +179,7 @@ fun RestaurantScreen(
     var selectedTab by remember { mutableStateOf(RestaurantTab.Menu) }
     var reviewSort by remember { mutableStateOf("newest") }
     val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
-    val reviewsEnabled = !com.foodbuzz.BuildConfig.IS_NEXT || remoteConfig.feature("customer_reviews")
+    val reviewsEnabled = remoteConfig.feature("customer_reviews")
     LaunchedEffect(reviewsEnabled) {
         if (!reviewsEnabled && selectedTab == RestaurantTab.Reviews) selectedTab = RestaurantTab.Menu
     }
@@ -123,11 +192,21 @@ fun RestaurantScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    // Cart state + optimistic sync are shell-owned (see MainActivity):
+    // leaving this screen never cancels pending adds, and confirmed
+    // responses flow back through onCartStateChange.
     fun applyCart(cart: com.foodbuzz.data.CartState) {
-        cartCount = cart.itemCount
-        cartSubtotal = cart.subtotalPoisha
-        cartByMenuItem = cart.items.associateBy { it.menuItemId }
+        onCartStateChange(cart)
+        sync.noteConfirmed(cart)
     }
+
+    fun displayedQty(menuItemId: String): Int =
+        cartByMenuItem[menuItemId]?.let { sync.displayedQty(it) } ?: sync.optimisticAdds[menuItemId] ?: 0
+
+    val priceByMenuItemId = remember(menu?.items) { menu?.items?.associate { it.id to it.pricePoisha } ?: emptyMap() }
+    val tickerCount = cartState?.items.orEmpty().sumOf { sync.displayedQty(it) } + sync.optimisticAdds.values.sumOf { it }
+    val tickerSubtotal = cartState?.items.orEmpty().sumOf { sync.displayedQty(it) * it.unitPricePoisha } +
+        sync.optimisticAdds.entries.sumOf { (menuId, q) -> q * (priceByMenuItemId[menuId] ?: 0) }
 
     suspend fun performAdd(pending: PendingAdd) {
         try {
@@ -141,47 +220,50 @@ fun RestaurantScreen(
             } else {
                 error = friendlyError(e.code)
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't add item"
         }
     }
 
     fun addItem(item: MenuItem, qty: Int, note: String?, optionIds: List<String>) {
+        if (optionIds.isEmpty() && note.isNullOrBlank()) {
+            // Optimistic fast path (no modifier dialog): stepper/ticker
+            // update instantly; the POST coalesces in the sync controller.
+            error = null
+            val existing = cartByMenuItem[item.id]
+            if (existing != null) {
+                sync.setQty(existing.id, sync.displayedQty(existing) + qty)
+            } else {
+                sync.tapAdd(item.id, sync.optimisticAdds[item.id] ?: 0, qty)
+            }
+            return
+        }
         val pending = PendingAdd(item.id, qty, note, optionIds)
         scope.launch { performAdd(pending) }
     }
 
     fun changeQty(item: MenuItem, delta: Int) {
+        error = null
         val existing = cartByMenuItem[item.id]
-        scope.launch {
-            error = null
-            try {
-                val cart = if (existing == null) {
-                    if (delta > 0) ApiClient.addToCart(item.id, delta, null, emptyList())
-                    else ApiClient.fetchCart()
-                } else {
-                    ApiClient.patchCartItem(existing.id, existing.qty + delta)
-                }
-                applyCart(cart)
-            } catch (e: ApiException) {
-                if (e.code == "cart_has_other_restaurant") {
-                    pendingAdd = PendingAdd(item.id, delta, null, emptyList())
-                } else {
-                    error = friendlyError(e.code)
-                }
-            } catch (e: Exception) {
-                error = e.message ?: "Couldn't update cart"
-            }
+        if (existing != null) {
+            sync.tap(existing.id, sync.displayedQty(existing), delta)
+        } else {
+            sync.tapAdd(item.id, sync.optimisticAdds[item.id] ?: 0, delta)
         }
     }
 
     fun toggleFoodFavorite(item: MenuItem) {
+        if (savingFavorite) return
+        savingFavorite = true
+        val type = if (menu?.restaurant?.businessType == "grocery") "grocery" else "food"
         scope.launch {
             try {
-                if (item.id in favoriteFoodIds) ApiClient.removeProductFavorite("food",item.id)
-                else ApiClient.addProductFavorite("food",item.id)
+                if (item.id in favoriteFoodIds) ApiClient.removeProductFavorite(type, item.id)
+                else ApiClient.addProductFavorite(type, item.id)
                 favoriteFoodIds = if (item.id in favoriteFoodIds) favoriteFoodIds - item.id else favoriteFoodIds + item.id
-            } catch (e: Exception) { error = e.message ?: "Couldn't update favourite" }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { status = e.message ?: "Couldn't update favourite" }
+            finally { savingFavorite = false }
         }
     }
 
@@ -197,7 +279,7 @@ fun RestaurantScreen(
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update favourite"
             }
         }
@@ -221,18 +303,32 @@ fun RestaurantScreen(
     LaunchedEffect(Unit) {
         try {
             menu = ApiClient.fetchMenu(restaurantId)
-            runCatching { reviewsData = ApiClient.fetchRestaurantReviews(restaurantId) }
-            runCatching { restaurantCoupons = ApiClient.fetchRestaurantCoupons(restaurantId) }
+            // Reviews/coupons are below-fold data: fetch concurrently
+            // instead of sequentially behind the menu response.
+            val (reviews, coupons) = coroutineScope {
+                val reviewsD = async { runCatching { ApiClient.fetchRestaurantReviews(restaurantId) }.getOrNull() }
+                val couponsD = async { runCatching { ApiClient.fetchRestaurantCoupons(restaurantId) }.getOrNull() }
+                reviewsD.await() to couponsD.await()
+            }
+            reviewsData = reviews
+            restaurantCoupons = coupons ?: emptyList()
         } catch (e: ApiException) {
             error = friendlyError(e.code)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load menu"
         } finally {
             loading = false
         }
-        runCatching {
-            applyCart(ApiClient.fetchCart())
-            isFavourite = ApiClient.fetchFavourites().any { it.id == restaurantId }
+    }
+
+    LaunchedEffect(restaurantId, savingFavorite) {
+        if (!savingFavorite) {
+            try {
+                val saved = ApiClient.fetchUnifiedFavorites()
+                isFavourite = saved.restaurants.any { it.id == restaurantId }
+                favoriteFoodIds = (saved.food + saved.grocery).map { it.id }.toSet()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { status = "Couldn't refresh favourites" }
         }
     }
 
@@ -278,9 +374,10 @@ fun RestaurantScreen(
                 // Illustration fallback stays behind the photo (slow/failed loads never go blank).
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 32.dp)
             }
-            if (!restaurant?.imageUrl.isNullOrBlank()) {
+            val coverUrl = restaurant?.let { ApiClient.shopCoverImageUrl(it) }
+            if (!coverUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = ApiClient.absoluteImageUrl(restaurant?.coverUrl ?: restaurant?.imageUrl),
+                    model = ApiClient.absoluteImageUrl(coverUrl),
                     contentDescription = restaurant?.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -331,6 +428,15 @@ fun RestaurantScreen(
                             fontWeight = FontWeight.ExtraBold,
                             color = PandaPinkDark,
                         )
+                        val avatarUrl = restaurant?.let { ApiClient.shopLogoImageUrl(it) }
+                        if (!avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ApiClient.absoluteImageUrl(avatarUrl),
+                                contentDescription = restaurant?.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                            )
+                        }
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -483,47 +589,11 @@ fun RestaurantScreen(
                 menu == null -> Text("Menu unavailable.")
                 else -> {
                     val data = menu!!
-                    val sections = buildList {
-                        // Global categories first (shared definitions, global order);
-                        // items with a global assignment group there even if the
-                        // global was later deactivated (name comes from the payload).
-                        val assignedGlobalIds = mutableSetOf<String>()
-                        fun cleanTitle(raw: String?): String? =
-                            raw?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-                        for (global in data.globalCategories) {
-                            val items = data.items.filter { it.globalCategoryId == global.id }
-                            if (items.isNotEmpty()) {
-                                add((cleanTitle(global.name) ?: "Other") to items)
-                                assignedGlobalIds += items.map { it.id }
-                            }
-                        }
-                        val leftoverGlobal = data.items.filter {
-                            it.globalCategoryId != null && it.id !in assignedGlobalIds
-                        }
-                        for ((gName, items) in leftoverGlobal.groupBy { cleanTitle(it.globalCategoryName) ?: "Other" }) {
-                            add(gName to items)
-                        }
-                        // Restaurant-specific custom categories (no global equivalent).
-                        for (category in data.categories) {
-                            val items = data.items.filter {
-                                it.globalCategoryId == null && it.categoryId == category.id
-                            }
-                            if (items.isNotEmpty()) add((cleanTitle(category.name) ?: "Other") to items)
-                        }
-                        val knownIds = data.categories.map { it.id }.toSet()
-                        val other = data.items.filter {
-                            it.globalCategoryId == null && (it.categoryId == null || it.categoryId !in knownIds)
-                        }
-                        if (other.isNotEmpty()) add("Popular" to other)
-                    }
+                    val sections = menuSections(data.items, data.categories, data.globalCategories)
 
                     when (selectedTab) {
                         RestaurantTab.Menu -> Column(modifier = Modifier.weight(1f)) {
-                            val visibleSections = if (selectedCategory == null) {
-                                sections
-                            } else {
-                                sections.filter { it.first == selectedCategory }
-                            }
+                            val visibleSections = visibleMenuSections(sections, selectedCategory)
                             val recommended = visibleSections.flatMap { it.second }.filter { it.isFeatured }
                             val onAddItem: (MenuItem) -> Unit = { clicked ->
                                 status = null
@@ -550,7 +620,7 @@ fun RestaurantScreen(
                                         },
                                     )
                                 }
-                                items(sections, key = { it.first }) { (title, _) ->
+                                items(sections, key = { section -> section.first + "|" + (section.second.firstOrNull()?.id ?: "") }) { (title, _) ->
                                     CategoryPill(
                                         label = title,
                                         selected = selectedCategory == title,
@@ -576,7 +646,7 @@ fun RestaurantScreen(
                                         items(recommended.chunked(2), key = { rowItems -> "rec-" + rowItems.first().id }) { pair ->
                                             MenuGridRow(
                                                 items = pair,
-                                                cartByMenuItem = cartByMenuItem,
+                                                qtyFor = { displayedQty(it) },
                                                 onAddItem = onAddItem,
                                                 onIncrement = { changeQty(it, 1) },
                                                 onDecrement = { changeQty(it, -1) },
@@ -588,7 +658,7 @@ fun RestaurantScreen(
                                         items(recommended, key = { "rec-" + it.id }) { item ->
                                             MenuItemRow(
                                                 item = item,
-                                                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                                                cartQty = displayedQty(item.id),
                                                 onAdd = { onAddItem(item) },
                                                 onIncrement = { changeQty(item, 1) },
                                                 onDecrement = { changeQty(item, -1) },
@@ -608,7 +678,7 @@ fun RestaurantScreen(
                                         items(sectionItems.chunked(2), key = { rowItems -> "$title-" + rowItems.first().id }) { pair ->
                                             MenuGridRow(
                                                 items = pair,
-                                                cartByMenuItem = cartByMenuItem,
+                                                qtyFor = { displayedQty(it) },
                                                 onAddItem = onAddItem,
                                                 onIncrement = { changeQty(it, 1) },
                                                 onDecrement = { changeQty(it, -1) },
@@ -620,7 +690,7 @@ fun RestaurantScreen(
                                         items(sectionItems, key = { it.id }) { item ->
                                             MenuItemRow(
                                                 item = item,
-                                                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                                                cartQty = displayedQty(item.id),
                                                 onAdd = { onAddItem(item) },
                                                 onIncrement = { changeQty(item, 1) },
                                                 onDecrement = { changeQty(item, -1) },
@@ -663,7 +733,7 @@ fun RestaurantScreen(
                                                         .width(208.dp)
                                                         .clip(RoundedCornerShape(18.dp))
                                                         .background(
-                                                            if (coupon.type == "free_delivery") Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+                                                            if (coupon.type == "free_delivery") PromoFreeDeliveryBrush
                                                             else MaroonGradient,
                                                         )
                                                         .clickable { copyCouponCode(coupon.code) }
@@ -755,7 +825,7 @@ fun RestaurantScreen(
             }
         }
 
-        if (cartSubtotal > 0) {
+        if (tickerSubtotal > 0) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -770,7 +840,7 @@ fun RestaurantScreen(
                     FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color(0xFF390014), size = 21.dp)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "View Cart ($cartCount)  •  ${formatTaka(cartSubtotal)}",
+                        "View Cart ($tickerCount)  •  ${formatTaka(tickerSubtotal)}",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp,
                         color = Color(0xFF390014),
@@ -808,7 +878,7 @@ fun RestaurantScreen(
                         refreshReviews()
                     } catch (e: ApiException) {
                         error = reviewErrorText(e.code)
-                    } catch (e: Exception) {
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                         error = e.message ?: "Couldn't submit review"
                     }
                 }
@@ -831,7 +901,7 @@ fun RestaurantScreen(
                         refreshReviews()
                     } catch (e: ApiException) {
                         error = reviewErrorText(e.code)
-                    } catch (e: Exception) {
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                         error = e.message ?: "Couldn't update review"
                     }
                 }
@@ -852,7 +922,7 @@ fun RestaurantScreen(
                             ApiClient.deleteOwnReview(review.id)
                             status = "Review deleted"
                             refreshReviews()
-                        } catch (e: Exception) {
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                             error = e.message ?: "Couldn't delete review"
                         }
                     }
@@ -946,7 +1016,6 @@ private fun MenuItemRow(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(item.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (isFavorite) "♥ Saved" else "♡ Save", color = Color(0xFFB32650), fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleFavorite))
                 Text(if (isFavorite) "♥ Saved" else "♡ Save", color = Color(0xFFB32650), fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleFavorite))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -1113,7 +1182,6 @@ private fun MenuItemGridCard(
                     )
                 }
                 Text(if (isFavorite) "♥" else "♡", color = Color(0xFFB32650), fontSize = 23.sp, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).clip(CircleShape).background(Color.White).clickable(onClick = onToggleFavorite).padding(horizontal = 8.dp, vertical = 3.dp))
-                Text(if (isFavorite) "♥" else "♡", color = Color(0xFFB32650), fontSize = 23.sp, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).clip(CircleShape).background(Color.White).clickable(onClick = onToggleFavorite).padding(horizontal = 8.dp, vertical = 3.dp))
                 if (item.isFeatured) {
                     Box(
                         modifier = Modifier
@@ -1197,7 +1265,7 @@ private fun MenuItemGridCard(
 @Composable
 private fun MenuGridRow(
     items: List<MenuItem>,
-    cartByMenuItem: Map<String, CartItem>,
+    qtyFor: (String) -> Int,
     onAddItem: (MenuItem) -> Unit,
     onIncrement: (MenuItem) -> Unit,
     onDecrement: (MenuItem) -> Unit,
@@ -1208,7 +1276,7 @@ private fun MenuGridRow(
         items.forEach { item ->
             MenuItemGridCard(
                 item = item,
-                cartQty = cartByMenuItem[item.id]?.qty ?: 0,
+                cartQty = qtyFor(item.id),
                 modifier = Modifier.weight(1f),
                 onAdd = { onAddItem(item) },
                 onIncrement = { onIncrement(item) },
@@ -1287,7 +1355,7 @@ internal fun ModifierDialog(
                     onValueChange = { note = it },
                     label = { Text("Note (optional)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
                 if (!selectionValid) {
                     Spacer(Modifier.height(8.dp))

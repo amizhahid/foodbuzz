@@ -1,6 +1,15 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.data.ApiException
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Offset
@@ -75,6 +84,7 @@ fun paymentStatusLabel(status: String): String = when (status) {
     "pending_verification" -> "bKash/Nagad payment under verification"
     "paid" -> "Paid"
     "refunded" -> "Refunded"
+    "refund_due" -> "Refund due"
     else -> status
 }
 
@@ -83,6 +93,48 @@ fun ErrorText(message: String?) {
     if (!message.isNullOrBlank()) {
         Text(text = friendlyError(message))
     }
+}
+
+/**
+ * User-facing message for any thrown error: API codes map through
+ * [friendlyError]; transient network failures (DNS resolution, timeouts,
+ * connection resets) become one calm sentence — raw exception text such as
+ * "Unable to resolve host …" is never shown to users.
+ */
+fun friendlyNetworkError(e: Throwable): String = when (e) {
+    is ApiException -> friendlyError(e.code)
+    is java.net.UnknownHostException,
+    is java.net.SocketTimeoutException,
+    is java.io.IOException ->
+        "Couldn't reach the server — check your connection and try again."
+    else -> e.message?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        ?: "Something went wrong. Please try again."
+}
+
+/**
+ * IME strategy (app-wide, see MainActivity): IME insets are consumed exactly
+ * once at the root (imePadding on the activity Surface), shrinking every
+ * screen's viewport above the keyboard. Apply this to text fields so the
+ * focused field scrolls into that visible area (bring-into-view in
+ * LazyColumn/verticalScroll parents). Never add per-screen imePadding
+ * (double-counts keyboard height into a blank block).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.bringFocusedIntoView(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    return this
+        .bringIntoViewRequester(requester)
+        .onFocusEvent { state ->
+            if (state.isFocused) {
+                scope.launch {
+                    // Let the IME-driven resize settle before measuring.
+                    delay(120)
+                    runCatching { requester.bringIntoView() }
+                }
+            }
+        }
 }
 
 fun friendlyError(code: String): String = when (code) {
@@ -104,6 +156,19 @@ fun friendlyError(code: String): String = when (code) {
     "category_not_empty" -> "This category still has items. Move or delete them first."
     "expiry_must_be_after_start" -> "Expiry date must be after the start date."
     "promo_min_order_not_met" -> "Order doesn't meet the minimum for this promo."
+    "insufficient_wallet_balance" -> "Insufficient wallet balance for this order. Choose another payment method."
+    "wallet_idempotency_key_required" -> "Wallet checkout couldn't be verified. Please try again."
+    "wallet_reservation_expired" -> "Your wallet hold expired before the order was placed. Please retry; no wallet debit was made."
+    "wallet_reservation_consumed" -> "This wallet payment is already settled. Refresh your orders before trying again."
+    "active_subscription_exists" -> "You already have an active plan. Wait for it to expire before subscribing again."
+    "no_active_membership" -> "This needs an active FoodBuzz Plus or Pro membership."
+    "benefit_not_configured" -> "This benefit isn't configured for your plan right now."
+    "voucher_not_found" -> "We couldn't find that membership voucher code. Check the code and try again."
+    "voucher_already_used" -> "That membership voucher has already been used."
+    "voucher_expired" -> "That membership voucher has expired."
+    "voucher_min_order_not_met" -> "This voucher needs a higher order total at participating stores."
+    "voucher_no_eligible_items" -> "This voucher only works at participating stores in your cart."
+    "voucher_promo_conflict" -> "Use either a promo code or a membership voucher on an order, not both together."
     "cart_empty" -> "Your cart is empty."
     "item_unavailable" -> "That item is no longer available."
     "unauthorized" -> "Session expired — please sign in again."
@@ -112,6 +177,13 @@ fun friendlyError(code: String): String = when (code) {
     "active_orders_exist" -> "This business has active orders — complete or cancel them first."
     "confirmation_name_mismatch" -> "Typed name doesn't match the business name."
     "already_deleted" -> "This business was already deleted."
+    "image_search_not_configured" -> "Image search isn't set up yet — upload a photo instead."
+    "pixabay_rate_limited" -> "Image search is busy right now — try again in a moment."
+    "pixabay_unavailable" -> "Image search is unavailable right now."
+    "pixabay_image_not_found" -> "That photo is no longer available."
+    "pixabay_image_unusable" -> "That photo couldn't be used — try another one."
+    "valid_search_query_required" -> "Enter at least 2 characters to search."
+    "valid_pixabay_id_required" -> "Pick a photo first."
     else -> code.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 

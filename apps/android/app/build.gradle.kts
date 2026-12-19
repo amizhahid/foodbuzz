@@ -1,4 +1,5 @@
 plugins {
+    id("app.cash.paparazzi") version "1.3.5"
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
@@ -43,9 +44,9 @@ android {
         buildConfigField("String", "FIREBASE_APP_ID", "\"${project.findProperty("firebase.app.id") ?: "placeholder"}\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${project.findProperty("firebase.project.id") ?: "placeholder"}\"")
         buildConfigField("String", "FIREBASE_GCM_SENDER_ID", "\"${project.findProperty("firebase.gcm.sender.id") ?: "placeholder"}\"")
-        // Variant identity fields (overridden by the "next" flavor below).
+        // Variant identity (overridden by the "next" flavor below). The
+        // former ENVIRONMENT field was never read by any code and is removed.
         buildConfigField("Boolean", "IS_NEXT", "false")
-        buildConfigField("String", "ENVIRONMENT", "\"default\"")
     }
 
     // Two independently installable applications from one codebase:
@@ -63,15 +64,13 @@ android {
         create("next") {
             dimension = "env"
             applicationId = "com.foodbuzz.next"
-            versionCode = 18
-            versionName = "0.18.0-next"
+            versionCode = 24
+            versionName = "0.24.0-next"
             // Staging ONLY: unconditional (a -Papi.base.url production value can never leak in).
             buildConfigField("String", "API_BASE_URL", "\"https://foodbuzz-api-staging.amiz.workers.dev/\"")
             buildConfigField("Boolean", "IS_NEXT", "true")
-            buildConfigField("String", "ENVIRONMENT", "\"staging\"")
-            // Owner direction (2026-12-11): Next presents as the main FoodBuzz app.
-            // Label change itself is native-fixed in installed builds and needs an approved APK.
-            resValue("string", "app_name", "FoodBuzz")
+            // App label/icon come from shared main resources ("FoodBuzz",
+            // burgundy background) — flavor parity (owner direction 2026-12-11).
         }
     }
 
@@ -134,6 +133,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.maplibre.android)
     implementation(libs.coil.compose)
+    testImplementation("app.cash.paparazzi:paparazzi:1.3.5")
+    testImplementation("junit:junit:4.13.2")
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     debugImplementation("androidx.compose.ui:ui-tooling")
@@ -143,10 +144,23 @@ dependencies {
 // FOODBUZZ_PROD_* credentials must never fall back to debug or unsigned
 // signing. Debug/staging tasks are unaffected. See
 // docs/production-signing-setup.md.
+// Parity audit hardening: a STANDARD (Current) release must never target
+// the staging API. Next is staging-pinned by design (flavor config AND
+// ApiClient.baseUrl()), so this guard only fires for StandardRelease
+// tasks built with a staging -Papi.base.url.
 gradle.taskGraph.whenReady {
     val releaseBuildTasks = allTasks.filter {
         (it.name.startsWith("assemble") || it.name.startsWith("bundle")) &&
             it.name.contains("Release", ignoreCase = true)
+    }
+    val standardReleaseTasks = releaseBuildTasks.filter { it.name.contains("Standard", ignoreCase = true) }
+    val apiBaseUrlProp = project.findProperty("api.base.url")?.toString() ?: ""
+    if (standardReleaseTasks.isNotEmpty() && apiBaseUrlProp.contains("staging")) {
+        throw GradleException(
+            "Refusing to build a Standard (production) release targeted at the staging API " +
+                "(api.base.url=$apiBaseUrlProp). Build Current releases with the production URL; " +
+                "staging testing belongs to the Next flavor / debug builds.",
+        )
     }
     val hasProdCreds = !System.getenv("FOODBUZZ_PROD_KEYSTORE_FILE").isNullOrBlank() &&
         !System.getenv("FOODBUZZ_PROD_STORE_PASSWORD").isNullOrBlank() &&

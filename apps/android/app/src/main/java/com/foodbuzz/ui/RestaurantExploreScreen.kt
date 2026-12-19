@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -118,7 +117,7 @@ fun RestaurantExploreScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var showFilters by remember { mutableStateOf(false) }
     val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
-    val filtersEnabled = !com.foodbuzz.BuildConfig.IS_NEXT || remoteConfig.feature("explore_filters")
+    val filtersEnabled = remoteConfig.feature("explore_filters")
     var filterVersion by remember { mutableStateOf(0) }
 
     LaunchedEffect(presetSort) {
@@ -147,7 +146,7 @@ fun RestaurantExploreScreen(
                 if (page.cuisines.isNotEmpty()) cuisines = page.cuisines
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't load restaurants"
             } finally {
                 loading = false
@@ -271,7 +270,7 @@ fun RestaurantExploreScreen(
             }
             else -> LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -455,7 +454,7 @@ internal fun RestaurantListCard(
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 56.dp)
                 AsyncImage(
                     model = ApiClient.absoluteImageUrl(
-                        if (BuildConfig.IS_NEXT) restaurant.imageUrl else (restaurant.coverUrl ?: restaurant.imageUrl),
+                        com.foodbuzz.data.ApiClient.shopCoverImageUrl(restaurant),
                     ),
                     contentDescription = restaurant.name,
                     contentScale = ContentScale.Crop,

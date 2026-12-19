@@ -9,6 +9,10 @@ import com.foodbuzz.ui.FoodBuzzBottomNavigation
 import com.foodbuzz.ui.ExploreFilterState
 import com.foodbuzz.ui.RestaurantExploreScreen
 import com.foodbuzz.ui.profile.ProfileRepository
+import com.foodbuzz.data.ApiException
+import com.foodbuzz.ui.CartQuantitySync
+import com.foodbuzz.ui.withOptimisticQtys
+import com.foodbuzz.ui.friendlyError
 import com.foodbuzz.ui.FoodBuzzIcon
 import com.foodbuzz.ui.FoodBuzzIcons
 import com.foodbuzz.ui.BrandGold
@@ -45,6 +49,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
@@ -137,7 +142,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
-private sealed interface CustomerScreen {
+internal sealed interface CustomerScreen {
     object Home : CustomerScreen
     data class Restaurant(val id: String, val name: String) : CustomerScreen
     object Cart : CustomerScreen
@@ -147,12 +152,41 @@ private sealed interface CustomerScreen {
     object Search : CustomerScreen
     object Grocery : CustomerScreen
     object Account : CustomerScreen
+    data class Support(val orderId: String? = null) : CustomerScreen
     object Addresses : CustomerScreen
+    object Wallet : CustomerScreen
+    object Rewards : CustomerScreen
+    object Pro : CustomerScreen
     object Favourites : CustomerScreen
     data class Explore(val presetSort: String = "") : CustomerScreen
 }
 
-private enum class Workspace { Picker, Customer, Rider, Partner, Admin }
+/**
+ * Customer back-stack transition for a forward `screen` change (call sites
+ * assign `screen` directly; CustomerShell derives history with this):
+ * tab roots reset to [Home, root], Home resets to [Home], detail screens
+ * push, and a post-checkout OrderDetail replaces Checkout with an
+ * Orders-based stack (so Back after ordering lands on Orders, not the
+ * now-empty checkout form). Pure + unit-tested (BackStackTest).
+ */
+internal fun customerBackStackAfter(
+    stack: List<CustomerScreen>,
+    next: CustomerScreen,
+): List<CustomerScreen> {
+    val cur = stack.lastOrNull() ?: CustomerScreen.Home
+    if (next == cur) return stack
+    return when {
+        next == CustomerScreen.Home -> listOf(CustomerScreen.Home)
+        next is CustomerScreen.OrderDetail && cur is CustomerScreen.Checkout ->
+            listOf(CustomerScreen.Home, CustomerScreen.Orders, next)
+        next == CustomerScreen.Grocery || next == CustomerScreen.Search ||
+            next == CustomerScreen.Cart || next == CustomerScreen.Account ->
+            listOf(CustomerScreen.Home, next)
+        else -> stack + next
+    }
+}
+
+internal enum class Workspace { Picker, Customer, Rider, Partner, Admin }
 
 /**
  * One unified FoodBuzz app: after email-OTP login, the workspace picker shows
@@ -195,6 +229,17 @@ class MainActivity : ComponentActivity() {
         // navigation bar with light gesture icons. Content avoids the bars
         // via statusBarsPadding/navigationBarsPadding applied exactly once
         // at the shell level (UnifiedShell / LoginScreen / bottom bars).
+        //
+        // KEYBOARD STRATEGY (app-wide): targetSdk 35 edge-to-edge means the
+        // window does NOT auto-resize for the IME (adjustResize alone leaves
+        // content extending behind the keyboard — the registration bug).
+        // IME insets are consumed EXACTLY ONCE at the root Surface below via
+        // imePadding(), shrinking every screen's viewport above the keyboard
+        // consistently. Per-screen imePadding() is forbidden (double-counts
+        // into a blank block above the keyboard). Scroll containers +
+        // bringFocusedIntoView() (Common.kt) handle focused-field visibility
+        // inside the shrunk viewport. Status/nav paddings are separate insets
+        // and stay as they are.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#390014")),
@@ -204,7 +249,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = FoodBuzzColors, shapes = FoodBuzzShapes) {
                 Surface(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().imePadding(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     // Restore a persisted session (if any) as the initial state,
@@ -233,6 +278,7 @@ class MainActivity : ComponentActivity() {
                         scope.launch {
                             runCatching { ApiClient.logout() }
                             sessionStore.clear()
+                            com.foodbuzz.data.DeliveryLocationStore.resetForAccountChange()
                             ProfileRepository.clear()
                             session = null
                         }
@@ -299,20 +345,30 @@ private val Modifier.hiddenPreserved: Modifier
 
 @Composable
 private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
-    var workspace by remember { mutableStateOf(Workspace.Picker) }
+    // Pure customer sessions (role known synchronously from login) land in
+    // Customer immediately — capability probes still run in the background
+    // and light up workspace switching when they resolve. Other roles keep
+    // the probe-gated picker.
+    var workspace by remember {
+        mutableStateOf(if (session.role == "customer") Workspace.Customer else Workspace.Picker)
+    }
     var hasRider by remember { mutableStateOf(false) }
     var hasPartner by remember { mutableStateOf(false) }
     var isAdmin by remember { mutableStateOf(session.role == "admin") }
-    var probing by remember { mutableStateOf(true) }
+    var probing by remember { mutableStateOf(session.role != "customer") }
 
     LaunchedEffect(session.email) {
+        // Background role refresh for the picker (admin flag) — never gates
+        // first landing; session.role already carries it from login.
+        launch {
+            runCatching { ApiClient.fetchMe() }
+                .onSuccess { me -> if (me.role.isNotBlank()) isAdmin = me.role == "admin" }
+        }
         // Capability probes are independent — run concurrently (one round-trip
-        // of latency instead of three) before showing the picker/destination.
+        // of latency instead of two) before showing the picker/destination.
         coroutineScope {
-            val meD = async { runCatching { ApiClient.fetchMe() } }
             val riderD = async { runCatching { ApiClient.fetchRiderMe() } }
             val partnerD = async { runCatching { ApiClient.fetchPartnerRestaurant() } }
-            meD.await().onSuccess { me -> if (me.role.isNotBlank()) isAdmin = me.role == "admin" }
             hasRider = riderD.await().isSuccess
             hasPartner = partnerD.await().isSuccess
         }
@@ -366,6 +422,7 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
                 email = session.email,
                 onLogout = onLogout,
                 onSwitchWorkspace = backToPicker,
+                isActive = active,
             )
             Workspace.Picker -> Unit
         }
@@ -431,7 +488,7 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
 }
 
 @Composable
-private fun WorkspacePicker(
+internal fun WorkspacePicker(
     email: String,
     probing: Boolean,
     hasRider: Boolean,
@@ -571,32 +628,41 @@ private fun WorkspacePicker(
                         subtitle = "Browse restaurants, add to cart and track your order live.",
                         onClick = { onOpen(Workspace.Customer) },
                     )
-                    Spacer(Modifier.height(14.dp))
-                    WorkspaceChoiceCard(
-                        iconRes = FoodBuzzIcons.Scooter,
-                        tileBackground = Color(0xFFE3DCFA),
-                        cardBackground = Color(0xFFF2EEFD),
-                        accent = Color(0xFFDDD2F7),
-                        illustrationRes = FoodBuzzIcons.Scooter,
-                        badgeRes = FoodBuzzIcons.Pin, badgeTint = Maroon,
-                        title = if (hasRider) "Deliver – Rider" else "Become a rider",
-                        subtitle = if (hasRider) "Assigned deliveries, navigation and track your earnings."
-                        else "Register your vehicle to start delivering",
-                        onClick = { onOpen(Workspace.Rider) },
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    WorkspaceChoiceCard(
-                        iconRes = FoodBuzzIcons.Store,
-                        tileBackground = Color(0xFFFFEDBE),
-                        cardBackground = Color(0xFFFFF8E8),
-                        accent = Color(0xFFFFECBB),
-                        illustrationRes = FoodBuzzIcons.Store,
-                        badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
-                        title = "Restaurant Partner",
-                        subtitle = if (hasPartner) "Manage orders, menu, earnings and restaurant settings."
-                        else "No restaurant linked to this account yet",
-                        onClick = { onOpen(Workspace.Partner) },
-                    )
+                    // Rider Panel: registered riders only (backend probe).
+                    // Never route non-riders here (no rider-registration upsell
+                    // from the picker).
+                    if (hasRider) {
+                        Spacer(Modifier.height(14.dp))
+                        WorkspaceChoiceCard(
+                            iconRes = FoodBuzzIcons.Scooter,
+                            tileBackground = Color(0xFFE3DCFA),
+                            cardBackground = Color(0xFFF2EEFD),
+                            accent = Color(0xFFDDD2F7),
+                            illustrationRes = FoodBuzzIcons.Scooter,
+                            badgeRes = FoodBuzzIcons.Pin, badgeTint = Maroon,
+                            title = "Rider Panel",
+                            subtitle = "Assigned deliveries, navigation and track your earnings.",
+                            onClick = { onOpen(Workspace.Rider) },
+                        )
+                    }
+                    // Business Partner: linked business owners only (backend
+                    // probe). The shared partner workspace routes to the
+                    // correct Restaurant/Grocery dashboard by business type.
+                    if (hasPartner) {
+                        Spacer(Modifier.height(14.dp))
+                        WorkspaceChoiceCard(
+                            iconRes = FoodBuzzIcons.Store,
+                            tileBackground = Color(0xFFFFEDBE),
+                            cardBackground = Color(0xFFFFF8E8),
+                            accent = Color(0xFFFFECBB),
+                            illustrationRes = FoodBuzzIcons.Store,
+                            badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
+                            title = "Business Partner",
+                            subtitle = "Restaurant / Grocery Shop",
+                            description = "Manage your restaurant or grocery shop, products, orders and earnings.",
+                            onClick = { onOpen(Workspace.Partner) },
+                        )
+                    }
                     if (isAdmin) {
                         Spacer(Modifier.height(14.dp))
                         WorkspaceChoiceCard(
@@ -645,6 +711,7 @@ private fun WorkspaceChoiceCard(
     badgeTint: Color,
     title: String,
     subtitle: String,
+    description: String? = null,
     onClick: () -> Unit,
 ) {
     Box(
@@ -679,6 +746,10 @@ private fun WorkspaceChoiceCard(
                 Text(title, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
                 Spacer(Modifier.height(3.dp))
                 Text(subtitle, fontSize = 13.5.sp, color = Color(0xFF6B6159), lineHeight = 19.sp)
+                if (description != null) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(description, fontSize = 13.5.sp, color = Color(0xFF6B6159), lineHeight = 19.sp)
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier
@@ -710,21 +781,84 @@ private fun CustomerShell(
     isActive: Boolean = true,
 ) {
     var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
+    // Back stack derived from forward `screen` changes (see
+    // customerBackStackAfter). System Back pops it; in-app back arrows keep
+    // their existing callbacks (they assign `screen`, which re-derives).
+    var backStack by remember { mutableStateOf(listOf<CustomerScreen>(CustomerScreen.Home)) }
+    LaunchedEffect(screen) {
+        backStack = customerBackStackAfter(backStack, screen)
+    }
     // Home search-bar handoff: (text, tick) consumed by SearchScreen on arrival.
     var searchHandoff by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var searchHandoffTick by remember { mutableStateOf(0) }
     // Tab-level screens stay composed once visited (see ScreenContent stack
     // below) so loaded data, scroll positions and filters survive navigation.
     var visitedScreens by remember { mutableStateOf(setOf<CustomerScreen>(CustomerScreen.Home)) }
-    var cartCount by remember { mutableStateOf(0) }
     var cartRefreshTick by remember { mutableStateOf(0) }
+    // Central cart state + sync (owned here, NOT per-screen): pending adds
+    // survive navigation between Home/Grocery/Detail/Cart, and every
+    // screen renders the same confirmed cart plus optimistic overlays.
+    // This fixes lost adds when a screen's composition scope cancelled
+    // its debounced writes mid-flight.
+    var confirmedCart by remember { mutableStateOf<com.foodbuzz.data.CartState?>(null) }
+    var cartOpError by remember { mutableStateOf<String?>(null) }
+    val cartScope = rememberCoroutineScope()
+    val cartSync = remember(cartScope) {
+        lateinit var self: CartQuantitySync
+        fun reconcileNow() {
+            cartScope.launch {
+                runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
+                    confirmedCart = fresh
+                    self.noteConfirmed(fresh)
+                }
+            }
+        }
+        self = CartQuantitySync(
+            scope = cartScope,
+            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
+            addQty = { menuItemId, delta, key -> ApiClient.addToCart(menuItemId, delta, null, emptyList(), key) },
+            onConfirmed = { server -> confirmedCart = server },
+            onError = { e ->
+                cartOpError = if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart"
+                reconcileNow()
+            },
+            onAddError = { _, _, e ->
+                cartOpError = if (e is ApiException && e.code == "cart_has_other_restaurant") {
+                    "Your cart has items from another restaurant. Start a new cart to add this item."
+                } else if (e is ApiException) {
+                    friendlyError(e.code)
+                } else {
+                    e.message ?: "Couldn't add item"
+                }
+                reconcileNow()
+            },
+        )
+        self
+    }
+    val cartToastContext = LocalContext.current
+    LaunchedEffect(cartOpError) {
+        cartOpError?.let { msg ->
+            android.widget.Toast.makeText(cartToastContext, msg, android.widget.Toast.LENGTH_LONG).show()
+            cartOpError = null
+        }
+    }
+    // Badge follows the DISPLAYED cart (confirmed + optimistic overlays),
+    // never a separately-fetched count.
+    val derivedCartCount = (confirmedCart?.withOptimisticQtys(cartSync.optimisticQty)?.itemCount ?: 0) +
+        cartSync.optimisticAdds.values.sumOf { it }
+    fun acceptCart(cart: com.foodbuzz.data.CartState) {
+        confirmedCart = cart
+        cartSync.noteConfirmed(cart)
+    }
     val exploreState = remember { ExploreFilterState() }
     val context = LocalContext.current
-    var showExplainer by remember {
-        mutableStateOf(
-            !context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
-                .getBoolean("loc_explained", false),
-        )
+    var showExplainer by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // Deferred off the first composition: SharedPreferences reads are
+        // synchronous disk I/O and must not block the first frame on
+        // budget storage. The explainer simply appears a frame later.
+        showExplainer = !context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
+            .getBoolean("loc_explained", false)
     }
     var showPromo by remember { mutableStateOf(true) }
     var promoCoupon by remember { mutableStateOf<HomeCoupon?>(null) }
@@ -735,7 +869,10 @@ private fun CustomerShell(
     val promoEligible = isActive && accountRole == "customer"
     LaunchedEffect(showPromo, promoEligible) {
         if (showPromo && promoEligible && promoCoupon == null) {
-            runCatching { promoCoupon = ApiClient.fetchHomeCoupons().firstOrNull { it.type == "percent" } ?: ApiClient.fetchHomeCoupons().firstOrNull() }
+            runCatching {
+                val coupons = ApiClient.fetchHomeCoupons()
+                promoCoupon = coupons.firstOrNull { it.type == "percent" } ?: coupons.firstOrNull()
+            }
         }
     }
     val locPermissionLauncher = rememberLauncherForActivityResult(
@@ -746,8 +883,10 @@ private fun CustomerShell(
         showExplainer = false
     }
 
-    LaunchedEffect(screen, cartRefreshTick) {
-        runCatching { cartCount = ApiClient.fetchCart().itemCount }
+    // Cart flushes before entering Checkout. Checkout does its own
+    // authoritative read, so the shell only needs the initial snapshot.
+    LaunchedEffect(Unit) {
+        runCatching { ApiClient.fetchCart() }.onSuccess(::acceptCart)
     }
 
     // Load the unified profile once so the shared header avatar (and later
@@ -769,11 +908,11 @@ private fun CustomerShell(
                     is CustomerScreen.Grocery -> 1
                     is CustomerScreen.Search -> 2
                     is CustomerScreen.Cart, is CustomerScreen.Checkout -> 3
-                    is CustomerScreen.Account, is CustomerScreen.Addresses,
+                    is CustomerScreen.Account, is CustomerScreen.Wallet, is CustomerScreen.Addresses, is CustomerScreen.Support,
                     is CustomerScreen.Orders, is CustomerScreen.OrderDetail, is CustomerScreen.Favourites -> 4
                     else -> 0
                 },
-                cartBadgeCount = cartCount,
+                cartBadgeCount = derivedCartCount,
                 onSelect = { idx ->
                     screen = when (idx) {
                         1 -> CustomerScreen.Grocery
@@ -788,19 +927,25 @@ private fun CustomerShell(
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
 
-    BackHandler(enabled = screen !is CustomerScreen.Home) {
-        screen = when (val s = screen) {
-            is CustomerScreen.Restaurant -> CustomerScreen.Home
-            is CustomerScreen.Cart -> CustomerScreen.Home
-            is CustomerScreen.Checkout -> CustomerScreen.Cart
-            is CustomerScreen.Orders -> CustomerScreen.Home
-            is CustomerScreen.OrderDetail -> CustomerScreen.Orders
-            is CustomerScreen.Favourites -> CustomerScreen.Account
-            else -> CustomerScreen.Home
-        }
+    // System Back for the customer workspace. Gated on isActive: visited
+    // workspaces stay composed (hidden preserved layers), and their handlers
+    // must never steal Back from the visible workspace's detail screens.
+    // Enabled only when this shell has somewhere to pop back to; at the
+    // workspace root ([Home] only) the system default (exit) applies.
+    // Dialogs registered later (promo popup etc.) win via LIFO ordering.
+    BackHandler(enabled = isActive && backStack.size > 1) {
+        val popped = backStack.dropLast(1)
+        backStack = popped
+        screen = popped.last()
     }
 
     if (showExplainer) {
+        // Explainer overlay dismisses on Back before any stack navigation.
+        BackHandler {
+            context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
+                .edit().putBoolean("loc_explained", true).apply()
+            showExplainer = false
+        }
         LocationExplainer(
             onContinue = {
                 if (com.foodbuzz.ui.hasLocationPermission(context)) {
@@ -841,7 +986,9 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
-            onCartChanged = { cartRefreshTick++ },
+            cartState = confirmedCart,
+            onCartStateChange = ::acceptCart,
+            cartSync = cartSync,
             isActive = active,
             onSearchSubmitted = { text ->
                 searchHandoffTick++
@@ -855,6 +1002,9 @@ private fun CustomerShell(
             onOpenCart = { screen = CustomerScreen.Cart },
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
+            cartState = confirmedCart,
+            onCartStateChange = { confirmedCart = it },
+            sync = cartSync,
         )
         is CustomerScreen.Cart -> CartScreen(
             onBack = { screen = CustomerScreen.Home },
@@ -864,15 +1014,27 @@ private fun CustomerShell(
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             isActive = active,
+            cartState = confirmedCart,
+            onCartStateChange = { confirmedCart = it },
+            sync = cartSync,
             cartRefreshTick = cartRefreshTick,
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
-            onOrderPlaced = { orderId -> screen = CustomerScreen.OrderDetail(orderId) },
+            onOrderPlaced = { orderId ->
+                confirmedCart = null
+                cartScope.launch { runCatching { ApiClient.fetchCart() }.onSuccess(::acceptCart) }
+                screen = CustomerScreen.OrderDetail(orderId)
+            },
+            onOpenOrders = { screen = CustomerScreen.Orders },
         )
         is CustomerScreen.Orders -> OrdersScreen(
             onBack = { screen = CustomerScreen.Home },
             onOpenOrder = { screen = CustomerScreen.OrderDetail(it) },
+            onOpenCart = { screen = CustomerScreen.Cart },
+            beforeReorder = { cartSync.flush() },
+            onCartConfirmed = ::acceptCart,
+            isActive = active,
         )
         is CustomerScreen.Search -> com.foodbuzz.ui.SearchScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
@@ -886,13 +1048,37 @@ private fun CustomerShell(
             onOpenCart = { screen = CustomerScreen.Cart },
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
+            onCartConfirmed = ::acceptCart,
+            isActive = active,
         )
         is CustomerScreen.Account -> com.foodbuzz.ui.AccountScreen(
             email = email,
+            isActive = active,
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenFavourites = { screen = CustomerScreen.Favourites },
             onOpenAddresses = { screen = CustomerScreen.Addresses },
             onLogout = onLogout,
+            onOpenWallet = { screen = CustomerScreen.Wallet },
+            onOpenRewards = { screen = CustomerScreen.Rewards },
+            onOpenPro = { screen = CustomerScreen.Pro },
+            onOpenSupport = { screen = CustomerScreen.Support() },
+        )
+        is CustomerScreen.Support -> com.foodbuzz.ui.SupportCenterScreen(
+            onBack = { screen = s.orderId?.let { CustomerScreen.OrderDetail(it) } ?: CustomerScreen.Account },
+            initialOrderId = s.orderId,
+        )
+        is CustomerScreen.Wallet -> com.foodbuzz.ui.WalletScreen(
+            onBack = { screen = CustomerScreen.Account },
+            onOpenLoyalty = { screen = CustomerScreen.Rewards },
+            onOpenPro = { screen = CustomerScreen.Pro },
+        )
+        is CustomerScreen.Rewards -> com.foodbuzz.ui.RewardsScreen(
+            onBack = { screen = CustomerScreen.Account },
+            onOpenWallet = { screen = CustomerScreen.Wallet },
+        )
+        is CustomerScreen.Pro -> com.foodbuzz.ui.ProScreen(
+            onBack = { screen = CustomerScreen.Account },
+            onOpenWallet = { screen = CustomerScreen.Wallet },
         )
         is CustomerScreen.Addresses -> com.foodbuzz.ui.AddressesScreen(
             onBack = { screen = CustomerScreen.Account },
@@ -901,7 +1087,8 @@ private fun CustomerShell(
             onBack = { screen = CustomerScreen.Account },
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             onOpenCart = { screen = CustomerScreen.Cart },
-            onCartChanged = { cartRefreshTick++ },
+            isActive = active,
+            onCartChanged = { acceptCart(it); cartRefreshTick++ },
         )
         is CustomerScreen.Explore -> RestaurantExploreScreen(
             state = exploreState,
@@ -914,6 +1101,11 @@ private fun CustomerShell(
             onBack = { screen = CustomerScreen.Orders },
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenCart = { screen = CustomerScreen.Cart },
+            onOpenSupport = { screen = CustomerScreen.Support(s.id) },
+            beforeReorder = { cartSync.flush() },
+            onCartConfirmed = ::acceptCart,
+            isActive = active,
         )
             }
         }

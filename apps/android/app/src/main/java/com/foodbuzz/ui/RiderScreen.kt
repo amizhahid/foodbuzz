@@ -15,12 +15,12 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +85,7 @@ import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 internal fun deviceLastLocation(context: Context): Pair<Double, Double>? {
     val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
@@ -152,6 +153,7 @@ fun RiderScreen(
     var todayDelivered by remember { mutableStateOf(0) }
     var todayCodPoisha by remember { mutableStateOf(0) }
     var selectedOrderId by remember { mutableStateOf<String?>(null) }
+    var selectedParentId by remember { mutableStateOf<String?>(null) }
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
     var tab by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -197,7 +199,7 @@ fun RiderScreen(
             } else {
                 error = friendlyError(e.code)
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: "Couldn't load rider profile"
         } finally {
             loading = false
@@ -209,10 +211,27 @@ fun RiderScreen(
             try {
                 val loc = if (hasPermission) deviceLastLocation(context) else null
                 rider = ApiClient.setRiderStatus(checked, loc?.first, loc?.second)
+                if (!checked && orders.none { it.status == "on_the_way" }) {
+                    RiderLocationService.stop(context)
+                }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update status"
+            }
+        }
+    }
+
+    // Availability mode: while online, keep dispatch freshness alive with
+    // periodic location pings (service), and re-post online status once
+    // when this dashboard (re)appears already-online so the backend kicks
+    // matching for orders placed while the rider looked stale/offline.
+    LaunchedEffect(rider?.isOnline) {
+        if (rider?.isOnline == true) {
+            if (hasPermission) {
+                RiderLocationService.startAvailability(context)
+                val loc = deviceLastLocation(context)
+                runCatching { ApiClient.setRiderStatus(true, loc?.first, loc?.second) }
             }
         }
     }
@@ -234,7 +253,7 @@ fun RiderScreen(
                     else -> friendlyError(e.code)
                 }
                 runCatching { offers = ApiClient.fetchRiderOffers() }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't respond to the offer"
             } finally {
                 respondingOfferId = null
@@ -243,15 +262,26 @@ fun RiderScreen(
     }
 
     // Hybrid assignment offers: fetch now + every 15s while this workspace is
-    // the active layer; the 1s ticks drive the countdown locally.
-    LaunchedEffect(rider?.id, isActive) {
+    // the active layer AND RESUMED (hidden preserved workspaces or a
+    // backgrounded app cancel the loop + any in-flight fetch); the 1s ticks
+    // drive the countdown locally.
+    val offerLifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(rider?.id, isActive, offerLifecycleOwner) {
         if (rider?.id == null || !isActive) return@LaunchedEffect
-        while (true) {
-            runCatching { offers = ApiClient.fetchRiderOffers() }
-            offerNowMs = System.currentTimeMillis()
-            repeat(15) {
-                delay(1000)
+        offerLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                try {
+                    offers = ApiClient.fetchRiderOffers()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Keep the current offer list; the next 15s tick retries.
+                }
                 offerNowMs = System.currentTimeMillis()
+                repeat(15) {
+                    delay(1000)
+                    offerNowMs = System.currentTimeMillis()
+                }
             }
         }
     }
@@ -261,6 +291,22 @@ fun RiderScreen(
         if (rider != null) loadOrders()
     }
 
+    // System Back for the rider workspace (active layer only), registered
+    // BEFORE the detail early-returns below: parent/single order detail
+    // first, then back to the Home tab; at the Home root Back follows the
+    // system default. Detail dialogs (location prompts) compose later and
+    // win via LIFO (they dismiss themselves first).
+    BackHandler(
+        enabled = isActive && (selectedParentId != null || selectedOrderId != null || tab != 0),
+    ) {
+        when {
+            selectedParentId != null -> selectedParentId = null
+            selectedOrderId != null -> selectedOrderId = null
+            else -> tab = 0
+        }
+    }
+
+    val selectedParent = selectedParentId
     val selectedId = selectedOrderId
     if (selectedId != null) {
         RiderOrderDetail(
@@ -295,6 +341,16 @@ fun RiderScreen(
         Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorText(error) }
 
         when {
+            selectedParent != null -> Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                RiderParentDetailScreen(
+                    parentId = selectedParent,
+                    onBack = {
+                        selectedParentId = null
+                        scope.launch { loadAll() }
+                    },
+                    isActive = isActive,
+                )
+            }
             loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 BrandLoader()
             }
@@ -313,7 +369,7 @@ fun RiderScreen(
                             onValueChange = { vehicleType = it },
                             label = { Text("Vehicle type") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
@@ -321,7 +377,7 @@ fun RiderScreen(
                             onValueChange = { vehicleNumber = it },
                             label = { Text("Vehicle number") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
                         Spacer(Modifier.height(12.dp))
                         Button(
@@ -334,7 +390,7 @@ fun RiderScreen(
                                         loadAll()
                                     } catch (e: ApiException) {
                                         error = friendlyError(e.code)
-                                    } catch (e: Exception) {
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                         error = e.message ?: "Registration failed"
                                     }
                                 }
@@ -444,8 +500,31 @@ fun RiderScreen(
                                         )
                                     }
                                     Text(offer.restaurantName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                    offer.pickupAddress?.takeIf { it.isNotBlank() }?.let {
-                                        Text("Pickup: $it", fontSize = 13.sp, color = Color(0xFF756B78))
+                                    val offerPickups = offer.pickups
+                                    if (offer.parentOrderId != null && !offerPickups.isNullOrEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            "Multi-store pickup · ${offerPickups.size} stores · one delivery",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Maroon,
+                                        )
+                                        offerPickups.forEachIndexed { pIndex, stop ->
+                                            Text(
+                                                "${(stop.pickupSequence ?: (pIndex + 1))}. ${stop.businessName}" +
+                                                    (stop.pickupAddress?.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""),
+                                                fontSize = 13.sp,
+                                                color = Color(0xFF24152A),
+                                            )
+                                            val stopItems = stop.items.joinToString(", ") { "${it.qty} × ${it.name}" }
+                                            if (stopItems.isNotBlank()) {
+                                                Text("    $stopItems", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                            }
+                                        }
+                                    } else {
+                                        offer.pickupAddress?.takeIf { it.isNotBlank() }?.let {
+                                            Text("Pickup: $it", fontSize = 13.sp, color = Color(0xFF756B78))
+                                        }
                                     }
                                     offer.deliveryAddress?.takeIf { it.isNotBlank() }?.let {
                                         Text("Deliver to: $it", fontSize = 13.sp, color = Color(0xFF756B78))
@@ -501,7 +580,14 @@ fun RiderScreen(
                         } else {
                             orders.forEach { order ->
                                 Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedOrderId = order.id },
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        // Multi-vendor entries route by PARENT id
+                                        // (parentOrderId), never the sub-order's own
+                                        // id — opening a sub id in the parent detail
+                                        // screen 404s ("Order not found").
+                                        order.parentOrderId?.let { selectedParentId = it }
+                                            ?: run { selectedOrderId = order.id }
+                                    },
                                     shape = RoundedCornerShape(20.dp),
                                     colors = CardDefaults.cardColors(containerColor = Color.White),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -525,7 +611,7 @@ fun RiderScreen(
 
                 LazyColumn(
                     state = headerListState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -728,7 +814,10 @@ fun RiderScreen(
                         BottomNavItem(FoodBuzzIcons.More, "More"),
                     ),
                     selected = tab,
-                    onSelect = { tab = it },
+                    onSelect = { idx ->
+                        if (selectedParentId != null) selectedParentId = null
+                        tab = idx
+                    },
                 )
             }
         }
@@ -807,6 +896,24 @@ private fun RiderDetailActionButton(
     }
 }
 
+/**
+ * Primary transition for the assigned rider at each order status, shared
+ * preparation included: placed→accept, accepted→preparing,
+ * preparing→ready, ready→pickup, picked_up→on-the-way,
+ * on_the_way→deliver. Null when no rider action applies (terminal or
+ * unknown states). The server enforces assignment + state machine; this
+ * only drives button visibility.
+ */
+internal fun riderPrimaryAction(status: String): String? = when (status) {
+    "placed" -> "accept"
+    "accepted" -> "preparing"
+    "preparing" -> "ready"
+    "ready" -> "pickup"
+    "picked_up" -> "on-the-way"
+    "on_the_way" -> "deliver"
+    else -> null
+}
+
 @Composable
 private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Boolean = true) {
     val isActiveNow = androidx.compose.runtime.rememberUpdatedState(isActive)
@@ -822,6 +929,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
     var showLocationOffDialog by remember { mutableStateOf(false) }
     var showPermDeniedDialog by remember { mutableStateOf(false) }
     var permPermanentlyDenied by remember { mutableStateOf(false) }
+    var showChat by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -841,7 +949,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                 order = ApiClient.fetchRiderOrder(orderId)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't load order"
             } finally {
                 loading = false
@@ -864,6 +972,12 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                 RiderLocationService.start(context, orderId)
             } else {
                 permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+        } else if (status != null && status !in listOf("delivered", "cancelled", "rejected")) {
+            // Pre-departure stages: keep availability pinging so dispatch
+            // ranking stays fresh for the NEXT offer while this order waits.
+            if (hasPermission) {
+                RiderLocationService.startAvailability(context)
             }
         } else if (status != null) {
             RiderLocationService.stop(context)
@@ -899,7 +1013,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                 order = ApiClient.riderTransition(orderId, action)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update order"
             } finally {
                 busy = false
@@ -1190,6 +1304,29 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             }
                         }
 
+                        // ── Order chat (rider ↔ customer/restaurant) ──
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Maroon)
+                                .clickable { showChat = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Color.White, size = 18.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Chat with customer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                        OrderChatDialog(
+                            targetId = if (showChat) orderId else null,
+                            orderCode = current.orderCode,
+                            onDismiss = { showChat = false },
+                            isActive = isActive,
+                        )
+
                         // ── Map card (existing MapLibre view + real coordinates) ──
                         lastLoc?.let { loc ->
                             val custLat = current.lat
@@ -1368,7 +1505,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 fontWeight = FontWeight.Bold,
                                 color = Maroon,
                             )
-                            "ready", "picked_up", "on_the_way" -> {
+                            "placed", "accepted", "preparing", "ready", "picked_up", "on_the_way" -> {
                                 // Primary action is pinned below the scroll content.
                             }
                             else -> Text(
@@ -1383,13 +1520,13 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
         }
 
         // ── Pinned orange primary action (same lifecycle transitions) ──
-        if (current != null && !loading && current.status in listOf("ready", "picked_up", "on_the_way")) {
-            val action = when (current.status) {
-                "ready" -> "pickup"
-                "picked_up" -> "on-the-way"
-                else -> "deliver"
-            }
+        val primaryAction = current?.let { riderPrimaryAction(it.status) }
+        if (current != null && !loading && primaryAction != null) {
+            val action = primaryAction
             val label = when (current.status) {
+                "placed" -> "Accept order"
+                "accepted" -> "Start preparing"
+                "preparing" -> "Mark ready"
                 "ready" -> "Picked up from restaurant"
                 "picked_up" -> "Start delivery (on the way)"
                 else -> if (current.paymentMethod == "cod") {

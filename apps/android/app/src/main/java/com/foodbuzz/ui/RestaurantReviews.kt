@@ -296,7 +296,7 @@ fun ReviewEditorDialog(
                     label = { Text("Your review (optional)") },
                     placeholder = { Text("How was the food and delivery?") },
                     minLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
             }
         },

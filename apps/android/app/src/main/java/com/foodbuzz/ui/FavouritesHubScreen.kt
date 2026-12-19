@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.CartState
 import com.foodbuzz.data.FavoriteProduct
 import com.foodbuzz.data.FavoritesData
 import com.foodbuzz.data.RestaurantSummary
@@ -28,12 +29,27 @@ import kotlinx.coroutines.launch
 
 private enum class FavoriteTab(val title:String) { Restaurants("Restaurants"), Food("Food"), Grocery("Grocery") }
 
+internal fun List<FavoriteProduct>.matchingProducts(query: String, sort: String): List<FavoriteProduct> {
+    val results = filter { it.name.contains(query.trim(), true) || it.storeName.contains(query.trim(), true) }
+    return when (sort) {
+        "price_asc" -> results.sortedBy { it.pricePoisha }
+        "price_desc" -> results.sortedByDescending { it.pricePoisha }
+        else -> results
+    }
+}
+
+internal fun List<RestaurantSummary>.matchingStores(query: String, sort: String): List<RestaurantSummary> {
+    val results = filter { it.name.contains(query.trim(), true) || it.description.orEmpty().contains(query.trim(), true) }
+    return if (sort == "rating") results.sortedByDescending { it.ratingAvg } else results
+}
+
 @Composable
 fun FavouritesHubScreen(
     onBack: () -> Unit,
     onOpenRestaurant: (String,String) -> Unit,
     onOpenCart: () -> Unit,
-    onCartChanged: () -> Unit = {},
+    onCartChanged: (CartState) -> Unit,
+    isActive: Boolean = true,
 ) {
     val scope= rememberCoroutineScope()
     var data by remember { mutableStateOf(FavoritesData(emptyList(),emptyList(),emptyList())) }
@@ -45,27 +61,23 @@ fun FavouritesHubScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
 
-    fun load() {
-        scope.launch {
-            loading=true; error=null
-            try { data=ApiClient.fetchUnifiedFavorites() }
-            catch(e:ApiException){error=friendlyError(e.code)}
-            catch(e:Exception){error=e.message ?: "Couldn't load favourites"}
-            finally { loading=false }
-        }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isActive, reload) {
+        if (!isActive) return@LaunchedEffect
+        loading = true
+        error = null
+        notice = null
+        try { data = ApiClient.fetchUnifiedFavorites() }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: ApiException) { error = friendlyError(e.code) }
+        catch (e: Exception) { error = e.message ?: "Couldn't load favourites" }
+        finally { loading = false }
     }
-    LaunchedEffect(Unit) { load() }
 
     val count=when(tab){FavoriteTab.Restaurants->data.restaurants.size;FavoriteTab.Food->data.food.size;FavoriteTab.Grocery->data.grocery.size}
     val products=when(tab){FavoriteTab.Food->data.food;FavoriteTab.Grocery->data.grocery;else->emptyList()}
-    val filteredProducts=remember(products,query,sort){ 
-        val found=products.filter { it.name.contains(query,true) || it.storeName.contains(query,true) }
-        if(sort=="price_asc") found.sortedBy{it.pricePoisha} else if(sort=="price_desc") found.sortedByDescending{it.pricePoisha} else found
-    }
-    val filteredRestaurants=remember(data.restaurants,query,sort){
-        val found=data.restaurants.filter{it.name.contains(query,true) || (it.description ?: "").contains(query,true)}
-        if(sort=="rating") found.sortedByDescending{it.ratingAvg} else found
-    }
+    val filteredProducts = remember(products, query, sort) { products.matchingProducts(query, sort) }
+    val filteredRestaurants = remember(data.restaurants, query, sort) { data.restaurants.matchingStores(query, sort) }
 
     Column(Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(title="My Favourites",titleIcon=FoodBuzzIcons.Account,onBack=onBack,onBellClick=null,onAvatarClick=null)
@@ -74,7 +86,7 @@ fun FavouritesHubScreen(
                 val selected=tab==item
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(if(selected) Maroon else Color.White)
                     .border(1.dp,if(selected) Maroon else Color(0xFFE9E0D4),RoundedCornerShape(999.dp))
-                    .clickable { tab=item; query=""; notice=null }.padding(vertical=11.dp),contentAlignment=Alignment.Center) {
+                    .clickable { tab=item; query=""; notice=null; sort="recent" }.padding(vertical=11.dp),contentAlignment=Alignment.Center) {
                     Text(item.title,fontSize=12.sp,fontWeight=FontWeight.Bold,color=if(selected) Color.White else Color(0xFF514852))
                 }
             }
@@ -88,16 +100,25 @@ fun FavouritesHubScreen(
             Box {
                 TextButton(onClick={expanded=true}) { Text("Sort",color=Maroon) }
                 DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
-                    listOf("recent" to "Recently added","rating" to "Highest rated","price_asc" to "Price: low to high","price_desc" to "Price: high to low").forEach { (key,label) ->
+                    val sorts = if (tab == FavoriteTab.Restaurants) listOf("rating" to "Highest rated")
+                        else listOf("price_asc" to "Price: low to high", "price_desc" to "Price: high to low")
+                    (listOf("recent" to "Recently added") + sorts).forEach { (key,label) ->
                         DropdownMenuItem(text={Text(label)},onClick={sort=key;expanded=false})
                     }
                 }
             }
         }
-        if(error!=null) Text(error!!,color=Color(0xFFB3261E),modifier=Modifier.padding(horizontal=16.dp))
-        if(notice!=null) Text(notice!!,color=Color(0xFF15803D),modifier=Modifier.padding(horizontal=16.dp))
+        error?.let { message ->
+            TextButton(onClick = { reload++ }) { Text("$message · Retry", color = Color(0xFFB3261E)) }
+        }
+        notice?.let { message ->
+            TextButton(onClick = onOpenCart) { Text("$message View cart", color = Color(0xFF15803D)) }
+        }
         when {
             loading -> Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){CircularProgressIndicator(color=Maroon)}
+            error != null && count == 0 -> Unit
+            query.isNotBlank() && (if (tab == FavoriteTab.Restaurants) filteredRestaurants.isEmpty() else filteredProducts.isEmpty()) ->
+                FavoriteEmptyState("No matches", "Try another search.")
             tab==FavoriteTab.Restaurants && filteredRestaurants.isEmpty() -> FavoriteEmptyState("No favourite restaurants yet","Save restaurants using the heart button while browsing.")
             tab!=FavoriteTab.Restaurants && filteredProducts.isEmpty() -> FavoriteEmptyState(if(tab==FavoriteTab.Food)"No favourite food yet" else "No favourite groceries yet","Tap the heart on a product to save it here.")
             else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=4.dp,bottom=22.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -106,13 +127,18 @@ fun FavouritesHubScreen(
                         scope.launch { try { ApiClient.removeFavourite(restaurant.id);data=data.copy(restaurants=data.restaurants.filterNot{it.id==restaurant.id}) } catch(e:Exception){error=e.message} }
                     })
                 } else items(filteredProducts,key={it.id}) { product ->
-                    FavoriteProductCard(product=product,busy=busyId==product.id,onOpenStore={onOpenRestaurant(product.storeId,product.storeName)},onRemove={
+                    FavoriteProductCard(product=product,busy=busyId!=null,onOpenStore={onOpenRestaurant(product.storeId,product.storeName)},onRemove={
                         scope.launch { try { ApiClient.removeProductFavorite(product.type,product.id);data=if(product.type=="food")data.copy(food=data.food.filterNot{it.id==product.id}) else data.copy(grocery=data.grocery.filterNot{it.id==product.id}) } catch(e:Exception){error=e.message} }
                     },onAdd={
                         if(product.hasModifiers){onOpenRestaurant(product.storeId,product.storeName)}
                         else scope.launch {
                             busyId=product.id;error=null;notice=null
-                            try { ApiClient.addToCart(product.id,1,null,emptyList());notice="${product.name} added to your cart.";onCartChanged() }
+                            try {
+                                val cart = ApiClient.addToCart(product.id, 1, null, emptyList(), java.util.UUID.randomUUID().toString())
+                                onCartChanged(cart)
+                                notice = "${product.name} added."
+                            }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
                             catch(e:ApiException){error=friendlyError(e.code)}
                             catch(e:Exception){error=e.message ?: "Couldn't add item"}
                             finally{busyId=null}

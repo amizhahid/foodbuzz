@@ -73,6 +73,22 @@ app.post("/", async (c) => {
   return c.json({ address: saved ? serialize(saved) : null }, 201);
 });
 
+app.patch("/:id/default", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const id = c.req.param("id");
+  const existing = await c.env.DB.prepare("SELECT * FROM addresses WHERE id = ? AND user_id = ?")
+    .bind(id, user.id)
+    .first<AddressRow>();
+  if (!existing) return c.json({ error: "address_not_found" }, 404);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE addresses SET is_default = 0 WHERE user_id = ?").bind(user.id),
+    c.env.DB.prepare("UPDATE addresses SET is_default = 1 WHERE id = ? AND user_id = ?").bind(id, user.id),
+  ]);
+  const saved = await c.env.DB.prepare("SELECT * FROM addresses WHERE id = ?").bind(id).first<AddressRow>();
+  return c.json({ address: saved ? serialize(saved) : null });
+});
+
 app.delete("/:id", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);

@@ -406,13 +406,10 @@ fun FoodBuzzAppHeader(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    // Remote branding (Next): published theme.brand_name wins;
-                    // default/current rendering is the Food/Buzz wordmark.
-                    val brandDisplay = if (com.foodbuzz.BuildConfig.IS_NEXT) {
-                        com.foodbuzz.data.RemoteConfigRepository.current().theme.brandName
-                    } else {
-                        "FoodBuzz"
-                    }
+                    // Remote branding (both variants, per-environment config):
+                    // published theme.brand_name wins; the compiled default
+                    // ("FoodBuzz") renders the Food/Buzz wordmark below.
+                    val brandDisplay = com.foodbuzz.data.RemoteConfigRepository.current().theme.brandName
                     if (brandDisplay == "FoodBuzz") {
                         Text(
                             text = androidx.compose.ui.text.buildAnnotatedString {
@@ -657,7 +654,7 @@ fun FoodBuzzHeader(
 )
 
 /**
- * Workspace (Admin / Rider / Restaurant Partner) header: the same global
+ * Workspace (Admin / Rider / Business Partner) header: the same global
  * branding with the workspace name as tagline and no avatar/second row.
  */
 @Composable
@@ -911,7 +908,7 @@ fun FoodBuzzTextField(
             unfocusedBorderColor = Color(0xFFEFE3D8),
         ),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().bringFocusedIntoView(),
     )
 }
 
@@ -956,7 +953,7 @@ fun FoodBuzzPasswordField(
         ),
         visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().bringFocusedIntoView(),
     )
 }
 

@@ -43,16 +43,25 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import com.foodbuzz.data.RestaurantSummary
@@ -69,30 +78,163 @@ import com.foodbuzz.data.Order
 import com.foodbuzz.data.TrackingInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.material3.ExperimentalMaterial3Api
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrdersScreen(
     onBack: () -> Unit,
     onOpenOrder: (orderId: String) -> Unit,
+    onOpenCart: () -> Unit = {},
+    beforeReorder: suspend () -> Unit = {},
+    onCartConfirmed: (com.foodbuzz.data.CartState) -> Unit = {},
+    isActive: Boolean = true,
 ) {
+    val scope = rememberCoroutineScope()
+    var reorderBusyId by remember { mutableStateOf<String?>(null) }
+    var reorderResult by remember { mutableStateOf<com.foodbuzz.data.ReorderResult?>(null) }
+    // One idempotency key per order until success: a retry after a
+    // timeout replays/resumes server-side instead of double-adding.
+    val reorderKeys = remember { mutableStateMapOf<String, String>() }
+
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Phase 11 sync: single-flight gated refresh (initial, 10s poll while
+    // visible, pull-to-refresh). Background failures never clear `orders`.
+    var hasLoaded by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshNote by remember { mutableStateOf<String?>(null) }
+    val ptrState = rememberPullToRefreshState()
+    val isActiveNow = rememberUpdatedState(isActive)
+    val syncGate = remember { OrderSyncGate() }
+
+    fun buyAgain(orderId: String) {
+        if (reorderBusyId != null) return
+        val key = reorderKeys.getOrPut(orderId) { java.util.UUID.randomUUID().toString() }
+        reorderBusyId = orderId
+        scope.launch {
+            try {
+                beforeReorder()
+                val result = ApiClient.reorderOrder(orderId, key)
+                reorderKeys.remove(orderId)
+                result.cart?.let(onCartConfirmed)
+                reorderResult = result
+            } catch (e: ApiException) {
+                error = if (e.code == "order_not_delivered") {
+                    "Only delivered orders can be reordered."
+                } else {
+                    friendlyError(e.code)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                error = e.message ?: "Couldn't reorder — please try again"
+            } finally {
+                reorderBusyId = null
+            }
+        }
+    }
+
     var filterMode by remember { mutableStateOf("All") }
 
-    LaunchedEffect(Unit) {
+    /**
+     * Single-flight orders refresh shared by the initial load, the 10s
+     * visible-only poll, and pull-to-refresh. A skipped (already in
+     * flight) or stale (superseded by a newer local update) fetch is not
+     * a failure. Failures before the first successful load surface as
+     * [error]; failures after content exists keep showing the current
+     * list (manual refreshes add a transient note, polls stay silent).
+     * Returns false only when the fetch itself failed.
+     */
+    suspend fun refreshOrders(manual: Boolean, refreshImages: Boolean): Boolean {
+        val token = syncGate.tryBegin() ?: return true
+        val wasLoaded = hasLoaded
+        var failed = false
         try {
-            orders = ApiClient.fetchOrders()
-            runCatching {
-                restaurantImages = ApiClient.fetchRestaurants("").associate { it.name to it.imageUrl }
+            val fresh = ApiClient.fetchOrders()
+            if (syncGate.isCurrent(token)) {
+                orders = fresh
+                hasLoaded = true
+                error = null // AI1 L6: any successful current fetch clears a prior transient error
+                if (refreshImages) {
+                    runCatching {
+                        restaurantImages = ApiClient.fetchRestaurants("").associate { it.name to it.imageUrl }
+                    }.onFailure { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                    }
+                }
             }
         } catch (e: ApiException) {
-            error = friendlyError(e.code)
+            failed = true
+            if (!wasLoaded) {
+                error = friendlyError(e.code)
+            } else if (manual) {
+                refreshNote = "Couldn't refresh — showing previous orders"
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            error = e.message ?: "Couldn't load orders"
+            failed = true
+            if (!wasLoaded) {
+                error = e.message ?: "Couldn't load orders"
+            } else if (manual) {
+                refreshNote = "Couldn't refresh — showing previous orders"
+            }
         } finally {
-            loading = false
+            syncGate.finish(token)
+            if (!wasLoaded) loading = false
+        }
+        return !failed
+    }
+
+    /**
+     * Pull-to-refresh: manual reload (with restaurant images) keeping the
+     * current list visible. Hard-bounded so a hung request can never
+     * leave the indicator spinning; failures preserve content.
+     */
+    fun pullToRefresh() {
+        if (refreshing || loading) return
+        refreshing = true
+        refreshNote = null
+        scope.launch {
+            var failed = false
+            try {
+                val completed = withTimeoutOrNull(20_000) {
+                    refreshOrders(manual = true, refreshImages = true)
+                }
+                if (completed == null || !completed) failed = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } finally {
+                refreshing = false
+                if (failed && hasLoaded) {
+                    refreshNote = "Couldn't refresh — showing previous orders"
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(refreshNote) {
+        val msg = refreshNote ?: return@LaunchedEffect
+        delay(4_000)
+        if (refreshNote == msg) refreshNote = null
+    }
+
+    // Initial load on entry, immediate refresh on return to the foreground,
+    // then a 10s poll — only while this screen is the active layer
+    // (isActive) and the app is RESUMED. Leaving either cancels the loop
+    // (and any in-flight fetch) instead of polling in the background.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, isActive) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val wasLoaded = hasLoaded
+            refreshOrders(manual = !wasLoaded, refreshImages = !wasLoaded)
+            while (isActiveNow.value) {
+                delay(ORDER_STATUS_POLL_MS)
+                refreshOrders(manual = false, refreshImages = false)
+            }
         }
     }
 
@@ -111,6 +253,31 @@ fun OrdersScreen(
         )
         Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
         ErrorText(error)
+        refreshNote?.let { msg ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFFFF3D9))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    msg,
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF756B78),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "Dismiss",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Maroon,
+                    modifier = Modifier.clickable { refreshNote = null }.padding(6.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (filter in listOf("All", "Ongoing", "Completed", "Cancelled")) {
@@ -139,16 +306,33 @@ fun OrdersScreen(
         Spacer(Modifier.height(12.dp))
         val visibleOrders = orders.filter { order ->
             when (filterMode) {
-                "Ongoing" -> order.status in listOf("placed", "accepted", "preparing", "ready", "picked_up", "on_the_way")
+                "Ongoing" -> isPollableOrderStatus(order.status)
                 "Completed" -> order.status == "delivered"
                 "Cancelled" -> order.status in listOf("cancelled", "rejected")
                 else -> true
             }
         }
+        // Pull-to-refresh wraps the content area only (header + filters stay
+        // fixed); existing rows stay visible while refreshing.
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { pullToRefresh() },
+            state = ptrState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = ptrState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = Color.White,
+                    color = Maroon,
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         when {
-            loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
+            loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BrandLoader() }
             visibleOrders.isEmpty() -> Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 56.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 56.dp).verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                     Box(
@@ -171,7 +355,7 @@ fun OrdersScreen(
                         color = Color(0xFF756B78),
                     )
             }
-            else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(visibleOrders, key = { it.id }) { order ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order.id) },
@@ -247,6 +431,13 @@ fun OrdersScreen(
                                     Spacer(Modifier.width(5.dp))
                                     Text(formatTime(order.placedAt), fontSize = 12.5.sp, color = Color(0xFF756B78))
                                 }
+                                if (order.status == "delivered") {
+                                    Spacer(Modifier.height(9.dp))
+                                    BuyAgainButton(
+                                        busy = reorderBusyId == order.id,
+                                        onClick = { buyAgain(order.id) },
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(4.dp))
                             Text("›", fontSize = 24.sp, color = Color(0xFF9A909D), modifier = Modifier.padding(top = 18.dp))
@@ -272,6 +463,17 @@ fun OrdersScreen(
                 }
                 }
             }
+        }
+        }
+        reorderResult?.let { result ->
+            ReorderResultDialog(
+                result = result,
+                onDismiss = { reorderResult = null },
+                onReviewCart = {
+                    reorderResult = null
+                    onOpenCart()
+                },
+            )
         }
     }
 }
@@ -312,9 +514,18 @@ fun OrderDetailScreen(
     onBack: () -> Unit,
     onOpenRestaurant: ((RestaurantSummary) -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
+    onOpenCart: () -> Unit = {},
+    onOpenSupport: (() -> Unit)? = null,
+    beforeReorder: suspend () -> Unit = {},
+    onCartConfirmed: (com.foodbuzz.data.CartState) -> Unit = {},
+    isActive: Boolean = true,
 ) {
-    var order by remember { mutableStateOf<Order?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    var order by remember(orderId) { mutableStateOf<Order?>(null) }
+    var loading by remember(orderId) { mutableStateOf(true) }
+    var hasLoaded by remember(orderId) { mutableStateOf(false) }
+    // Phase 11 sync gate: one applied fetch at a time; a poll that started
+    // before a local mutation (e.g. cancel response) is discarded.
+    val syncGate = remember(orderId) { OrderSyncGate() }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -327,41 +538,125 @@ fun OrderDetailScreen(
     var reviewComment by remember { mutableStateOf("") }
     var reviewBusy by remember { mutableStateOf(false) }
     var restaurantsByName by remember { mutableStateOf<Map<String, RestaurantSummary>>(emptyMap()) }
+    var reorderBusy by remember { mutableStateOf(false) }
+    var showChat by remember(orderId) { mutableStateOf(false) }
+    var reorderResult by remember { mutableStateOf<com.foodbuzz.data.ReorderResult?>(null) }
+    var reorderKey by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
-    fun reload() {
+    fun buyAgainDetail() {
+        if (reorderBusy) return
+        val currentOrder = order ?: return
+        // Parent orders reorder as a whole bundle; single orders directly.
+        // Normalized: a legacy "null"-string parentOrderId must never be
+        // sent as the target (that was the on-device 404 bug).
+        val targetId = reorderTargetId(currentOrder)
+        val key = reorderKey ?: java.util.UUID.randomUUID().toString().also { reorderKey = it }
+        reorderBusy = true
         scope.launch {
             try {
-                order = ApiClient.fetchOrder(orderId)
-                runCatching { ownReview = ApiClient.fetchOwnReview(orderId) }
+                beforeReorder()
+                val result = ApiClient.reorderOrder(targetId, key)
+                reorderKey = null
+                result.cart?.let(onCartConfirmed)
+                reorderResult = result
             } catch (e: ApiException) {
-                error = friendlyError(e.code)
-            } catch (e: Exception) {
-                error = e.message ?: "Couldn't load order"
+                error = if (e.code == "order_not_delivered") {
+                    "Only delivered orders can be reordered."
+                } else {
+                    friendlyError(e.code)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                error = e.message ?: "Couldn't reorder — please try again"
             } finally {
-                loading = false
+                reorderBusy = false
             }
         }
     }
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
-    LaunchedEffect(Unit) {
-        reload()
+    /**
+     * Gated order refresh. Background (poll) refreshes apply in place —
+     * the loader only shows before the first successful load, so the
+     * badge/timeline update without any full-screen flicker. Failures
+     * after content exists keep the current order on screen. Returns
+     * false only when the fetch itself failed.
+     */
+    suspend fun refreshOrder(manual: Boolean, fetchReview: Boolean): Boolean {
+        val token = syncGate.tryBegin() ?: return true
+        val wasLoaded = hasLoaded
+        var failed = false
+        try {
+            val fresh = ApiClient.fetchOrder(orderId)
+            if (syncGate.isCurrent(token)) {
+                order = fresh
+                hasLoaded = true
+                error = null // AI1 L6: any successful current fetch clears a prior transient error
+                if (fetchReview) {
+                    runCatching { ownReview = ApiClient.fetchOwnReview(orderId) }
+                        .onFailure { e ->
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                        }
+                }
+            }
+        } catch (e: ApiException) {
+            failed = true
+            if (!wasLoaded) error = friendlyError(e.code) else if (manual) error = friendlyError(e.code)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed = true
+            if (!wasLoaded) error = e.message ?: "Couldn't load order"
+            else if (manual) error = e.message ?: "Couldn't load order"
+        } finally {
+            syncGate.finish(token)
+            if (!wasLoaded) loading = false
+        }
+        return !failed
+    }
+
+    fun reload(fetchReview: Boolean = true) {
+        scope.launch { refreshOrder(manual = true, fetchReview = fetchReview) }
+    }
+
+    val detailLifecycleOwner = LocalLifecycleOwner.current
+    val isActiveNow = rememberUpdatedState(isActive)
+    LaunchedEffect(orderId, isActive) {
+        if (!isActive) return@LaunchedEffect
         runCatching {
             restaurantsByName = ApiClient.fetchRestaurants("").associateBy { it.name }
+        }.onFailure { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+        }
+        // Status poll every 10s while this screen is active + RESUMED;
+        // stops once the order reaches a terminal status (delivered /
+        // cancelled / rejected). Leaving the screen or backgrounding the
+        // app cancels the loop and any in-flight fetch.
+        detailLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val wasLoaded = hasLoaded
+            refreshOrder(manual = !wasLoaded, fetchReview = !wasLoaded)
+            while (isActiveNow.value && (order?.status == null || isPollableOrderStatus(order?.status))) {
+                delay(ORDER_STATUS_POLL_MS)
+                refreshOrder(manual = false, fetchReview = false)
+            }
         }
     }
 
     // Poll live rider GPS only while the rider is on the way (tracking
     // activates at on_the_way confirmation; polling stops on delivery,
-    // cancellation, or when this screen leaves composition).
+    // cancellation, when this screen is hidden, or when the app leaves
+    // the foreground). Cadence stays at the existing 7s.
     val currentStatus = order?.status
-    LaunchedEffect(orderId, currentStatus) {
-        if (currentStatus == "on_the_way") {
+    LaunchedEffect(orderId, currentStatus, isActive) {
+        if (!isActive || currentStatus != "on_the_way") return@LaunchedEffect
+        detailLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 runCatching { tracking = ApiClient.fetchTracking(orderId) }
-                delay(7_000)
+                    .onFailure { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                    }
+                delay(ORDER_TRACKING_POLL_MS)
             }
         }
     }
@@ -406,6 +701,9 @@ fun OrderDetailScreen(
                         }
                     }
                     ErrorText(error)
+                    OutlinedButton(onClick = { onOpenSupport?.invoke() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Report a problem / Request a refund", color = Maroon, fontWeight = FontWeight.Bold)
+                    }
 
                     // ── Order information card ─────────────────────────────
                     Card(
@@ -597,7 +895,11 @@ fun OrderDetailScreen(
                                     fontSize = 16.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color(0xFF24132F),
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (current.status == "delivered") {
+                                    BuyAgainButton(busy = reorderBusy, onClick = { buyAgainDetail() })
+                                }
                             }
                             Spacer(Modifier.height(12.dp))
                             current.items.forEachIndexed { idx, item ->
@@ -769,6 +1071,35 @@ fun OrderDetailScreen(
                         }
                     }
 
+                    // ── Order chat (customer ↔ restaurant/rider) ───────────
+                    if (!isCancelled) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White)
+                                .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                                .clickable { showChat = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Maroon, size = 18.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Chat with restaurant & rider", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF780020))
+                            }
+                        }
+                        OrderChatDialog(
+                            targetId = if (showChat) reorderTargetId(current) else null,
+                            orderCode = current.orderCode,
+                            onDismiss = { showChat = false },
+                            note = if (reorderTargetId(current) != current.id) {
+                                "Shared delivery updates appear here. Each restaurant replies in its own private thread."
+                            } else null,
+                            isActive = isActive,
+                        )
+                    }
+
                     // ── Cancelled state ────────────────────────────────────
                     if (isCancelled) {
                         val cancelEvent = current.events.lastOrNull { it.status == "cancelled" || it.status == "rejected" }
@@ -834,6 +1165,9 @@ fun OrderDetailScreen(
                             customerLng = current.lng,
                         )
                     }
+                    if (current.parentOrderId != null) {
+                        ParentProgressCard(parentOrderId = current.parentOrderId!!, isActive = isActive)
+                    }
 
                     // ── Manual bKash/Nagad claim (restaurant starts after verification) ──
                     if ((current.paymentMethod == "bkash" || current.paymentMethod == "nagad") &&
@@ -860,7 +1194,7 @@ fun OrderDetailScreen(
                                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 19.dp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 OutlinedTextField(
@@ -870,7 +1204,7 @@ fun OrderDetailScreen(
                                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 18.dp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Button(
@@ -891,10 +1225,10 @@ fun OrderDetailScreen(
                                                 info = "TrxID submitted — waiting for verification. The restaurant will start after it's confirmed."
                                                 trxId = ""
                                                 senderNumber = ""
-                                                reload()
+                                                reload(fetchReview = false)
                                             } catch (e: ApiException) {
                                                 error = friendlyError(e.code)
-                                            } catch (e: Exception) {
+                                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                                 error = e.message ?: "Couldn't submit TrxID"
                                             } finally {
                                                 busy = false
@@ -952,7 +1286,7 @@ fun OrderDetailScreen(
                                         singleLine = false,
                                         minLines = 2,
                                         shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                     Spacer(Modifier.height(12.dp))
                                     Button(
@@ -968,7 +1302,7 @@ fun OrderDetailScreen(
                                                     reload()
                                                 } catch (e: ApiException) {
                                                     error = friendlyError(e.code)
-                                                } catch (e: Exception) {
+                                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                                     error = e.message ?: "Couldn't submit review"
                                                 } finally {
                                                     reviewBusy = false
@@ -996,11 +1330,21 @@ fun OrderDetailScreen(
                                     busy = true
                                     scope.launch {
                                         try {
-                                            ApiClient.cancelOrder(current.id)
+                                            // Apply the cancel response in place
+                                            // (immediate badge/timeline update);
+                                            // noteLocalUpdate discards any poll
+                                            // fetch that started before it.
+                                            val cancelled = ApiClient.cancelOrder(current.id)
+                                            syncGate.noteLocalUpdate()
+                                            order = cancelled
                                             confirmingCancel = false
-                                            reload()
                                         } catch (e: ApiException) {
                                             error = friendlyError(e.code)
+                                            confirmingCancel = false
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Couldn't cancel order"
                                             confirmingCancel = false
                                         } finally {
                                             busy = false
@@ -1021,6 +1365,16 @@ fun OrderDetailScreen(
                 }
             }
         }
+    }
+    reorderResult?.let { result ->
+        ReorderResultDialog(
+            result = result,
+            onDismiss = { reorderResult = null },
+            onReviewCart = {
+                reorderResult = null
+                onOpenCart()
+            },
+        )
     }
 }
 
@@ -1226,4 +1580,220 @@ private fun paymentPillLabel(status: String): String = when (status) {
     "refunded" -> "Refunded"
     "partially_refunded" -> "Partly refunded"
     else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+
+/** Multi-store progress: per-vendor pickup/delivery status for a parent order. */
+/**
+ * Database id to send to POST /v1/orders/:id/reorder: the parent bundle id
+ * for sub-orders (and parent pseudo-orders, whose parentOrderId is their
+ * own id), else the order's own id. Defensive against blank/"null"/
+ * "undefined" artifacts from JSON parsing. Never the display order code.
+ */
+internal fun reorderTargetId(order: com.foodbuzz.data.Order): String {
+    val parent = order.parentOrderId?.trim()?.takeIf {
+        it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("undefined", ignoreCase = true)
+    }
+    return parent ?: order.id
+}
+
+internal fun reorderReasonLabel(reason: String): String = when (reason) {
+    "product_deleted" -> "no longer available"
+    "product_unavailable" -> "currently unavailable"
+    "restaurant_inactive" -> "restaurant unavailable"
+    "restaurant_closed" -> "temporarily closed"
+    "out_of_stock" -> "out of stock"
+    "modifier_unavailable" -> "options no longer available"
+    "qty_limit" -> "quantity limit reached"
+    else -> "currently unavailable"
+}
+
+internal fun reorderAddedLine(item: com.foodbuzz.data.ReorderAddedItem): String {
+    val priceNote = if (item.currentUnitPricePoisha != item.previousUnitPricePoisha) {
+        " (was ${formatTaka(item.previousUnitPricePoisha)} \u2192 now ${formatTaka(item.currentUnitPricePoisha)})"
+    } else {
+        ""
+    }
+    val qtyNote = if (item.qty < item.requestedQty) " (only ${item.qty} of ${item.requestedQty} available)" else ""
+    return "${item.name} \u00d7 ${item.qty}$priceNote$qtyNote"
+}
+
+internal fun reorderSkippedLine(item: com.foodbuzz.data.ReorderSkippedItem): String =
+    "${item.name} \u2014 ${reorderReasonLabel(item.reason)}"
+
+@Composable
+private fun BuyAgainButton(busy: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Maroon)
+            .clickable(enabled = !busy, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(7.dp))
+                Text("Adding\u2026", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            } else {
+                FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color.White, size = 15.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Buy Again", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReorderResultDialog(
+    result: com.foodbuzz.data.ReorderResult,
+    onDismiss: () -> Unit,
+    onReviewCart: () -> Unit,
+) {
+    val hasAdded = result.added.isNotEmpty()
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (!hasAdded && result.skipped.isNotEmpty()) "Nothing could be added" else "Reorder summary",
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF390014),
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (result.added.isEmpty() && result.skipped.isEmpty()) {
+                    Text("This order had no items to reorder.", color = Color(0xFF756B78), fontSize = 14.sp)
+                }
+                result.added.forEach { item ->
+                    Text(
+                        "\u2713 ${reorderAddedLine(item)}",
+                        fontSize = 14.sp,
+                        color = Color(0xFF166534),
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                    if (item.restaurantName.isNotBlank()) {
+                        Text(
+                            "from ${item.restaurantName}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF9A909D),
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                }
+                if (result.skipped.isNotEmpty()) {
+                    if (result.added.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    result.skipped.forEach { item ->
+                        Text(
+                            "\u2014 Skipped: ${reorderSkippedLine(item)}",
+                            fontSize = 13.5.sp,
+                            color = Color(0xFF756B78),
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
+                    }
+                }
+                if (summaryNote(result).isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(summaryNote(result), fontSize = 12.5.sp, color = Color(0xFF9A909D))
+                }
+            }
+        },
+        confirmButton = {
+            if (hasAdded) {
+                androidx.compose.material3.TextButton(onClick = onReviewCart) {
+                    Text("Review cart", fontWeight = FontWeight.Bold, color = Maroon)
+                }
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text(if (hasAdded) "Done" else "Close", fontWeight = FontWeight.Bold, color = Maroon)
+            }
+        },
+    )
+}
+
+private fun summaryNote(result: com.foodbuzz.data.ReorderResult): String =
+    if (result.added.isNotEmpty()) "Prices updated to current menu prices. Checkout confirms final totals." else ""
+
+@Composable
+fun ParentProgressCard(parentOrderId: String, isActive: Boolean = true) {
+    var bundle by remember(parentOrderId) { mutableStateOf<com.foodbuzz.data.ParentBundle?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val gate = remember(parentOrderId) { OrderSyncGate() }
+    // Multi-store sub-statuses poll on the same 10s cadence as the parent
+    // order status, only while visible + RESUMED and non-terminal.
+    LaunchedEffect(parentOrderId, isActive) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            suspend fun fetchOnce() {
+                val token = gate.tryBegin(supersede = true) ?: return
+                try {
+                    val fresh = ApiClient.fetchParentBundle(parentOrderId)
+                    if (gate.isCurrent(token)) bundle = fresh
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Keep showing the last loaded bundle (if any).
+                } finally {
+                    gate.finish(token)
+                }
+            }
+            fetchOnce()
+            while (bundle?.parent?.status == null || isPollableOrderStatus(bundle?.parent?.status)) {
+                delay(ORDER_STATUS_POLL_MS)
+                fetchOnce()
+            }
+        }
+    }
+    val current = bundle ?: return
+    ParentProgressContent(current)
+}
+
+/** Pure rendering of the multi-store progress card (screenshot-testable). */
+@Composable
+internal fun ParentProgressContent(current: com.foodbuzz.data.ParentBundle) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("Multi-store delivery", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "One rider collects from every store below, then delivers everything to you.",
+                fontSize = 12.5.sp,
+                color = Color(0xFF756B78),
+                lineHeight = 17.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            current.parent.subs.forEachIndexed { index, sub ->
+                if (index > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF3E9DC)))
+                    Spacer(Modifier.height(8.dp))
+                }
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(sub.businessName, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                        sub.pickupAddress?.let {
+                            Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78))
+                        }
+                        sub.items.forEach { item ->
+                            Text("${item.qty} × ${item.name}", fontSize = 13.sp, color = Color(0xFF4A4450))
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        StatusPill(orderStatusLabel(sub.status), sub.status)
+                        Spacer(Modifier.height(4.dp))
+                        Text(formatTaka(sub.subtotalPoisha), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
+                    }
+                }
+            }
+        }
+    }
 }

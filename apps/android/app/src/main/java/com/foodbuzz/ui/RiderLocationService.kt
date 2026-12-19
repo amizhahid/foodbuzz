@@ -25,16 +25,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Foreground location service for an active ("on_the_way") delivery.
- *
- * Started ONLY when the rider confirms "On the way" (see RiderOrderDetail);
- * never started for assigned/picked-up orders. While running it posts real
- * device GPS fixes (GPS + network providers, ~7s / 10m, de-duplicated) to
- * POST /v1/rider/location so the customer sees the rider move. Stops when
- * the order leaves on_the_way (delivered/cancelled observed in the detail
- * screen), when the session ends (token cleared), or when the user revokes
- * location permission. A visible low-priority notification runs for the
- * whole tracking period, per Android foreground-service rules.
+ * Foreground location service with two modes:
+ * - Delivery mode (order id set): started when the rider confirms
+ *   "On the way"; posts GPS fixes (~7s / 10m) so the customer sees the
+ *   rider move. Stops when the order leaves on_the_way, the session ends
+ *   (token cleared), or permission is revoked.
+ * - Availability mode (order id null): started while the rider is online
+ *   but idle; pings POST /v1/rider/location (~30s / 25m, no order) purely
+ *   to keep the rider's dispatch freshness (last_seen_at) alive so
+ *   ranking keeps offering this rider orders. Without it, an idle-online
+ *   rider silently turns ineligible ~2 minutes after toggling online.
+ * A visible low-priority notification runs for the whole period, per
+ * Android foreground-service rules.
  */
 class RiderLocationService : Service() {
 
@@ -44,6 +46,8 @@ class RiderLocationService : Service() {
         private const val NOTIFICATION_ID = 4201
         private const val MIN_INTERVAL_MS = 7_000L
         private const val MIN_DISTANCE_M = 10f
+        private const val AVAIL_INTERVAL_MS = 30_000L
+        private const val AVAIL_DISTANCE_M = 25f
 
         /** Latest fix sent (or attempted) — the rider detail map previews from this. */
         val latestFix = MutableStateFlow<Pair<Double, Double>?>(null)
@@ -57,6 +61,13 @@ class RiderLocationService : Service() {
         fun start(context: Context, orderId: String) {
             val intent = Intent(context, RiderLocationService::class.java)
                 .putExtra(EXTRA_ORDER_ID, orderId)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        /** Availability mode: keep last_seen fresh while online-idle (no order). */
+        fun startAvailability(context: Context) {
+            val intent = Intent(context, RiderLocationService::class.java)
+                .putExtra(EXTRA_ORDER_ID, null as String?)
             ContextCompat.startForegroundService(context, intent)
         }
 
@@ -93,10 +104,12 @@ class RiderLocationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val newOrderId = intent?.getStringExtra(EXTRA_ORDER_ID) ?: orderId
-        if (newOrderId.isNullOrBlank()) {
-            stopSelf()
-            return START_NOT_STICKY
+        // An explicit extra (even null) is a mode switch; absent extra keeps
+        // the current mode (system restart redelivery).
+        val newOrderId = if (intent?.hasExtra(EXTRA_ORDER_ID) == true) {
+            intent.getStringExtra(EXTRA_ORDER_ID)
+        } else {
+            orderId
         }
         orderId = newOrderId
         startForegroundWithNotification()
@@ -106,6 +119,8 @@ class RiderLocationService : Service() {
         }
         if (locationManager == null) {
             startUpdates()
+        } else {
+            restartUpdates()
         }
         // Immediate position so the customer marker appears without waiting
         // for the first live fix.
@@ -132,14 +147,28 @@ class RiderLocationService : Service() {
     private fun startUpdates() {
         val manager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         locationManager = manager
+        registerWithMode(manager)
+        refreshGpsDisabledState()
+    }
+
+    private fun restartUpdates() {
+        val manager = locationManager ?: return
+        runCatching { manager.removeUpdates(listener) }
+        registerWithMode(manager)
+        refreshGpsDisabledState()
+    }
+
+    private fun registerWithMode(manager: LocationManager) {
+        val avail = orderId == null
+        val minTime = if (avail) AVAIL_INTERVAL_MS else MIN_INTERVAL_MS
+        val minDist = if (avail) AVAIL_DISTANCE_M else MIN_DISTANCE_M
         for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
             runCatching {
                 if (manager.isProviderEnabled(provider)) {
-                    manager.requestLocationUpdates(provider, MIN_INTERVAL_MS, MIN_DISTANCE_M, listener)
+                    manager.requestLocationUpdates(provider, minTime, minDist, listener)
                 }
             }
         }
-        refreshGpsDisabledState()
     }
 
     private fun maybeSend(lat: Double, lng: Double, fixTimeMs: Long) {
@@ -155,7 +184,8 @@ class RiderLocationService : Service() {
     }
 
     private fun sendFix(lat: Double, lng: Double, fixTimeMs: Long, force: Boolean) {
-        val oid = orderId ?: return
+        // Null orderId = availability ping (updates dispatch freshness only).
+        val oid = orderId
         if (ApiClient.accessToken == null) {
             // Session ended (logout) — never keep tracking without an account.
             stopSelf()
@@ -186,8 +216,14 @@ class RiderLocationService : Service() {
         }
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.logo_cloche)
-            .setContentTitle("Delivering your order")
-            .setContentText("Sharing your live location with the customer")
+            .setContentTitle(if (orderId == null) "You're online \u2014 waiting for orders" else "Delivering your order")
+            .setContentText(
+                if (orderId == null) {
+                    "Sharing your location so nearby orders can reach you"
+                } else {
+                    "Sharing your live location with the customer"
+                },
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()

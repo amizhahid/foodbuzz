@@ -61,7 +61,7 @@ class FirebaseNoticeService : FirebaseMessagingService() {
                 .setContentIntent(pendingIntent)
                 .build()
             manager.notify(System.currentTimeMillis().toInt(), notification)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             // Notifications are best-effort (e.g. permission denied on Android 13+).
         }
     }

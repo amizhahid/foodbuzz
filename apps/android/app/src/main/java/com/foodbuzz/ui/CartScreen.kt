@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -54,8 +53,6 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.CartState
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -68,9 +65,11 @@ fun CartScreen(
     onOpenAccount: (() -> Unit)? = null,
     onOpenRestaurant: ((String, String) -> Unit)? = null,
     isActive: Boolean = true,
+    cartState: CartState?,
+    onCartStateChange: (CartState) -> Unit,
+    sync: CartQuantitySync,
     cartRefreshTick: Int = 0,
 ) {
-    var cart by remember { mutableStateOf<CartState?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -85,29 +84,24 @@ fun CartScreen(
             // Keep existing content visible during refreshes: only enter the
             // blocking loader when there is nothing to show yet. A soft 12s
             // timeout guarantees the loader can never spin indefinitely.
-            val keepContent = cart != null
+            val keepContent = cartState != null
             if (!keepContent) loading = true
             error = null
             try {
                 val loaded = withTimeoutOrNull(12_000) {
-                    coroutineScope {
-                        val cartD = async { ApiClient.fetchCart() }
-                        val addrD = async { runCatching { ApiClient.fetchAddresses().firstOrNull() } }
-                        val newCart = cartD.await()
-                        addrD.await().onSuccess { first ->
-                            deliverTo = first?.area?.takeIf { it.isNotBlank() } ?: first?.addressText?.take(42)
-                        }
-                        newCart
-                    }
+                    sync.flush()
+                    ApiClient.fetchCart()
                 }
                 if (loaded == null) {
                     error = "Cart is taking too long to load. Check your connection and retry."
                 } else {
-                    cart = loaded
+                    onCartStateChange(loaded)
+                    // A tap during this read still belongs to the shell.
+                    sync.noteConfirmed(loaded)
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't load cart"
             } finally {
                 loading = false
@@ -120,10 +114,15 @@ fun CartScreen(
             busy = true
             error = null
             try {
-                cart = block()
+                // Settle pending optimistic quantities first so the
+                // wholesale response cannot silently drop a queued tap.
+                runCatching { sync.flush() }
+                val result = block()
+                onCartStateChange(result)
+                sync.noteConfirmed(result)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Something went wrong"
             } finally {
                 busy = false
@@ -135,6 +134,11 @@ fun CartScreen(
     // the preserved Cart becomes active again.
     LaunchedEffect(isActive, cartRefreshTick) {
         if (isActive) reload()
+    }
+    LaunchedEffect(isActive) {
+        if (isActive) runCatching { ApiClient.fetchAddresses().firstOrNull() }.onSuccess { first ->
+            deliverTo = first?.area?.takeIf { it.isNotBlank() } ?: first?.addressText?.take(42)
+        }
     }
 
     val listState = rememberLazyListState()
@@ -148,14 +152,15 @@ fun CartScreen(
             onAvatarClick = onOpenAccount,
             collapseProgress = headerCollapse,
         )
-        Column(modifier = Modifier.weight(1f).fillMaxSize().imePadding().padding(16.dp)) {
+        Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
         Spacer(Modifier.height(2.dp))
         ErrorText(error)
         Spacer(Modifier.height(4.dp))
 
-        val current = cart
+        val current = cartState?.withOptimisticQtys(sync.optimisticQty)
         when {
-            loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
+            loading || (current?.items.isNullOrEmpty() && sync.optimisticAdds.isNotEmpty()) ->
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
             current == null && error != null -> {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
@@ -265,97 +270,36 @@ fun CartScreen(
                     Spacer(Modifier.height(12.dp))
                 }
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                    items(current.items, key = { it.id }) { item ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        ) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(84.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFFF8EFD9)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 42.dp)
-                                    if (!item.imageUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
-                                            contentDescription = item.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.Top) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                item.name,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 15.5.sp,
-                                                lineHeight = 19.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            if (item.modifiers.isNotEmpty()) {
-                                                Text(
-                                                    item.modifiers.joinToString(", ") { m ->
-                                                        m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
-                                                    },
-                                                    fontSize = 12.sp,
-                                                    color = Color(0xFF756B78),
-                                                )
-                                            }
-                                            val validNote = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-                                            validNote?.let {
-                                                Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF756B78))
-                                            }
-                                            TextButton(
-                                                onClick = {
-                                                    noteEditingItemId = item.id
-                                                    noteDraft = validNote ?: ""
-                                                },
-                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                            ) {
-                                                Text(
-                                                    if (validNote != null) "Edit note" else "Add note",
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Maroon,
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF24132F))
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        StepperButton("−", enabled = !busy) {
-                                            runBusy { ApiClient.patchCartItem(item.id, item.qty - 1) }
-                                        }
-                                        Text("${item.qty}", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 12.dp))
-                                        StepperButton("+", enabled = !busy && item.qty < 20) {
-                                            runBusy { ApiClient.patchCartItem(item.id, item.qty + 1) }
-                                        }
-                                        Spacer(Modifier.weight(1f))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.clickable(enabled = !busy) {
-                                                runBusy { ApiClient.patchCartItem(item.id, 0) }
-                                            }.padding(6.dp),
-                                        ) {
-                                            FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 16.dp)
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Remove", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
-                                        }
-                                    }
-                                }
+                    if (current.businesses.size > 1) {
+                        current.businesses.forEach { biz ->
+                            item(key = "biz-${biz.restaurantId}") { CartBusinessHeader(biz) }
+                            items(biz.items, key = { it.id }) { item ->
+                                CartItemCard(
+                                    item = item,
+                                    syncPending = sync.optimisticQty.containsKey(item.id),
+                                    onAddNote = {
+                                        noteEditingItemId = item.id
+                                        noteDraft = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: ""
+                                    },
+                                    onMinus = { error = null; sync.tap(item.id, item.qty, -1) },
+                                    onPlus = { error = null; sync.tap(item.id, item.qty, 1) },
+                                    onRemove = { error = null; sync.setQty(item.id, 0) },
+                                )
                             }
+                        }
+                    } else {
+                        items(current.items, key = { it.id }) { item ->
+                            CartItemCard(
+                                item = item,
+                                syncPending = sync.optimisticQty.containsKey(item.id),
+                                onAddNote = {
+                                    noteEditingItemId = item.id
+                                    noteDraft = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: ""
+                                },
+                                onMinus = { error = null; sync.tap(item.id, item.qty, -1) },
+                                onPlus = { error = null; sync.tap(item.id, item.qty, 1) },
+                                onRemove = { error = null; sync.setQty(item.id, 0) },
+                            )
                         }
                     }
                 }
@@ -388,7 +332,7 @@ fun CartScreen(
                             leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Tag, tint = BrandOrange, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).bringFocusedIntoView(),
                         )
                         Box(
                             modifier = Modifier
@@ -428,7 +372,14 @@ fun CartScreen(
                 }
                 Spacer(Modifier.height(14.dp))
                 Button(
-                    onClick = onCheckout,
+                    onClick = {
+                        // Settle queued quantity writes first; checkout
+                        // revalidates server-side regardless.
+                        scope.launch {
+                            runCatching { sync.flush() }
+                            onCheckout()
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = Maroon),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.fillMaxWidth().height(54.dp),
@@ -439,7 +390,7 @@ fun CartScreen(
         }
     }
     noteEditingItemId?.let { editingId ->
-        val editingItem = cart?.items?.firstOrNull { it.id == editingId }
+        val editingItem = cartState?.items?.firstOrNull { it.id == editingId }
         AlertDialog(
             onDismissRequest = { noteEditingItemId = null },
             title = { Text("Item note") },
@@ -453,7 +404,7 @@ fun CartScreen(
                         label = { Text("Special instructions (${noteDraft.length}/200)") },
                         placeholder = { Text("Less spicy, no onion, extra sauce…") },
                         minLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
                 }
             },
@@ -506,4 +457,131 @@ private fun StepperButton(label: String, enabled: Boolean, onClick: () -> Unit) 
         )
     }
 
+}
+
+
+@Composable
+internal fun CartBusinessHeader(biz: com.foodbuzz.data.CartBusiness) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3D9)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                FoodBuzzIcon(
+                    if (biz.businessType == "grocery") FoodBuzzIcons.Grocery else FoodBuzzIcons.Store,
+                    tint = Maroon,
+                    size = 22.dp,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(biz.name, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (biz.businessType == "grocery") "Grocery Shop" else "Restaurant",
+                    fontSize = 12.sp,
+                    color = Color(0xFF756B78),
+                )
+            }
+            Text(formatTaka(biz.subtotalPoisha), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+        }
+    }
+}
+
+@Composable
+private fun CartItemCard(
+    item: com.foodbuzz.data.CartItem,
+    syncPending: Boolean,
+    onAddNote: () -> Unit,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    onRemove: () -> Unit,
+) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(84.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFFF8EFD9)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 42.dp)
+                                    if (!item.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                item.name,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.5.sp,
+                                                lineHeight = 19.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (item.modifiers.isNotEmpty()) {
+                                                Text(
+                                                    item.modifiers.joinToString(", ") { m ->
+                                                        m.name + if (m.priceDeltaPoisha != 0) " (+${formatTaka(m.priceDeltaPoisha)})" else ""
+                                                    },
+                                                    fontSize = 12.sp,
+                                                    color = Color(0xFF756B78),
+                                                )
+                                            }
+                                            val validNote = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                                            validNote?.let {
+                                                Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                            }
+                                            TextButton(
+                                                onClick = onAddNote,
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                            ) {
+                                                Text(
+                                                    if (validNote != null) "Edit note" else "Add note",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Maroon,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color(0xFF24132F))
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        StepperButton("−", enabled = true) { onMinus() }
+                                        Text("${item.qty}", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 12.dp))
+                                        StepperButton("+", enabled = item.qty < CART_MAX_QTY) { onPlus() }
+                                        Spacer(Modifier.weight(1f))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.clickable { onRemove() }.padding(6.dp),
+                                        ) {
+                                            FoodBuzzIcon(FoodBuzzIcons.Trash, tint = Color(0xFFDC2626), size = 16.dp)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Remove", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                        }
+                                    }
+                                }
+                            }
+                        }
 }

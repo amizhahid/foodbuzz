@@ -9,6 +9,20 @@ import { RESTAURANT_SELECT, slimRestaurants, type DiscoveryRestaurantRow } from 
  */
 const app = new Hono<{ Bindings: Env }>();
 
+/**
+ * Customer-facing shop image for search results: the shop's legacy photo
+ * (absolutized when server-relative), falling back to its Store Details
+ * logo when no legacy photo exists. Shops that only configured branding
+ * (e.g. FoodBuzz Mart) have image_url = null, so keying off it alone made
+ * their search thumbnails blank.
+ */
+export function groceryShopImageUrl(origin: string, imageUrl: unknown, logoImageId: unknown): string | null {
+  if (typeof imageUrl === "string" && imageUrl.startsWith("/")) return `${origin}${imageUrl}`;
+  if (typeof imageUrl === "string" && imageUrl) return imageUrl;
+  if (typeof logoImageId === "string" && logoImageId) return `${origin}/v1/partner/images/${logoImageId}`;
+  return null;
+}
+
 app.get("/shops", async (c) => {
   const q = (c.req.query("q") ?? "").trim();
   const limit = Math.min(50, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
@@ -39,17 +53,21 @@ app.get("/shops/:id", async (c) => {
     `SELECT ${RESTAURANT_SELECT} FROM restaurants WHERE id = ? AND business_type = 'grocery' AND is_active = 1`,
   ).bind(c.req.param("id")).first<DiscoveryRestaurantRow>();
   if (!row) return c.json({ error: "shop_not_found" }, 404);
-  const shops = await slimRestaurants(c.env.DB, origin, [row], Date.now(), undefined, { includeGrocery: true });
-  const itemRows = await c.env.DB.prepare(
-    `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.compare_at_poisha, mi.image_url,
-            mi.is_veg, mi.is_available, mi.stock_status, mi.prep_time_min, mi.category_id,
-            cat.name AS category_name, mi.global_category_id, gc.name AS global_category_name
-     FROM menu_items mi
-     LEFT JOIN categories cat ON cat.id = mi.category_id
-     LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
-     WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0
-     ORDER BY mi.sort_order, mi.name`,
-  ).bind(row.id).all<Record<string, unknown>>();
+  // Shop serialization and the product list are independent reads.
+  const [shops, itemRows] = await Promise.all([
+    slimRestaurants(c.env.DB, origin, [row], Date.now(), undefined, { includeGrocery: true }),
+    c.env.DB.prepare(
+      `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.compare_at_poisha, mi.image_url,
+              mi.is_veg, mi.is_available, mi.stock_status, mi.prep_time_min, mi.category_id,
+              cat.name AS category_name, mi.global_category_id, gc.name AS global_category_name
+       FROM menu_items mi
+       LEFT JOIN categories cat ON cat.id = mi.category_id
+       LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+       WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0
+         AND (mi.category_id IS NULL OR IFNULL(cat.is_hidden, 0) = 0)
+       ORDER BY mi.sort_order, mi.name`,
+    ).bind(row.id).all<Record<string, unknown>>(),
+  ]);
   const items = (itemRows.results ?? []).map((i) => ({
     id: i.id,
     name: i.name,
@@ -90,7 +108,8 @@ app.get("/search", async (c) => {
     ).bind(like, like, like, like, like, like, like).all<DiscoveryRestaurantRow>(),
     c.env.DB.prepare(
       `SELECT mi.id, mi.name, mi.description, mi.price_poisha, mi.image_url,
-              r.id AS shop_id, r.name AS shop_name, r.image_url AS shop_image_url
+              r.id AS shop_id, r.name AS shop_name, r.image_url AS shop_image_url,
+              r.logo_image_id AS shop_logo_image_id
        FROM menu_items mi JOIN restaurants r ON r.id = mi.restaurant_id
        LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
        LEFT JOIN categories cat ON cat.id = mi.category_id
@@ -110,7 +129,7 @@ app.get("/search", async (c) => {
     imageUrl: typeof i.image_url === "string" && i.image_url.startsWith("/") ? `${origin}${i.image_url}` : (i.image_url ?? null),
     shopId: i.shop_id,
     shopName: i.shop_name,
-    shopImageUrl: typeof i.shop_image_url === "string" && i.shop_image_url.startsWith("/") ? `${origin}${i.shop_image_url}` : (i.shop_image_url ?? null),
+    shopImageUrl: groceryShopImageUrl(origin, i.shop_image_url, i.shop_logo_image_id),
   }));
   return c.json({ shops, products });
 });

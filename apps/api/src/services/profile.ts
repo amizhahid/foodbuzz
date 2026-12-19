@@ -72,16 +72,30 @@ export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const MAX_IMAGE_BYTES = 1024 * 1024;
 export const MAX_GALLERY_IMAGES = 12;
 
+export interface ImageSourceAttribution {
+  pixabayId: number;
+  pageUrl: string;
+  contributor: string;
+}
+
 /** Stores uploaded image bytes in the shared image store; returns the image id. */
 export async function storeImageBytes(
   db: D1Database,
   bytes: Uint8Array,
   mimeType: string,
+  source?: ImageSourceAttribution,
 ): Promise<string> {
   const id = randomId();
   await db
-    .prepare("INSERT INTO menu_images (id, mime_type, data, created_at) VALUES (?, ?, ?, ?)")
-    .bind(id, mimeType, bytes, Date.now())
+    .prepare(
+      "INSERT INTO menu_images (id, mime_type, data, created_at, pixabay_id, pixabay_page_url, pixabay_contributor) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(
+      id, mimeType, bytes, Date.now(),
+      source?.pixabayId ?? null,
+      source?.pageUrl ?? null,
+      source?.contributor ?? null,
+    )
     .run();
   return id;
 }

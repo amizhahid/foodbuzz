@@ -25,6 +25,7 @@ export default function PartnerDashboard() {
   const [itemCategoryId, setItemCategoryId] = useState("");
   const [itemVeg, setItemVeg] = useState(false);
   const [itemDescription, setItemDescription] = useState("");
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const loadRestaurant = useCallback(async () => {
     const data = await api.get("/v1/partner/restaurant");
@@ -63,6 +64,12 @@ export default function PartnerDashboard() {
     return () => clearInterval(timer);
   }, [loadOrders]);
 
+  // Busy-mode countdown tick (re-render only; no extra requests).
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
   async function act(orderId: string, body: Record<string, unknown>, successText?: string) {
     setBusyId(orderId);
     setError(null);
@@ -96,6 +103,24 @@ export default function PartnerDashboard() {
       setRestaurant(data.restaurant);
     } catch (e) {
       setError(friendlyError(e instanceof Error ? e.message : "update_failed"));
+    }
+  }
+
+  async function setBusyMode(durationMinutes: number | null) {
+    if (!restaurant) return;
+    setBusyId("busy-mode");
+    setError(null);
+    setSuccess(null);
+    try {
+      const data = durationMinutes == null
+        ? await api.post("/v1/partner/busy", { enabled: false })
+        : await api.post("/v1/partner/busy", { durationMinutes, boostMinutes: 15 });
+      setRestaurant(data.restaurant);
+      setSuccess(durationMinutes == null ? "Busy mode ended — prep times back to normal." : `Busy mode on for ${durationMinutes} minutes (+15 min prep). It resumes automatically.`);
+    } catch (e) {
+      setError(friendlyError(e instanceof Error ? e.message : "update_failed"));
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -235,16 +260,35 @@ export default function PartnerDashboard() {
             <span className={`pill ${restaurant.isOpen ? "s-delivered" : "s-cancelled"}`}>
               {restaurant.isOpen ? "Open" : "Closed"}
             </span>{" "}
-            <span className="pill neutral">{restaurant.deliveryMode} delivery</span>
+            <span className="pill neutral">{restaurant.deliveryMode} delivery</span>{" "}
+            {restaurant.isBusy && restaurant.busyUntil > nowTick && (
+              <span className="pill s-pending_verification">
+                Busy +{restaurant.busyBoostMinutes ?? 15} min • ~{Math.max(1, Math.ceil((restaurant.busyUntil - nowTick) / 60000))} min left
+              </span>
+            )}
           </h3>
           <p className="muted">
             Commission {restaurant.commissionPercent}% • Rating ★{restaurant.ratingAvg} (
             {restaurant.ratingCount}) • Min order {formatTaka(restaurant.minOrderPoisha)}
+            {restaurant.etaMinutes != null && <> • ETA {restaurant.etaMinutes} min{restaurant.isBusy ? " (incl. busy boost)" : ""}</>}
+          </p>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Rush hour? Busy mode adds +15 min to customer ETAs and to prep times on new accepts, then resumes automatically — your open/closed state is untouched.
           </p>
           <div className="row">
-            <button className="secondary small" onClick={() => void toggleOpen()}>
+            <button className="secondary small" disabled={busyId === "busy-mode"} onClick={() => void toggleOpen()}>
               {restaurant.isOpen ? "Close restaurant" : "Open restaurant"}
             </button>
+            {[30, 60, 120].map((mins) => (
+              <button key={mins} className="secondary small" disabled={busyId === "busy-mode"} onClick={() => void setBusyMode(mins)}>
+                Busy +15 min ({mins}m)
+              </button>
+            ))}
+            {restaurant.isBusy && restaurant.busyUntil > nowTick && (
+              <button className="secondary small" disabled={busyId === "busy-mode"} onClick={() => void setBusyMode(null)}>
+                End busy now
+              </button>
+            )}
             <button className="secondary small" onClick={() => void loadAll()}>
               Refresh
             </button>

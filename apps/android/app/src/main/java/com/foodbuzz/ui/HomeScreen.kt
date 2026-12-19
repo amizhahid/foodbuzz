@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
@@ -44,8 +45,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -71,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.R
 import com.foodbuzz.data.ApiClient
+import com.foodbuzz.data.DeliveryLocationState
+import com.foodbuzz.data.DeliveryLocationStore
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.HomeBanner
 import com.foodbuzz.data.HomeCoupon
@@ -79,6 +86,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class CategoryChip(val iconRes: Int, val label: String, val keyword: String)
 
@@ -97,6 +105,7 @@ internal val HOME_CATEGORIES = listOf(
     CategoryChip(R.drawable.ic_cat_beef, "Beef", "beef"),
     CategoryChip(R.drawable.ic_cat_fish, "Fish", "fish"),
     CategoryChip(R.drawable.ic_cat_snacks, "Snacks", "snacks"),
+    CategoryChip(R.drawable.ic_cat_street, "Street Foods", "street"),
 )
 
 /** Maps free text (restaurant/dish name + description) to a custom category illustration. */
@@ -106,6 +115,7 @@ internal fun categoryIconResForText(text: String): Int {
         "kebab" in t || "grill" in t -> R.drawable.ic_cat_kebab
         "burger" in t -> R.drawable.ic_cat_burger
         "pizza" in t -> R.drawable.ic_cat_pizza
+        "street" in t -> R.drawable.ic_cat_street
         "biryani" in t || "kacchi" in t -> R.drawable.ic_cat_biryani
         "haleem" in t -> R.drawable.ic_cat_haleem
         "bengali" in t || "thali" in t -> R.drawable.ic_cat_bengali
@@ -130,6 +140,11 @@ internal fun dishIconRes(dishName: String): Int = categoryIconResForText(dishNam
  * Customer home (foodpanda-style): premium plum location/search header, promo hero,
  * quick-action circles, category circles, offer tiles, restaurant cards.
  */
+private val GoldOrangeBrush = Brush.horizontalGradient(listOf(BrandGold, BrandOrange))
+
+private val PromoFreeDeliveryBrush = Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     email: String,
@@ -142,7 +157,9 @@ fun HomeScreen(
     onOpenGrocery: (() -> Unit)? = null,
     initialFavouritesOnly: Boolean = false,
     onOpenExplore: (String) -> Unit = {},
-    onCartChanged: () -> Unit = {},
+    cartState: com.foodbuzz.data.CartState? = null,
+    onCartStateChange: (com.foodbuzz.data.CartState) -> Unit = {},
+    cartSync: CartQuantitySync? = null,
     isActive: Boolean = true,
     onSearchSubmitted: (String) -> Unit = {},
 ) {
@@ -152,19 +169,25 @@ fun HomeScreen(
     var coupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var discoverySections by remember { mutableStateOf<List<com.foodbuzz.data.DiscoverySection>>(emptyList()) }
     var discoveryError by remember { mutableStateOf<String?>(null) }
-    // Remote configuration (FoodBuzz Next only): the repository never fetches
-    // in the standard build, so its state stays at bundled defaults there.
+    // Remote configuration (both variants, each from its own environment;
+    // bundled defaults match the standard homepage exactly).
     val remoteConfig by com.foodbuzz.data.RemoteConfigRepository.config.collectAsState()
     val displaySections = remember(discoverySections, remoteConfig) {
-        if (BuildConfig.IS_NEXT) com.foodbuzz.data.applyRemoteConfig(discoverySections, remoteConfig)
-        else discoverySections
+        val base = com.foodbuzz.data.applyRemoteConfig(discoverySections, remoteConfig)
+        // Home discovery is restaurant-only (backend enforces too): never
+        // render a grocery business inside restaurant sections.
+        base.map { section ->
+            if (section.restaurants.any { it.businessType == "grocery" }) {
+                section.copy(restaurants = section.restaurants.filter { it.businessType != "grocery" })
+            } else {
+                section
+            }
+        }
     }
-    val announcementVisible = BuildConfig.IS_NEXT &&
-        remoteConfig.feature("announcements") &&
+    val announcementVisible = remoteConfig.feature("announcements") &&
         remoteConfig.announcement.visible &&
         remoteConfig.announcement.message.isNotBlank()
-    val showCategories = !BuildConfig.IS_NEXT ||
-        (remoteConfig.section("categories")?.visible ?: true)
+    val showCategories = remoteConfig.section("categories")?.visible ?: true
     val categoryCfg = remoteConfig.section("categories")
     val orderedCategories = remember(remoteConfig) {
         val ord = categoryCfg?.categoryOrder ?: emptyList()
@@ -180,11 +203,35 @@ fun HomeScreen(
     var query by remember { mutableStateOf("") }
     var favIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var filterMode by remember { mutableStateOf(if (initialFavouritesOnly) "fav" else "all") }
-    var locationLabel by remember { mutableStateOf("Chandpur") }
-    var deliveryLat by remember { mutableStateOf<Double?>(null) }
-    var deliveryLng by remember { mutableStateOf<Double?>(null) }
-    var deliveryArea by remember { mutableStateOf<String?>(null) }
-    var hasDeliveryAddress by remember { mutableStateOf(false) }
+    // Shared observable delivery location: saved address wins over device
+    // GPS; both re-resolve on resume and after address mutations, so Home
+    // updates immediately without restarting the app.
+    val deliveryState by DeliveryLocationStore.state.collectAsState()
+    val hasDeliveryAddress = deliveryState.selectedAddress != null
+    val locationLabel = if (deliveryState.detecting && deliveryState.selectedAddress == null) {
+        "Detecting location…"
+    } else {
+        deliveryState.label
+    }
+    var lastDiscoveryKey by remember { mutableStateOf<String?>(null) }
+    var discoveryJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // True until the first successful restaurants fetch: filter-pill counts
+    // must never render as 0 from the initial empty list.
+    var restaurantsLoaded by remember { mutableStateOf(false) }
+    // True while a discovery fetch is in flight: the featured-sections error
+    // card and skeleton key off this so a pending request never looks failed.
+    var discoveryLoading by remember { mutableStateOf(true) }
+    // Generation guard: only the newest discovery fetch may apply its result.
+    var discoveryGen by remember { mutableStateOf(0) }
+    // Pull-to-refresh (gesture only engages at scroll top; see PullToRefreshBox
+    // around the LazyColumn). Separate from `loading`: refresh never swaps
+    // existing content for the full-screen loader.
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshError by remember { mutableStateOf<String?>(null) }
+    val ptrState = rememberPullToRefreshState()
+
+    fun discoveryKeyOf(state: DeliveryLocationState): String =
+        "${state.effectiveLat},${state.effectiveLng},${state.effectiveArea}"
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -196,56 +243,164 @@ fun HomeScreen(
         android.widget.Toast.makeText(context, "Code $code copied — apply it in your cart", android.widget.Toast.LENGTH_LONG).show()
     }
 
-    fun load() {
-        scope.launch {
+    /**
+     * Homepage data load. With [isRefresh] = false this is the initial load
+     * (drives the full-screen loading state); with true (pull-to-refresh) the
+     * initial-loading flag is untouched, existing content stays visible, and
+     * a restaurants failure is reported via the return value instead of the
+     * section error state. Returns false when the restaurants fetch failed.
+     * Each section is independent: a failure never cancels siblings, and
+     * discovery is owned solely by refreshDiscovery() below.
+     */
+    suspend fun loadData(isRefresh: Boolean): Boolean {
+        var restaurantsOk = true
+        if (!isRefresh) {
             loading = true
             error = null
-            try {
-                // Independent secondary fetches run concurrently; the address
-                // lookup still completes before discovery (it supplies lat/lng).
-                coroutineScope {
-                    val bannersD = async { runCatching { ApiClient.fetchHomeBanners() } }
-                    val couponsD = async { runCatching { ApiClient.fetchHomeCoupons() } }
-                    val favsD = async { runCatching { ApiClient.fetchFavourites() } }
-                    val restaurantsD = async { ApiClient.fetchRestaurants(query.trim()) }
-                    val addressD = async {
-                        runCatching { ApiClient.fetchAddresses().firstOrNull() }
-                    }
-                    restaurants = restaurantsD.await()
-                    bannersD.await().onSuccess { banners = it }
-                    couponsD.await().onSuccess { coupons = it }
-                    addressD.await().onSuccess { first ->
-                        if (first != null) {
-                            hasDeliveryAddress = true
-                            locationLabel = first.area?.takeIf { it.isNotBlank() }
-                                ?: first.addressText.take(28)
-                            deliveryLat = first.lat
-                            deliveryLng = first.lng
-                            deliveryArea = first.area?.takeIf { it.isNotBlank() }
-                                ?: first.addressText.substringBefore(",").trim().take(28)
-                        } else {
-                            hasDeliveryAddress = false
-                            deliveryLat = null
-                            deliveryLng = null
-                            deliveryArea = null
+        }
+        try {
+            coroutineScope {
+                val bannersD = async { runCatching { ApiClient.fetchHomeBanners() } }
+                val couponsD = async { runCatching { ApiClient.fetchHomeCoupons() } }
+                val favsD = async { runCatching { ApiClient.fetchFavourites() } }
+                // Address refresh starts concurrently (not after the awaits
+                // below) so its state change can drive discovery earlier.
+                val locD = async { DeliveryLocationStore.refreshFromBackend() }
+                val restaurantsD = async { ApiClient.fetchRestaurants(query.trim()) }
+                runCatching { restaurantsD.await() }
+                    .onSuccess { restaurants = it; restaurantsLoaded = true }
+                    .onFailure { e ->
+                        // Cancellation is lifecycle, not a section failure.
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        restaurantsOk = false
+                        if (!(isRefresh && restaurantsLoaded)) {
+                            error = friendlyNetworkError(e)
                         }
                     }
-                    runCatching {
-                        discoverySections = ApiClient.fetchDiscoveryHome(
-                            lat = deliveryLat,
-                            lng = deliveryLng,
-                            area = deliveryArea,
-                        )
-                        discoveryError = null
-                    }.onFailure { discoveryError = it.message ?: "discovery_failed" }
-                    favsD.await().onSuccess { favIds = it.map { f -> f.id }.toSet() }
+                bannersD.await().onSuccess { banners = it }
+                couponsD.await().onSuccess { coupons = it }
+                // Resolve the shared delivery location (started concurrently
+                // above); the resulting state change drives
+                // refreshDiscovery() with saved-address coords.
+                locD.await()
+                favsD.await().onSuccess { favIds = it.map { f -> f.id }.toSet() }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            restaurantsOk = false
+            if (!(isRefresh && restaurantsLoaded)) error = friendlyError(e.code)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            restaurantsOk = false
+            if (!(isRefresh && restaurantsLoaded)) error = friendlyNetworkError(e)
+        } finally {
+            if (!isRefresh) loading = false
+        }
+        return restaurantsOk
+    }
+
+    fun load() {
+        scope.launch {
+            // Bound the whole load: a stalled connection must never leave
+            // the full-screen loader spinning (loadData's finally is skipped
+            // when its block is timed out, so reset loader/error here).
+            val ok = withTimeoutOrNull(30_000) { loadData(isRefresh = false) }
+            if (ok == null) {
+                if (!restaurantsLoaded) {
+                    error = "Couldn't reach the server — check your connection and try again."
                 }
-            } catch (e: ApiException) {
-                error = friendlyError(e.code)
-            } catch (e: Exception) {
-                error = e.message ?: "Couldn't load restaurants"
-            } finally {
                 loading = false
+            }
+        }
+    }
+
+    /**
+     * Single discovery fetcher (featured sections). Key-deduped against the
+     * effective delivery location and generation-guarded: a superseded fetch
+     * — including one cancelled by a newer key — can neither overwrite newer
+     * sections nor record a cancellation as an error. Existing sections stay
+     * visible during refresh; errors only surface when nothing is loaded.
+     */
+    fun refreshDiscovery(
+        force: Boolean = false,
+        onSettled: ((Boolean) -> Unit)? = null,
+    ): kotlinx.coroutines.Job? {
+        val st = DeliveryLocationStore.state.value
+        val key = discoveryKeyOf(st)
+        if (!force && key == lastDiscoveryKey) {
+            onSettled?.invoke(discoveryError == null)
+            return discoveryJob
+        }
+        lastDiscoveryKey = key
+        val gen = ++discoveryGen
+        discoveryLoading = true
+        discoveryJob?.cancel()
+        val job = scope.launch {
+            var ok = false
+            try {
+                val sections = ApiClient.fetchDiscoveryHome(
+                    lat = st.effectiveLat,
+                    lng = st.effectiveLng,
+                    area = st.effectiveArea,
+                )
+                if (gen == discoveryGen) {
+                    discoverySections = sections
+                    discoveryError = null
+                    discoveryLoading = false
+                    ok = true
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Superseded by a newer fetch: never an error, never applied.
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                if (gen == discoveryGen) {
+                    discoveryError = e.message ?: "discovery_failed"
+                    discoveryLoading = false
+                }
+            }
+            if (gen == discoveryGen) onSettled?.invoke(ok)
+        }
+        discoveryJob = job
+        return job
+    }
+
+    /**
+     * Pull-to-refresh: reloads remote config (categories/announcement/themes,
+     * force — ETag keeps it cheap), restaurants/banners/coupons/favourites,
+     * and featured discovery, keeping all existing content visible. Guarded
+     * against concurrent runs (and the initial load). Failures preserve
+     * content and surface one small dismissible message.
+     */
+    fun pullToRefresh() {
+        if (refreshing || loading) return
+        refreshing = true
+        refreshError = null
+        scope.launch {
+            var failed = false
+            try {
+                // Hard bound: a hung request must never leave `refreshing`
+                // stuck true (indicator forever). withTimeoutOrNull returns
+                // null on timeout (outer coroutine stays active, so the
+                // finally below always runs and resets the indicator).
+                val completed = withTimeoutOrNull(20_000) {
+                    runCatching { com.foodbuzz.data.RemoteConfigRepository.refresh(force = true) }
+                        .onFailure { e ->
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                        }
+                    if (!loadData(isRefresh = true)) failed = true
+                    var discOk = true
+                    refreshDiscovery(force = true) { ok -> discOk = ok }?.join()
+                    if (!discOk) failed = true
+                    true
+                }
+                if (completed == null) failed = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } finally {
+                refreshing = false
+                if (failed && (restaurantsLoaded || discoverySections.isNotEmpty())) {
+                    refreshError = "Couldn't refresh — showing previous results"
+                }
             }
         }
     }
@@ -267,7 +422,7 @@ fun HomeScreen(
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Couldn't update favourite"
             }
         }
@@ -286,8 +441,21 @@ fun HomeScreen(
 
     val headerCollapse = rememberHeaderCollapseProgress(listState)
 
+    // Transient pull-to-refresh failure note: auto-dismisses, manual dismiss
+    // also available. Content is preserved either way.
+    LaunchedEffect(refreshError) {
+        val msg = refreshError ?: return@LaunchedEffect
+        delay(4_000)
+        if (refreshError == msg) refreshError = null
+    }
+
+    // Visibility predicates shared by rendering and pillsIndex accounting.
+    val skeletonVisible = discoveryLoading && displaySections.isEmpty()
+    val discoveryErrorVisible = discoveryError != null &&
+        displaySections.isEmpty() && !loading && !discoveryLoading
+
     // Index of the filter-pills row in the LazyColumn (for the search filter button).
-    val pillsIndex = 1 + (if (copiedCode != null) 1 else 0) + (if (showCategories) 1 else 0) + (if (coupons.isNotEmpty()) 1 else 0) + (if (announcementVisible) 1 else 0) + displaySections.size
+    val pillsIndex = 1 + (if (refreshError != null) 1 else 0) + (if (copiedCode != null) 1 else 0) + (if (showCategories) 1 else 0) + (if (coupons.isNotEmpty()) 1 else 0) + (if (announcementVisible) 1 else 0) + (if (skeletonVisible) 1 else 0) + (if (discoveryErrorVisible) 1 else 0) + displaySections.size
 
     // Time-based collections flip at schedule boundaries: refresh discovery
     // on foreground and every minute while Home is composed (the endpoint
@@ -296,35 +464,48 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && isActiveNow.value) {
+                // Returning from Location Settings / background / other screens:
+                // re-resolve saved address + re-detect device GPS. Resulting
+                // state changes drive the discovery-refresh effect below.
                 scope.launch {
-                    runCatching {
-                        discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea)
-                        discoveryError = null
-                    }.onFailure { discoveryError = it.message ?: "discovery_failed" }
+                    DeliveryLocationStore.refreshFromBackend()
+                    DeliveryLocationStore.detectDeviceLocation(context)
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(60_000)
-            if (!isActiveNow.value) continue
-            runCatching {
-                discoverySections = ApiClient.fetchDiscoveryHome(deliveryLat, deliveryLng, deliveryArea)
-                discoveryError = null
-            }.onFailure { discoveryError = it.message ?: "discovery_failed" }
-            // Both variants: keep the browse list fresh on the same cadence
-            // as discovery so renames/ETA/open changes appear without reopening.
-            runCatching { restaurants = ApiClient.fetchRestaurants(query.trim()) }
-            if (BuildConfig.IS_NEXT) {
-                Log.d("FBNextHome", "discovery refreshed sections=${discoverySections.map { it.key }}")
+
+    // Refresh location-dependent discovery immediately when the effective
+    // delivery location changes. refreshDiscovery() cancels + supersedes any
+    // obsolete in-flight fetch and dedupes identical keys.
+    LaunchedEffect(deliveryState.effectiveLat, deliveryState.effectiveLng, deliveryState.effectiveArea) {
+        refreshDiscovery()
+    }
+    LaunchedEffect(isActive, lifecycleOwner) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                kotlinx.coroutines.delay(60_000)
+                if (!isActiveNow.value) continue
+                // Periodic refresh goes through the same generation-guarded path
+                // (forced, since the key is unchanged) so responses can't race.
+                refreshDiscovery(force = true)
+                // Both variants: keep the browse list fresh on the same cadence
+                // as discovery so renames/ETA/open changes appear without reopening.
+                runCatching {
+                    restaurants = ApiClient.fetchRestaurants(query.trim())
+                    restaurantsLoaded = true
+                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                if (BuildConfig.IS_NEXT) {
+                    Log.d("FBNextHome", "discovery refreshed sections=${discoverySections.map { it.key }}")
+                }
             }
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(if (BuildConfig.IS_NEXT) themeColor(remoteConfig.theme.creamColor, CreamBg) else CreamBg)) {
+    Column(modifier = Modifier.fillMaxSize().background(themeColor(remoteConfig.theme.creamColor, CreamBg))) {
         // ── Unified global header (location variant + search slot) ───────
         FoodBuzzAppHeader(
             locationText = locationLabel,
@@ -385,12 +566,60 @@ fun HomeScreen(
             },
         )
 
+        // Pull-to-refresh engages only on downward overscroll at the very
+        // top (nested-scroll contract); normal vertical scrolling and the
+        // horizontal category/filter rows are unaffected.
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { pullToRefresh() },
+            state = ptrState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = ptrState,
+                    isRefreshing = refreshing,
+                    // Custom indicator content is placed at the Box default
+                    // (top-start) unless aligned — center it explicitly.
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = Color.White,
+                    color = Maroon,
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // ── Pull-to-refresh failure note (content preserved) ─────
+            refreshError?.let { msg ->
+                item(key = "refresh-error") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFFFF3D9))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            msg,
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF756B78),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "Dismiss",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Maroon,
+                            modifier = Modifier.clickable { refreshError = null }.padding(6.dp),
+                        )
+                    }
+                }
+            }
+
             // ── Homepage slider (admin-managed banners) ──────────────
             item {
                 BannerSlider(
@@ -501,30 +730,35 @@ fun HomeScreen(
                             }
                         }
                     } else {
+                        // Same 6-across geometry as the collapsed row above:
+                        // identical tile size, padding and icon size in every
+                        // row (previously 4-across made later rows' cards
+                        // larger and their icons look smaller/inconsistent).
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            val tiles = orderedCategories.chunked(4)
-                            tiles.forEach { rowTiles ->
+                            val expandedTiles: List<Triple<Int, String, () -> Unit>> =
+                                orderedCategories.map { category ->
+                                    Triple(category.iconRes, category.label) {
+                                        query = category.keyword
+                                        load()
+                                        expandedCategories = false
+                                    }
+                                } + if (onOpenGrocery != null) {
+                                    listOf(
+                                        Triple(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() },
+                                    )
+                                } else {
+                                    emptyList()
+                                }
+                            expandedTiles.chunked(6).forEach { rowTiles ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    rowTiles.forEach { category ->
+                                    rowTiles.forEach { (iconRes, label, onClick) ->
                                         Box(modifier = Modifier.weight(1f)) {
-                                            CategoryTile(category.iconRes, category.label) {
-                                                query = category.keyword
-                                                load()
-                                                expandedCategories = false
-                                            }
+                                            CategoryTile(iconRes, label, onClick)
                                         }
                                     }
-                                    if (rowTiles.size < 4) {
-                                        repeat(4 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
+                                    if (rowTiles.size < 6) {
+                                        repeat(6 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
                                     }
-                                }
-                            }
-                            if (onOpenGrocery != null) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        CategoryTile(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() }
-                                    }
-                                    repeat(3) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
@@ -577,11 +811,18 @@ fun HomeScreen(
                                 modifier = Modifier.size(42.dp).clip(CircleShape).background(Color(0xFFFDECEC)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 21.dp)
+                                if (deliveryState.detecting) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Maroon, strokeWidth = 2.5.dp)
+                                } else {
+                                    FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 21.dp)
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Set your delivery location", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                                Text(
+                                    if (deliveryState.detecting) "Detecting your location…" else "Set your delivery location",
+                                    fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F),
+                                )
                                 Text("See restaurants that can deliver to you, with real distances.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
                             }
                             Text("Add", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
@@ -600,8 +841,28 @@ fun HomeScreen(
                 }
             }
 
+            // ── Featured skeleton while the first discovery fetch runs ──
+            // (never an error state: a pending request is not a failure)
+            if (skeletonVisible) {
+                item(key = "discovery-skeleton") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        repeat(2) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(128.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFFF3E9DC)),
+                            )
+                        }
+                    }
+                }
+            }
+
             // ── Discovery failure state (Next only): never silently omit ──
-            if (BuildConfig.IS_NEXT && discoveryError != null && displaySections.isEmpty()) {
+            // Genuine failures only: never while any homepage/discovery
+            // request is still in flight.
+            if (discoveryErrorVisible) {
                 item(key = "discovery-error") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -630,7 +891,10 @@ fun HomeScreen(
                             Spacer(Modifier.height(10.dp))
                             FoodBuzzPrimaryButton(
                                 text = "Retry",
-                                onClick = { load() },
+                                onClick = {
+                                    load()
+                                    refreshDiscovery(force = true)
+                                },
                                 modifier = Modifier.width(160.dp),
                             )
                         }
@@ -645,8 +909,10 @@ fun HomeScreen(
                         section = section,
                         onOpenRestaurant = onOpenRestaurant,
                         onOpenExplore = onOpenExplore,
-                        onCartChanged = onCartChanged,
-                        modifier = Modifier.padding(bottom = if (BuildConfig.IS_NEXT) remoteConfig.theme.sectionSpacingDp.dp else 0.dp),
+                        cartState = cartState,
+                        onCartStateChange = onCartStateChange,
+                        cartSync = cartSync,
+                        modifier = Modifier.padding(bottom = remoteConfig.theme.sectionSpacingDp.dp),
                     )
                 }
             }
@@ -656,21 +922,21 @@ fun HomeScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterPill(
-                            label = "All · ${restaurants.size}",
+                            label = if (restaurantsLoaded) "All · ${restaurants.size}" else "All",
                             selected = filterMode == "all",
                             onClick = { applyFilter("all") },
                         )
                     }
                     item {
                         FilterPill(
-                            label = "☆ Top rated · ${restaurants.count { it.ratingAvg >= 4.5 }}",
+                            label = if (restaurantsLoaded) "☆ Top rated · ${restaurants.count { it.ratingAvg >= 4.5 }}" else "☆ Top rated",
                             selected = filterMode == "top",
                             onClick = { applyFilter("top") },
                         )
                     }
                     item {
                         FilterPill(
-                            label = "％ Low minimum · ${restaurants.count { it.minOrderPoisha <= 20_000 }}",
+                            label = if (restaurantsLoaded) "％ Low minimum · ${restaurants.count { it.minOrderPoisha <= 20_000 }}" else "％ Low minimum",
                             selected = filterMode == "lowmin",
                             onClick = { applyFilter("lowmin") },
                         )
@@ -701,7 +967,7 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("All Restaurants", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.weight(1f))
-                    if (!loading) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF756B78))
+                    if (!loading && restaurantsLoaded) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = Color(0xFF756B78))
                 }
             }
 
@@ -737,6 +1003,7 @@ fun HomeScreen(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -792,7 +1059,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                            .background(GoldOrangeBrush)
                             .padding(horizontal = 16.dp, vertical = 9.dp),
                     ) {
                         Text("Order Biryani →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
@@ -804,8 +1071,10 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
         return
     }
     val pagerState = rememberPagerState(pageCount = { banners.size })
-    LaunchedEffect(banners.size) {
-        if (banners.size > 1) {
+    val bannerLifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(banners.size, isActive, bannerLifecycleOwner) {
+        if (banners.size <= 1 || !isActive) return@LaunchedEffect
+        bannerLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 delay(4500)
                 if (!isActiveNow.value) continue
@@ -866,7 +1135,7 @@ private fun BannerSlider(banners: List<HomeBanner>, onBannerClick: (HomeBanner) 
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                .background(GoldOrangeBrush)
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
                             Text("${banner.ctaLabel} →", color = Color(0xFF390014), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
@@ -960,7 +1229,7 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(
-                if (isFreeDelivery) Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+                if (isFreeDelivery) PromoFreeDeliveryBrush
                 else MaroonGradient,
             )
             .clickable(onClick = onClick)
@@ -1064,9 +1333,9 @@ private fun RestaurantCard(
                 // Fallback layer stays behind the photo so a slow/failed
                 // image never leaves a blank tile.
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Color.White, size = 64.dp)
-                if (!restaurant.imageUrl.isNullOrBlank()) {
+                com.foodbuzz.data.ApiClient.shopCoverImageUrl(restaurant)?.let { heroUrl ->
                     AsyncImage(
-                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(restaurant.imageUrl),
+                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(heroUrl),
                         contentDescription = restaurant.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

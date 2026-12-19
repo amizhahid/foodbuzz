@@ -132,7 +132,7 @@ export function validateRemoteConfig(input: unknown):
   const errors: string[] = [];
   if (!isRecord(input)) return { ok: false, errors: ["config must be an object"] };
 
-  const allowedTop = new Set(["version", "minimum_app_version", "features", "homepage", "theme", "assignment"]);
+  const allowedTop = new Set(["version", "minimum_app_version", "features", "homepage", "theme", "assignment", "deliveryPricing"]);
   for (const k of Object.keys(input)) if (!allowedTop.has(k)) errors.push(`unknown top-level key: ${k}`);
 
   const minApp = input.minimum_app_version;
@@ -347,6 +347,46 @@ export function validateRemoteConfig(input: unknown):
     }
   }
 
+  // Centralized delivery pricing (server-consumed; draft/publish/rollback
+  // inherited). enabled=false keeps legacy zone fees for single-vendor
+  // orders; multi-vendor parents always price through this engine.
+  const deliveryPricing: Record<string, unknown> = {
+    enabled: false,
+    baseFeePoisha: 3000,
+    perKmPoisha: 1200,
+    restaurantPickupFeePoisha: 0,
+    groceryPickupFeePoisha: 0,
+    mixedPickupFeePoisha: 0,
+    minFeePoisha: 3000,
+    maxFeePoisha: null,
+    multiVendorEnabled: true,
+    restaurantMultiPickupEnabled: true,
+    groceryMultiPickupEnabled: true,
+    mixedOrdersEnabled: true,
+  };
+  if (input.deliveryPricing !== undefined) {
+    if (!isRecord(input.deliveryPricing)) errors.push("deliveryPricing must be an object");
+    else {
+      for (const [k, v] of Object.entries(input.deliveryPricing)) {
+        if (["enabled", "multiVendorEnabled", "restaurantMultiPickupEnabled", "groceryMultiPickupEnabled", "mixedOrdersEnabled"].includes(k)) {
+          if (typeof v !== "boolean") errors.push(`deliveryPricing.${k} must be boolean`);
+          else deliveryPricing[k] = v;
+        } else if (k === "maxFeePoisha") {
+          if (v !== null && (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 1000000)) {
+            errors.push("deliveryPricing.maxFeePoisha must be null or an integer 0..1000000");
+          } else deliveryPricing.maxFeePoisha = v;
+        } else if (["baseFeePoisha", "perKmPoisha", "restaurantPickupFeePoisha", "groceryPickupFeePoisha", "mixedPickupFeePoisha", "minFeePoisha"].includes(k)) {
+          if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 1000000) {
+            errors.push(`deliveryPricing.${k} must be an integer 0..1000000`);
+          } else deliveryPricing[k] = v;
+        } else errors.push(`unknown deliveryPricing field: ${k}`);
+      }
+      const maxF = deliveryPricing.maxFeePoisha as number | null;
+      const minF = deliveryPricing.minFeePoisha as number;
+      if (maxF != null && maxF < minF) errors.push("deliveryPricing.maxFeePoisha cannot be below minFeePoisha");
+    }
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -357,6 +397,7 @@ export function validateRemoteConfig(input: unknown):
       homepage: { sections: normSections, announcement: normAnnouncement },
       theme,
       assignment,
+      deliveryPricing,
     },
   };
 }

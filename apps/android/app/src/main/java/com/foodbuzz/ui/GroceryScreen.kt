@@ -25,10 +25,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,82 +53,203 @@ import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.MenuItem
 import com.foodbuzz.data.RestaurantSummary
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-private val GROCERY_CATEGORIES = listOf("All", "Grocery", "Convenience", "Health & Beauty", "Pet Shop", "Fresh Mart")
+// Shared brush instances: allocating a gradient per list item per
+// recomposition churns shader objects during scroll; these are constant.
+private val GroceryPlaceholderBrush = Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))
+private val GroceryGoldOrangeBrush = Brush.horizontalGradient(listOf(BrandGold, BrandOrange))
+private val ShopThumbBrush = Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))
 
 /**
  * Grocery tab (foodpanda-style): shop-style browsing over the same catalog —
- * restaurants act as shops and their menu items as products, added to the
- * shared cart. Category chips filter by keywords in shop names/descriptions.
+ * grocery businesses act as shops and their products are added to the
+ * shared cart. Category chips are server-side typed filters (cuisine
+ * param on /v1/grocery/shops); both variants use this typed path.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroceryScreen(
     onOpenRestaurant: (RestaurantSummary) -> Unit,
     onOpenCart: () -> Unit,
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
+    onCartConfirmed: (com.foodbuzz.data.CartState) -> Unit = {},
+    isActive: Boolean = true,
 ) {
     var shops by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
     var featuredShop by remember { mutableStateOf<RestaurantSummary?>(null) }
+    var productsShop by remember { mutableStateOf<RestaurantSummary?>(null) }
     var products by remember { mutableStateOf<List<MenuItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var category by remember { mutableStateOf("All") }
     var groceryCuisine by remember { mutableStateOf<String?>(null) }
     var busyItemId by remember { mutableStateOf<String?>(null) }
     var addedNote by remember { mutableStateOf<String?>(null) }
     var favoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
+    // Pull-to-refresh (same pattern as the Food homepage): separate from the
+    // initial `loading` flag so refreshing never hides existing content.
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshError by remember { mutableStateOf<String?>(null) }
+    val ptrState = rememberPullToRefreshState()
 
-    LaunchedEffect(Unit) { runCatching { favoriteIds = ApiClient.fetchUnifiedFavorites().grocery.map { it.id }.toSet() } }
+    var savingFavorite by remember { mutableStateOf(false) }
+    LaunchedEffect(isActive, savingFavorite) {
+        if (isActive && !savingFavorite) {
+            try {
+                favoriteIds = ApiClient.fetchUnifiedFavorites().grocery.map { it.id }.toSet()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { addedNote = "Couldn't refresh favourites" }
+        }
+    }
 
-    LaunchedEffect(groceryCuisine) {
+    /**
+     * Grocery data load. With [isRefresh] = false this is the initial/category
+     * load (drives the full-screen loader only while no content exists);
+     * with true (pull-to-refresh) existing shops/products/category stay
+     * visible and a failure is reported via the return value instead of the
+     * section error state. Returns false when the fetch failed.
+     * CancellationException is always rethrown (never an error state).
+     */
+    suspend fun loadGrocery(isRefresh: Boolean): Boolean {
+        var ok = true
+        if (!isRefresh) {
+            // New attempt: clear any stale error (a cancelled previous fetch
+            // must never leave one behind); show the loader only when there
+            // is no content yet, so category switches keep shops visible.
+            error = null
+            if (shops.isEmpty()) loading = true
+        }
         try {
-            if (com.foodbuzz.BuildConfig.IS_NEXT) {
-                // Typed grocery experience: backend-enforced grocery shops +
-                // their products (same cart/checkout/order pipeline).
-                val all = ApiClient.fetchGroceryShops(groceryCuisine)
-                shops = all
-                val featured = all.firstOrNull()
-                featuredShop = featured
-                if (featured != null) {
-                    products = ApiClient.fetchGroceryShop(featured.id).items.filter { it.isAvailable }.take(12)
-                }
+            // Typed grocery experience (both variants): backend-enforced
+            // grocery shops + their products (same cart/checkout/order pipeline).
+            val all = ApiClient.fetchGroceryShops(groceryCuisine)
+            shops = all
+            featuredShop = all.firstOrNull()
+            // Featured products come from the first shop in list order that
+            // actually has available items. The first shop may be an empty
+            // storefront (categories but no products yet — e.g. FoodBuzz
+            // Mart on staging), which must not hide the section when later
+            // shops have products. Probing is bounded; if every probe
+            // fails, the first failure surfaces as the screen error (the
+            // previous behavior for the featured shop).
+            // Probe concurrently (bounded to 10 shops): worst case is one
+            // round of fetches instead of a sequential sum, and list order
+            // still decides which shop's products feature.
+            val candidates = all.take(10)
+            val probeResults = coroutineScope {
+                candidates.map { candidate ->
+                    async {
+                        runCatching {
+                            ApiClient.fetchGroceryShop(candidate.id).items
+                        }
+                    }
+                }.awaitAll()
+            }
+            var firstError: Exception? = null
+            var anySuccess = false
+            var loaded: Pair<RestaurantSummary, List<MenuItem>>? = null
+            for ((candidate, result) in candidates.zip(probeResults)) {
+                result.fold(
+                    onSuccess = { items ->
+                        anySuccess = true
+                        if (loaded == null) {
+                            val available = items.filter { it.isAvailable }
+                            if (available.isNotEmpty()) loaded = candidate to available.take(12)
+                        }
+                    },
+                    onFailure = { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        if (firstError == null) firstError = e as? Exception ?: Exception(e)
+                    },
+                )
+            }
+            if (loaded != null) {
+                productsShop = loaded.first
+                products = loaded.second
             } else {
-                val all = ApiClient.fetchRestaurants("")
-                shops = all
-                val featured = all.firstOrNull()
-                featuredShop = featured
-                if (featured != null) {
-                    products = ApiClient.fetchMenu(featured.id).items.filter { it.isAvailable }.take(12)
-                }
+                productsShop = null
+                products = emptyList()
+                if (!anySuccess) firstError?.let { throw it }
             }
         } catch (e: ApiException) {
-            error = friendlyError(e.code)
+            ok = false
+            if (!(isRefresh && shops.isNotEmpty())) error = friendlyError(e.code)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            error = e.message ?: "Couldn't load shops"
+            ok = false
+            if (!(isRefresh && shops.isNotEmpty())) error = e.message ?: "Couldn't load shops"
         } finally {
+            // A superseded effect must not clear the loader owned by its
+            // replacement (rapid category switching).
+            if (!isRefresh && currentCoroutineContext().isActive) loading = false
+        }
+        return ok
+    }
+
+    LaunchedEffect(groceryCuisine) {
+        // Bound the load: a stalled connection must never leave the loader
+        // spinning (loadGrocery's finally is skipped when its block times
+        // out, so reset loader/error here; outer cancellation still throws).
+        val ok = withTimeoutOrNull(30_000) { loadGrocery(isRefresh = false) }
+        if (ok == null) {
+            if (shops.isEmpty()) {
+                error = "Couldn't reach the server — check your connection and try again."
+            }
             loading = false
         }
+    }
+
+    /**
+     * Pull-to-refresh for the Grocery tab only: reloads shops + featured
+     * products for the currently selected category, keeping content and
+     * scroll position visible. Guarded against concurrent runs and the
+     * initial load; failures preserve content with one small note.
+     */
+    fun pullToRefresh() {
+        if (refreshing || loading) return
+        refreshing = true
+        refreshError = null
+        scope.launch {
+            var failed = false
+            try {
+                // Hard bound: a hung request must never leave `refreshing`
+                // stuck true (indicator forever). withTimeoutOrNull returns
+                // null on timeout (outer coroutine stays active, so the
+                // finally below always runs and resets the indicator).
+                val completed = withTimeoutOrNull(20_000) { loadGrocery(isRefresh = true) }
+                if (completed == null || !completed) failed = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } finally {
+                refreshing = false
+                if (failed && shops.isNotEmpty()) {
+                    refreshError = "Couldn't refresh — showing previous results"
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(refreshError) {
+        val msg = refreshError ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(4_000)
+        if (refreshError == msg) refreshError = null
     }
 
     val listState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(listState)
 
-    val visibleShops = if (com.foodbuzz.BuildConfig.IS_NEXT) {
-        // Server-filtered by typed global category (cuisine param).
-        shops
-    } else when (category) {
-        "All", "Grocery", "Convenience", "Fresh Mart" -> shops
-        "Health & Beauty" -> shops.filter {
-            listOf("salad", "healthy", "green", "bowl").any { k -> (it.name + " " + (it.description ?: "")).lowercase().contains(k) }
-        }
-        "Pet Shop" -> shops.filter {
-            listOf("pet").any { k -> (it.name + " " + (it.description ?: "")).lowercase().contains(k) }
-        }
-        else -> shops
-    }
+    // Server-filtered by typed global category (cuisine param): the list
+    // as returned is exactly what this category shows (both variants).
+    val visibleShops = shops
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Burgundy header: mini brand row + screen title ───────────
@@ -138,47 +262,70 @@ fun GroceryScreen(
             collapseProgress = headerCollapse,
         )
 
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { pullToRefresh() },
+            state = ptrState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = ptrState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = Color.White,
+                    color = Maroon,
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            refreshError?.let { msg ->
+                item(key = "grocery-refresh-error") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFFFF3D9))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            msg,
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF756B78),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "Dismiss",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Maroon,
+                            modifier = Modifier.clickable { refreshError = null }.padding(6.dp),
+                        )
+                    }
+                }
+            }
+
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (com.foodbuzz.BuildConfig.IS_NEXT) {
-                        items(listOf(null to "All", "healthy" to "Healthy", "drinks" to "Drinks", "snacks" to "Snacks", "desserts" to "Desserts")) { (cuisineId, label) ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (groceryCuisine == cuisineId) BrandGold else Color.White)
-                                    .border(1.dp, if (groceryCuisine == cuisineId) BrandGold else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
-                                    .clickable { groceryCuisine = cuisineId }
-                                    .padding(horizontal = 15.dp, vertical = 9.dp),
-                            ) {
-                                Text(
-                                    label,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (groceryCuisine == cuisineId) Color(0xFF390014) else Color(0xFF6B6159),
-                                )
-                            }
-                        }
-                    }
-                    items(if (com.foodbuzz.BuildConfig.IS_NEXT) emptyList() else GROCERY_CATEGORIES) { label ->
+                    items(listOf(null to "All", "healthy" to "Healthy", "drinks" to "Drinks", "snacks" to "Snacks", "desserts" to "Desserts")) { (cuisineId, label) ->
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (category == label) BrandGold else Color.White)
-                                .border(1.dp, if (category == label) BrandGold else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
-                                .clickable { category = label }
+                                .background(if (groceryCuisine == cuisineId) BrandGold else Color.White)
+                                .border(1.dp, if (groceryCuisine == cuisineId) BrandGold else Color(0xFFF0E2D6), RoundedCornerShape(999.dp))
+                                .clickable { groceryCuisine = cuisineId }
                                 .padding(horizontal = 15.dp, vertical = 9.dp),
                         ) {
                             Text(
                                 label,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (category == label) Color(0xFF390014) else Color(0xFF6B6159),
+                                color = if (groceryCuisine == cuisineId) Color(0xFF390014) else Color(0xFF6B6159),
                             )
                         }
                     }
@@ -241,9 +388,10 @@ fun GroceryScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Color.White, size = 52.dp)
-                                    if (!shop.imageUrl.isNullOrBlank()) {
+                                    val heroUrl = com.foodbuzz.data.ApiClient.shopCoverImageUrl(shop)
+                                    if (!heroUrl.isNullOrBlank()) {
                                         AsyncImage(
-                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(shop.imageUrl),
+                                            model = com.foodbuzz.data.ApiClient.absoluteImageUrl(heroUrl),
                                             contentDescription = shop.name,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
@@ -279,7 +427,7 @@ fun GroceryScreen(
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = BrandOrange,
-                                        modifier = Modifier.clickable { featuredShop?.let { onOpenRestaurant(it) } }.padding(4.dp),
+                                        modifier = Modifier.clickable { (productsShop ?: featuredShop)?.let { onOpenRestaurant(it) } }.padding(4.dp),
                                     )
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -294,13 +442,13 @@ fun GroceryScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier.fillMaxWidth().height(94.dp)
-                                                    .background(Brush.horizontalGradient(listOf(Color(0xFFFB923C), PandaPink))),
+                                                    .background(GroceryPlaceholderBrush),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Color.White, size = 44.dp)
                                                 if (!item.imageUrl.isNullOrBlank()) {
                                                     AsyncImage(
-                                                        model = item.imageUrl,
+                                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(item.imageUrl),
                                                         contentDescription = item.name,
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize(),
@@ -323,16 +471,17 @@ fun GroceryScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(999.dp))
-                                                    .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                                    .background(GroceryGoldOrangeBrush)
                                                     .clickable(enabled = busyItemId != item.id) {
                                                         busyItemId = item.id
                                                         scope.launch {
                                                             try {
-                                                                ApiClient.addToCart(item.id, 1, null, emptyList())
+                                                                val cart = ApiClient.addToCart(item.id, 1, null, emptyList(), java.util.UUID.randomUUID().toString())
+                                                                onCartConfirmed(cart)
                                                                 addedNote = "${item.name} added — tap Carts to check out"
                                                             } catch (e: ApiException) {
                                                                 addedNote = friendlyError(e.code)
-                                                            } catch (e: Exception) {
+                                                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                                                                 addedNote = e.message ?: "Couldn't add item"
                                                             } finally {
                                                                 busyItemId = null
@@ -358,13 +507,16 @@ fun GroceryScreen(
                                                 if (item.id in favoriteIds) "♥ Saved" else "♡ Save to favourites",
                                                 color = Maroon,
                                                 fontSize = 11.sp,
-                                                modifier = Modifier.fillMaxWidth().clickable {
+                                                modifier = Modifier.fillMaxWidth().clickable(enabled = !savingFavorite) {
+                                                    savingFavorite = true
                                                     scope.launch {
                                                         try {
                                                             if (item.id in favoriteIds) ApiClient.removeProductFavorite("grocery",item.id)
                                                             else ApiClient.addProductFavorite("grocery",item.id)
                                                             favoriteIds = if (item.id in favoriteIds) favoriteIds-item.id else favoriteIds+item.id
-                                                        } catch(e:Exception) { addedNote=e.message ?: "Couldn't update favourite" }
+                                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                                        catch(e:Exception) { addedNote=e.message ?: "Couldn't update favourite" }
+                                                        finally { savingFavorite = false }
                                                     }
                                                 }.padding(top=7.dp),
                                             )
@@ -390,10 +542,10 @@ fun GroceryScreen(
                     if (visibleShops.isEmpty()) {
                         item {
                             Text(
-                                if (com.foodbuzz.BuildConfig.IS_NEXT && category == "All") {
+                                if (groceryCuisine == null) {
                                     "No grocery shops yet — check back soon."
                                 } else {
-                                    "No shops in this category yet in the demo catalog."
+                                    "No shops in this category yet."
                                 },
                                 color = Color(0xFF6B6159),
                             )
@@ -412,13 +564,14 @@ fun GroceryScreen(
                         ) {
                             Box(
                                 modifier = Modifier.size(54.dp).clip(RoundedCornerShape(14.dp))
-                                    .background(Brush.horizontalGradient(listOf(PandaPinkDark, PandaPink))),
+                                    .background(ShopThumbBrush),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 FoodBuzzIcon(categoryIconRes(shop), contentDescription = null, tint = Maroon, size = 30.dp)
-                                if (!shop.imageUrl.isNullOrBlank()) {
+                                val thumbUrl = com.foodbuzz.data.ApiClient.shopLogoImageUrl(shop)
+                                if (!thumbUrl.isNullOrBlank()) {
                                     AsyncImage(
-                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(shop.imageUrl),
+                                        model = com.foodbuzz.data.ApiClient.absoluteImageUrl(thumbUrl),
                                         contentDescription = shop.name,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
@@ -440,6 +593,7 @@ fun GroceryScreen(
                 }
             }
             item { Spacer(Modifier.height(8.dp)) }
+        }
         }
     }
 }

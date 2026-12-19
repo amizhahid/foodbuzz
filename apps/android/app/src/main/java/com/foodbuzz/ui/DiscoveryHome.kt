@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,15 +51,12 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
-import com.foodbuzz.data.CartState
 import com.foodbuzz.data.DiscoveryOffer
 import com.foodbuzz.data.DiscoveryProduct
 import com.foodbuzz.data.DiscoveryPromo
 import com.foodbuzz.data.DiscoverySection
 import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** Display-only headline for an offer/promo (pricing itself is always server-side). */
 internal fun offerHeadline(type: String, value: Int, maxDiscountPoisha: Int?): String = when (type) {
@@ -75,42 +73,49 @@ internal fun offerHeadline(offer: DiscoveryOffer): String =
  * carousels and the late-night banner. Rendered from the single
  * GET /v1/discovery/home payload; empty sections never reach here.
  */
+private val PromoFreeDeliveryBrush = Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+
 @Composable
 fun DiscoverySectionBlock(
     section: DiscoverySection,
     onOpenRestaurant: (RestaurantSummary) -> Unit,
     onOpenExplore: (sortPreset: String) -> Unit,
-    onCartChanged: () -> Unit,
     modifier: Modifier = Modifier,
+    cartState: com.foodbuzz.data.CartState? = null,
+    onCartStateChange: (com.foodbuzz.data.CartState) -> Unit = {},
+    cartSync: CartQuantitySync? = null,
 ) {
     val context = LocalContext.current
-    val remoteTheme = if (BuildConfig.IS_NEXT) com.foodbuzz.data.RemoteConfigRepository.current().theme else com.foodbuzz.data.RemoteTheme()
+    val remoteTheme = com.foodbuzz.data.RemoteConfigRepository.current().theme
     val cardSpacing = remoteTheme.cardSpacingDp.dp
     val scope = rememberCoroutineScope()
     var selectedProduct by remember { mutableStateOf<DiscoveryProduct?>(null) }
-    var cartQtyByItem by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
-    var cartEntryByItem by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var cartSnapshotGeneration by remember { mutableStateOf(0) }
-    val cartActions = remember { Mutex() }
-
-    fun applyCartSnapshot(cart: CartState) {
-        cartSnapshotGeneration += 1
-        cartQtyByItem = cart.items.groupBy { it.menuItemId }
-            .mapValues { entry -> entry.value.sumOf { it.qty } }
-        cartEntryByItem = cart.items.associate { it.menuItemId to it.id }
+    // Cart state is shell-owned (survives navigation); quantities below
+    // derive from the confirmed cart plus optimistic overlays, so no
+    // per-screen fetch or scope-bound sync can lose a pending add.
+    val cartQtyByItem = remember(cartState) {
+        cartState?.items?.filter { it.isPlainLine() }?.associate { it.menuItemId to it.qty } ?: emptyMap()
+    }
+    val cartEntryByItem = remember(cartState) {
+        cartState?.items?.filter { it.isPlainLine() }?.associate { it.menuItemId to it.id } ?: emptyMap()
     }
 
-    fun refreshCart() {
-        val generationAtStart = cartSnapshotGeneration
-        scope.launch {
-            runCatching { ApiClient.fetchCart() }.onSuccess { cart ->
-                // A slow read must never overwrite a snapshot returned by a
-                // newer add/update operation.
-                if (generationAtStart == cartSnapshotGeneration) applyCartSnapshot(cart)
-            }
-        }
+    // Fallback only for previews/tests that render without a shell host.
+    val fallbackSync = remember(scope) {
+        CartQuantitySync(
+            scope = scope,
+            patchQty = { id, q -> ApiClient.patchCartItem(id, q) },
+            addQty = { menuItemId, delta, key -> ApiClient.addToCart(menuItemId, delta, null, emptyList(), key) },
+            onConfirmed = onCartStateChange,
+            onError = { e ->
+                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()
+            },
+            onAddError = { _, _, e ->
+                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't add item", Toast.LENGTH_LONG).show()
+            },
+        )
     }
-    LaunchedEffect(Unit) { refreshCart() }
+    val sync = cartSync ?: fallbackSync
 
     fun summaryFor(product: DiscoveryProduct): RestaurantSummary = RestaurantSummary(
         id = product.restaurantId,
@@ -124,17 +129,33 @@ fun DiscoverySectionBlock(
         minOrderPoisha = 0,
     )
 
+    // Optimistic sync (see CartQuantitySync): home-card steppers update
+    // instantly and coalesce into debounced writes; confirmed responses
+    // update the local qty/entry maps and the shell badge directly — the
+    // extra fetchCart round-trips this block used to make are gone.
+
+    val sectionNow by rememberUpdatedState(section)
+    fun displayedQty(product: DiscoveryProduct): Int {
+        val confirmed = cartQtyByItem[product.id] ?: 0
+        val entryId = cartEntryByItem[product.id]
+        return if (entryId != null) sync.displayedQtyByCartId(entryId, confirmed)
+        else sync.optimisticAdds[product.id] ?: confirmed
+    }
+
     fun addProduct(product: DiscoveryProduct, qty: Int, note: String?, optionIds: List<String>) {
+        if (optionIds.isEmpty() && note.isNullOrBlank()) {
+            // Optimistic fast path; dialog adds (modifiers/note) keep the
+            // confirmed-response flow below.
+            val entryId = cartEntryByItem[product.id]
+            if (entryId != null) sync.setQty(entryId, displayedQty(product) + qty)
+            else sync.tapAdd(product.id, displayedQty(product), qty)
+            return
+        }
         scope.launch {
             try {
-                cartActions.withLock {
-                    // The POST response is the authoritative cart snapshot. Apply
-                    // it directly instead of launching a racing follow-up GET.
-                    val updated = ApiClient.addToCart(product.id, qty, note, optionIds)
-                    applyCartSnapshot(updated)
-                }
+                val cart = ApiClient.addToCart(product.id, qty, note, optionIds)
+                onCartStateChange(cart)
                 Toast.makeText(context, "Added to cart", Toast.LENGTH_SHORT).show()
-                onCartChanged()
             } catch (e: ApiException) {
                 if (e.code == "cart_has_other_restaurant") {
                     Toast.makeText(context, "Your cart has items from another restaurant", Toast.LENGTH_LONG).show()
@@ -142,31 +163,19 @@ fun DiscoverySectionBlock(
                 } else {
                     Toast.makeText(context, friendlyError(e.code), Toast.LENGTH_LONG).show()
                 }
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 Toast.makeText(context, e.message ?: "Couldn't add item", Toast.LENGTH_LONG).show()
             }
         }
     }
 
     fun stepProduct(product: DiscoveryProduct, delta: Int) {
-        if (delta > 0) {
-            addProduct(product, 1, null, emptyList())
-            return
-        }
-        scope.launch {
-            runCatching {
-                cartActions.withLock {
-                    // Resolve the current row and quantity after acquiring the
-                    // mutation gate; rapid minus taps must not reuse stale qty.
-                    val latest = ApiClient.fetchCart()
-                    val entry = latest.items.firstOrNull { it.menuItemId == product.id } ?: return@withLock
-                    val updated = ApiClient.patchCartItem(entry.id, entry.qty - 1)
-                    applyCartSnapshot(updated)
-                }
-                onCartChanged()
-            }.onFailure { failure ->
-                Toast.makeText(context, failure.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()
-            }
+        val entryId = cartEntryByItem[product.id]
+        val displayed = displayedQty(product)
+        if (entryId != null && cartQtyByItem[product.id] != null) {
+            sync.tap(entryId, displayed, delta)
+        } else {
+            sync.tapAdd(product.id, displayed, delta)
         }
     }
 
@@ -287,7 +296,7 @@ fun DiscoverySectionBlock(
                                     Box(modifier = Modifier.weight(1f)) {
                                         DiscoveryProductCard(
                                             product = product,
-                                            cartQty = cartQtyByItem[product.id] ?: 0,
+                                            cartQty = displayedQty(product),
                                             onAdd = { onAddClicked(product) },
                                             onIncrement = { stepProduct(product, 1) },
                                             onDecrement = { stepProduct(product, -1) },
@@ -304,7 +313,7 @@ fun DiscoverySectionBlock(
                         items(section.products, key = { it.id }) { product ->
                             DiscoveryProductCard(
                                 product = product,
-                                cartQty = cartQtyByItem[product.id] ?: 0,
+                                cartQty = displayedQty(product),
                                 onAdd = { onAddClicked(product) },
                                 onIncrement = { stepProduct(product, 1) },
                                 onDecrement = { stepProduct(product, -1) },
@@ -325,7 +334,7 @@ fun DiscoverySectionBlock(
                         items(section.products, key = { it.id }) { product ->
                             DiscoveryProductCard(
                                 product = product,
-                                cartQty = cartQtyByItem[product.id] ?: 0,
+                                cartQty = displayedQty(product),
                                 onAdd = { onAddClicked(product) },
                                 onIncrement = { stepProduct(product, 1) },
                                 onDecrement = { stepProduct(product, -1) },
@@ -463,7 +472,7 @@ internal fun DiscoveryRestaurantCard(
                 FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 52.dp)
                 AsyncImage(
                     model = ApiClient.absoluteImageUrl(
-                        if (BuildConfig.IS_NEXT) restaurant.imageUrl else (restaurant.coverUrl ?: restaurant.imageUrl),
+                        ApiClient.shopCoverImageUrl(restaurant),
                     ),
                     contentDescription = restaurant.name,
                     contentScale = ContentScale.Crop,
@@ -647,7 +656,7 @@ internal fun DiscoveryPromoCard(
             .width(248.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(
-                if (promo.type == "free_delivery") Brush.horizontalGradient(listOf(BrandOrange, Color(0xFFF25C05)))
+                if (promo.type == "free_delivery") PromoFreeDeliveryBrush
                 else MaroonGradient,
             )
             .clickable { onClick() }
@@ -747,37 +756,25 @@ internal fun CollectionBanner(
 ) {
     val context = LocalContext.current
     val subtitle = section.description ?: "Available now"
-    // Priority: admin-uploaded banner > FoodBuzz Next artwork (next flavor
-    // resources only; lookup returns 0 in the standard app) > first pinned
+    // Priority: admin-uploaded banner > bundled collection artwork
+    // (shared main resources; lookup returns 0 if absent) > first pinned
     // product photo > branded gradient. All text stays dynamic (backend).
     val nextArtworkId = remember(section.key) {
-        if (!BuildConfig.IS_NEXT) {
-            0
-        } else {
-            val slug = section.key.substringAfter("collection:")
-            val drawableName = when (slug) {
-                "morning-deals" -> "banner_morning"
-                "lunch-specials" -> "banner_lunch"
-                "afternoon-treats" -> "banner_afternoon"
-                "evening-cravings" -> "banner_evening"
-                "late-night" -> "banner_late_night"
-                else -> null
-            }
-            drawableName?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
+        val slug = section.key.substringAfter("collection:")
+        val drawableName = when (slug) {
+            "morning-deals" -> "banner_morning"
+            "lunch-specials" -> "banner_lunch"
+            "afternoon-treats" -> "banner_afternoon"
+            "evening-cravings" -> "banner_evening"
+            "late-night" -> "banner_late_night"
+            else -> null
         }
+        drawableName?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
     }
-    // Priority: admin-uploaded banner > Next flavor artwork > first pinned
+    // Priority: admin-uploaded banner > bundled collection artwork > first pinned
     // product photo > branded gradient.
     val remoteBg = section.bannerImageUrl
     val productBg = section.products.firstOrNull { !it.imageUrl.isNullOrBlank() }?.imageUrl
-    if (BuildConfig.IS_NEXT) {
-        LaunchedEffect(section.key, nextArtworkId, remoteBg != null) {
-            Log.d(
-                "FBNextBanner",
-                "collection=${section.key} artworkId=$nextArtworkId remoteBanner=${!remoteBg.isNullOrBlank()} productFallback=${!productBg.isNullOrBlank()}",
-            )
-        }
-    }
     val timeLabel = collectionTimeLabel(section.startTime, section.endTime)
 
     Box(

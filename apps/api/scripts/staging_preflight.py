@@ -1,0 +1,163 @@
+"""Read-only checks before and after the explicitly dispatched staging release."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import tomllib
+from urllib.request import Request, urlopen
+
+WORKER = "foodbuzz-api-staging"
+DATABASE = "foodbuzz-db-staging"
+DB_ID = "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+CLIENT = {"User-Agent": "FoodBuzz-Staging-Verification/1.0", "Accept": "application/json"}
+REVIEWED = [
+    "0034_customer_support.sql",
+    "0035_smart_order_routing.sql",
+    "0036_atomic_cart_item_identity.sql",
+    "0037_menu_item_favourites.sql",
+]
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def staging_config():
+    config = tomllib.loads(Path("wrangler.toml").read_text())
+    stage = config["env"]["staging"]
+    require(stage["name"] == WORKER and stage["vars"] == {"ENVIRONMENT": "staging"},
+            "Incorrect Worker or environment")
+    require(stage["d1_databases"] == [dict(binding="DB", database_name=DATABASE,
+                                          database_id=DB_ID, migrations_dir="migrations")],
+            "Unexpected database binding")
+    require(stage["durable_objects"]["bindings"] == [dict(name="TRACKING", class_name="OrderTracker")],
+            "Tracking must bind to the staging Worker")
+    require(json.loads(Path("package-lock.json").read_text())["packages"]["node_modules/wrangler"]["version"] == "3.114.17",
+            "Unreviewed Wrangler version")
+    files = sorted(Path("migrations").glob("*.sql"))
+    require([f.name[:4] for f in files] == [f"{i:04}" for i in range(1, 38)]
+            and [f.name for f in files[33:]] == REVIEWED, "Unreviewed migration chain")
+    require(hashlib.sha256(files[32].read_bytes()).hexdigest() ==
+            "74d01564ab8cd6f4fc0592712ec13bf8ab8e5314311a0932e568ae1073864a78",
+            "Applied 0033 changed")
+    return files
+
+
+def cf(path, sql=None):
+    account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+    require(re.fullmatch("[0-9a-f]{32}", account), "Missing or invalid account")
+    request = Request("https://api.cloudflare.com/client/v4/accounts/" + account + path,
+                      data=json.dumps({"sql": sql, "params": []}).encode() if sql else None,
+                      headers={**CLIENT, "Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"],
+                               "Content-Type": "application/json"})
+    with urlopen(request, timeout=30) as response:
+        body = json.load(response)
+    require(body.get("success") is True, "Cloudflare request failed")
+    return body["result"]
+
+
+def query(sql):
+    require(sql.startswith(("SELECT ", "PRAGMA foreign_key_check")), "Expected a read-only query")
+    result, = cf(f"/d1/database/{DB_ID}/query", sql)
+    require(result["success"] is True, "D1 query failed")
+    return result["results"]
+
+
+def wrangler(*args):
+    return subprocess.check_output(["node_modules/.bin/wrangler", *args], text=True,
+                                   env={**os.environ, "NO_COLOR": "1"})
+
+
+def identity():
+    db = cf(f"/d1/database/{DB_ID}")
+    require(db["uuid"] == DB_ID and db["name"] == DATABASE, "Staging D1 identity mismatch")
+    workers = cf(f"/workers/scripts-search?name={WORKER}&per_page=100&page=1")
+    require(sum(item.get("script_name") == WORKER for item in workers) == 1, "Staging Worker mismatch")
+    settings = cf(f"/workers/scripts/{WORKER}/settings")
+    bindings = settings["bindings"]
+    databases = [b for b in bindings if b["type"] == "d1"]
+    require(len(databases) == 1 and databases[0]["name"] == "DB" and databases[0]["id"] == DB_ID,
+            "Live Worker is not bound exclusively to staging D1")
+    require(any(b["name"] == "ENVIRONMENT" and b.get("text") == "staging" for b in bindings),
+            "Missing live staging marker")
+    require(any(b["name"] == "TRACKING" and b.get("class_name") == "OrderTracker"
+                and b.get("script_name") in (None, WORKER) for b in bindings),
+            "Live tracking binding mismatch")
+    names = {item["name"] for item in json.loads(wrangler("secret", "list", "--name", WORKER, "--format", "json"))}
+    require("JWT_SECRET" in names and "ALLOW_DEV_OTP" not in names, "Invalid staging secret configuration")
+    deployments = cf(f"/workers/scripts/{WORKER}/deployments")["deployments"]
+    versions = deployments[0]["versions"]
+    require(len(versions) == 1 and versions[0]["percentage"] == 100, "Unexpected staging traffic split")
+    version = versions[0]["version_id"]
+    require(re.fullmatch("[0-9a-f-]{36}", version), "Invalid live version ID")
+    print(f"Active staging Worker version (100%): {version}")
+    if os.environ.get("EXPECTED_VERSION"):
+        require(version == os.environ["EXPECTED_VERSION"], "Live deployment version differs from Wrangler")
+    with urlopen(Request(f"https://{WORKER}.amiz.workers.dev/health", headers=CLIENT), timeout=20) as response:
+        health = json.load(response)
+    require(health.get("env") == "staging" and health.get("status") == "ok", "Unexpected health response")
+    print("Staging Worker, live DB and tracking bindings, secrets and health verified.")
+
+
+def schema(files, rows, read):
+    history = [r["name"] for r in rows]
+    require(len(history) in (33, 37), f"Unexpected or partially applied staging migration ledger ({len(history)} rows)")
+    for index, name in enumerate(history):
+        require(name == files[index].name, f"Unexpected migration at position {index+1}; expected {files[index].name}")
+    pending = [f.name for f in files[len(history):]]
+    # Compare required structural objects/columns with the reviewed chain
+    # without copying customer data. Reject already-present pending objects.
+    local = sqlite3.connect(":memory:")
+    def objects():
+        return set(local.execute("SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))
+    def columns():
+        return set(local.execute("SELECT m.name,p.name FROM sqlite_master m,pragma_table_info(m.name) p WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%'"))
+    for f in files[:len(history)]:
+        local.executescript(f.read_text())
+    expected_objects, expected_columns = objects(), columns()
+    for f in files[len(history):]:
+        local.executescript(f.read_text())
+    current_objects = {(r["type"], r["name"]) for r in read(
+        "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
+    current_columns = {(r["tbl"], r["col"]) for r in read(
+        "SELECT m.name AS tbl,p.name AS col FROM sqlite_master m,pragma_table_info(m.name) p "
+        "WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%'")}
+    for required, current, final in [(expected_objects, current_objects, objects()),
+                                     (expected_columns, current_columns, columns())]:
+        require(not required-current, f"Missing expected schema: {sorted(required-current)}")
+        conflicts = (final-required) & current
+        require(not conflicts, f"Pending schema already present: {sorted(conflicts)}")
+    require(not read("PRAGMA foreign_key_check"), "Foreign-key violations found")
+    require(not read("SELECT 1 AS duplicate FROM cart_items GROUP BY cart_id,menu_item_id,"
+                     "IFNULL(modifiers_json,'[]'),IFNULL(note,'') HAVING COUNT(*)>1 LIMIT 1"),
+            "Duplicate cart identities require review before migration")
+    print(f"Verified ordered history through {len(history):04}, schema, foreign keys and cart identities.")
+    print("Pending:", ", ".join(pending) or "none")
+    return pending
+
+
+if __name__ == "__main__":
+    mode, = sys.argv[1:]
+    require(mode in ("verify", "before", "after"), "Unknown preflight mode")
+    files = staging_config()
+    identity()
+    pending = schema(files, query("SELECT name FROM d1_migrations ORDER BY id"), query)
+    listing = wrangler("d1", "migrations", "list", DATABASE, "--remote", "--env", "staging")
+    if pending:
+        require(mode != "after" and pending == REVIEWED, "Unexpected pending migrations")
+        require(re.findall(r"[\w-]+\.sql\b", listing) == REVIEWED, "Wrangler and D1 ledger disagree")
+    else:
+        require("No migrations to apply!" in listing, "Wrangler did not confirm zero pending migrations")
+    if mode != "after":
+        travel = wrangler("d1", "time-travel", "info", DATABASE, "--env", "staging")
+        require("bookmark" in travel.lower(), "No Time Travel bookmark found")
+        print(travel)
+    if mode == "before":
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            print("apply_needed=" + ("true" if pending else "false"), file=out)

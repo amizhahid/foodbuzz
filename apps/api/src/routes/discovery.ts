@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import { isPromoCurrentlyValid, type PromoRow } from "./cart";
+import { busyBoostMinutes as busyBoostFor, effectiveEtaMinutes, isBusy as isBusyRow } from "../lib/busy";
 
 /**
  * ONE homepage discovery endpoint for every merchandising section:
@@ -23,7 +24,7 @@ type Ctx = Context<{ Bindings: Env }>;
 const app = new Hono<{ Bindings: Env }>();
 
 export const RESTAURANT_SELECT =
-  "id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, eta_minutes, lat, lng, business_type";
+  "id, name, slug, description, image_url, logo_image_id, cover_image_id, address_text, delivery_mode, rating_avg, rating_count, min_order_poisha, eta_minutes, busy_until, busy_boost_minutes, lat, lng, business_type";
 
 export interface DiscoveryRestaurantRow {
   id: string;
@@ -42,11 +43,28 @@ export interface DiscoveryRestaurantRow {
   lng: number | null;
   opens_at: string | null;
   closes_at: string | null;
+  busy_until?: number | null;
+  busy_boost_minutes?: number | null;
   business_type?: string | null;
 }
 
 function imageUrl(origin: string, id: string | null | undefined): string | null {
   return id ? `${origin}/v1/partner/images/${id}` : null;
+}
+
+/**
+ * Cache TTL for a discovery payload: at most 60s, but never beyond the
+ * nearest still-active busy window so a cached response cannot keep
+ * advertising a busy boost / ETA after busy_until has elapsed (AI1 L1).
+ */
+export function discoveryCacheMaxAgeSeconds(rows: DiscoveryRestaurantRow[], now: number, defaultSeconds = 60): number {
+  let maxAge = Math.max(0, Math.trunc(defaultSeconds));
+  for (const r of rows) {
+    if (typeof r.busy_until === "number" && r.busy_until > now) {
+      maxAge = Math.min(maxAge, Math.floor((r.busy_until - now) / 1000));
+    }
+  }
+  return Math.max(0, maxAge);
 }
 
 /** Valid offers per restaurant, one batched query (window valid in SQL, usage in JS). */
@@ -135,6 +153,7 @@ export function slimRestaurant(
   offer: Record<string, unknown> | null,
   cuisine: CuisineRef | null,
   distanceKm: number | null = null,
+  now: number = Date.now(),
 ) {
   return {
     id: r.id,
@@ -147,7 +166,12 @@ export function slimRestaurant(
     ratingCount: r.rating_count,
     minOrderPoisha: r.min_order_poisha,
     deliveryMode: r.delivery_mode,
-    etaMinutes: r.eta_minutes,
+    // Busy mode: etaMinutes includes the rush boost while busy_until is in
+    // the future (installed apps show the longer ETA with no APK change);
+    // isBusy lets newer clients badge the restaurant explicitly.
+    etaMinutes: effectiveEtaMinutes(r, now),
+    isBusy: isBusyRow(r, now),
+    busyBoostMinutes: busyBoostFor(r, now),
     cuisine: cuisine?.name ?? null,
     cuisineId: cuisine?.id ?? null,
     businessType: r.business_type === "grocery" ? "grocery" : "restaurant",
@@ -171,7 +195,7 @@ export async function slimRestaurants(
     cuisinesByRestaurant(db, ids),
   ]);
   return foodRows.map((r) =>
-    slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null, distances?.get(r.id) ?? null),
+    slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null, distances?.get(r.id) ?? null, now),
   );
 }
 
@@ -374,9 +398,6 @@ app.get("/home", async (c) => {
   const db = c.env.DB;
   const origin = new URL(c.req.url).origin;
   const now = Date.now();
-  const placements = await activePlacements(db, now);
-  const bySection = (key: string) => placements.filter((pl) => pl.section_key === key);
-  const usedRestaurantIds = new Set<string>();
 
   type Section = {
     key: string; title: string; type: string; order: number; items?: unknown[];
@@ -385,27 +406,25 @@ app.get("/home", async (c) => {
   };
   const sections: Section[] = [];
 
-  // ── Restaurants Nearby: real proximity when coords exist, else area ────
-  // Coordinates come from the caller's selected delivery address (lat/lng
-  // query params). Distance is computed server-side from stored restaurant
-  // coordinates and only shown when calculable. Without coords, the
-  // selected area text matches restaurant address_text. With neither, the
-  // section is omitted (the app shows a location-selection prompt instead).
-  {
-    const latRaw = Number(c.req.query("lat") ?? "");
-    const lngRaw = Number(c.req.query("lng") ?? "");
-    const area = (c.req.query("area") ?? "").trim();
-    const hasCoords =
-      Number.isFinite(latRaw) && Number.isFinite(lngRaw) &&
-      latRaw >= 20.5 && latRaw <= 26.8 && lngRaw >= 88.0 && lngRaw <= 92.7;
+  // ── Phase 1: parallel prefetches (independent queries only). Selection
+  // and cross-section restaurant de-dup below stay in the original
+  // sequential order over these rows, so output is unchanged; only wall
+  // time drops (previously ~25-35 sequential D1 round trips).
+  const latRaw = Number(c.req.query("lat") ?? "");
+  const lngRaw = Number(c.req.query("lng") ?? "");
+  const area = (c.req.query("area") ?? "").trim();
+  const hasCoords =
+    Number.isFinite(latRaw) && Number.isFinite(lngRaw) &&
+    latRaw >= 20.5 && latRaw <= 26.8 && lngRaw >= 88.0 && lngRaw <= 92.7;
 
-    let rows: DiscoveryRestaurantRow[] = [];
+  const nearbyP = (async (): Promise<{ rows: DiscoveryRestaurantRow[]; distances: Map<string, number> }> => {
     const distances = new Map<string, number>();
+    let rows: DiscoveryRestaurantRow[] = [];
     if (hasCoords) {
       const res = await db
         .prepare(
           `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-           WHERE is_active = 1 AND is_open = 1 AND lat IS NOT NULL AND lng IS NOT NULL
+           WHERE is_active = 1 AND is_open = 1 AND lat IS NOT NULL AND lng IS NOT NULL AND IFNULL(business_type, 'restaurant') = 'restaurant'
            ORDER BY rating_avg DESC, rating_count DESC LIMIT 200`,
         )
         .all<DiscoveryRestaurantRow & { lat: number | null; lng: number | null }>();
@@ -420,38 +439,129 @@ app.get("/home", async (c) => {
       const res = await db
         .prepare(
           `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-           WHERE is_active = 1 AND is_open = 1 AND address_text LIKE ?
+           WHERE is_active = 1 AND is_open = 1 AND address_text LIKE ? AND IFNULL(business_type, 'restaurant') = 'restaurant'
            ORDER BY rating_avg DESC, rating_count DESC LIMIT 10`,
         )
         .bind(`%${area}%`)
         .all<DiscoveryRestaurantRow>();
       rows = res.results ?? [];
     }
-    if (rows.length > 0) {
-      rows.forEach((r) => usedRestaurantIds.add(r.id));
-      sections.push({
-        key: "restaurants_nearby",
-        title: "Restaurants Nearby",
-        type: "restaurant_carousel",
-        order: 10,
-        items: await slimRestaurants(db, origin, rows, now, distances),
-      });
-    }
+    return { rows, distances };
+  })();
+
+  const promosP = db
+    .prepare(
+      `SELECT p.*, r.name AS restaurant_name, r.image_url AS restaurant_image_url
+       FROM promos p LEFT JOIN restaurants r ON r.id = p.restaurant_id
+       WHERE p.is_active = 1 AND (p.starts_at IS NULL OR p.starts_at <= ?) AND (p.ends_at IS NULL OR p.ends_at > ?)
+         AND (p.restaurant_id IS NULL OR (r.is_active = 1 AND r.is_open = 1 AND IFNULL(r.business_type, 'restaurant') = 'restaurant'))
+       ORDER BY p.ends_at IS NULL, p.ends_at ASC LIMIT 24`,
+    )
+    .bind(now, now)
+    .all<PromoRow & { description: string | null; campaign_name: string | null; restaurant_name: string | null; restaurant_image_url: string | null }>();
+
+  const placementsP = activePlacements(db, now);
+  const collectionsP = loadActiveCollections(db, now);
+  const tryNewP = db
+    .prepare(
+      `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+       WHERE is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant' ORDER BY rating_count ASC, rating_avg DESC LIMIT 24`,
+    )
+    .all<DiscoveryRestaurantRow>();
+  // AI1 L1: rank by effective customer-facing ETA (stored ETA + active
+  // busy boost), matching what slimRestaurant returns/display. The boost
+  // CASE mirrors lib/busy.ts (invalid stored boost falls back to +15).
+  const fastP = db
+    .prepare(
+      `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+       WHERE is_active = 1 AND is_open = 1 AND eta_minutes IS NOT NULL AND IFNULL(business_type, 'restaurant') = 'restaurant'
+       ORDER BY (eta_minutes + CASE
+         WHEN busy_until IS NOT NULL AND busy_until > ?
+           THEN CASE WHEN busy_boost_minutes BETWEEN 1 AND 60 THEN busy_boost_minutes ELSE 15 END
+         ELSE 0
+       END) ASC, eta_minutes ASC, id ASC LIMIT 24`,
+    )
+    .bind(now)
+    .all<DiscoveryRestaurantRow>();
+  const featuredAutoP = db
+    .prepare(
+      `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+       WHERE is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant' ORDER BY rating_avg DESC, rating_count DESC LIMIT 16`,
+    )
+    .all<DiscoveryRestaurantRow>();
+
+  const placements = await placementsP;
+  const bySection = (key: string) => placements.filter((pl) => pl.section_key === key);
+  const usedRestaurantIds = new Set<string>();
+
+  const featuredProductsP = buildPinnedProducts(
+    db,
+    bySection("featured_products").filter((pl) => pl.menu_item_id).map((pl) => pl.menu_item_id as string),
+  );
+  const featuredPinsP = (async (): Promise<DiscoveryRestaurantRow[]> => {
+    const pinnedIds = bySection("popular_restaurants")
+      .map((pl) => pl.restaurant_id)
+      .filter((v): v is string => !!v);
+    if (pinnedIds.length === 0) return [];
+    const placeholders = pinnedIds.map(() => "?").join(", ");
+    const pinned = await db
+      .prepare(`SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant'`)
+      .bind(...pinnedIds)
+      .all<DiscoveryRestaurantRow>();
+    return pinned.results ?? [];
+  })();
+  const collectionsDataP = collectionsP.then(async (collections) =>
+    Promise.all(
+      collections.map(async (coll) => {
+        const pins = placements.filter((pl) => pl.collection_id === coll.id);
+        const productPins = pins.filter((pl) => pl.menu_item_id).map((pl) => pl.menu_item_id as string);
+        const restaurantPinIds = pins
+          .filter((pl) => !pl.menu_item_id)
+          .map((pl) => pl.restaurant_id)
+          .filter((v): v is string => !!v);
+        const cuisineIds = parseCuisineIds(coll.cuisine_ids);
+        const cuisinePlaceholders = cuisineIds.map(() => "?").join(", ");
+        const cuisineFilter = cuisineIds.length > 0
+          ? ` AND EXISTS (SELECT 1 FROM menu_items cmi WHERE cmi.restaurant_id = restaurants.id AND cmi.global_category_id IN (${cuisinePlaceholders}) AND IFNULL(cmi.is_hidden, 0) = 0)`
+          : "";
+        const [products, pinRows, auto] = await Promise.all([
+          buildPinnedProducts(db, productPins),
+          restaurantPinIds.length > 0
+            ? db
+                .prepare(
+                  `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+                   WHERE id IN (${restaurantPinIds.map(() => "?").join(", ")}) AND is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant'`,
+                )
+                .bind(...restaurantPinIds)
+                .all<DiscoveryRestaurantRow>()
+            : Promise.resolve({ results: [] as DiscoveryRestaurantRow[] }),
+          db
+            .prepare(
+              `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
+               WHERE is_active = 1 AND is_open = 1 AND IFNULL(business_type, 'restaurant') = 'restaurant' ${cuisineFilter} ORDER BY rating_avg DESC, rating_count DESC LIMIT 32`,
+            )
+            .bind(...cuisineIds)
+            .all<DiscoveryRestaurantRow>(),
+        ]);
+        return { coll, products, pinIds: restaurantPinIds, pinRows: pinRows.results ?? [], autoRows: auto.results ?? [] };
+      }),
+    ),
+  );
+
+  const [nearby, promosRes, collectionsData, featuredProducts, featuredPins, featuredAuto, tryNewRes, fastRes] =
+    await Promise.all([nearbyP, promosP, collectionsDataP, featuredProductsP, featuredPinsP, featuredAutoP, tryNewP, fastP]);
+
+  // ── Phase 2: sequential selection (unchanged logic/dedup order) ──
+  let nearbyPicked: DiscoveryRestaurantRow[] = [];
+  if (nearby.rows.length > 0) {
+    nearby.rows.forEach((r) => usedRestaurantIds.add(r.id));
+    nearbyPicked = nearby.rows;
   }
 
   // ── Promotional collections: currently-valid promos (shared validity) ──
   {
-    const rows = await db
-      .prepare(
-        `SELECT p.*, r.name AS restaurant_name, r.image_url AS restaurant_image_url
-         FROM promos p LEFT JOIN restaurants r ON r.id = p.restaurant_id
-         WHERE p.is_active = 1 AND (p.starts_at IS NULL OR p.starts_at <= ?) AND (p.ends_at IS NULL OR p.ends_at > ?)
-           AND (p.restaurant_id IS NULL OR (r.is_active = 1 AND r.is_open = 1 AND IFNULL(r.business_type, 'restaurant') = 'restaurant'))
-         ORDER BY p.ends_at IS NULL, p.ends_at ASC LIMIT 24`,
-      )
-      .bind(now, now)
-      .all<PromoRow & { description: string | null; campaign_name: string | null; restaurant_name: string | null; restaurant_image_url: string | null }>();
-    const valid = (rows.results ?? []).filter((r) => isPromoCurrentlyValid(r, now)).slice(0, 8);
+    const rows = promosRes.results ?? [];
+    const valid = rows.filter((r) => isPromoCurrentlyValid(r, now)).slice(0, 8);
     if (valid.length > 0) {
       sections.push({
         key: "promotional_collections",
@@ -469,140 +579,70 @@ app.get("/home", async (c) => {
   }
 
   // ── Platform-wide featured products (admin placements only) ─────────────
-  {
-    const pinned = bySection("featured_products").filter((pl) => pl.menu_item_id);
-    const products = await buildPinnedProducts(db, pinned.map((pl) => pl.menu_item_id as string));
-    if (products.length > 0) {
-      sections.push({
-        key: "featured_products",
-        title: "Featured Products",
-        type: "product_carousel",
-        order: 45,
-        items: products,
-      });
-    }
+  if (featuredProducts.length > 0) {
+    sections.push({
+      key: "featured_products",
+      title: "Featured Products",
+      type: "product_carousel",
+      order: 45,
+      items: featuredProducts,
+    });
   }
 
-  // ── Time-based collections (admin-configured schedules, Asia/Dhaka) ────
-  // Generalizes the former hardcoded Late-Night section: seeded defaults
-  // (Morning/Lunch/Afternoon/Evening/Late-Night) plus any admin-created
-  // collections. Only collections active RIGHT NOW (window + weekday +
-  // campaign + is_active, overnight-aware) render, with pinned
-  // restaurants/products first and rating auto-fill of currently-open
-  // restaurants after them. Empty collections are omitted.
-  {
-    const collections = await loadActiveCollections(db, now);
-    const { minutes: bdMinutes } = bdParts(now);
-    for (const coll of collections) {
-      const pins = placements.filter((pl) => pl.collection_id === coll.id);
-      const productPins = pins.filter((pl) => pl.menu_item_id).map((pl) => pl.menu_item_id as string);
-      const products = await buildPinnedProducts(db, productPins);
-
-      const picked: DiscoveryRestaurantRow[] = [];
-      const seen = new Set<string>();
-      const restaurantPinIds = pins
-        .filter((pl) => !pl.menu_item_id)
-        .map((pl) => pl.restaurant_id)
-        .filter((v): v is string => !!v);
-      if (restaurantPinIds.length > 0) {
-        const placeholders = restaurantPinIds.map(() => "?").join(", ");
-        const pinRows = await db
-          .prepare(
-            `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-             WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1`,
-          )
-          .bind(...restaurantPinIds)
-          .all<DiscoveryRestaurantRow>();
-        const byId = new Map((pinRows.results ?? []).map((r) => [r.id, r]));
-        for (const id of restaurantPinIds) {
-          const r = byId.get(id);
-          if (r && !seen.has(r.id) && isOpenAt(r.opens_at, r.closes_at, bdMinutes)) {
-            seen.add(r.id);
-            picked.push(r);
-          }
+  // ── Time-based collections (selection over prefetched rows) ────────────
+  const { minutes: bdMinutes } = bdParts(now);
+  const collectionsPicked: Array<{ coll: Awaited<ReturnType<typeof loadActiveCollections>>[number]; picked: DiscoveryRestaurantRow[]; products: Awaited<ReturnType<typeof buildPinnedProducts>> }> = [];
+  for (const { coll, products, pinIds: restaurantPinIds, pinRows, autoRows } of collectionsData) {
+    const picked: DiscoveryRestaurantRow[] = [];
+    const seen = new Set<string>();
+    const byId = new Map(pinRows.map((r) => [r.id, r]));
+    for (const id of restaurantPinIds) {
+      const r = byId.get(id);
+      if (r && !seen.has(r.id) && isOpenAt(r.opens_at, r.closes_at, bdMinutes)) {
+        seen.add(r.id);
+        picked.push(r);
+      }
+    }
+    if (picked.length < 8) {
+      const eligible = autoRows.filter((r) => isOpenAt(r.opens_at, r.closes_at, bdMinutes));
+      for (const r of eligible) {
+        if (picked.length >= 8) break;
+        if (!seen.has(r.id) && !usedRestaurantIds.has(r.id)) {
+          seen.add(r.id);
+          picked.push(r);
         }
       }
-      if (picked.length < 8) {
-        const cuisineIds = parseCuisineIds(coll.cuisine_ids);
-        const cuisinePlaceholders = cuisineIds.map(() => "?").join(", ");
-        const cuisineFilter = cuisineIds.length > 0
-          ? ` AND EXISTS (SELECT 1 FROM menu_items cmi WHERE cmi.restaurant_id = restaurants.id AND cmi.global_category_id IN (${cuisinePlaceholders}) AND IFNULL(cmi.is_hidden, 0) = 0)`
-          : "";
-        const auto = await db
-          .prepare(
-            `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-             WHERE is_active = 1 AND is_open = 1${cuisineFilter} ORDER BY rating_avg DESC, rating_count DESC LIMIT 32`,
-          )
-          .bind(...cuisineIds)
-          .all<DiscoveryRestaurantRow>();
-        const eligible = (auto.results ?? []).filter((r) => isOpenAt(r.opens_at, r.closes_at, bdMinutes));
+      if (picked.length === 0 && eligible.length > 0) {
         for (const r of eligible) {
           if (picked.length >= 8) break;
-          if (!seen.has(r.id) && !usedRestaurantIds.has(r.id)) {
-            seen.add(r.id);
-            picked.push(r);
-          }
-        }
-        if (picked.length === 0 && eligible.length > 0) {
-          for (const r of eligible) {
-            if (picked.length >= 8) break;
-            if (!seen.has(r.id)) { seen.add(r.id); picked.push(r); }
-          }
+          if (!seen.has(r.id)) { seen.add(r.id); picked.push(r); }
         }
       }
-      if (picked.length === 0 && products.length === 0) continue;
-      picked.forEach((r) => usedRestaurantIds.add(r.id));
-      sections.push({
-        key: `collection:${coll.slug}`,
-        title: coll.title,
-        description: coll.description,
-        bannerImageUrl: coll.banner_image_id
-          ? `${imageUrl(origin, coll.banner_image_id)}?v=${coll.updated_at}`
-          : null,
-        startTime: coll.start_time,
-        endTime: coll.end_time,
-        type: "collection",
-        order: 34 + coll.display_order,
-        restaurants: await slimRestaurants(db, origin, picked, now),
-        products,
-      });
     }
+    if (picked.length === 0 && products.length === 0) continue;
+    picked.forEach((r) => usedRestaurantIds.add(r.id));
+    collectionsPicked.push({ coll, picked, products });
   }
 
-  // ── Featured Restaurants: admin pins (popular_restaurants placements) ──
+  // ── Featured Restaurants: admin pins + rating auto-fill ──
+  let featuredPicked: DiscoveryRestaurantRow[] | null = null;
   {
+    const rows: DiscoveryRestaurantRow[] = [];
+    const seen = new Set<string>();
     const pinnedIds = bySection("popular_restaurants")
       .map((pl) => pl.restaurant_id)
       .filter((v): v is string => !!v);
-    const rows: DiscoveryRestaurantRow[] = [];
-    const seen = new Set<string>();
-    if (pinnedIds.length > 0) {
-      const placeholders = pinnedIds.map(() => "?").join(", ");
-      const pinned = await db
-        .prepare(`SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants WHERE id IN (${placeholders}) AND is_active = 1 AND is_open = 1`)
-        .bind(...pinnedIds)
-        .all<DiscoveryRestaurantRow>();
-      const byId = new Map((pinned.results ?? []).map((r) => [r.id, r]));
-      for (const id of pinnedIds) {
-        const r = byId.get(id);
-        if (r && !seen.has(r.id)) { seen.add(r.id); rows.push(r); }
-      }
+    const byId = new Map(featuredPins.map((r) => [r.id, r]));
+    for (const id of pinnedIds) {
+      const r = byId.get(id);
+      if (r && !seen.has(r.id)) { seen.add(r.id); rows.push(r); }
     }
     if (rows.length < 10) {
-      const auto = await db
-        .prepare(
-          `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-           WHERE is_active = 1 AND is_open = 1 ORDER BY rating_avg DESC, rating_count DESC LIMIT 16`,
-        )
-        .all<DiscoveryRestaurantRow>();
-      const pool = auto.results ?? [];
+      const pool = featuredAuto.results ?? [];
       for (const r of pool) {
         if (rows.length >= 10) break;
         if (!seen.has(r.id) && !usedRestaurantIds.has(r.id)) { seen.add(r.id); rows.push(r); }
       }
-      // De-dup is "where alternatives exist": if earlier sections consumed
-      // the whole rated pool, fall back to repeats instead of hiding the
-      // section entirely (pins above always win their slots first).
       if (rows.length === 0) {
         for (const r of pool) {
           if (rows.length >= 10) break;
@@ -612,65 +652,110 @@ app.get("/home", async (c) => {
     }
     if (rows.length > 0) {
       rows.forEach((r) => usedRestaurantIds.add(r.id));
-      sections.push({
-        key: "featured_restaurants",
-        title: "Featured Restaurants",
-        type: "restaurant_carousel",
-        order: 38,
-        items: await slimRestaurants(db, origin, rows, now),
-      });
+      featuredPicked = rows;
     }
   }
 
   // ── Try Something New: deterministic low-exposure discovery ─────────────
+  let tryPicked: DiscoveryRestaurantRow[] | null = null;
   {
-    const rows = await db
-      .prepare(
-        `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-         WHERE is_active = 1 AND is_open = 1 ORDER BY rating_count ASC, rating_avg DESC LIMIT 24`,
-      )
-      .all<DiscoveryRestaurantRow>();
-    const fresh = (rows.results ?? []).filter((r) => !usedRestaurantIds.has(r.id)).slice(0, 8);
-    const picked = fresh.length > 0 ? fresh : (rows.results ?? []).slice(0, 8);
+    const rows = tryNewRes.results ?? [];
+    const fresh = rows.filter((r) => !usedRestaurantIds.has(r.id)).slice(0, 8);
+    const picked = fresh.length > 0 ? fresh : rows.slice(0, 8);
     if (picked.length > 0) {
       picked.forEach((r) => usedRestaurantIds.add(r.id));
-      sections.push({
-        key: "try_something_new",
-        title: "Try Something New",
-        type: "restaurant_carousel",
-        order: 40,
-        items: await slimRestaurants(db, origin, picked, now),
-      });
+      tryPicked = picked;
     }
   }
 
   // ── Fast Delivery: only restaurants with a real ETA estimate ────────────
+  let fastPicked: DiscoveryRestaurantRow[] | null = null;
   {
-    const rows = await db
-      .prepare(
-        `SELECT ${RESTAURANT_SELECT}, opens_at, closes_at FROM restaurants
-         WHERE is_active = 1 AND is_open = 1 AND eta_minutes IS NOT NULL ORDER BY eta_minutes ASC LIMIT 24`,
-      )
-      .all<DiscoveryRestaurantRow>();
-    const all = rows.results ?? [];
+    const all = fastRes.results ?? [];
     const fresh = all.filter((r) => !usedRestaurantIds.has(r.id)).slice(0, 8);
     const picked = fresh.length > 0 ? fresh : all.slice(0, 8);
     if (picked.length > 0) {
-      sections.push({
-        key: "fast_delivery",
-        title: "Fast Delivery",
-        type: "restaurant_carousel",
-        order: 50,
-        items: await slimRestaurants(db, origin, picked, now),
-      });
+      fastPicked = picked;
     }
   }
 
+  // ── Phase 3: slim decoration for all picked sections in parallel ──
+  const [nearbyItems, collectionItems, featuredItems, tryItems, fastItems] = await Promise.all([
+    nearbyPicked.length > 0
+      ? slimRestaurants(db, origin, nearbyPicked, now, nearby.distances)
+      : Promise.resolve(null),
+    Promise.all(collectionsPicked.map(({ picked }) => slimRestaurants(db, origin, picked, now))),
+    featuredPicked ? slimRestaurants(db, origin, featuredPicked, now) : Promise.resolve(null),
+    tryPicked ? slimRestaurants(db, origin, tryPicked, now) : Promise.resolve(null),
+    fastPicked ? slimRestaurants(db, origin, fastPicked, now) : Promise.resolve(null),
+  ]);
+
+  if (nearbyPicked.length > 0 && nearbyItems) {
+    sections.push({
+      key: "restaurants_nearby",
+      title: "Restaurants Nearby",
+      type: "restaurant_carousel",
+      order: 10,
+      items: nearbyItems,
+    });
+  }
+  collectionsPicked.forEach(({ coll, products }, i) => {
+    sections.push({
+      key: `collection:${coll.slug}`,
+      title: coll.title,
+      description: coll.description,
+      bannerImageUrl: coll.banner_image_id
+        ? `${imageUrl(origin, coll.banner_image_id)}?v=${coll.updated_at}`
+        : null,
+      startTime: coll.start_time,
+      endTime: coll.end_time,
+      type: "collection",
+      order: 34 + coll.display_order,
+      restaurants: collectionItems[i],
+      products,
+    });
+  });
+  if (featuredPicked && featuredItems) {
+    sections.push({
+      key: "featured_restaurants",
+      title: "Featured Restaurants",
+      type: "restaurant_carousel",
+      order: 38,
+      items: featuredItems,
+    });
+  }
+  if (tryPicked && tryItems) {
+    sections.push({
+      key: "try_something_new",
+      title: "Try Something New",
+      type: "restaurant_carousel",
+      order: 40,
+      items: tryItems,
+    });
+  }
+  if (fastPicked && fastItems) {
+    sections.push({
+      key: "fast_delivery",
+      title: "Fast Delivery",
+      type: "restaurant_carousel",
+      order: 50,
+      items: fastItems,
+    });
+  }
+
   sections.sort((a, b) => a.order - b.order);
+  const ttlRows: DiscoveryRestaurantRow[] = [
+    ...nearbyPicked,
+    ...(featuredPicked ?? []),
+    ...(tryPicked ?? []),
+    ...(fastPicked ?? []),
+    ...collectionsPicked.flatMap(({ picked }) => picked),
+  ];
+  const cacheMaxAge = discoveryCacheMaxAgeSeconds(ttlRows, now);
   return c.json(
     { sections, generatedAt: now },
     200,
-    { "Cache-Control": "public, max-age=60" },
+    { "Cache-Control": `public, max-age=${cacheMaxAge}` },
   );
 });
 

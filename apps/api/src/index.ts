@@ -11,19 +11,25 @@ import { issueSession, publicUser } from "./lib/session";
 import cartApp from "./routes/cart";
 import ordersApp, { paymentsApp } from "./routes/orders";
 import addressesApp from "./routes/addresses";
-import partnerApp from "./routes/partner";
+import partnerApp, { pixabaySearchHandler, pixabaySelectHandler } from "./routes/partner";
 import adminApp from "./routes/admin";
 import riderApp, { publicTrackApp } from "./routes/rider";
+import chatApp from "./routes/chat";
+import loyaltyApp from "./routes/loyalty";
 import socialApp from "./routes/social";
 import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
 import homeApp from "./routes/home";
 import profileApp, { usersApp } from "./routes/profile";
-import discoveryApp, { cuisinesByRestaurant, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
+import discoveryApp, { cuisinesByRestaurant, discoveryCacheMaxAgeSeconds, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
 import categoriesApp from "./routes/categories";
 import groceryApp from "./routes/grocery";
+import walletApp from "./routes/wallet";
+import supportApp from "./routes/support";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
+import { runMaintenanceCron } from "./lib/cron";
+import { processRestaurantEscalations } from "./lib/orderRouting";
 
 export { OrderTracker } from "./lib/tracking";
 
@@ -58,8 +64,16 @@ app.route("/v1/orders", ordersApp);
 app.route("/v1/addresses", addressesApp);
 app.route("/v1/payments", paymentsApp);
 app.route("/v1/partner", partnerApp);
+// Pixabay search/select alias at the spec example path (same handlers,
+// same partner authorization): GET /v1/images/search, POST /v1/images/from-pixabay.
+const imagesApp = new Hono<{ Bindings: Env }>();
+imagesApp.get("/search", pixabaySearchHandler);
+imagesApp.post("/from-pixabay", pixabaySelectHandler);
+app.route("/v1/images", imagesApp);
 app.route("/v1/admin", adminApp);
 app.route("/v1/rider", riderApp);
+app.route("/v1/chat", chatApp);
+app.route("/v1/loyalty", loyaltyApp);
 app.route("/v1/public/track", publicTrackApp);
 app.route("/v1", socialApp);
 app.route("/v1/devices", devicesApp);
@@ -70,6 +84,8 @@ app.route("/v1/users", usersApp);
 app.route("/v1/discovery", discoveryApp);
 app.route("/v1/categories", categoriesApp);
 app.route("/v1/grocery", groceryApp);
+app.route("/v1/wallet", walletApp);
+app.route("/v1/support", supportApp);
 app.route("/v1", remoteConfigApp);
 
 const nowMs = () => Date.now();
@@ -248,8 +264,13 @@ async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<
   }
   const res = await produce();
   if (cache && res.status === 200) {
+    // Allow a producer to declare a shorter TTL (e.g. discovery page picks
+    // capped by the nearest busy_until, AI1 L1); never exceed the route max.
+    let ttl = maxAge;
+    const declared = res.headers.get("Cache-Control")?.match(/(?:^|,)\s*max-age=(\d+)/i);
+    if (declared) ttl = Math.max(0, Math.min(maxAge, Math.trunc(Number(declared[1]))));
     const clone = res.clone();
-    clone.headers.set("Cache-Control", `public, max-age=${maxAge}`);
+    clone.headers.set("Cache-Control", `public, max-age=${ttl}`);
     await cache.put(cacheKey, clone).catch(() => undefined);
   }
   return res;
@@ -323,7 +344,7 @@ app.get("/v1/restaurants", async (c) => {
     const whereSql = where.join(" AND ");
     const orderBy =
       sort === "fastest"
-        ? "r.eta_minutes IS NULL, r.eta_minutes ASC, r.rating_avg DESC"
+        ? "r.eta_minutes IS NULL, (r.eta_minutes + CASE WHEN r.busy_until IS NOT NULL AND r.busy_until > ? THEN CASE WHEN r.busy_boost_minutes BETWEEN 1 AND 60 THEN r.busy_boost_minutes ELSE 15 END ELSE 0 END) ASC, r.rating_avg DESC"
         : sort === "price_low"
           ? "r.min_order_poisha ASC, r.rating_avg DESC"
           : "r.rating_avg DESC, r.rating_count DESC";
@@ -331,12 +352,13 @@ app.get("/v1/restaurants", async (c) => {
     const totalRow = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM restaurants r WHERE ${whereSql}`)
       .bind(...binds)
       .first<{ n: number }>();
+    const pageBinds = sort === "fastest" ? [...binds, now, limit, offset] : [...binds, limit, offset];
     const rows = await c.env.DB.prepare(
       `SELECT r.id, r.name, r.slug, r.description, r.image_url, r.logo_image_id, r.cover_image_id,
-              r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.opens_at, r.closes_at, r.business_type
+              r.delivery_mode, r.rating_avg, r.rating_count, r.min_order_poisha, r.eta_minutes, r.busy_until, r.busy_boost_minutes, r.opens_at, r.closes_at, r.business_type
        FROM restaurants r WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     )
-      .bind(...binds, limit, offset)
+      .bind(...pageBinds)
       .all<DiscoveryRestaurantRow>();
 
     const page = rows.results ?? [];
@@ -347,7 +369,7 @@ app.get("/v1/restaurants", async (c) => {
     ]);
     const origin = new URL(c.req.url).origin;
     const items = page.map((r) => ({
-      ...slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null),
+      ...slimRestaurant(origin, r, offers.get(r.id) ?? null, cuisines.get(r.id) ?? null, null, now),
       // legacy snake_case fields kept for existing clients
       image_url: r.image_url && r.image_url.startsWith("/") ? `${origin}${r.image_url}` : r.image_url,
       delivery_mode: r.delivery_mode,
@@ -405,7 +427,12 @@ app.get("/v1/restaurants", async (c) => {
     ).bind(bizType).all<{ id: string; name: string }>();
     const cuisinesList = (cuisineRows.results ?? []).map((r) => ({ id: r.id, name: r.name }));
 
-    return c.json({ items, foods, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList });
+    const cacheMaxAge = discoveryCacheMaxAgeSeconds(page, now, 20);
+    return c.json(
+      { items, foods, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList },
+      200,
+      { "Cache-Control": `public, max-age=${cacheMaxAge}` },
+    );
   }, 20);
 });
 
@@ -419,35 +446,41 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
       .first();
     if (!restaurant) return c.json({ error: "restaurant_not_found" }, 404);
 
-    const categories = await c.env.DB.prepare(
-      "SELECT id, name, sort_order FROM categories WHERE restaurant_id = ? ORDER BY sort_order, name",
-    )
-      .bind(id)
-      .all();
-    const menuItems = await c.env.DB.prepare(
-      `SELECT mi.id, mi.category_id, mi.global_category_id, gc.name AS global_category_name, mi.name, mi.description, mi.price_poisha,
-              mi.compare_at_poisha, mi.image_url, mi.is_veg, mi.is_available, mi.stock_status, mi.is_featured
-       FROM menu_items mi LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
-       WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0 ORDER BY mi.sort_order, mi.name`,
-    )
-      .bind(id)
-      .all();
-
-    // Modifier groups/options per item (e.g. extra cheese, size) for the menu UI.
-    const modRows = await c.env.DB.prepare(
-      `SELECT g.id AS group_id, g.menu_item_id, g.name AS group_name, g.min_select, g.max_select,
-              o.id AS option_id, o.name AS option_name, o.price_delta_poisha
-       FROM modifier_groups g
-       JOIN menu_items mi ON mi.id = g.menu_item_id
-       LEFT JOIN modifier_options o ON o.group_id = g.id AND o.is_available = 1
-       WHERE mi.restaurant_id = ?
-       ORDER BY g.sort_order, o.id`,
-    )
-      .bind(id)
-      .all<{
-        group_id: string; menu_item_id: string; group_name: string; min_select: number; max_select: number;
-        option_id: string | null; option_name: string | null; price_delta_poisha: number | null;
-      }>();
+    // Independent reads run in parallel (was four sequential D1 rounds on
+    // every cache miss); response shape/semantics unchanged.
+    const [categories, menuItems, modRows, globalCats] = await Promise.all([
+      c.env.DB.prepare(
+        "SELECT id, name, sort_order FROM categories WHERE restaurant_id = ? ORDER BY sort_order, name",
+      )
+        .bind(id)
+        .all(),
+      c.env.DB.prepare(
+        `SELECT mi.id, mi.category_id, mi.global_category_id, gc.name AS global_category_name, mi.name, mi.description, mi.price_poisha,
+                mi.compare_at_poisha, mi.image_url, mi.is_veg, mi.is_available, mi.stock_status, mi.is_featured
+         FROM menu_items mi LEFT JOIN global_categories gc ON gc.id = mi.global_category_id
+         WHERE mi.restaurant_id = ? AND IFNULL(mi.is_hidden, 0) = 0 ORDER BY mi.sort_order, mi.name`,
+      )
+        .bind(id)
+        .all(),
+      // Modifier groups/options per item (e.g. extra cheese, size) for the menu UI.
+      c.env.DB.prepare(
+        `SELECT g.id AS group_id, g.menu_item_id, g.name AS group_name, g.min_select, g.max_select,
+                o.id AS option_id, o.name AS option_name, o.price_delta_poisha
+         FROM modifier_groups g
+         JOIN menu_items mi ON mi.id = g.menu_item_id
+         LEFT JOIN modifier_options o ON o.group_id = g.id AND o.is_available = 1
+         WHERE mi.restaurant_id = ?
+         ORDER BY g.sort_order, o.id`,
+      )
+        .bind(id)
+        .all<{
+          group_id: string; menu_item_id: string; group_name: string; min_select: number; max_select: number;
+          option_id: string | null; option_name: string | null; price_delta_poisha: number | null;
+        }>(),
+      c.env.DB.prepare(
+        "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
+      ).all<Record<string, unknown>>(),
+    ]);
 
     interface ModifierGroupOut {
       id: string; name: string; minSelect: number; maxSelect: number;
@@ -484,9 +517,6 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
         ? `${menuOrigin}/v1/partner/images/${(restaurant as { cover_image_id?: string }).cover_image_id}`
         : null,
     };
-    const globalCats = await c.env.DB.prepare(
-      "SELECT id, name, description, image_url, sort_order FROM global_categories WHERE is_active = 1 ORDER BY sort_order, name",
-    ).all<Record<string, unknown>>();
     return c.json({
       restaurant: restaurantOut,
       categories: categories.results,
@@ -533,4 +563,17 @@ app.onError((err, c) => {
   return c.json({ error: "internal_error" }, 500);
 });
 
-export default app;
+const scheduled = (_event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {
+  ctx.waitUntil(
+    Promise.all([
+      // Staging checks restaurant windows each minute; keep the original
+      // five-minute cadence for the more expensive maintenance tasks.
+      ...(env.ENVIRONMENT !== "staging" || Math.floor(_event.scheduledTime / 60000) % 5 === 0
+        ? [runMaintenanceCron(env.DB).then((result) => console.log(JSON.stringify({ evt: "maintenance_cron", ...result })))]
+        : []),
+      processRestaurantEscalations(env.DB, env, { executionCtx: ctx }).then((result) => console.log(JSON.stringify({ evt: "restaurant_escalation_cron", ...result }))),
+    ]).catch((error) => console.error("maintenance cron failed", error instanceof Error ? error.message : String(error))),
+  );
+};
+
+export default { fetch: app.fetch, scheduled };
