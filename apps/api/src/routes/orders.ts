@@ -52,6 +52,7 @@ import {
   reverseParentWalletOverpayment,
 } from "../lib/wallet";
 import { createNextOffer } from "../lib/assignment";
+import { getOrderRoutingConfig, startRestaurantResponseWindow } from "../lib/orderRouting";
 import {
   computeDeliveryFee,
   getDeliveryPricing,
@@ -934,17 +935,18 @@ async function handleMultiVendorCheckout(
     );
   }
 
-  // Parallel assignment: rider matching starts now, alongside the vendor
-  // notifications above — vendors accept/prepare independently and the
-  // assigned rider shares preparation transitions (see rider.ts).
-  pushInBackground(c, (async () => {
-    try {
-      const kick = await createNextOffer(c.env.DB, c.env, c, parentId, { allowPlaced: true });
-      console.log(JSON.stringify({ evt: "placement_assignment", orderId: parentId, kind: "parent", result: kick.status }));
-    } catch (e) {
-      console.error("placement assignment kickoff failed", parentId, e);
-    }
-  })());
+  // Smart routing: restaurant-first waits for acceptance; rider-first and
+  // parallel begin matching immediately while the restaurant is notified.
+  const routing = await getOrderRoutingConfig(c.env.DB,c.env);
+  await startRestaurantResponseWindow(c.env.DB,parentId,routing.restaurantResponseTimeoutSec);
+  if (routing.strategy !== "restaurant_first") {
+    pushInBackground(c, (async () => {
+      try {
+        const kick = await createNextOffer(c.env.DB, c.env, c, parentId, { allowPlaced: true });
+        console.log(JSON.stringify({ evt: "placement_assignment", orderId: parentId, kind: "parent", strategy:routing.strategy, result: kick.status }));
+      } catch (e) { console.error("placement assignment kickoff failed", parentId, e); }
+    })());
+  }
 
   const parent = await loadParentOrder(c.env.DB, parentId);
   const bundle = parent ? await serializeParentBundle(c.env.DB, parent) : null;
@@ -1327,18 +1329,19 @@ app.post("/", async (c) => {
     );
   }
 
-  // Parallel assignment at placement (platform only; restaurant-owned
-  // delivery keeps the partner lifecycle). Fire-and-forget: checkout
-  // never blocks on rider matching.
+  // Smart routing applies only to platform delivery. Restaurant-first
+  // holds rider matching until restaurant acceptance; other modes match now.
   if (deliveryType === "platform") {
-    pushInBackground(c, (async () => {
-      try {
-        const kick = await createNextOffer(c.env.DB, c.env, c, orderId, { allowPlaced: true });
-        console.log(JSON.stringify({ evt: "placement_assignment", orderId, kind: "order", result: kick.status }));
-      } catch (e) {
-        console.error("placement assignment kickoff failed", orderId, e);
-      }
-    })());
+    const routing = await getOrderRoutingConfig(c.env.DB,c.env);
+    await startRestaurantResponseWindow(c.env.DB,orderId,routing.restaurantResponseTimeoutSec);
+    if (routing.strategy !== "restaurant_first") {
+      pushInBackground(c, (async () => {
+        try {
+          const kick = await createNextOffer(c.env.DB, c.env, c, orderId, { allowPlaced: true });
+          console.log(JSON.stringify({ evt: "placement_assignment", orderId, kind: "order", strategy:routing.strategy, result: kick.status }));
+        } catch (e) { console.error("placement assignment kickoff failed", orderId, e); }
+      })());
+    }
   }
 
   const order = await serializeOrder(c.env.DB, orderId);
