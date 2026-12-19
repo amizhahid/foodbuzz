@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tomllib
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 WORKER = "foodbuzz-api-staging"
@@ -56,8 +57,15 @@ def cf(path, sql=None):
                       data=json.dumps({"sql": sql, "params": []}).encode() if sql else None,
                       headers={**CLIENT, "Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"],
                                "Content-Type": "application/json"})
-    with urlopen(request, timeout=30) as response:
-        body = json.load(response)
+    try:
+        with urlopen(request, timeout=30) as response:
+            body = json.load(response)
+    except HTTPError as exc:
+        if sql:
+            errors = json.load(exc).get("errors", [])
+            for error in errors:
+                print("D1 read failed:", error.get("code"), error.get("message"))
+        raise
     require(body.get("success") is True, "Cloudflare request failed")
     return body["result"]
 
@@ -125,9 +133,18 @@ def schema(files, rows, read):
         local.executescript(f.read_text())
     current_objects = {(r["type"], r["name"]) for r in read(
         "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
-    current_columns = {(r["tbl"], r["col"]) for r in read(
-        "SELECT m.name AS tbl,p.name AS col FROM sqlite_master m,pragma_table_info(m.name) p "
-        "WHERE m.type='table' AND m.name NOT LIKE 'sqlite_%'")}
+    # D1 also exposes reserved objects in sqlite_master. Inspect only tables
+    # from the local, pinned migration chain, in bounded groups. Object checks
+    # below still detect unexpected partial applications of pending migrations.
+    tables = sorted(name for kind, name in expected_objects if kind == "table")
+    require(all(re.fullmatch(r"[a-zA-Z0-9_]+", name) for name in tables), "Unexpected table identifier")
+    current_columns = set()
+    for start in range(0, len(tables), 10):
+        sql = " UNION ALL ".join(
+            f"SELECT '{table}' AS tbl, name AS col FROM pragma_table_info('{table}')"
+            for table in tables[start:start + 10]
+        )
+        current_columns.update((r["tbl"], r["col"]) for r in read(sql))
     for required, current, final in [(expected_objects, current_objects, objects()),
                                      (expected_columns, current_columns, columns())]:
         require(not required-current, f"Missing expected schema: {sorted(required-current)}")
