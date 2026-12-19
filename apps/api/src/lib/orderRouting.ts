@@ -78,7 +78,14 @@ export async function processRestaurantEscalations(db: D1Database, env: Env, ctx
   const rows = await db.prepare(`SELECT s.order_id,s.restaurant_deadline_at,s.reminder_sent_at,s.admin_alert_sent_at,s.intervention_at,
       o.order_code,r.owner_user_id,r.name AS restaurant_name
     FROM order_routing_state s JOIN orders o ON o.id=s.order_id JOIN restaurants r ON r.id=o.restaurant_id
-    WHERE s.resolved_at IS NULL AND o.status='placed' AND o.delivery_type='platform'`).all<Record<string,unknown>>();
+    WHERE s.resolved_at IS NULL AND o.status='placed' AND o.delivery_type='platform'
+    UNION ALL
+    SELECT s.order_id,s.restaurant_deadline_at,s.reminder_sent_at,s.admin_alert_sent_at,s.intervention_at,
+      p.order_code,r.owner_user_id,r.name AS restaurant_name
+    FROM order_routing_state s JOIN parent_orders p ON p.id=s.order_id
+    JOIN orders sub ON sub.parent_order_id=p.id JOIN restaurants r ON r.id=sub.restaurant_id
+    WHERE s.resolved_at IS NULL AND p.status='placed'
+    GROUP BY s.order_id`).all<Record<string,unknown>>();
   let reminders=0,alerts=0,interventions=0;
   for (const row of rows.results ?? []) {
     const id=String(row.order_id), due=Number(row.restaurant_deadline_at), age=now-(due-cfg.restaurantResponseTimeoutSec*1000);
