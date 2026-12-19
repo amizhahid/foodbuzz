@@ -263,6 +263,28 @@ app.post("/payment-claims/:id/reject", async (c) => {
 
 // ── Orders + dispatch ───────────────────────────────────────────────────────
 
+app.post("/orders/:id/routing/remind", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({error:status===401?"unauthorized":"admin_only"},status);
+  const id=c.req.param("id");
+  const row=await c.env.DB.prepare("SELECT o.order_code,r.owner_user_id FROM orders o JOIN restaurants r ON r.id=o.restaurant_id WHERE o.id=?").bind(id).first<{order_code:string;owner_user_id:string|null}>();
+  if(!row) return c.json({error:"order_not_found"},404);
+  if(!row.owner_user_id) return c.json({error:"restaurant_owner_unavailable"},409);
+  pushInBackground(c,sendPushToUser(c.env.DB,c.env,row.owner_user_id,"Order response requested",`Please respond to FoodBuzz order ${row.order_code}`,{orderId:id,type:"order_manual_reminder"}));
+  await c.env.DB.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,note,created_at) VALUES (?,?,?,'admin',?,?,?)").bind(randomId(),id,"manual_restaurant_reminder",(await requireUser(c))?.id ?? null,"Admin sent a manual reminder",Date.now()).run();
+  return c.json({ok:true});
+});
+app.post("/orders/:id/routing/resolve", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({error:status===401?"unauthorized":"admin_only"},status);
+  const id=c.req.param("id"), body=await c.req.json().catch(()=>({})) as Record<string,unknown>;
+  const note=typeof body.note==="string"?body.note.trim().slice(0,300):"Resolved by admin";
+  const now=Date.now();
+  const result=await c.env.DB.prepare("UPDATE order_routing_state SET resolved_at=?,updated_at=? WHERE order_id=? AND resolved_at IS NULL").bind(now,now,id).run();
+  await c.env.DB.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,note,created_at) VALUES (?,?,?,'admin',?,?,?)").bind(randomId(),id,"admin_intervention_resolved",user.id,note,now).run();
+  return c.json({ok:true,changed:(result.meta?.changes??0)>0});
+});
+
 app.get("/orders", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
@@ -276,8 +298,11 @@ app.get("/orders", async (c) => {
   const rows = await c.env.DB.prepare(`SELECT id FROM orders ${where} ORDER BY placed_at DESC LIMIT 100`)
     .bind(...binds)
     .all<{ id: string }>();
-  const orders = await serializeOrders(c.env.DB, (rows.results ?? []).map((r) => r.id));
-  return c.json({ items: orders });
+  const ids=(rows.results ?? []).map((r) => r.id);
+  const orders = await serializeOrders(c.env.DB, ids);
+  const routingRows = ids.length ? await c.env.DB.prepare(`SELECT order_id,restaurant_deadline_at,reminder_sent_at,admin_alert_sent_at,intervention_at,resolved_at FROM order_routing_state WHERE order_id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all<Record<string,unknown>>() : {results:[]};
+  const routingById=new Map((routingRows.results??[]).map(r=>[String(r.order_id),r]));
+  return c.json({ items: orders.map((o:any)=>({...o,routing: routingById.has(String(o.id)) ? routingById.get(String(o.id)) : null})) });
 });
 
 interface RiderCandidate {
