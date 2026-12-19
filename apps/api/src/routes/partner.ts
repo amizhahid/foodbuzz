@@ -5,6 +5,7 @@ import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { serializeOrder, serializeOrders, recomputeParentStatus, recomputeParentTotals, restockOrderStock, singlePrepaidRefundStatements } from "./orders";
 import { createNextOffer } from "../lib/assignment";
+import { getOrderRoutingConfig, markRestaurantAccepted } from "../lib/orderRouting";
 import { creditEntryStatement, debitAmountForOrder, ensureWalletAccount } from "../lib/wallet";
 import {
   clampPixabaySearch,
@@ -944,6 +945,19 @@ app.post("/orders/:id/transition", async (c) => {
     }
   }
   await c.env.DB.batch(statements);
+  if (action === "accept" && order.delivery_type === "platform") {
+    await markRestaurantAccepted(c.env.DB, orderId, user.id, now).catch(() => undefined);
+    const routing = await getOrderRoutingConfig(c.env.DB,c.env);
+    if (routing.strategy === "restaurant_first") {
+      const targetId = typeof order.parent_order_id === "string" ? order.parent_order_id : orderId;
+      pushInBackground(c, (async () => {
+        try {
+          const result = await createNextOffer(c.env.DB,c.env,c,targetId,{allowPlaced:true});
+          console.log(JSON.stringify({evt:"restaurant_first_dispatch",orderId:targetId,result:result.status}));
+        } catch (e) { console.error("restaurant-first rider dispatch failed",targetId,e); }
+      })());
+    }
+  }
   if (action === "reject") {
     // Rejected orders return reserved stock to the shelves.
     await restockOrderStock(c.env.DB, orderId).catch(() => undefined);
