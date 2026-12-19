@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -2216,6 +2218,7 @@ private fun AssignmentStatusLine(order: com.foodbuzz.data.Order) {
     Text(text, fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(top = 6.dp))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PartnerOrderCard(
     order: Order,
@@ -2299,21 +2302,32 @@ internal fun PartnerOrderCard(
             }
             Spacer(Modifier.height(3.dp))
             Text("${order.customerName ?: "Customer"} • ${order.customerPhone ?: ""}", fontSize = 13.sp)
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            // Wrap whole labels before the outlined multi-store badge can be
+            // squeezed into a sliver by long order and payment statuses.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Box(
                     modifier = Modifier
+                        .align(Alignment.CenterVertically)
                         .clip(RoundedCornerShape(999.dp))
                         .background(Color(0xFFFFF3D9))
                         .padding(horizontal = 9.dp, vertical = 3.dp),
                 ) {
                     Text(orderStatusLabel(order.status), fontSize = 11.sp, color = Color(0xFF92400E), fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(paymentStatusLabel(order.paymentStatus), fontSize = 12.sp, color = Color(0xFF756B78))
+                Text(
+                    paymentStatusLabel(order.paymentStatus),
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    fontSize = 12.sp,
+                    color = Color(0xFF756B78),
+                )
                 if (order.parentOrderId != null && !groceryStyle) {
-                    Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
+                            .align(Alignment.CenterVertically)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0xFFFDECEC))
                             .border(1.dp, Maroon, RoundedCornerShape(999.dp))

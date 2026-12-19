@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +12,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -133,6 +136,43 @@ class GroceryDashboardScreenshotTest {
                 }
             }
         }
+    }
+}
+
+class RestaurantOrderCardScreenshotTest {
+    @get:Rule
+    val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_6.copy(screenHeight = 2400))
+
+    @Test fun multiStoreCashOrder() = checkBadgeHeight(360, 1f)
+    @Test fun narrowMultiStoreCashOrder() = checkBadgeHeight(320, 1.3f)
+
+    private fun checkBadgeHeight(width: Int, scale: Float) {
+        val order = fakeGroceryOrders().first().copy(status = "placed", riderId = null)
+        fun height(multiStore: Boolean): Float {
+            var measured = 0f
+            paparazzi.snapshot(name = if (multiStore) "multi" else "single") {
+                val density = androidx.compose.ui.unit.Density(LocalDensity.current.density, scale)
+                androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides density) {
+                    MaterialTheme {
+                        Column(Modifier.width(width.dp).background(CreamBg).verticalScroll(rememberScrollState())) {
+                            Column(Modifier.padding(16.dp).onSizeChanged { measured = it.height / density.density }) {
+                                PartnerOrderCard(
+                                    order = if (multiStore) order else order.copy(parentOrderId = null),
+                                    busy = false, riderName = "", riderPhone = "", onRiderChange = { _, _ -> },
+                                    trackingLink = null, onAction = {}, onAssignRider = { _, _ -> }, onTrackingLink = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            check(measured > 0)
+            return measured
+        }
+        // The extra badge may add one line, never a column of individual letters.
+        val single = height(false)
+        val multi = height(true)
+        check(multi <= single + 48f) { "Multi-store badge stretched card from $single to $multi dp" }
     }
 }
 
