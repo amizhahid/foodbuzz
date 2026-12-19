@@ -204,7 +204,7 @@ fun AccountScreen(
                             }
                         }
                     }
-                    FoodBuzzIcon(FoodBuzzIcons.Edit, tint = Maroon, size = 18.dp)
+                    FoodBuzzIcon(FoodBuzzIcons.Person, tint = Maroon, size = 18.dp)
                 }
             }
         }
@@ -314,7 +314,7 @@ fun AccountScreen(
         item {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FoodBuzzIcon(FoodBuzzIcons.Settings, tint = Maroon, size = 20.dp)
+                    FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 20.dp)
                     Spacer(Modifier.width(8.dp))
                     Text("General", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                 }
