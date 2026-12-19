@@ -50,12 +50,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.CartState
 import com.foodbuzz.data.DiscoveryOffer
 import com.foodbuzz.data.DiscoveryProduct
 import com.foodbuzz.data.DiscoveryPromo
 import com.foodbuzz.data.DiscoverySection
 import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Display-only headline for an offer/promo (pricing itself is always server-side). */
 internal fun offerHeadline(type: String, value: Int, maxDiscountPoisha: Int?): String = when (type) {
@@ -87,13 +90,23 @@ fun DiscoverySectionBlock(
     var selectedProduct by remember { mutableStateOf<DiscoveryProduct?>(null) }
     var cartQtyByItem by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var cartEntryByItem by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var cartSnapshotGeneration by remember { mutableStateOf(0) }
+    val cartActions = remember { Mutex() }
+
+    fun applyCartSnapshot(cart: CartState) {
+        cartSnapshotGeneration += 1
+        cartQtyByItem = cart.items.groupBy { it.menuItemId }
+            .mapValues { entry -> entry.value.sumOf { it.qty } }
+        cartEntryByItem = cart.items.associate { it.menuItemId to it.id }
+    }
 
     fun refreshCart() {
+        val generationAtStart = cartSnapshotGeneration
         scope.launch {
-            runCatching {
-                val cart = ApiClient.fetchCart()
-                cartQtyByItem = cart.items.groupBy { it.menuItemId }.mapValues { entry -> entry.value.sumOf { it.qty } }
-                cartEntryByItem = cart.items.associate { it.menuItemId to it.id }
+            runCatching { ApiClient.fetchCart() }.onSuccess { cart ->
+                // A slow read must never overwrite a snapshot returned by a
+                // newer add/update operation.
+                if (generationAtStart == cartSnapshotGeneration) applyCartSnapshot(cart)
             }
         }
     }
@@ -114,9 +127,13 @@ fun DiscoverySectionBlock(
     fun addProduct(product: DiscoveryProduct, qty: Int, note: String?, optionIds: List<String>) {
         scope.launch {
             try {
-                ApiClient.addToCart(product.id, qty, note, optionIds)
+                cartActions.withLock {
+                    // The POST response is the authoritative cart snapshot. Apply
+                    // it directly instead of launching a racing follow-up GET.
+                    val updated = ApiClient.addToCart(product.id, qty, note, optionIds)
+                    applyCartSnapshot(updated)
+                }
                 Toast.makeText(context, "Added to cart", Toast.LENGTH_SHORT).show()
-                refreshCart()
                 onCartChanged()
             } catch (e: ApiException) {
                 if (e.code == "cart_has_other_restaurant") {
@@ -136,14 +153,19 @@ fun DiscoverySectionBlock(
             addProduct(product, 1, null, emptyList())
             return
         }
-        val entryId = cartEntryByItem[product.id]
-        val current = cartQtyByItem[product.id] ?: 0
-        if (entryId == null || current <= 0) return
         scope.launch {
             runCatching {
-                ApiClient.patchCartItem(entryId, current - 1)
-                refreshCart()
+                cartActions.withLock {
+                    // Resolve the current row and quantity after acquiring the
+                    // mutation gate; rapid minus taps must not reuse stale qty.
+                    val latest = ApiClient.fetchCart()
+                    val entry = latest.items.firstOrNull { it.menuItemId == product.id } ?: return@withLock
+                    val updated = ApiClient.patchCartItem(entry.id, entry.qty - 1)
+                    applyCartSnapshot(updated)
+                }
                 onCartChanged()
+            }.onFailure { failure ->
+                Toast.makeText(context, failure.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()
             }
         }
     }
