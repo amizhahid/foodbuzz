@@ -101,6 +101,7 @@ fun RestaurantScreen(
     var cartSubtotal by remember { mutableStateOf(0) }
     var cartByMenuItem by remember { mutableStateOf<Map<String, CartItem>>(emptyMap()) }
     var isFavourite by remember { mutableStateOf(false) }
+    var favoriteFoodIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
     var restaurantCoupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -171,6 +172,16 @@ fun RestaurantScreen(
             } catch (e: Exception) {
                 error = e.message ?: "Couldn't update cart"
             }
+        }
+    }
+
+    fun toggleFoodFavorite(item: MenuItem) {
+        scope.launch {
+            try {
+                if (item.id in favoriteFoodIds) ApiClient.removeProductFavorite("food",item.id)
+                else ApiClient.addProductFavorite("food",item.id)
+                favoriteFoodIds = if (item.id in favoriteFoodIds) favoriteFoodIds - item.id else favoriteFoodIds + item.id
+            } catch (e: Exception) { error = e.message ?: "Couldn't update favourite" }
         }
     }
 
@@ -569,6 +580,8 @@ fun RestaurantScreen(
                                                 onAddItem = onAddItem,
                                                 onIncrement = { changeQty(it, 1) },
                                                 onDecrement = { changeQty(it, -1) },
+                                                favoriteIds = favoriteFoodIds,
+                                                onToggleFavorite = ::toggleFoodFavorite,
                                             )
                                         }
                                     } else {
@@ -579,6 +592,8 @@ fun RestaurantScreen(
                                                 onAdd = { onAddItem(item) },
                                                 onIncrement = { changeQty(item, 1) },
                                                 onDecrement = { changeQty(item, -1) },
+                                                isFavorite = item.id in favoriteFoodIds,
+                                                onToggleFavorite = { toggleFoodFavorite(item) },
                                             )
                                         }
                                     }
@@ -895,6 +910,8 @@ private fun MenuItemRow(
     onAdd: () -> Unit,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1174,6 +1191,8 @@ private fun MenuGridRow(
     onAddItem: (MenuItem) -> Unit,
     onIncrement: (MenuItem) -> Unit,
     onDecrement: (MenuItem) -> Unit,
+    favoriteIds: Set<String>,
+    onToggleFavorite: (MenuItem) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         items.forEach { item ->
@@ -1184,6 +1203,8 @@ private fun MenuGridRow(
                 onAdd = { onAddItem(item) },
                 onIncrement = { onIncrement(item) },
                 onDecrement = { onDecrement(item) },
+                isFavorite = item.id in favoriteIds,
+                onToggleFavorite = { onToggleFavorite(item) },
             )
         }
         if (items.size == 1) Spacer(Modifier.weight(1f))
