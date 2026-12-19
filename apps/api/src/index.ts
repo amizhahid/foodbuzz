@@ -25,6 +25,7 @@ import discoveryApp, { cuisinesByRestaurant, discoveryCacheMaxAgeSeconds, offers
 import categoriesApp from "./routes/categories";
 import groceryApp from "./routes/grocery";
 import walletApp from "./routes/wallet";
+import supportApp from "./routes/support";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
 import { runMaintenanceCron } from "./lib/cron";
@@ -83,6 +84,7 @@ app.route("/v1/discovery", discoveryApp);
 app.route("/v1/categories", categoriesApp);
 app.route("/v1/grocery", groceryApp);
 app.route("/v1/wallet", walletApp);
+app.route("/v1/support", supportApp);
 app.route("/v1", remoteConfigApp);
 
 const nowMs = () => Date.now();

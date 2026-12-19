@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, API_BASE, fetchAdminSettlements, formatTaka, formatTime, friendlyError, type AdminSettlements } from "../api";
 import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
 import { StatusPill } from "../ui";
+import SupportManagement from "./SupportManagement";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRow = any;
@@ -265,6 +266,7 @@ export default function AdminConsole() {
   return (
     <div>
       {error && <p className="error">{error}</p>}
+      <SupportManagement />
       {success && <p className="success">{success}</p>}
 
       {stats && (

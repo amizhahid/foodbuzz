@@ -366,7 +366,7 @@ internal fun OrderChatContent(
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF7F3EE)) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
             // Exact shared unified header (same component as every other
             // screen) — burgundy branding, back affordance, order context.
             FoodBuzzAppHeader(
@@ -539,8 +539,6 @@ internal fun OrderChatContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.White)
-                    .imePadding()
-                    .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

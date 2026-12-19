@@ -152,6 +152,7 @@ internal sealed interface CustomerScreen {
     object Search : CustomerScreen
     object Grocery : CustomerScreen
     object Account : CustomerScreen
+    data class Support(val orderId: String? = null) : CustomerScreen
     object Addresses : CustomerScreen
     object Wallet : CustomerScreen
     object Rewards : CustomerScreen
@@ -917,7 +918,7 @@ private fun CustomerShell(
                     is CustomerScreen.Grocery -> 1
                     is CustomerScreen.Search -> 2
                     is CustomerScreen.Cart, is CustomerScreen.Checkout -> 3
-                    is CustomerScreen.Account, is CustomerScreen.Wallet, is CustomerScreen.Addresses,
+                    is CustomerScreen.Account, is CustomerScreen.Wallet, is CustomerScreen.Addresses, is CustomerScreen.Support,
                     is CustomerScreen.Orders, is CustomerScreen.OrderDetail -> 4
                     else -> 0
                 },
@@ -1064,6 +1065,11 @@ private fun CustomerShell(
             onOpenWallet = { screen = CustomerScreen.Wallet },
             onOpenRewards = { screen = CustomerScreen.Rewards },
             onOpenPro = { screen = CustomerScreen.Pro },
+            onOpenSupport = { screen = CustomerScreen.Support() },
+        )
+        is CustomerScreen.Support -> com.foodbuzz.ui.SupportCenterScreen(
+            onBack = { screen = CustomerScreen.Account },
+            initialOrderId = s.orderId,
         )
         is CustomerScreen.Wallet -> com.foodbuzz.ui.WalletScreen(
             onBack = { screen = CustomerScreen.Account },
@@ -1115,6 +1121,7 @@ private fun CustomerShell(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             onOpenAccount = { screen = CustomerScreen.Account },
             onOpenCart = { screen = CustomerScreen.Cart },
+            onOpenSupport = { screen = CustomerScreen.Support(s.id) },
             onCartCountChanged = { cartCount = it },
             isActive = active,
         )

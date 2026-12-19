@@ -2144,6 +2144,28 @@ object ApiClient {
         parseOrder(json.optJSONObject("order") ?: JSONObject())
     }
 
+    suspend fun createSupportTicket(category: String, subject: String, description: String, orderId: String?, refundPoisha: Int?): JSONObject {
+        val body = JSONObject().put("category", category).put("subject", subject).put("description", description)
+            .put("idempotencyKey", java.util.UUID.randomUUID().toString())
+        if (!orderId.isNullOrBlank()) body.put("orderId", orderId)
+        if (refundPoisha != null) body.put("requestedRefundPoisha", refundPoisha)
+        return request("/v1/support", "POST", body, auth = true).optJSONObject("ticket") ?: JSONObject()
+    }
+
+    suspend fun fetchSupportTickets(): List<JSONObject> {
+        val items = request("/v1/support/mine", auth = true).optJSONArray("tickets") ?: JSONArray()
+        return List(items.length()) { i -> items.optJSONObject(i) ?: JSONObject() }
+    }
+
+    suspend fun fetchSupportMessages(ticketId: String): List<JSONObject> {
+        val items = request("/v1/support/$ticketId/messages", auth = true).optJSONArray("messages") ?: JSONArray()
+        return List(items.length()) { i -> items.optJSONObject(i) ?: JSONObject() }
+    }
+
+    suspend fun sendSupportMessage(ticketId: String, body: String) {
+        request("/v1/support/$ticketId/messages", "POST", JSONObject().put("body", body), auth = true)
+    }
+
     suspend fun fetchOrders(): List<Order> {
         val items = request("/v1/orders", auth = true).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i -> parseOrder(items.optJSONObject(i) ?: JSONObject()) }
