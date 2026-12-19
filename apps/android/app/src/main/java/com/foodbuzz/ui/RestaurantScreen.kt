@@ -612,6 +612,8 @@ fun RestaurantScreen(
                                                 onAddItem = onAddItem,
                                                 onIncrement = { changeQty(it, 1) },
                                                 onDecrement = { changeQty(it, -1) },
+                                                favoriteIds = favoriteFoodIds,
+                                                onToggleFavorite = ::toggleFoodFavorite,
                                             )
                                         }
                                     } else {
@@ -622,6 +624,8 @@ fun RestaurantScreen(
                                                 onAdd = { onAddItem(item) },
                                                 onIncrement = { changeQty(item, 1) },
                                                 onDecrement = { changeQty(item, -1) },
+                                                isFavorite = item.id in favoriteFoodIds,
+                                                onToggleFavorite = { toggleFoodFavorite(item) },
                                             )
                                         }
                                     }
