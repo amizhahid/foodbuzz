@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -161,7 +162,44 @@ class CartQuantitySyncTest {
         delay(80)
         assertEquals(listOf(2, 2), patchCalls.toList()) // initial + exactly one retry
         assertEquals(1, errors.size)
-        assertEquals(1, sync.optimisticQty["ci1"]) // rolled back to confirmed
+        assertEquals(1, sync.displayedQty(cartItem("ci1", 1)))
+        sync.flush()
+        assertEquals(2, patchCalls.size)
+    }
+
+    @Test
+    fun immediateCartEntryFlushesRapidTapsWithoutReplacingExistingOrCustomLines() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val custom = cartItem("custom", 2, menuItemId = "a").copy(note = "no salt")
+        val quantities = mutableMapOf("a" to 4)
+        fun cart() = cartOf(custom, *quantities.map { (id, q) -> cartItem(id, q, menuItemId = id) }.toTypedArray())
+        var shown = cartOf()
+        val sync = CartQuantitySync(
+            scope = this,
+            addQty = { id, qty, _ ->
+                if (id == "a") { started.complete(Unit); gate.await() }
+                quantities[id] = (quantities[id] ?: 0) + qty
+                cart()
+            },
+            patchQty = { id, qty -> quantities[id] = qty; cart() },
+            onConfirmed = { shown = it },
+            onError = { throw it },
+            debounceMs = 10_000,
+        )
+        repeat(6) { sync.tapAdd("a", 0, 1) }
+        repeat(23) { sync.tapAdd("b", 0, 1) }
+        val entry = launch { sync.flush() }
+        started.await()
+        repeat(2) { sync.tapAdd("a", 6, -1) }
+        gate.complete(Unit)
+        entry.join()
+        assertEquals(mapOf("a" to 8, "b" to 20), quantities)
+        assertEquals(custom, shown.items.first())
+        assertEquals(30, shown.itemCount)
+        assertEquals(0, sync.pendingCount)
+        assertEquals(0, sync.optimisticAdds.size)
+        assertEquals(0, sync.optimisticQty.size)
     }
 
     @Test

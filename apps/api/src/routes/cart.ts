@@ -446,12 +446,15 @@ export async function resolveAddLine(
   const existing = known?.existingByMergeKey
     ? known.existingByMergeKey.get(`${menuItemId}|${modifiersJson}|${note ?? ""}`) ?? null
     : await db.prepare(
-        "SELECT id, qty FROM cart_items WHERE cart_id = ? AND menu_item_id = ? AND modifiers_json = ? AND IFNULL(note,'') = IFNULL(?, '')",
+        "SELECT id, qty FROM cart_items WHERE cart_id = ? AND menu_item_id = ? AND IFNULL(modifiers_json,'[]') = ? AND IFNULL(note,'') = IFNULL(?, '')",
       )
         .bind(cart.id, menuItemId, modifiersJson, note)
         .first<{ id: string; qty: number }>();
 
   if (existing && existing.qty + qty > 20) return { ok: false, status: 422, error: "qty_limit_exceeded" };
+  if (item.stock_quantity != null && (existing?.qty ?? 0) + qty > item.stock_quantity) {
+    return { ok: false, status: 409, error: "insufficient_stock" };
+  }
   return {
     ok: true,
     resolved: {
@@ -480,37 +483,18 @@ export async function executeAddLine(
   opts?: { syncRestaurant?: boolean; extraStatements?: D1PreparedStatement[] },
 ): Promise<boolean> {
   const extras = opts?.extraStatements ?? [];
-  if (resolved.existingId) {
-    // Atomic merge increment: concurrent adds of the same line can never
-    // lose units (no read-modify-write), and the quantity ceiling is
-    // part of the same statement. changes==0 means the guard tripped.
-    const write = db.prepare(
-      "UPDATE cart_items SET qty = qty + ?, unit_price_poisha = ? WHERE id = ? AND qty + ? <= 20",
-    ).bind(resolved.qty, resolved.unitPrice, resolved.existingId, resolved.qty);
-    let applied: boolean;
-    if (extras.length > 0) {
-      const results = await db.batch([write, ...extras]);
-      applied = ((results?.[0] as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0) > 0;
-      if (!applied) {
-        // Guard tripped but the batch still wrote the progress markers:
-        // callers compensate (delete marker) — see reorder processAdd.
-      }
-    } else {
-      const res = await write.run();
-      applied = (res.meta?.changes ?? 0) > 0;
-    }
-    if (applied && opts?.syncRestaurant !== false) await syncCartRestaurant(db, resolved.cartId);
-    return applied;
-  }
+  // Resolve the merge identity at write time. The key/progress markers
+  // remain in the same D1 transaction as the atomic increment.
   const write = db.prepare(
     `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(cart_id, menu_item_id, IFNULL(modifiers_json,'[]'), IFNULL(note,''))
+     DO UPDATE SET qty=cart_items.qty+excluded.qty, unit_price_poisha=excluded.unit_price_poisha
+     WHERE cart_items.qty+excluded.qty <= MIN(20, COALESCE(
+       (SELECT stock_quantity FROM menu_items WHERE id=excluded.menu_item_id),20))`,
   ).bind(randomId(), resolved.cartId, resolved.menuItemId, resolved.qty, resolved.note, resolved.modifiersJson, resolved.unitPrice, Date.now());
-  if (extras.length > 0) {
-    await db.batch([write, ...extras]);
-  } else {
-    await write.run();
-  }
+  const result = extras.length ? (await db.batch([write, ...extras]))[0] : await write.run();
+  if (!result?.meta?.changes) return false;
   if (opts?.syncRestaurant !== false) await syncCartRestaurant(db, resolved.cartId);
   return true;
 }
@@ -522,9 +506,7 @@ function isUniqueConflict(e: unknown): boolean {
 
 /**
  * Shared cart-add path used by POST /items and POST /orders/:id/reorder:
- * resolve (authoritative validation) + execute. A concurrent insert of
- * the same merge key loses the race to the unique index; we re-resolve
- * once and take the atomic merge path instead of surfacing a 500.
+ * resolve (authoritative validation) + atomic UPSERT.
  *
  * With an idempotency key (plain POST /items), the cart write and the
  * key record commit in ONE D1 batch, so a retry after a lost response
@@ -553,19 +535,12 @@ export async function addLineToCart(
     if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error };
     const extras = idemKey
       ? [db.prepare(
-          "INSERT INTO cart_add_requests (user_id, idempotency_key, menu_item_id, qty, created_at) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO cart_add_requests (user_id, idempotency_key, menu_item_id, qty, created_at) SELECT ?, ?, ?, ?, ? WHERE changes()=1",
         ).bind(userId, idemKey, line.menuItemId, line.qty, Date.now())]
       : undefined;
     try {
       const applied = await executeAddLine(db, resolved.resolved, { syncRestaurant: opts?.syncRestaurant, extraStatements: extras });
       if (!applied) {
-        // Quantity guard tripped; the batch may have recorded the key.
-        // Release it so a corrected retry can still apply, then report.
-        if (idemKey) {
-          await db.prepare(
-            "DELETE FROM cart_add_requests WHERE user_id = ? AND idempotency_key = ?",
-          ).bind(userId, idemKey).run().catch(() => undefined);
-        }
         return { ok: false, status: 422, error: "qty_limit_exceeded" };
       }
       return { ok: true };
@@ -629,9 +604,15 @@ app.patch("/items/:itemId", async (c) => {
     const binds: Array<string | number | null> = [];
     if (qty !== undefined) { sets.push("qty = ?"); binds.push(qty); }
     if (hasNote) { sets.push("note = ?"); binds.push(noteValue); }
-    await c.env.DB.prepare(`UPDATE cart_items SET ${sets.join(", ")} WHERE id = ? AND cart_id = ?`)
-      .bind(...binds, itemId, cart.id)
-      .run();
+    try {
+      const result = await c.env.DB.prepare(`UPDATE cart_items SET ${sets.join(", ")} WHERE id = ? AND cart_id = ?
+        AND ? <= COALESCE((SELECT stock_quantity FROM menu_items WHERE id=cart_items.menu_item_id),20)`)
+        .bind(...binds, itemId, cart.id, qty ?? 0).run();
+      if (!result.meta.changes) return c.json({ error: "item_unavailable" }, 409);
+    } catch (e) {
+      if (isUniqueConflict(e)) return c.json({error:"cart_update_conflict"},409);
+      throw e;
+    }
   }
   // If the last item was removed, detach the restaurant/promo so a fresh cart can start.
   const remaining = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM cart_items WHERE cart_id = ?")

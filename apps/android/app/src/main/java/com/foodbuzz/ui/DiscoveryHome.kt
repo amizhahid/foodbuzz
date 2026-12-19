@@ -95,10 +95,10 @@ fun DiscoverySectionBlock(
     // derive from the confirmed cart plus optimistic overlays, so no
     // per-screen fetch or scope-bound sync can lose a pending add.
     val cartQtyByItem = remember(cartState) {
-        cartState?.items?.groupBy { it.menuItemId }?.mapValues { entry -> entry.value.sumOf { it.qty } } ?: emptyMap()
+        cartState?.items?.filter { it.isPlainLine() }?.associate { it.menuItemId to it.qty } ?: emptyMap()
     }
     val cartEntryByItem = remember(cartState) {
-        cartState?.items?.associate { it.menuItemId to it.id } ?: emptyMap()
+        cartState?.items?.filter { it.isPlainLine() }?.associate { it.menuItemId to it.id } ?: emptyMap()
     }
     fun applyCartLocal(cart: com.foodbuzz.data.CartState) {
         onCartStateChange(cart)

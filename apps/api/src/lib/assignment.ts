@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { awaitingRestaurant } from "./orderRouting";
 import { randomId } from "./crypto";
 import { haversineKm } from "./pricing";
 import { eventStatement } from "./orderStatus";
@@ -257,11 +258,8 @@ export async function createNextOffer(
     await cancelActiveOffer(db, env, ctx, orderId);
     return { status: "assigned" };
   }
-  // Matching starts at placement (parallel with restaurant notification):
-  // 'placed' (and every other non-terminal status) is matchable; pickup
-  // and departure stay gated by the order state machine downstream.
-  // opts.allowPlaced is retained for call-site compatibility.
   if (["delivered", "cancelled", "rejected"].includes(target.status)) return { status: "not_ready" };
+  if (await awaitingRestaurant(db, target.id)) return { status: "not_ready" };
   const col = offerColumn(target.kind);
   if (!cfg.enabled && !opts?.force) return { status: "disabled" };
 

@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -353,6 +356,7 @@ internal fun OrderChatContent(
     loading: Boolean,
     error: String?,
     onRetry: () -> Unit,
+    bottomInsets: WindowInsets = WindowInsets.ime.union(WindowInsets.navigationBars),
 ) {
     val listState = rememberLazyListState()
     val selectedVendor = vendors.firstOrNull { it.vendorOrderId == selectedVendorOrderId }
@@ -366,7 +370,7 @@ internal fun OrderChatContent(
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF7F3EE)) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(bottomInsets)) {
             // Exact shared unified header (same component as every other
             // screen) — burgundy branding, back affordance, order context.
             FoodBuzzAppHeader(

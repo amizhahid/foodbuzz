@@ -5,7 +5,7 @@ import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { canTransition, eventStatement } from "../lib/orderStatus";
 import { serializeOrder, serializeOrders, recomputeParentStatus, recomputeParentTotals, restockOrderStock, singlePrepaidRefundStatements } from "./orders";
 import { createNextOffer } from "../lib/assignment";
-import { getOrderRoutingConfig, markRestaurantAccepted } from "../lib/orderRouting";
+import { responseStatements } from "../lib/orderRouting";
 import { creditEntryStatement, debitAmountForOrder, ensureWalletAccount } from "../lib/wallet";
 import {
   clampPixabaySearch,
@@ -944,20 +944,10 @@ app.post("/orders/:id/transition", async (c) => {
       );
     }
   }
-  await c.env.DB.batch(statements);
-  if (action === "accept" && order.delivery_type === "platform") {
-    const targetId = typeof order.parent_order_id === "string" ? order.parent_order_id : orderId;
-    await markRestaurantAccepted(c.env.DB, targetId, user.id, now).catch(() => undefined);
-    const routing = await getOrderRoutingConfig(c.env.DB,c.env);
-    if (routing.strategy === "restaurant_first") {
-      pushInBackground(c, (async () => {
-        try {
-          const result = await createNextOffer(c.env.DB,c.env,c,targetId,{allowPlaced:true});
-          console.log(JSON.stringify({evt:"restaurant_first_dispatch",orderId:targetId,result:result.status}));
-        } catch (e) { console.error("restaurant-first rider dispatch failed",targetId,e); }
-      })());
-    }
+  if (action === "accept" || action === "reject") {
+    statements.push(...responseStatements(c.env.DB, orderId, user.id, action, now));
   }
+  await c.env.DB.batch(statements);
   if (action === "reject") {
     // Rejected orders return reserved stock to the shelves.
     await restockOrderStock(c.env.DB, orderId).catch(() => undefined);
@@ -982,7 +972,8 @@ app.post("/orders/:id/transition", async (c) => {
   );
   // Hybrid assignment: accepting a platform order kicks the offer chain.
   // Best-effort — assignment problems never fail the restaurant's accept.
-  if (String(order.delivery_type) === "platform" && (action === "accept" || action === "preparing" || action === "ready")) {
+  if ((order.parent_order_id || order.delivery_type === "platform") &&
+      (action === "accept" || action === "preparing" || action === "ready" || (action === "reject" && order.parent_order_id))) {
     pushInBackground(
       c,
       (async () => {

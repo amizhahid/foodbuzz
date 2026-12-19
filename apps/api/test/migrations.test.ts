@@ -166,7 +166,9 @@ describe("migration chain (fresh database)", () => {
     expect(run.applied).toContain("0030_wallet_reservation_guards.sql");
     expect(run.applied).toContain("0031_loyalty_delivery_intents.sql");
     expect(run.applied).toContain("0032_single_active_subscription.sql");
-    expect(run.applied.length).toBeGreaterThanOrEqual(32);
+    expect(run.applied.map(name => name.slice(0, 4))).toEqual(
+      run.applied.map((_, i) => String(i + 1).padStart(4, "0")),
+    );
     for (const table of ["order_messages", "loyalty_ledger", "subscription_plans", "user_subscriptions", "loyalty_backfill_cursors", "restaurants", "orders", "parent_orders"]) {
       expect(run.tables, table).toContain(table);
     }
@@ -189,7 +191,7 @@ describe("migration chain (fresh database)", () => {
 });
 
 describe("migration chain (upgrade from 0029 with legacy data)", () => {
-  it("applies 0030-0033 without retroactive accrual or data loss and enforces new DB invariants", () => {
+  it("applies 0030-0037 without retroactive accrual or data loss and enforces new DB invariants", () => {
     const run = runUpgradeChain();
     expect(run.pre).toBe(29);
     expect(run.post).toEqual([
@@ -199,6 +201,8 @@ describe("migration chain (upgrade from 0029 with legacy data)", () => {
       "0033_membership_benefits.sql",
       "0034_customer_support.sql",
       "0035_smart_order_routing.sql",
+      "0036_atomic_cart_item_identity.sql",
+      "0037_menu_item_favourites.sql",
     ]);
     // Legacy delivered history is preserved but deliberately not backfilled.
     for (const col of ["delivered_at", "loyalty_points_earned", "delivered_actor_type", "delivered_actor_id"]) {

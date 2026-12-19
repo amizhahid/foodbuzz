@@ -166,9 +166,11 @@ fun RestaurantScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     val cartByMenuItem = remember(cartState) {
-        cartState?.items?.associateBy { it.menuItemId } ?: emptyMap()
+        cartState?.items?.filter { it.isPlainLine() }?.associateBy { it.menuItemId } ?: emptyMap()
     }
     var isFavourite by remember { mutableStateOf(false) }
+    var favoriteFoodIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var savingFavorite by remember { mutableStateOf(false) }
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
     var restaurantCoupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -202,8 +204,8 @@ fun RestaurantScreen(
         cartByMenuItem[menuItemId]?.let { sync.displayedQty(it) } ?: sync.optimisticAdds[menuItemId] ?: 0
 
     val priceByMenuItemId = remember(menu?.items) { menu?.items?.associate { it.id to it.pricePoisha } ?: emptyMap() }
-    val tickerCount = cartByMenuItem.values.sumOf { sync.displayedQty(it) } + sync.optimisticAdds.values.sumOf { it }
-    val tickerSubtotal = cartByMenuItem.values.sumOf { sync.displayedQty(it) * it.unitPricePoisha } +
+    val tickerCount = cartState?.items.orEmpty().sumOf { sync.displayedQty(it) } + sync.optimisticAdds.values.sumOf { it }
+    val tickerSubtotal = cartState?.items.orEmpty().sumOf { sync.displayedQty(it) * it.unitPricePoisha } +
         sync.optimisticAdds.entries.sumOf { (menuId, q) -> q * (priceByMenuItemId[menuId] ?: 0) }
 
     suspend fun performAdd(pending: PendingAdd) {
@@ -247,6 +249,21 @@ fun RestaurantScreen(
             sync.tap(existing.id, sync.displayedQty(existing), delta)
         } else {
             sync.tapAdd(item.id, sync.optimisticAdds[item.id] ?: 0, delta)
+        }
+    }
+
+    fun toggleFoodFavorite(item: MenuItem) {
+        if (savingFavorite) return
+        savingFavorite = true
+        val type = if (menu?.restaurant?.businessType == "grocery") "grocery" else "food"
+        scope.launch {
+            try {
+                if (item.id in favoriteFoodIds) ApiClient.removeProductFavorite(type, item.id)
+                else ApiClient.addProductFavorite(type, item.id)
+                favoriteFoodIds = if (item.id in favoriteFoodIds) favoriteFoodIds - item.id else favoriteFoodIds + item.id
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { status = e.message ?: "Couldn't update favourite" }
+            finally { savingFavorite = false }
         }
     }
 
@@ -302,21 +319,16 @@ fun RestaurantScreen(
         } finally {
             loading = false
         }
-        // Cart + favourite state lands async in parallel; neither blocks
-        // the menu render, and a fast tap before they arrive keeps its
-        // optimistic override (reconcile only when nothing is pending).
-        scope.launch {
-            coroutineScope {
-                val cartD = async { runCatching { ApiClient.fetchCart() }.getOrNull() }
-                val favD = async {
-                    runCatching { ApiClient.fetchFavourites().any { it.id == restaurantId } }.getOrDefault(false)
-                }
-                cartD.await()?.let { fresh ->
-                    applyCart(fresh)
-                    if (sync.optimisticQty.isEmpty() && sync.optimisticAdds.isEmpty()) sync.reconcile(fresh)
-                }
-                isFavourite = favD.await()
-            }
+    }
+
+    LaunchedEffect(restaurantId, savingFavorite) {
+        if (!savingFavorite) {
+            try {
+                val saved = ApiClient.fetchUnifiedFavorites()
+                isFavourite = saved.restaurants.any { it.id == restaurantId }
+                favoriteFoodIds = (saved.food + saved.grocery).map { it.id }.toSet()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { status = "Couldn't refresh favourites" }
         }
     }
 
@@ -638,6 +650,8 @@ fun RestaurantScreen(
                                                 onAddItem = onAddItem,
                                                 onIncrement = { changeQty(it, 1) },
                                                 onDecrement = { changeQty(it, -1) },
+                                                favoriteIds = favoriteFoodIds,
+                                                onToggleFavorite = ::toggleFoodFavorite,
                                             )
                                         }
                                     } else {
@@ -648,6 +662,8 @@ fun RestaurantScreen(
                                                 onAdd = { onAddItem(item) },
                                                 onIncrement = { changeQty(item, 1) },
                                                 onDecrement = { changeQty(item, -1) },
+                                                isFavorite = item.id in favoriteFoodIds,
+                                                onToggleFavorite = { toggleFoodFavorite(item) },
                                             )
                                         }
                                     }
@@ -666,6 +682,8 @@ fun RestaurantScreen(
                                                 onAddItem = onAddItem,
                                                 onIncrement = { changeQty(it, 1) },
                                                 onDecrement = { changeQty(it, -1) },
+                                                favoriteIds = favoriteFoodIds,
+                                                onToggleFavorite = ::toggleFoodFavorite,
                                             )
                                         }
                                     } else {
@@ -676,6 +694,8 @@ fun RestaurantScreen(
                                                 onAdd = { onAddItem(item) },
                                                 onIncrement = { changeQty(item, 1) },
                                                 onDecrement = { changeQty(item, -1) },
+                                                isFavorite = item.id in favoriteFoodIds,
+                                                onToggleFavorite = { toggleFoodFavorite(item) },
                                             )
                                         }
                                     }
@@ -964,6 +984,8 @@ private fun MenuItemRow(
     onAdd: () -> Unit,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -994,6 +1016,7 @@ private fun MenuItemRow(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(item.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (isFavorite) "♥ Saved" else "♡ Save", color = Color(0xFFB32650), fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleFavorite))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
@@ -1131,6 +1154,8 @@ private fun MenuItemGridCard(
     onAdd: () -> Unit,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
 ) {
     Card(
         modifier = modifier,
@@ -1156,6 +1181,7 @@ private fun MenuItemGridCard(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+                Text(if (isFavorite) "♥" else "♡", color = Color(0xFFB32650), fontSize = 23.sp, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).clip(CircleShape).background(Color.White).clickable(onClick = onToggleFavorite).padding(horizontal = 8.dp, vertical = 3.dp))
                 if (item.isFeatured) {
                     Box(
                         modifier = Modifier
@@ -1243,6 +1269,8 @@ private fun MenuGridRow(
     onAddItem: (MenuItem) -> Unit,
     onIncrement: (MenuItem) -> Unit,
     onDecrement: (MenuItem) -> Unit,
+    favoriteIds: Set<String>,
+    onToggleFavorite: (MenuItem) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         items.forEach { item ->
@@ -1253,6 +1281,8 @@ private fun MenuGridRow(
                 onAdd = { onAddItem(item) },
                 onIncrement = { onIncrement(item) },
                 onDecrement = { onDecrement(item) },
+                isFavorite = item.id in favoriteIds,
+                onToggleFavorite = { onToggleFavorite(item) },
             )
         }
         if (items.size == 1) Spacer(Modifier.weight(1f))

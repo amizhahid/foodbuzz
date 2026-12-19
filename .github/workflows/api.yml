@@ -2,11 +2,23 @@ name: API (Cloudflare Worker)
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Verify staging, or explicitly apply reviewed migrations and deploy staging"
+        type: choice
+        options:
+          - verify
+          - apply
+        default: verify
+        required: true
   push:
     branches: [main]
     paths: ["apps/api/**", ".github/workflows/api.yml"]
   pull_request:
     paths: ["apps/api/**", ".github/workflows/api.yml"]
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -16,8 +28,8 @@ jobs:
       run:
         working-directory: apps/api
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
@@ -26,33 +38,480 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  deploy-staging:
+  verify-staging:
+    name: Read-only staging identity verification
     needs: check
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'verify' || inputs.mode == 'apply')))
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/api
     environment: staging
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout approved staging baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 523a71e2700c06ed1a5939ff8f1ede724acf9970
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Verify approved commit is on the authorized branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/fix/test22-source-integration:refs/remotes/origin/fix/test22-source-integration
+          git merge-base --is-ancestor 523a71e2700c06ed1a5939ff8f1ede724acf9970 refs/remotes/origin/fix/test22-source-integration
+          test "$(git rev-parse HEAD)" = "523a71e2700c06ed1a5939ff8f1ede724acf9970"
+          echo "Approved commit and branch ancestry verified."
+
+      - name: Verify Cloudflare account, staging Worker and staging D1 (read-only)
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EXPECTED_D1_ID: "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo "::error::Required Cloudflare repository/environment secrets were not injected."
+            exit 1
+          fi
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID has an invalid format."
+            exit 1
+          fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          cf_get() {
+            local url="$1"
+            local output="$2"
+            local status
+            if ! status="$(curl --silent --show-error --max-time 20 --output "$output" --write-out '%{http_code}' \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4$url")"; then
+              echo "::error::Cloudflare API request failed to connect."
+              return 1
+            fi
+            if [[ "$status" != "200" ]]; then
+              echo "::error::Cloudflare API returned HTTP $status."
+              return 1
+            fi
+          }
+
+          cf_get "/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$EXPECTED_D1_ID" "$tmp/d1.json"
+          python3 - "$tmp/d1.json" "$EXPECTED_D1_ID" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          result = data.get("result") or {}
+          if data.get("success") is not True or result.get("uuid") != sys.argv[2] or result.get("name") != "foodbuzz-db-staging":
+              raise SystemExit("Staging D1 identity mismatch or malformed response.")
+          print("Staging D1 name and immutable ID verified.")
+          PY
+
+          cf_get "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts-search?name=foodbuzz-api-staging&per_page=100&page=1" "$tmp/workers.json"
+          python3 - "$tmp/workers.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          matches = [item for item in data.get("result", []) if item.get("script_name") == "foodbuzz-api-staging"]
+          if data.get("success") is not True or len(matches) != 1:
+              raise SystemExit("Expected staging Worker was not found uniquely in the authenticated account.")
+          print("Staging Worker script identity verified.")
+          PY
+
+      - name: Verify staging Worker health endpoint (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! status="$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' https://foodbuzz-api-staging.amiz.workers.dev/health)"; then
+            echo "::error::Staging Worker health endpoint connection failed."
+            exit 1
+          fi
+          if [[ "$status" != 2?? ]]; then
+            echo "::error::Staging Worker health endpoint returned HTTP $status."
+            exit 1
+          fi
+          echo "Staging Worker health endpoint returned HTTP $status."
+
+
+      - name: Set up Wrangler for read-only staging preflight
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/api/package-lock.json
-      - run: npm ci
-      - name: Apply D1 migrations (staging)
-        uses: cloudflare/wrangler-action@v3
+
+      - name: Install API dependencies
+        run: npm ci
+        working-directory: apps/api
+
+      - name: Verify staging D1 migration state and Time Travel bookmark (read-only)
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}" || { echo "::error::Missing Cloudflare API token."; exit 1; }
+          test -n "${CLOUDFLARE_ACCOUNT_ID:-}" || { echo "::error::Missing Cloudflare account ID."; exit 1; }
+          migration_output="$(npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging 2>&1)"
+          printf '%s\n' "$migration_output"
+          if [[ "$migration_output" == *"No migrations to apply!"* ]]; then
+            echo "MIGRATIONS_ALREADY_APPLIED=true" >> "$GITHUB_ENV"
+          else
+            echo "MIGRATIONS_ALREADY_APPLIED=false" >> "$GITHUB_ENV"
+          fi
+          python3 - "$migration_output" >> "$GITHUB_ENV" <<'PY'
+          import re, sys
+          text = sys.argv[1]
+          marker = "Migrations to be applied:"
+          if "No migrations to apply!" in text:
+              sys.exit(0)
+          if marker not in text:
+              raise SystemExit("Wrangler migration state is unrecognized; refusing to continue.")
+          section = text.split(marker, 1)[1].split("Migrations already applied:", 1)[0]
+          found = set(re.findall(r"\b(00\d\d_[a-z0-9_]+\.sql)\b", section))
+          only_0033 = found == {"0033_membership_benefits.sql"}
+          print("MIGRATIONS_ONLY_0033=true" if only_0033 else "MIGRATIONS_ONLY_0033=false")
+          PY
+          npx wrangler d1 time-travel info foodbuzz-db-staging --env staging
+
+      - name: Audit staging secret names only (read-only)
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          output="$(npx wrangler secret list --name foodbuzz-api-staging --format json)"
+          python3 -c '
+          import json, os, sys
+          try:
+              data = json.loads(sys.stdin.read())
+              names = {item.get("name") for item in data if isinstance(item, dict)}
+          except Exception:
+              raise SystemExit("Could not safely parse secret-name response.")
+          if "JWT_SECRET" not in names:
+              raise SystemExit("Required staging secret JWT_SECRET is missing.")
+          if "ALLOW_DEV_OTP" in names:
+              raise SystemExit("ALLOW_DEV_OTP exists in staging; stop and review before any deployment.")
+          print("Required JWT_SECRET is present; ALLOW_DEV_OTP is absent.")
+          print("Optional secret names present: " + ", ".join(sorted(names - {"JWT_SECRET"})))
+          ' <<< "$output"
+
+      - name: Run read-only staging schema and migration safety checks
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EXPECTED_D1_ID: "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+        run: |
+          set -euo pipefail
+          endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$EXPECTED_D1_ID/query"
+          query() {
+            local sql="$1" output="$2" status
+            python3 - "$sql" > /tmp/staging-query.json <<'PY'
+          import json, sys
+          print(json.dumps({"sql": sys.argv[1], "params": []}))
+          PY
+            status="$(curl --silent --show-error --max-time 30 --output "$output" --write-out '%{http_code}' \
+              --request POST \
+              --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              --header "Content-Type: application/json" \
+              --data-binary @/tmp/staging-query.json "$endpoint")"
+            if [[ "$status" != "200" ]]; then
+              echo "::error::Read-only D1 query failed with HTTP $status."
+              python3 - "$output" <<'PY'
+          import json, sys
+          try:
+              data = json.load(open(sys.argv[1], encoding="utf-8"))
+              for error in data.get("errors") or []:
+                  print("Cloudflare D1 error code:", error.get("code", "unknown"))
+                  print("Cloudflare D1 error message:", error.get("message", "unavailable"))
+          except Exception:
+              print("Cloudflare D1 returned a non-JSON error response.")
+          PY
+              return 1
+            fi
+            python3 - "$output" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          if data.get("success") is not True:
+              raise SystemExit("Cloudflare D1 query response was not successful.")
+          PY
+          }
+
+          # The seven pending migrations 0027-0033 require only the pre-existing
+          # core tables. Later migration-created tables must be absent, not required.
+          inventory_sql="SELECT type, name FROM sqlite_master WHERE (type='table' AND name IN ('users','restaurants','orders','parent_orders','wallet_ledger','order_messages','loyalty_ledger','subscription_plans','user_subscriptions','loyalty_backfill_cursors','membership_vouchers','membership_benefit_usage')) OR (type IN ('index','trigger') AND name IN ('idx_order_messages_order','idx_order_messages_parent','idx_order_messages_client_order','idx_order_messages_client_parent','idx_loyalty_source','idx_loyalty_user_created','idx_loyalty_order','idx_loyalty_parent','idx_subscription_purchase_key','idx_user_subscriptions_user_status','idx_orders_loyalty_recovery','idx_parent_orders_loyalty_recovery','idx_user_one_active_subscription','wallet_ledger_debit_requires_active_reservation','wallet_ledger_release_requires_open_reservation','user_subscription_requires_wallet_debit','idx_member_voucher_grant','idx_member_voucher_user_status','idx_benefit_delivery_slot','idx_benefit_voucher','idx_benefit_period','idx_benefit_idempotency','idx_benefit_user_created','idx_benefit_subscription_kind')) ORDER BY type,name;"
+          query "$inventory_sql" /tmp/staging-inventory.json
+
+          python3 - /tmp/staging-inventory.json <<'PY'
+          import json, sys
+          data=json.load(open(sys.argv[1], encoding="utf-8"))
+          rows=(data.get("result") or [{}])[0].get("results", [])
+          found={(row.get("type"),row.get("name")) for row in rows}
+          required={("table",name) for name in ("users","restaurants","orders","parent_orders","wallet_ledger")}
+          missing=sorted(required-found)
+          old_created={("table",name) for name in ("order_messages","loyalty_ledger","subscription_plans","user_subscriptions","loyalty_backfill_cursors")}
+          old_created |= {("index",name) for name in ("idx_order_messages_order","idx_order_messages_parent","idx_order_messages_client_order","idx_order_messages_client_parent","idx_loyalty_source","idx_loyalty_user_created","idx_loyalty_order","idx_loyalty_parent","idx_subscription_purchase_key","idx_user_subscriptions_user_status","idx_orders_loyalty_recovery","idx_parent_orders_loyalty_recovery","idx_user_one_active_subscription")}
+          old_created |= {("trigger",name) for name in ("wallet_ledger_debit_requires_active_reservation","wallet_ledger_release_requires_open_reservation","user_subscription_requires_wallet_debit")}
+          new_created={("table",name) for name in ("membership_vouchers","membership_benefit_usage")}
+          new_created |= {("index",name) for name in ("idx_member_voucher_grant","idx_member_voucher_user_status","idx_benefit_delivery_slot","idx_benefit_voucher","idx_benefit_period","idx_benefit_idempotency","idx_benefit_user_created","idx_benefit_subscription_kind")}
+          created = old_created | new_created
+          already_applied = __import__("os").environ.get("MIGRATIONS_ALREADY_APPLIED") == "true"
+          only_0033 = __import__("os").environ.get("MIGRATIONS_ONLY_0033") == "true"
+          print("Core prerequisite tables:", ", ".join(sorted(name for typ,name in found if typ=="table" and (typ,name) in required)))
+          if missing:
+              raise SystemExit("Missing pre-existing core tables: "+", ".join(name for typ,name in missing))
+          if already_applied:
+              absent=sorted(created-found)
+              if absent:
+                  raise SystemExit("Migration ledger says applied but schema objects are missing: "+", ".join(f"{typ}:{name}" for typ,name in absent))
+              print("All expected objects through migration 0033 are present.")
+          elif only_0033:
+              missing_old=sorted(old_created-found)
+              if missing_old:
+                  raise SystemExit("Ledger says only 0033 pending but earlier migration objects are missing: "+", ".join(f"{typ}:{name}" for typ,name in missing_old))
+              conflicts_new=sorted(new_created & found)
+              if conflicts_new:
+                  raise SystemExit("Objects from pending migration 0033 already exist (possible partial application): "+", ".join(f"{typ}:{name}" for typ,name in conflicts_new))
+              print("Previous migrations applied; migration 0033 objects correctly absent.")
+          else:
+              conflicts=sorted(created & found)
+              if conflicts:
+                  raise SystemExit("Objects from pending migrations already exist (possible partial application): "+", ".join(f"{typ}:{name}" for typ,name in conflicts))
+              print("No partial objects from migrations 0027-0033 detected.")
+          PY
+
+          # Check core columns required by the pending SQL and reject partial
+          # application of ALTER TABLE additions from 0027, 0031 and 0033.
+          columns_sql="WITH required(table_name,column_name) AS (VALUES
+            ('restaurants','id'),('orders','id'),('orders','user_id'),('orders','status'),('orders','parent_order_id'),
+            ('parent_orders','id'),('parent_orders','user_id'),('parent_orders','status'),
+            ('users','id'),
+            ('wallet_ledger','id'),('wallet_ledger','user_id'),('wallet_ledger','kind'),('wallet_ledger','source_key'),('wallet_ledger','reservation_id'),('wallet_ledger','amount_poisha')
+          ), present AS (
+            SELECT m.name AS table_name,p.name AS column_name
+            FROM sqlite_master m, pragma_table_info(m.name) p
+            WHERE m.type='table' AND m.name IN ('restaurants','orders','parent_orders','users','wallet_ledger','subscription_plans')
+          ), missing AS (
+            SELECT table_name || '.' || column_name AS item FROM required
+            EXCEPT SELECT table_name || '.' || column_name FROM present
+          ), old_additions AS (
+            SELECT COUNT(*) AS n FROM (
+              SELECT name FROM pragma_table_info('restaurants') WHERE name IN ('busy_until','busy_boost_minutes')
+              UNION ALL SELECT name FROM pragma_table_info('orders') WHERE name IN ('delivered_at','loyalty_points_earned','delivered_actor_type','delivered_actor_id')
+              UNION ALL SELECT name FROM pragma_table_info('parent_orders') WHERE name IN ('delivered_at','loyalty_points_earned','delivered_actor_type','delivered_actor_id')
+            )
+          ), new_additions AS (
+            SELECT COUNT(*) AS n FROM (
+              SELECT name FROM pragma_table_info('subscription_plans') WHERE name IN ('restaurant_discount_pct','restaurant_discount_cap_poisha','restaurant_min_order_poisha','grocery_discount_pct','grocery_discount_cap_poisha','delivery_discount_count','delivery_discount_cap_poisha','monthly_voucher_count','voucher_value_poisha','voucher_min_order_poisha','birthday_reward_points','priority_support','member_deals_enabled','early_access_enabled')
+              UNION ALL SELECT name FROM pragma_table_info('restaurants') WHERE name IN ('member_discount_enabled')
+            )
+          )
+          SELECT 'missing_core_columns' AS check_name, COUNT(*) AS issue_count FROM missing
+          UNION ALL SELECT 'old_additions', n FROM old_additions
+          UNION ALL SELECT 'new_additions', n FROM new_additions;"
+          query "$columns_sql" /tmp/staging-columns.json
+          python3 - /tmp/staging-columns.json <<'PY'
+          import json, sys
+          data=json.load(open(sys.argv[1], encoding="utf-8"))
+          rows=(data.get("result") or [{}])[0].get("results", [])
+          if len(rows) != 3:
+              raise SystemExit("D1 migration safety query returned an unexpected result shape.")
+          import os
+          already_applied=os.environ.get("MIGRATIONS_ALREADY_APPLIED") == "true"
+          only_0033=os.environ.get("MIGRATIONS_ONLY_0033") == "true"
+          failures=[]
+          for row in rows:
+              name=row.get("check_name")
+              count=int(row.get("issue_count",-1))
+              print(f"{name}: {count}")
+              if name == "missing_core_columns":
+                  expected=0
+              elif name == "old_additions":
+                  expected=10 if (already_applied or only_0033) else 0
+              else:
+                  expected=15 if already_applied else 0
+              if count != expected:
+                  failures.append(f"{name} (expected {expected}, got {count})")
+          if failures:
+              raise SystemExit("Migration preflight failed: "+", ".join(failures))
+          if already_applied:
+              state="fully applied through 0033"
+          elif only_0033:
+              state="previous migrations applied, 0033 pending"
+          else:
+              state="ready for pending migrations 0027-0033"
+          print("Preflight confirms the core schema is "+state+".")
+          PY
+
+  apply-staging:
+    name: Apply approved migrations and deploy staging
+    needs: verify-staging
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'apply' && needs.verify-staging.result == 'success'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout approved staging baseline
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: apps/api
-          command: d1 migrations apply foodbuzz-db-staging --remote --env staging
-      - name: Deploy Worker (staging)
-        uses: cloudflare/wrangler-action@v3
+          ref: 523a71e2700c06ed1a5939ff8f1ede724acf9970
+          fetch-depth: 0
+
+      - name: Verify immutable staging-only deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "523a71e2700c06ed1a5939ff8f1ede724acf9970"
+          grep -Fq 'name = "foodbuzz-api-staging"' apps/api/wrangler.toml
+          grep -Fq 'database_name = "foodbuzz-db-staging"' apps/api/wrangler.toml
+          grep -Fq 'database_id = "24c0ac24-ac14-4427-8fbe-d760d006fe50"' apps/api/wrangler.toml
+          python3 - <<'PY'
+          import tomllib
+          with open("apps/api/wrangler.toml", "rb") as f:
+              config = tomllib.load(f)
+          staging = config.get("env", {}).get("staging", {})
+          databases = staging.get("d1_databases", [])
+          expected = [
+              db for db in databases
+              if db.get("binding") == "DB"
+              and db.get("database_name") == "foodbuzz-db-staging"
+              and db.get("database_id") == "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+          ]
+          if staging.get("name") != "foodbuzz-api-staging" or len(expected) != 1:
+              raise SystemExit("Staging Worker/D1 identity does not match the approved target.")
+          production_id = "6b1db6ef-5202-419d-b170-490b8bb769fd"
+          if any(db.get("database_id") == production_id for db in databases):
+              raise SystemExit("Staging environment references the production D1 database.")
+          print("Approved baseline and staging-only Wrangler configuration verified.")
+          PY
+
+      - name: Set up Wrangler
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: apps/api
-          command: deploy --env staging
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install API dependencies
+        run: npm ci
+        working-directory: apps/api
+
+      - name: Recheck staging migration state
+        id: migration_check
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          output="$(npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging 2>&1)"
+          printf '%s\n' "$output"
+          python3 - "$output" <<'PY'
+          import re, sys
+          text=sys.argv[1]
+          marker="Migrations to be applied:"
+          full={
+            "0027_restaurant_busy_mode.sql",
+            "0028_order_messages.sql",
+            "0029_loyalty_subscriptions.sql",
+            "0030_wallet_reservation_guards.sql",
+            "0031_loyalty_delivery_intents.sql",
+            "0032_single_active_subscription.sql",
+            "0033_membership_benefits.sql",
+          }
+          only0033={"0033_membership_benefits.sql"}
+          if "No migrations to apply!" in text:
+              found=set()
+          elif marker in text:
+              section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
+              found=set(re.findall(r"\b(00(?:27|28|29|30|31|32|33)_[a-z0-9_]+\.sql)\b",section))
+          else:
+              raise SystemExit("Wrangler migration state is unrecognized; refusing to continue.")
+          if found == full:
+              needed="true"
+              print("Exact seven-file pending migration set verified.")
+          elif found == only0033:
+              needed="true"
+              print("Only migration 0033 pending; previous migrations already applied.")
+          elif not found:
+              needed="false"
+              print("All reviewed migrations through 0033 are already applied; skipping reapplication.")
+          else:
+              raise SystemExit("Unexpected partial pending migration set: "+", ".join(sorted(found)))
+          print("apply_needed="+needed)
+          with open("/tmp/migration-needed","w",encoding="utf-8") as f:
+              f.write(needed)
+          PY
+          echo "apply_needed=$(cat /tmp/migration-needed)" >> "$GITHUB_OUTPUT"
+
+      - name: Apply migrations to staging D1 only
+        if: steps.migration_check.outputs.apply_needed == 'true'
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations apply foodbuzz-db-staging --remote --env staging
+
+      - name: Verify no pending migrations remain
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          output="$(npx wrangler d1 migrations list foodbuzz-db-staging --remote --env staging 2>&1)"
+          printf '%s\n' "$output"
+          python3 - "$output" <<'PY'
+          import sys
+          text=sys.argv[1]
+          marker="Migrations to be applied:"
+          if "No migrations to apply!" in text:
+              print("Wrangler confirms no pending migrations remain.")
+          elif marker in text:
+              section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
+              if ".sql" in section:
+                  raise SystemExit("Pending migrations remain after apply; refusing to deploy.")
+              print("No pending migrations remain.")
+          else:
+              raise SystemExit("Could not confirm post-migration state; refusing to deploy.")
+          PY
+
+      - name: Deploy approved Worker to staging only
+        working-directory: apps/api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --env staging
+
+      - name: Verify deployed staging health and environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          status="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' https://foodbuzz-api-staging.amiz.workers.dev/health)"
+          if [[ "$status" != "200" ]]; then
+            echo "::error::Staging health returned HTTP $status after deploy."
+            exit 1
+          fi
+          python3 - "$body" <<'PY'
+          import json, sys
+          data=json.load(open(sys.argv[1],encoding="utf-8"))
+          if data.get("env") != "staging":
+              raise SystemExit("Health endpoint did not identify the deployed environment as staging.")
+          print("Staging health and environment verified.")
+          PY

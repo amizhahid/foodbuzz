@@ -566,7 +566,11 @@ app.onError((err, c) => {
 const scheduled = (_event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {
   ctx.waitUntil(
     Promise.all([
-      runMaintenanceCron(env.DB).then((result) => console.log(JSON.stringify({ evt: "maintenance_cron", ...result }))),
+      // Staging checks restaurant windows each minute; keep the original
+      // five-minute cadence for the more expensive maintenance tasks.
+      ...(env.ENVIRONMENT !== "staging" || Math.floor(_event.scheduledTime / 60000) % 5 === 0
+        ? [runMaintenanceCron(env.DB).then((result) => console.log(JSON.stringify({ evt: "maintenance_cron", ...result })))]
+        : []),
       processRestaurantEscalations(env.DB, env, { executionCtx: ctx }).then((result) => console.log(JSON.stringify({ evt: "restaurant_escalation_cron", ...result }))),
     ]).catch((error) => console.error("maintenance cron failed", error instanceof Error ? error.message : String(error))),
   );

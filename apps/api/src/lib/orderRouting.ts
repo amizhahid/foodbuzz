@@ -48,7 +48,7 @@ export async function saveOrderRoutingConfig(db: D1Database, env: Env, actorId: 
     autoEscalation: input.autoEscalation ?? current.autoEscalation,
     autoCancelUnresponsiveOrders: false,
   };
-  if (next.reminderAfterSec >= next.restaurantResponseTimeoutSec || next.adminAlertAfterSec < next.reminderAfterSec || next.interventionAfterSec < next.adminAlertAfterSec) {
+  if (next.reminderAfterSec >= next.restaurantResponseTimeoutSec || next.adminAlertAfterSec < next.restaurantResponseTimeoutSec || next.interventionAfterSec < next.adminAlertAfterSec) {
     throw new Error("routing_timing_order_invalid");
   }
   const now = Date.now();
@@ -58,48 +58,72 @@ export async function saveOrderRoutingConfig(db: D1Database, env: Env, actorId: 
   return next;
 }
 
-export async function startRestaurantResponseWindow(db: D1Database, orderId: string, timeoutSec: number, now = Date.now()) {
-  await db.prepare(`INSERT INTO order_routing_state (order_id,restaurant_deadline_at,created_at,updated_at) VALUES (?,?,?,?)
-    ON CONFLICT(order_id) DO NOTHING`).bind(orderId,now+timeoutSec*1000,now,now).run();
-  await db.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,note,created_at) VALUES (?,?,?,'system',?,?)")
-    .bind(randomId(),orderId,"restaurant_response_window_started",`Response due in ${timeoutSec}s`,now).run();
+// Append to the checkout batch, after the order rows. No order can commit
+// without its policy, and changing settings never retimes an existing window.
+export function responseWindowStatements(db: D1Database, targetId: string, cfg: OrderRoutingConfig, now: number) {
+  return [
+    db.prepare(`INSERT INTO order_routing_state
+      (order_id,parent_order_id,strategy,restaurant_deadline_at,reminder_due_at,admin_alert_due_at,intervention_due_at,created_at,updated_at)
+      SELECT id,parent_order_id,?,?,?,?,?,?,? FROM orders WHERE (id=? OR parent_order_id=?)
+      ON CONFLICT(order_id) DO NOTHING`)
+      .bind(cfg.strategy, now+cfg.restaurantResponseTimeoutSec*1000, now+cfg.reminderAfterSec*1000,
+        now+cfg.adminAlertAfterSec*1000, now+cfg.interventionAfterSec*1000, now, now, targetId, targetId),
+    db.prepare(`INSERT INTO order_routing_events (id,order_id,event_type,actor_type,note,created_at)
+      SELECT 'window:'||order_id,order_id,'restaurant_response_window_started','system',strategy,created_at
+      FROM order_routing_state WHERE order_id=? OR parent_order_id=? ON CONFLICT(id) DO NOTHING`)
+      .bind(targetId,targetId),
+  ];
 }
 
-export async function markRestaurantAccepted(db: D1Database, orderId: string, actorId: string, now = Date.now()) {
-  await db.batch([
-    db.prepare("UPDATE order_routing_state SET resolved_at = ?, updated_at = ? WHERE order_id = ? AND resolved_at IS NULL").bind(now,now,orderId),
-    db.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,created_at) VALUES (?,?,?,'restaurant',?,?)").bind(randomId(),orderId,"restaurant_accepted",actorId,now),
-  ]);
+export function responseStatements(db: D1Database, orderId: string, actorId: string, action: "accept" | "reject", now: number) {
+  return [
+    db.prepare("UPDATE order_routing_state SET resolved_at = COALESCE(resolved_at,?), updated_at = ? WHERE order_id = ?").bind(now,now,orderId),
+    db.prepare(`INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,created_at)
+      SELECT ?,order_id,?,'restaurant',?,? FROM order_routing_state WHERE order_id=? ON CONFLICT(id) DO NOTHING`)
+      .bind(`response:${orderId}`,action === "accept" ? "restaurant_accepted" : "restaurant_rejected",actorId,now,orderId),
+  ];
+}
+
+// Resolving an admin alert is not kitchen acceptance. Enforce the policy
+// here for rider-online recovery, retry and placement alike.
+export async function awaitingRestaurant(db: D1Database, targetId: string) {
+  return !!await db.prepare(`SELECT 1 FROM order_routing_state s JOIN orders o ON o.id=s.order_id
+    WHERE (s.order_id=? OR s.parent_order_id=?) AND s.strategy='restaurant_first'
+      AND o.status='placed' LIMIT 1`).bind(targetId,targetId).first();
 }
 
 export async function processRestaurantEscalations(db: D1Database, env: Env, ctx: {executionCtx?:{waitUntil:(p:Promise<unknown>)=>void}}, now = Date.now()) {
   const cfg = await getOrderRoutingConfig(db,env);
   if (!cfg.autoEscalation) return { reminders:0, alerts:0, interventions:0 };
-  const rows = await db.prepare(`SELECT s.order_id,s.restaurant_deadline_at,s.reminder_sent_at,s.admin_alert_sent_at,s.intervention_at,
+  const rows = await db.prepare(`SELECT s.order_id,s.reminder_due_at,s.admin_alert_due_at,s.intervention_due_at,s.reminder_sent_at,s.admin_alert_sent_at,s.intervention_at,
       o.order_code,r.owner_user_id,r.name AS restaurant_name
     FROM order_routing_state s JOIN orders o ON o.id=s.order_id JOIN restaurants r ON r.id=o.restaurant_id
-    WHERE s.resolved_at IS NULL AND o.status='placed' AND o.delivery_type='platform'
-    UNION ALL
-    SELECT s.order_id,s.restaurant_deadline_at,s.reminder_sent_at,s.admin_alert_sent_at,s.intervention_at,
-      p.order_code,r.owner_user_id,r.name AS restaurant_name
-    FROM order_routing_state s JOIN parent_orders p ON p.id=s.order_id
-    JOIN orders sub ON sub.parent_order_id=p.id JOIN restaurants r ON r.id=sub.restaurant_id
-    WHERE s.resolved_at IS NULL AND p.status='placed'
-    GROUP BY s.order_id`).all<Record<string,unknown>>();
+    LEFT JOIN parent_orders p ON p.id=s.parent_order_id
+    WHERE s.resolved_at IS NULL AND o.status='placed'
+      AND (p.id IS NULL OR p.status NOT IN ('cancelled','rejected','delivered'))
+      AND ((s.reminder_sent_at IS NULL AND r.owner_user_id IS NOT NULL AND s.reminder_due_at<=?)
+        OR (s.admin_alert_sent_at IS NULL AND s.admin_alert_due_at<=?)
+        OR (s.intervention_at IS NULL AND s.intervention_due_at<=?))
+    ORDER BY s.restaurant_deadline_at LIMIT 10`).bind(now,now,now).all<Record<string,unknown>>();
   let reminders=0,alerts=0,interventions=0;
   for (const row of rows.results ?? []) {
-    const id=String(row.order_id), due=Number(row.restaurant_deadline_at), age=now-(due-cfg.restaurantResponseTimeoutSec*1000);
-    if (age>=cfg.reminderAfterSec*1000 && row.reminder_sent_at==null && row.owner_user_id) {
+    const id=String(row.order_id);
+    if (now>=Number(row.reminder_due_at) && row.reminder_sent_at==null && row.owner_user_id) {
       const claim=await db.prepare("UPDATE order_routing_state SET reminder_sent_at=?,updated_at=? WHERE order_id=? AND reminder_sent_at IS NULL AND resolved_at IS NULL").bind(now,now,id).run();
       if ((claim.meta?.changes??0)>0) { reminders++; pushInBackground(ctx,sendPushToUser(db,env,String(row.owner_user_id),"Order awaiting response",`Please respond to FoodBuzz order ${row.order_code}`,{orderId:id,type:"order_reminder"})); }
     }
-    if (age>=cfg.adminAlertAfterSec*1000 && row.admin_alert_sent_at==null) {
+    if (now>=Number(row.admin_alert_due_at) && row.admin_alert_sent_at==null) {
       const claim=await db.prepare("UPDATE order_routing_state SET admin_alert_sent_at=?,updated_at=? WHERE order_id=? AND admin_alert_sent_at IS NULL AND resolved_at IS NULL").bind(now,now,id).run();
       if ((claim.meta?.changes??0)>0) { alerts++; pushInBackground(ctx,sendPushToAdmins(db,env,"Restaurant response overdue",`Order ${row.order_code} at ${row.restaurant_name} has not been accepted.`,{orderId:id,type:"restaurant_overdue"})); }
     }
-    if (age>=cfg.interventionAfterSec*1000 && row.intervention_at==null) {
-      const claim=await db.prepare("UPDATE order_routing_state SET intervention_at=?,updated_at=? WHERE order_id=? AND intervention_at IS NULL AND resolved_at IS NULL").bind(now,now,id).run();
-      if ((claim.meta?.changes??0)>0) { interventions++; await db.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,note,created_at) VALUES (?,?,?,'system',?,?)").bind(randomId(),id,"admin_intervention_required","Restaurant has not responded; admin decision required.",now).run(); }
+    if (now>=Number(row.intervention_due_at) && row.intervention_at==null) {
+      const [claim] = await db.batch([
+        db.prepare("UPDATE order_routing_state SET intervention_at=?,updated_at=? WHERE order_id=? AND intervention_at IS NULL AND resolved_at IS NULL").bind(now,now,id),
+        db.prepare(`INSERT INTO order_routing_events (id,order_id,event_type,actor_type,note,created_at)
+          SELECT ?,?,'admin_intervention_required','system',?,? WHERE changes()=1`)
+          .bind(randomId(),id,"Restaurant has not responded; admin decision required.",now),
+      ]);
+      if (claim.meta.changes) interventions++;
     }
   }
   return {reminders,alerts,interventions};

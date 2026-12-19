@@ -52,7 +52,7 @@ import {
   reverseParentWalletOverpayment,
 } from "../lib/wallet";
 import { createNextOffer } from "../lib/assignment";
-import { getOrderRoutingConfig, startRestaurantResponseWindow } from "../lib/orderRouting";
+import { getOrderRoutingConfig, responseWindowStatements } from "../lib/orderRouting";
 import {
   computeDeliveryFee,
   getDeliveryPricing,
@@ -887,6 +887,8 @@ async function handleMultiVendorCheckout(
     statements.push(debitStatement(c.env.DB, user.id, res.reservationId, totalPoisha, { parentOrderId: parentId }));
   }
 
+  const routing = await getOrderRoutingConfig(c.env.DB,c.env);
+  statements.push(...responseWindowStatements(c.env.DB, parentId, routing, now));
   try {
     await c.env.DB.batch(statements);
   } catch (err) {
@@ -937,8 +939,6 @@ async function handleMultiVendorCheckout(
 
   // Smart routing: restaurant-first waits for acceptance; rider-first and
   // parallel begin matching immediately while the restaurant is notified.
-  const routing = await getOrderRoutingConfig(c.env.DB,c.env);
-  await startRestaurantResponseWindow(c.env.DB,parentId,routing.restaurantResponseTimeoutSec);
   if (routing.strategy !== "restaurant_first") {
     pushInBackground(c, (async () => {
       try {
@@ -1277,6 +1277,8 @@ app.post("/", async (c) => {
     statements.push(debitStatement(c.env.DB, user.id, res.reservationId, finalTotalPoisha, { orderId }));
   }
 
+  const routing = deliveryType === "platform" ? await getOrderRoutingConfig(c.env.DB,c.env) : null;
+  if (routing) statements.push(...responseWindowStatements(c.env.DB, orderId, routing, now));
   try {
     await c.env.DB.batch(statements);
   } catch (err) {
@@ -1331,9 +1333,7 @@ app.post("/", async (c) => {
 
   // Smart routing applies only to platform delivery. Restaurant-first
   // holds rider matching until restaurant acceptance; other modes match now.
-  if (deliveryType === "platform") {
-    const routing = await getOrderRoutingConfig(c.env.DB,c.env);
-    await startRestaurantResponseWindow(c.env.DB,orderId,routing.restaurantResponseTimeoutSec);
+  if (routing) {
     if (routing.strategy !== "restaurant_first") {
       pushInBackground(c, (async () => {
         try {

@@ -11,9 +11,7 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Renders the support centre layout offline. Network fetches fail fast in the
- * sandboxed renderer; the golden pins structure (header, create form, ticket
- * list empty state, error surface) rather than live data.
+ * Renders the support centre with an empty offline fixture.
  */
 class SupportScreenshotTest {
     @get:Rule
@@ -26,7 +24,7 @@ class SupportScreenshotTest {
                 androidx.compose.foundation.layout.Column(
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    SupportCenterScreen(onBack = {}, initialOrderId = null)
+                    SupportCenterScreen(onBack = {}, initialOrderId = null, fetchTickets = { emptyList() })
                 }
             }
         }

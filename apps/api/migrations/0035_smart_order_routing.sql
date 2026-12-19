@@ -12,7 +12,13 @@ CREATE TABLE IF NOT EXISTS order_routing_settings (
   updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS order_routing_state (
-  order_id TEXT PRIMARY KEY,
+  -- One response per kitchen; rider offers still target the parent delivery.
+  order_id TEXT PRIMARY KEY REFERENCES orders(id),
+  parent_order_id TEXT REFERENCES parent_orders(id),
+  strategy TEXT NOT NULL CHECK (strategy IN ('restaurant_first','rider_first','parallel')),
+  reminder_due_at INTEGER NOT NULL,
+  admin_alert_due_at INTEGER NOT NULL,
+  intervention_due_at INTEGER NOT NULL,
   restaurant_deadline_at INTEGER NOT NULL,
   reminder_sent_at INTEGER,
   admin_alert_sent_at INTEGER,
@@ -23,9 +29,10 @@ CREATE TABLE IF NOT EXISTS order_routing_state (
 );
 CREATE INDEX IF NOT EXISTS idx_order_routing_state_deadline
   ON order_routing_state(restaurant_deadline_at, admin_alert_sent_at, resolved_at);
+CREATE INDEX IF NOT EXISTS idx_order_routing_parent ON order_routing_state(parent_order_id);
 CREATE TABLE IF NOT EXISTS order_routing_events (
   id TEXT PRIMARY KEY,
-  order_id TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES order_routing_state(order_id),
   event_type TEXT NOT NULL,
   actor_type TEXT NOT NULL CHECK (actor_type IN ('system','admin','restaurant','rider')),
   actor_id TEXT,

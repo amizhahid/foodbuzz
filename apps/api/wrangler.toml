@@ -78,4 +78,4 @@ tag = "v1"
 new_sqlite_classes = ["OrderTracker"]
 
 [env.staging.triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]

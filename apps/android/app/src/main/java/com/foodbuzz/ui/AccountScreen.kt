@@ -56,6 +56,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -76,6 +78,11 @@ import kotlinx.coroutines.launch
  * Account tab (foodpanda-style): profile header, Pro banner, Orders /
  * Favourites / Addresses shortcuts, wallet row, perks & general sections.
  */
+internal fun verifiedNoticeKey(email: String) = "email_verified_notice_seen_" + email.trim().lowercase()
+
+internal fun showVerificationCard(me: Me?, isActive: Boolean, seen: (String) -> Boolean): Boolean =
+    isActive && me != null && (!me.emailVerified || !seen(verifiedNoticeKey(me.email)))
+
 @Composable
 fun AccountScreen(
     email: String,
@@ -87,8 +94,16 @@ fun AccountScreen(
     onOpenRewards: () -> Unit = {},
     onOpenPro: () -> Unit = {},
     onOpenSupport: () -> Unit = {},
+    isActive: Boolean = true,
 ) {
-    var me by remember { mutableStateOf<Me?>(null) }
+    var me by remember(email) { mutableStateOf<Me?>(null) }
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("foodbuzz_account_ui", android.content.Context.MODE_PRIVATE) }
+    // Account remains composed off-screen. Take one snapshot per visible
+    // visit, and acknowledge only when the lazy card is actually visible.
+    val showVerification = remember(isActive, me?.email, me?.emailVerified) {
+        showVerificationCard(me, isActive) { prefs.getBoolean(it, false) }
+    }
     var walletAvailable by remember { mutableStateOf<Int?>(null) }
     // Live loyalty summary for the rewards/subscription rows (Test 23): the
     // rows show the real server balance/plan and open Rewards/Pro. A load
@@ -102,7 +117,7 @@ fun AccountScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(email) {
         try {
             me = ApiClient.fetchMe()
         } catch (e: ApiException) {
@@ -165,6 +180,13 @@ fun AccountScreen(
             onOpenSupport = onOpenSupport,
             onOpenProfileSettings = { showProfileSettings = true },
             onEmailVerified = { me = me?.copy(emailVerified = true) },
+            showVerification = showVerification,
+            onVerifiedVisible = {
+                me?.let { profile ->
+                    val key = verifiedNoticeKey(profile.email)
+                    if (!prefs.getBoolean(key, false)) prefs.edit().putBoolean(key, true).apply()
+                }
+            },
         )
     }
 }
@@ -190,6 +212,8 @@ internal fun AccountContent(
     onOpenSupport: () -> Unit = {},
     onOpenProfileSettings: () -> Unit,
     onEmailVerified: () -> Unit = {},
+    showVerification: Boolean = true,
+    onVerifiedVisible: () -> Unit = {},
 ) {
     var localError by remember { mutableStateOf<String?>(null) }
     var showVouchers by remember { mutableStateOf(false) }
@@ -380,10 +404,12 @@ internal fun AccountContent(
                 }
             }
         }
-        item {
+        if (showVerification) item(key = "verify-email") {
             Card(
                 shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().onGloballyPositioned {
+                    if (me?.emailVerified == true && it.boundsInWindow().height > 0) onVerifiedVisible()
+                },
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             ) {

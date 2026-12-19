@@ -1,6 +1,7 @@
 -- Extend the legacy support_tickets table from 0001_init.sql in place.
 -- Existing tickets are retained and backfilled; no support history is dropped.
 ALTER TABLE support_tickets ADD COLUMN ticket_code TEXT;
+ALTER TABLE support_tickets ADD COLUMN parent_order_id TEXT REFERENCES parent_orders(id);
 ALTER TABLE support_tickets ADD COLUMN category TEXT NOT NULL DEFAULT 'other';
 ALTER TABLE support_tickets ADD COLUMN description TEXT NOT NULL DEFAULT '';
 ALTER TABLE support_tickets ADD COLUMN requested_refund_poisha INTEGER;
@@ -11,7 +12,7 @@ ALTER TABLE support_tickets ADD COLUMN refund_amount_poisha INTEGER;
 ALTER TABLE support_tickets ADD COLUMN idempotency_key TEXT;
 
 UPDATE support_tickets
-SET ticket_code = 'FB-LEGACY-' || substr(id, 1, 12),
+SET ticket_code = 'FB-LEGACY-' || id,
     description = COALESCE(NULLIF(body, ''), COALESCE(subject, 'Existing support request')),
     status = CASE WHEN status = 'open' THEN 'submitted' ELSE status END
 WHERE ticket_code IS NULL;

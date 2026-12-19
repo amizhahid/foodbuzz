@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Response
@@ -41,6 +43,29 @@ data class Me(
     val phone: String?,
     val role: String = "",
     val emailVerified: Boolean = false,
+)
+
+data class FavoriteProduct(
+    val id: String,
+    val type: String,
+    val name: String,
+    val description: String?,
+    val pricePoisha: Int,
+    val compareAtPoisha: Int?,
+    val imageUrl: String?,
+    val isAvailable: Boolean,
+    val stockStatus: String,
+    val storeId: String,
+    val storeName: String,
+    val storeImageUrl: String?,
+    val storeOpen: Boolean,
+    val hasModifiers: Boolean = false,
+)
+
+data class FavoritesData(
+    val restaurants: List<RestaurantSummary>,
+    val food: List<FavoriteProduct>,
+    val grocery: List<FavoriteProduct>,
 )
 
 data class RestaurantSummary(
@@ -992,6 +1017,11 @@ data class ChatFetchResult(
  */
 object ApiClient {
 
+    // Cart mutations and reads share one FIFO gate. This prevents a refresh
+    // started during a burst of add taps from publishing an older cart snapshot
+    // after a newer mutation has completed.
+    private val cartRequestMutex = Mutex()
+
     var accessToken: String? = null
     var refreshToken: String? = null
     /** Set by the UI layer to persist rotated tokens. */
@@ -1909,7 +1939,9 @@ object ApiClient {
         )
     }
 
-    suspend fun fetchCart(): CartState = parseCart(request("/v1/cart", auth = true))
+    suspend fun fetchCart(): CartState = cartRequestMutex.withLock {
+        parseCart(request("/v1/cart", auth = true))
+    }
 
     suspend fun addToCart(
         menuItemId: String,
@@ -1917,30 +1949,35 @@ object ApiClient {
         note: String?,
         optionIds: List<String>,
         idempotencyKey: String? = null,
-    ): CartState {
+    ): CartState = cartRequestMutex.withLock {
         val body = JSONObject()
             .put("menuItemId", menuItemId)
             .put("qty", qty)
             .put("optionIds", JSONArray(optionIds))
         if (!note.isNullOrBlank()) body.put("note", note)
         val headers = if (idempotencyKey.isNullOrBlank()) emptyMap() else mapOf("Idempotency-Key" to idempotencyKey)
-        return parseCart(request("/v1/cart/items", "POST", body, auth = true, extraHeaders = headers))
+        parseCart(request("/v1/cart/items", "POST", body, auth = true, extraHeaders = headers))
     }
 
-    suspend fun patchCartItemNote(itemId: String, note: String?): CartState =
+    suspend fun patchCartItemNote(itemId: String, note: String?): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("note", note ?: JSONObject.NULL), auth = true))
+    }
 
-    suspend fun patchCartItem(itemId: String, qty: Int): CartState =
+    suspend fun patchCartItem(itemId: String, qty: Int): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("qty", qty), auth = true))
+    }
 
-    suspend fun clearCart(): CartState =
+    suspend fun clearCart(): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/clear", "POST", JSONObject(), auth = true))
+    }
 
-    suspend fun applyPromo(code: String): CartState =
+    suspend fun applyPromo(code: String): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/promo", "POST", JSONObject().put("code", code), auth = true))
+    }
 
-    suspend fun removePromo(): CartState =
+    suspend fun removePromo(): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/promo", "DELETE", null, auth = true))
+    }
 
     // ── Addresses ───────────────────────────────────────────────────────────
 
@@ -2144,9 +2181,9 @@ object ApiClient {
         parseOrder(json.optJSONObject("order") ?: JSONObject())
     }
 
-    suspend fun createSupportTicket(category: String, subject: String, description: String, orderId: String?, refundPoisha: Int?): JSONObject {
+    suspend fun createSupportTicket(category: String, subject: String, description: String, orderId: String?, refundPoisha: Int?, requestKey: String): JSONObject {
         val body = JSONObject().put("category", category).put("subject", subject).put("description", description)
-            .put("idempotencyKey", java.util.UUID.randomUUID().toString())
+            .put("idempotencyKey", requestKey)
         if (!orderId.isNullOrBlank()) body.put("orderId", orderId)
         if (refundPoisha != null) body.put("requestedRefundPoisha", refundPoisha)
         return request("/v1/support", "POST", body, auth = true).optJSONObject("ticket") ?: JSONObject()
@@ -3596,6 +3633,38 @@ object ApiClient {
 
     suspend fun removeFavourite(restaurantId: String) {
         request("/v1/favourites/$restaurantId", "DELETE", null, auth = true)
+    }
+
+    suspend fun fetchUnifiedFavorites(): FavoritesData {
+        val json=request("/v1/favorites",auth=true)
+        fun products(key:String):List<FavoriteProduct>{
+            val rows=json.optJSONArray(key)?:JSONArray()
+            return List(rows.length()){i->
+                val x=rows.optJSONObject(i)?:JSONObject()
+                FavoriteProduct(
+                    id=x.optString("id"),type=x.optString("type"),name=x.optString("name"),
+                    description=x.optStr("description"),pricePoisha=x.optInt("pricePoisha"),
+                    compareAtPoisha=if(x.isNull("compareAtPoisha")) null else x.optInt("compareAtPoisha"),
+                    imageUrl=x.optStr("imageUrl"),isAvailable=x.optBoolean("isAvailable"),
+                    stockStatus=x.optString("stockStatus","in_stock"),storeId=x.optString("storeId"),
+                    storeName=x.optString("storeName"),storeImageUrl=x.optStr("storeImageUrl"),
+                    storeOpen=x.optBoolean("storeOpen"),hasModifiers=x.optBoolean("hasModifiers"),
+                )
+            }
+        }
+        val restaurantsJson=json.optJSONArray("restaurants")?:JSONArray()
+        return FavoritesData(
+            restaurants=List(restaurantsJson.length()){i->parseRestaurant(restaurantsJson.optJSONObject(i)?:JSONObject())},
+            food=products("food"),grocery=products("grocery"),
+        )
+    }
+
+    suspend fun addProductFavorite(type:String,id:String){
+        request("/v1/favorites","POST",JSONObject().put("type",type).put("id",id),auth=true)
+    }
+
+    suspend fun removeProductFavorite(type:String,id:String){
+        request("/v1/favorites/$type/$id","DELETE",null,auth=true)
     }
 
     // ── Reviews ─────────────────────────────────────────────────────────────

@@ -8,12 +8,15 @@ import com.foodbuzz.data.CartItem
 import com.foodbuzz.data.CartState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Hard quantity ceiling enforced everywhere (mirrors the backend limit). */
 const val CART_MAX_QTY = 20
+
+internal fun CartItem.isPlainLine() = modifiers.isEmpty() && note.isNullOrEmpty()
 
 /**
  * Optimistic cart-quantity synchronization shared by the cart screen, the
@@ -74,7 +77,8 @@ class CartQuantitySync(
     /** Quantity to display for a menu item not yet confirmed into the cart (0 when none). */
     fun addDisplayedQty(menuItemId: String): Int = optimisticAdds[menuItemId] ?: 0
 
-    fun tap(itemId: String, currentDisplayedQty: Int, delta: Int) = setQty(itemId, currentDisplayedQty + delta)
+    fun tap(itemId: String, currentDisplayedQty: Int, delta: Int) =
+        setQty(itemId, (optimisticQty[itemId] ?: currentDisplayedQty) + delta)
 
     fun setQty(itemId: String, qty: Int) {
         optimisticQty[itemId] = qty.coerceIn(0, CART_MAX_QTY)
@@ -86,7 +90,7 @@ class CartQuantitySync(
      * quantity currently shown for it (0 when absent from the cart).
      */
     fun tapAdd(menuItemId: String, currentDisplayedQty: Int, delta: Int) {
-        val next = (currentDisplayedQty + delta).coerceIn(0, CART_MAX_QTY)
+        val next = ((optimisticAdds[menuItemId] ?: currentDisplayedQty) + delta).coerceIn(0, CART_MAX_QTY)
         if (next <= 0) {
             optimisticAdds.remove(menuItemId)
             addDebounceJobs.remove(menuItemId)?.cancel()
@@ -131,9 +135,11 @@ class CartQuantitySync(
             val patchIds = optimisticQty.keys.toList()
             val addIds = optimisticAdds.keys.toList()
             patchIds.forEach { itemId ->
+                debounceJobs.remove(itemId)?.cancel()
                 if (!sendJobs.containsKey(itemId)) sendPatchNow(itemId)
             }
             addIds.forEach { menuItemId ->
+                addDebounceJobs.remove(menuItemId)?.cancel()
                 if (!addSendJobs.containsKey(menuItemId)) sendAddNow(menuItemId)
             }
             val jobs = (sendJobs.values + addSendJobs.values).toList()
@@ -168,7 +174,7 @@ class CartQuantitySync(
         val seq = (seqByItem[itemId] ?: 0L) + 1
         seqByItem[itemId] = seq
         lastSentQty[itemId] = desired
-        val self = scope.launch {
+        val self = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val cart = patchQty(itemId, desired)
                 applyPatchConfirmed(itemId, desired, cart, gen, seq)
@@ -185,8 +191,9 @@ class CartQuantitySync(
                         throw e
                     } catch (second: Exception) {
                         if (gen == generation && seq == (seqByItem[itemId] ?: 0L)) {
-                            val confirmed = confirmedQty[itemId]
-                            if (confirmed != null) optimisticQty[itemId] = confirmed else optimisticQty.remove(itemId)
+                            // Falling back to the confirmed cart must not queue
+                            // another write of the old value on the next flush.
+                            optimisticQty.remove(itemId)
                             onError(second)
                         }
                     }
@@ -197,6 +204,7 @@ class CartQuantitySync(
             }
         }
         sendJobs[itemId] = self
+        self.start()
         refreshPendingCount()
     }
 
@@ -247,7 +255,7 @@ class CartQuantitySync(
         // double-applying the delta. A later, distinct send (new taps
         // after confirmation) gets a fresh key.
         val opKey = java.util.UUID.randomUUID().toString()
-        val self = scope.launch {
+        val self = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val cart = addQty(menuItemId, delta, opKey)
                 applyAddConfirmed(menuItemId, delta, cart, gen, seq)
@@ -276,6 +284,7 @@ class CartQuantitySync(
             }
         }
         addSendJobs[menuItemId] = self
+        self.start()
         refreshPendingCount()
     }
 
@@ -284,15 +293,18 @@ class CartQuantitySync(
         noteConfirmed(cart)
         val target = optimisticAdds[menuItemId] ?: 0
         val sentTotal = (addSentQty[menuItemId] ?: 0) + sentDelta
-        val cartItem = cart.items.firstOrNull { it.menuItemId == menuItemId }
+        val cartItem = cart.items.firstOrNull { it.menuItemId == menuItemId && it.isPlainLine() }
         if (cartItem != null) {
             // The item now lives in the confirmed cart; patch mode takes over.
             optimisticAdds.remove(menuItemId)
             addSentQty.remove(menuItemId)
-            if (target != cartItem.qty) {
-                // The user tapped more (or fewer) while the POST was in
-                // flight: patch the confirmed cart item to the target.
-                optimisticQty[cartItem.id] = target.coerceIn(0, CART_MAX_QTY)
+            addDebounceJobs.remove(menuItemId)?.cancel()
+            // POST is a delta: the server may already have a matching line
+            // when the first Home tap beats the initial cart GET. Only the
+            // *remaining taps* can be applied to the returned quantity.
+            val adjusted = (cartItem.qty + target - sentTotal).coerceIn(0, CART_MAX_QTY)
+            if (adjusted != cartItem.qty) {
+                optimisticQty[cartItem.id] = adjusted
                 schedulePatch(cartItem.id)
             }
             onConfirmed(cart)

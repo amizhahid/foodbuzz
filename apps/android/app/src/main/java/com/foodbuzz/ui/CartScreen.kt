@@ -53,8 +53,6 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.CartState
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -70,6 +68,7 @@ fun CartScreen(
     cartState: CartState?,
     onCartStateChange: (CartState) -> Unit,
     sync: CartQuantitySync,
+    cartRefreshTick: Int = 0,
 ) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -90,21 +89,15 @@ fun CartScreen(
             error = null
             try {
                 val loaded = withTimeoutOrNull(12_000) {
-                    coroutineScope {
-                        val cartD = async { ApiClient.fetchCart() }
-                        val addrD = async { runCatching { ApiClient.fetchAddresses().firstOrNull() } }
-                        val newCart = cartD.await()
-                        addrD.await().onSuccess { first ->
-                            deliverTo = first?.area?.takeIf { it.isNotBlank() } ?: first?.addressText?.take(42)
-                        }
-                        newCart
-                    }
+                    sync.flush()
+                    ApiClient.fetchCart()
                 }
                 if (loaded == null) {
                     error = "Cart is taking too long to load. Check your connection and retry."
                 } else {
                     onCartStateChange(loaded)
-                    sync.reconcile(loaded)
+                    // A tap during this read still belongs to the shell.
+                    sync.noteConfirmed(loaded)
                 }
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
@@ -126,7 +119,7 @@ fun CartScreen(
                 runCatching { sync.flush() }
                 val result = block()
                 onCartStateChange(result)
-                sync.reconcile(result)
+                sync.noteConfirmed(result)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -139,8 +132,13 @@ fun CartScreen(
 
     // Load on first entry and refresh (without blanking content) whenever
     // the preserved Cart becomes active again.
-    LaunchedEffect(isActive) {
+    LaunchedEffect(isActive, cartRefreshTick) {
         if (isActive) reload()
+    }
+    LaunchedEffect(isActive) {
+        if (isActive) runCatching { ApiClient.fetchAddresses().firstOrNull() }.onSuccess { first ->
+            deliverTo = first?.area?.takeIf { it.isNotBlank() } ?: first?.addressText?.take(42)
+        }
     }
 
     val listState = rememberLazyListState()
@@ -161,7 +159,8 @@ fun CartScreen(
 
         val current = cartState?.withOptimisticQtys(sync.optimisticQty)
         when {
-            loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
+            loading || (current?.items.isNullOrEmpty() && sync.optimisticAdds.isNotEmpty()) ->
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
             current == null && error != null -> {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 48.dp),

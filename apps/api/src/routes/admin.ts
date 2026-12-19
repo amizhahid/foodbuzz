@@ -56,6 +56,16 @@ app.patch("/order-routing", async (c) => {
   const body = await c.req.json().catch(() => ({})) as Record<string,unknown>;
   if (body.strategy !== undefined && !["restaurant_first","rider_first","parallel"].includes(String(body.strategy))) return c.json({error:"invalid_routing_strategy"},422);
   if (body.autoCancelUnresponsiveOrders === true) return c.json({error:"automatic_cancellation_disabled"},422);
+  if (body.autoEscalation !== undefined && typeof body.autoEscalation !== "boolean") return c.json({error:"invalid_auto_escalation"},422);
+  for (const [field, min, max] of [
+    ["restaurantResponseTimeoutSec",30,1800],["reminderAfterSec",30,1800],
+    ["adminAlertAfterSec",60,3600],["interventionAfterSec",60,7200],
+  ] as const) {
+    const value = body[field];
+    if (value !== undefined && (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max)) {
+      return c.json({error:"invalid_routing_time",field},422);
+    }
+  }
   try {
     const config = await saveOrderRoutingConfig(c.env.DB,c.env,user.id,body as any);
     return c.json({config});
@@ -264,14 +274,17 @@ app.post("/payment-claims/:id/reject", async (c) => {
 // ── Orders + dispatch ───────────────────────────────────────────────────────
 
 app.post("/orders/:id/routing/remind", async (c) => {
-  const { status } = await requireAdmin(c);
-  if (status !== 200) return c.json({error:status===401?"unauthorized":"admin_only"},status);
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({error:status===401?"unauthorized":"admin_only"},status);
   const id=c.req.param("id");
-  const row=await c.env.DB.prepare("SELECT o.order_code,r.owner_user_id FROM orders o JOIN restaurants r ON r.id=o.restaurant_id WHERE o.id=?").bind(id).first<{order_code:string;owner_user_id:string|null}>();
+  const row=await c.env.DB.prepare(`SELECT o.order_code,r.owner_user_id FROM orders o JOIN restaurants r ON r.id=o.restaurant_id
+    JOIN order_routing_state s ON s.order_id=o.id LEFT JOIN parent_orders p ON p.id=s.parent_order_id
+    WHERE o.id=? AND o.status='placed' AND s.resolved_at IS NULL
+    AND (p.id IS NULL OR p.status NOT IN ('cancelled','delivered','rejected'))`).bind(id).first<{order_code:string;owner_user_id:string|null}>();
   if(!row) return c.json({error:"order_not_found"},404);
   if(!row.owner_user_id) return c.json({error:"restaurant_owner_unavailable"},409);
   pushInBackground(c,sendPushToUser(c.env.DB,c.env,row.owner_user_id,"Order response requested",`Please respond to FoodBuzz order ${row.order_code}`,{orderId:id,type:"order_manual_reminder"}));
-  await c.env.DB.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,note,created_at) VALUES (?,?,?,'admin',?,?,?)").bind(randomId(),id,"manual_restaurant_reminder",(await requireUser(c))?.id ?? null,"Admin sent a manual reminder",Date.now()).run();
+  await c.env.DB.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,note,created_at) VALUES (?,?,?,'admin',?,?,?)").bind(randomId(),id,"manual_restaurant_reminder",user.id,"Admin sent a manual reminder",Date.now()).run();
   return c.json({ok:true});
 });
 app.post("/orders/:id/routing/resolve", async (c) => {
@@ -280,9 +293,14 @@ app.post("/orders/:id/routing/resolve", async (c) => {
   const id=c.req.param("id"), body=await c.req.json().catch(()=>({})) as Record<string,unknown>;
   const note=typeof body.note==="string"?body.note.trim().slice(0,300):"Resolved by admin";
   const now=Date.now();
-  const result=await c.env.DB.prepare("UPDATE order_routing_state SET resolved_at=?,updated_at=? WHERE order_id=? AND resolved_at IS NULL").bind(now,now,id).run();
-  await c.env.DB.prepare("INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,note,created_at) VALUES (?,?,?,'admin',?,?,?)").bind(randomId(),id,"admin_intervention_resolved",user.id,note,now).run();
-  return c.json({ok:true,changed:(result.meta?.changes??0)>0});
+  const [result] = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE order_routing_state SET resolved_at=?,updated_at=?
+      WHERE order_id=? AND resolved_at IS NULL AND intervention_at IS NOT NULL`).bind(now,now,id),
+    c.env.DB.prepare(`INSERT INTO order_routing_events (id,order_id,event_type,actor_type,actor_id,note,created_at)
+      SELECT ?,?,?,'admin',?,?,? WHERE changes()=1`).bind(randomId(),id,"admin_intervention_resolved",user.id,note,now),
+  ]);
+  if (!result.meta.changes) return c.json({error:"no_pending_intervention"},409);
+  return c.json({ok:true,changed:true});
 });
 
 app.get("/orders", async (c) => {

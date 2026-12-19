@@ -1,5 +1,8 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.union
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
@@ -44,6 +47,21 @@ class ChatScreenshotTest {
             threadKind = "vendor", threadId = "sub-2", vendorOrderId = "sub-2", vendorName = "Fresh Mart Grocery",
         ),
     )
+
+    @Test
+    fun chatKeyboardAndNavigationOverlap() {
+        paparazzi.snapshot {
+            MaterialTheme {
+                OrderChatContent(
+                    orderCode = "FB-KEYBOARD", onBack = {}, note = null, messages = messages,
+                    optimistic = null, vendors = vendors, selectedVendorOrderId = null, onSelectVendor = {},
+                    input = "On my way down", onInputChange = {}, onSend = {}, sending = false,
+                    loading = false, error = null, onRetry = {},
+                    bottomInsets = WindowInsets(bottom = 300.dp).union(WindowInsets(bottom = 48.dp)),
+                )
+            }
+        }
+    }
 
     @Test
     fun chatWithVendorsAndMessages() {

@@ -795,6 +795,7 @@ private fun CustomerShell(
     // below) so loaded data, scroll positions and filters survive navigation.
     var visitedScreens by remember { mutableStateOf(setOf<CustomerScreen>(CustomerScreen.Home)) }
     var cartCount by remember { mutableStateOf(0) }
+    var cartRefreshTick by remember { mutableStateOf(0) }
     // Central cart state + sync (owned here, NOT per-screen): pending adds
     // survive navigation between Home/Grocery/Detail/Cart, and every
     // screen renders the same confirmed cart plus optimistic overlays.
@@ -809,7 +810,7 @@ private fun CustomerShell(
             cartScope.launch {
                 runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
                     confirmedCart = fresh
-                    self.reconcile(fresh)
+                    self.noteConfirmed(fresh)
                 }
             }
         }
@@ -890,7 +891,7 @@ private fun CustomerShell(
         }
     }
     LaunchedEffect(screen) {
-        if (screen is CustomerScreen.Cart || screen is CustomerScreen.Checkout) {
+        if (screen is CustomerScreen.Checkout) {
             runCatching { cartSync.flush() }
             runCatching { ApiClient.fetchCart() }.onSuccess { fresh ->
                 confirmedCart = fresh
@@ -919,7 +920,7 @@ private fun CustomerShell(
                     is CustomerScreen.Search -> 2
                     is CustomerScreen.Cart, is CustomerScreen.Checkout -> 3
                     is CustomerScreen.Account, is CustomerScreen.Wallet, is CustomerScreen.Addresses, is CustomerScreen.Support,
-                    is CustomerScreen.Orders, is CustomerScreen.OrderDetail -> 4
+                    is CustomerScreen.Orders, is CustomerScreen.OrderDetail, is CustomerScreen.Favourites -> 4
                     else -> 0
                 },
                 cartBadgeCount = cartCount,
@@ -1028,6 +1029,7 @@ private fun CustomerShell(
             cartState = confirmedCart,
             onCartStateChange = { confirmedCart = it },
             sync = cartSync,
+            cartRefreshTick = cartRefreshTick,
         )
         is CustomerScreen.Checkout -> CheckoutScreen(
             onBack = { screen = CustomerScreen.Cart },
@@ -1054,10 +1056,12 @@ private fun CustomerShell(
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
             onCartCountChanged = { cartCount = it },
-            onCartConfirmed = { confirmedCart = it },
+            onCartConfirmed = { confirmedCart = it; cartSync.noteConfirmed(it) },
+            isActive = active,
         )
         is CustomerScreen.Account -> com.foodbuzz.ui.AccountScreen(
             email = email,
+            isActive = active,
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenFavourites = { screen = CustomerScreen.Favourites },
             onOpenAddresses = { screen = CustomerScreen.Addresses },
@@ -1068,7 +1072,7 @@ private fun CustomerShell(
             onOpenSupport = { screen = CustomerScreen.Support() },
         )
         is CustomerScreen.Support -> com.foodbuzz.ui.SupportCenterScreen(
-            onBack = { screen = CustomerScreen.Account },
+            onBack = { screen = s.orderId?.let { CustomerScreen.OrderDetail(it) } ?: CustomerScreen.Account },
             initialOrderId = s.orderId,
         )
         is CustomerScreen.Wallet -> com.foodbuzz.ui.WalletScreen(
@@ -1087,27 +1091,12 @@ private fun CustomerShell(
         is CustomerScreen.Addresses -> com.foodbuzz.ui.AddressesScreen(
             onBack = { screen = CustomerScreen.Account },
         )
-        is CustomerScreen.Favourites -> HomeScreen(
-            email = email,
-            onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
+        is CustomerScreen.Favourites -> com.foodbuzz.ui.FavouritesHubScreen(
+            onBack = { screen = CustomerScreen.Account },
+            onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             onOpenCart = { screen = CustomerScreen.Cart },
-            onOpenOrders = { screen = CustomerScreen.Orders },
-            onLogout = onLogout,
-            onSwitchWorkspace = onSwitchWorkspace,
-            onOpenAccount = { screen = CustomerScreen.Account },
-            onOpenGrocery = { screen = CustomerScreen.Grocery },
-            initialFavouritesOnly = true,
-            onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
-            onCartChanged = { count -> cartCount = count },
-            cartState = confirmedCart,
-            onCartStateChange = { confirmedCart = it },
-            cartSync = cartSync,
             isActive = active,
-            onSearchSubmitted = { text ->
-                searchHandoffTick++
-                searchHandoff = text to searchHandoffTick
-                screen = CustomerScreen.Search
-            },
+            onCartChanged = { confirmedCart = it; cartSync.noteConfirmed(it); cartRefreshTick++ },
         )
         is CustomerScreen.Explore -> RestaurantExploreScreen(
             state = exploreState,
