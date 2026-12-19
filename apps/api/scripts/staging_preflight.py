@@ -161,6 +161,18 @@ def schema(files, rows, read):
     return pending
 
 
+def verify_listing(listing, pending):
+    # Wrangler 3.114.17 lists in filesystem order but applies by numeric
+    # prefix. Sort the list, retaining duplicates. Never sort the D1 ledger.
+    found = re.findall(r"[\w-]+\.sql\b", listing)
+    if pending:
+        require("Migrations to be applied:" in listing and "No migrations to apply!" not in listing
+                and sorted(found) == pending == REVIEWED,
+                f"Wrangler and D1 ledger disagree: {found}")
+    else:
+        require("No migrations to apply!" in listing and not found, "Wrangler did not confirm zero pending migrations")
+
+
 if __name__ == "__main__":
     mode, = sys.argv[1:]
     require(mode in ("verify", "before", "after"), "Unknown preflight mode")
@@ -168,11 +180,8 @@ if __name__ == "__main__":
     identity()
     pending = schema(files, query("SELECT name FROM d1_migrations ORDER BY id"), query)
     listing = wrangler("d1", "migrations", "list", DATABASE, "--remote", "--env", "staging")
-    if pending:
-        require(mode != "after" and pending == REVIEWED, "Unexpected pending migrations")
-        require(re.findall(r"[\w-]+\.sql\b", listing) == REVIEWED, "Wrangler and D1 ledger disagree")
-    else:
-        require("No migrations to apply!" in listing, "Wrangler did not confirm zero pending migrations")
+    require(mode != "after" or not pending, "Unexpected pending migrations after apply")
+    verify_listing(listing, pending)
     if mode != "after":
         travel = wrangler("d1", "time-travel", "info", DATABASE, "--env", "staging")
         require("bookmark" in travel.lower(), "No Time Travel bookmark found")
