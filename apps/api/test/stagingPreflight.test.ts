@@ -1,0 +1,42 @@
+import { execFileSync } from "node:child_process";
+import { it } from "vitest";
+
+it("checks the staging schema within D1 limits and rejects partial migration states", () => {
+  execFileSync("python3", ["-B", "-c", `
+import sqlite3
+from scripts.staging_preflight import schema, staging_config, REVIEWED
+
+files = staging_config()
+db = sqlite3.connect(":memory:")
+db.row_factory = sqlite3.Row
+db.execute("CREATE TABLE _cf_reserved (id INTEGER)")
+
+def read(sql):
+    assert "_cf_reserved" not in sql
+    return db.execute(sql).fetchall()
+
+def verify(count):
+    db.setlimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, 5)
+    return schema(files, [{"name": f.name} for f in files[:count]], read)
+
+for n, f in enumerate(files, 1):
+    db.executescript(f.read_text())
+    if n == 33:
+        assert verify(33) == REVIEWED
+    if n == 34:
+        try:
+            verify(33)
+        except SystemExit as exc:
+            assert "Pending schema already present" in str(exc)
+        else:
+            raise AssertionError("Accepted partial application")
+assert verify(37) == []
+db.execute("ALTER TABLE support_tickets RENAME COLUMN ticket_code TO other_code")
+try:
+    verify(37)
+except SystemExit as exc:
+    assert "ticket_code" in str(exc)
+else:
+    raise AssertionError("Missing column was not detected")
+`]);
+});

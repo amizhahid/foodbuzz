@@ -16,6 +16,8 @@ WORKER = "foodbuzz-api-staging"
 DATABASE = "foodbuzz-db-staging"
 DB_ID = "24c0ac24-ac14-4427-8fbe-d760d006fe50"
 CLIENT = {"User-Agent": "FoodBuzz-Staging-Verification/1.0", "Accept": "application/json"}
+# https://developers.cloudflare.com/d1/platform/limits/
+D1_COMPOUND_SELECT_LIMIT = 5
 REVIEWED = [
     "0034_customer_support.sql",
     "0035_smart_order_routing.sql",
@@ -139,10 +141,10 @@ def schema(files, rows, read):
     tables = sorted(name for kind, name in expected_objects if kind == "table")
     require(all(re.fullmatch(r"[a-zA-Z0-9_]+", name) for name in tables), "Unexpected table identifier")
     current_columns = set()
-    for start in range(0, len(tables), 10):
+    for start in range(0, len(tables), D1_COMPOUND_SELECT_LIMIT):
         sql = " UNION ALL ".join(
             f"SELECT '{table}' AS tbl, name AS col FROM pragma_table_info('{table}')"
-            for table in tables[start:start + 10]
+            for table in tables[start:start + D1_COMPOUND_SELECT_LIMIT]
         )
         current_columns.update((r["tbl"], r["col"]) for r in read(sql))
     for required, current, final in [(expected_objects, current_objects, objects()),
