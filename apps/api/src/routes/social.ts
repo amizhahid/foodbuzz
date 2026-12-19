@@ -306,4 +306,93 @@ app.delete("/favourites/:restaurantId", async (c) => {
   return c.json({ ok: true, favourite: false });
 });
 
+
+/**
+ * Unified favourites hub. Restaurant saves use the original favourites table;
+ * food and grocery saves use menu_item_favourites. Prices and availability
+ * are always read live from the catalogue.
+ */
+app.get("/favorites", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const type = c.req.query("type");
+  if (type && !["restaurant", "food", "grocery"].includes(type)) {
+    return c.json({ error: "invalid_favorite_type" }, 400);
+  }
+  const db = c.env.DB;
+  const [restaurantRows, productRows] = await Promise.all([
+    type && type !== "restaurant"
+      ? Promise.resolve({ results: [] as Record<string, unknown>[] })
+      : db.prepare(`SELECT r.id,r.name,r.description,r.image_url,r.logo_url,r.cover_url,r.delivery_mode,
+          r.rating_avg,r.rating_count,r.min_order_poisha,r.is_open,r.business_type
+        FROM favourites f JOIN restaurants r ON r.id=f.restaurant_id
+        WHERE f.user_id=? AND r.is_active=1 ORDER BY f.created_at DESC`)
+        .bind(user.id).all<Record<string, unknown>>(),
+    type === "restaurant"
+      ? Promise.resolve({ results: [] as Record<string, unknown>[] })
+      : db.prepare(`SELECT mi.id,mi.name,mi.description,mi.price_poisha,mi.compare_at_poisha,mi.image_url,
+          mi.is_available,mi.stock_status,mi.is_hidden,r.id AS store_id,r.name AS store_name,
+          r.image_url AS store_image_url,r.is_open,r.business_type, mf.created_at
+        FROM menu_item_favourites mf JOIN menu_items mi ON mi.id=mf.menu_item_id
+        JOIN restaurants r ON r.id=mi.restaurant_id
+        WHERE mf.user_id=? AND r.is_active=1 AND IFNULL(mi.is_hidden,0)=0
+          AND ((r.business_type='grocery' AND ?) OR (r.business_type<>'grocery' AND ?))
+        ORDER BY mf.created_at DESC`)
+        .bind(user.id,type === "grocery" ? 1 : type ? 0 : 1,type === "food" ? 1 : type ? 0 : 1)
+        .all<Record<string, unknown>>(),
+  ]);
+  const origin = new URL(c.req.url).origin;
+  const image = (value: unknown) => typeof value === "string" && value.startsWith("/") ? origin + value : value ?? null;
+  const restaurants = (restaurantRows.results ?? []).map(r => ({
+    id:r.id,type:"restaurant",name:r.name,description:r.description ?? null,
+    imageUrl:image(r.image_url),logoUrl:image(r.logo_url),coverUrl:image(r.cover_url),
+    deliveryMode:r.delivery_mode,ratingAvg:r.rating_avg,ratingCount:r.rating_count,
+    minOrderPoisha:r.min_order_poisha,isOpen:r.is_open === 1,businessType:r.business_type ?? "restaurant",
+  }));
+  const products = (productRows.results ?? []).map(r => ({
+    id:r.id,type:r.business_type === "grocery" ? "grocery" : "food",name:r.name,
+    description:r.description ?? null,pricePoisha:r.price_poisha,
+    compareAtPoisha:r.compare_at_poisha ?? null,imageUrl:image(r.image_url),
+    isAvailable:r.is_available === 1 && r.stock_status !== "out_of_stock",
+    stockStatus:r.stock_status ?? "in_stock",storeId:r.store_id,storeName:r.store_name,
+    storeImageUrl:image(r.store_image_url),storeOpen:r.is_open === 1,
+  }));
+  return c.json({ restaurants, food:products.filter(p=>p.type==="food"), grocery:products.filter(p=>p.type==="grocery") });
+});
+
+app.post("/favorites", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+  const type = body.type, id = typeof body.id === "string" ? body.id.trim() : "";
+  if (!id || !["restaurant","food","grocery"].includes(String(type))) return c.json({error:"favorite_type_and_id_required"},400);
+  if (type === "restaurant") {
+    const row=await c.env.DB.prepare("SELECT id FROM restaurants WHERE id=? AND is_active=1").bind(id).first();
+    if(!row) return c.json({error:"restaurant_not_found"},404);
+    await c.env.DB.prepare("INSERT OR IGNORE INTO favourites(id,user_id,restaurant_id,created_at) VALUES(?,?,?,?)").bind(randomId(),user.id,id,Date.now()).run();
+  } else {
+    const row=await c.env.DB.prepare(`SELECT mi.id,r.business_type FROM menu_items mi JOIN restaurants r ON r.id=mi.restaurant_id
+      WHERE mi.id=? AND r.is_active=1 AND IFNULL(mi.is_hidden,0)=0`).bind(id).first<{id:string;business_type:string}>();
+    if(!row) return c.json({error:"product_not_found"},404);
+    const actual=row.business_type==="grocery"?"grocery":"food";
+    if(type!==actual) return c.json({error:"favorite_type_mismatch"},422);
+    await c.env.DB.prepare("INSERT OR IGNORE INTO menu_item_favourites(id,user_id,menu_item_id,created_at) VALUES(?,?,?,?)").bind(randomId(),user.id,id,Date.now()).run();
+  }
+  return c.json({ok:true,favorite:true},201);
+});
+
+app.delete("/favorites/:type/:id", async (c) => {
+  const user=await requireUser(c);
+  if(!user) return c.json({error:"unauthorized"},401);
+  const type=c.req.param("type"), id=c.req.param("id");
+  if(type==="restaurant") await c.env.DB.prepare("DELETE FROM favourites WHERE user_id=? AND restaurant_id=?").bind(user.id,id).run();
+  else if(type==="food" || type==="grocery") {
+    await c.env.DB.prepare(`DELETE FROM menu_item_favourites WHERE user_id=? AND menu_item_id=? AND EXISTS(
+      SELECT 1 FROM menu_items mi JOIN restaurants r ON r.id=mi.restaurant_id
+      WHERE mi.id=menu_item_favourites.menu_item_id AND ((?='grocery' AND r.business_type='grocery') OR (?='food' AND r.business_type<>'grocery'))
+    )`).bind(user.id,id,type,type).run();
+  } else return c.json({error:"invalid_favorite_type"},400);
+  return c.json({ok:true,favorite:false});
+});
+
 export default app;
