@@ -198,6 +198,7 @@ describe("migration chain (upgrade from 0029 with legacy data)", () => {
       "0032_single_active_subscription.sql",
       "0033_membership_benefits.sql",
       "0034_customer_support.sql",
+      "0035_smart_order_routing.sql",
     ]);
     // Legacy delivered history is preserved but deliberately not backfilled.
     for (const col of ["delivered_at", "loyalty_points_earned", "delivered_actor_type", "delivered_actor_id"]) {
