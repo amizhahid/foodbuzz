@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  APPROVED_SOURCE: d56ffc2fb038161b3268b566b25e73328a9438a0
+  APPROVED_SOURCE: 08445858457a76ed57061b2020e97254d0858edb
 
 defaults:
   run:
@@ -118,7 +118,12 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node_modules/.bin/wrangler deploy --env staging
+        run: |
+          set -euo pipefail
+          node_modules/.bin/wrangler deploy --env staging | tee "$RUNNER_TEMP/deploy.log"
+          version="$(sed -nE 's/^.*Current Version ID: ([0-9a-f-]{36}).*$/\1/p' "$RUNNER_TEMP/deploy.log")"
+          [[ "$version" =~ ^[0-9a-f-]{36}$ ]]
+          echo "EXPECTED_VERSION=$version" >> "$GITHUB_ENV"
       - name: Verify deployed staging health, bindings and history
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
