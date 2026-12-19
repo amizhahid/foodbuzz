@@ -41,7 +41,7 @@ jobs:
       BKASH_BUSINESS_NUMBER: ${{ secrets.BKASH_BUSINESS_NUMBER }}
       NAGAD_BUSINESS_NUMBER: ${{ secrets.NAGAD_BUSINESS_NUMBER }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
