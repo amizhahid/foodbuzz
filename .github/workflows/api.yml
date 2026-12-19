@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  APPROVED_SOURCE: 3a2d5136340f0ebb1e5c086bc9a5bf3bf2b3083b
+  APPROVED_SOURCE: 247de8e1d05580b335370bfae9ad54ef57fc14e8
 
 defaults:
   run:
