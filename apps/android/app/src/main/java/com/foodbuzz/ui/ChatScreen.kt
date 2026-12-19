@@ -103,8 +103,8 @@ internal class Conversation(
                 history = page.copy(messages = rows, cursor = cursor)
                 if (vendor != null && page.vendors.none { it.vendorOrderId == vendor }) vendor = null
                 loadError = null
-                // A lost ticket POST response has no idempotency key. Reconcile
-                // only a new server row, never an older identical reply.
+                // Older Workers ignore clientKey. Keep reconciling new rows
+                // after a lost receipt, never an older identical reply.
                 val attempt = pending
                 if (support && !sending && attempt != null && hasReceipt(attempt)) confirmed(attempt)
             } while (!support && advanced && page.messages.size == 100)
@@ -179,7 +179,7 @@ private fun OrderChatScreen(
                 if (support) ticketHistory(targetId) else ApiClient.fetchChatMessages(targetId, after, id)
             },
             post = { text, key, vendor ->
-                if (support) ApiClient.sendSupportMessage(targetId, text)
+                if (support) ApiClient.sendSupportMessage(targetId, text, key)
                 else ApiClient.sendChatMessage(targetId, text, key, vendor)
             },
         )

@@ -67,6 +67,25 @@ class ConversationTest {
         assertNull(chat.pending)
     }
 
+    @Test fun ticketRetryReusesKeyWhenReceiptIsNotYetVisible() = runBlocking {
+        val keys = mutableListOf<String>()
+        val old = page(row("old", 1, true))
+        val chat = Conversation(true, false, old, { _, _ -> old }, { _, key, _ ->
+            keys.add(key)
+            if (keys.size == 1) throw IOException()
+            row("sent-${keys.size}", keys.size.toLong(), true)
+        })
+        chat.draft = "hello"
+        chat.send()
+        chat.send()
+        assertEquals(keys[0], keys[1])
+        assertTrue(keys[0].matches(Regex("[a-zA-Z0-9-]{8,100}")))
+        assertNull(chat.pending)
+        chat.draft = "hello"
+        chat.send()
+        assertNotEquals(keys[1], keys[2])
+    }
+
     @Test fun staleTicketRefreshCannotReplaceConfirmedReply() = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val chat = Conversation(true, false, page(), { _, _ ->

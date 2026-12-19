@@ -2208,8 +2208,9 @@ object ApiClient {
         return List(items.length()) { i -> items.optJSONObject(i) ?: JSONObject() }
     }
 
-    suspend fun sendSupportMessage(ticketId: String, body: String): ChatMessage {
-        val receipt = request("/v1/support/$ticketId/messages", "POST", JSONObject().put("body", body), auth = true)
+    suspend fun sendSupportMessage(ticketId: String, body: String, clientKey: String): ChatMessage {
+        val payload = JSONObject().put("body", body).put("clientKey", clientKey)
+        val receipt = request("/v1/support/$ticketId/messages", "POST", payload, auth = true)
         return ChatMessage(receipt.getString("id"), "", "customer", body, receipt.getLong("createdAt"), true)
     }
 

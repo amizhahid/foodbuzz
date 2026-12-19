@@ -12,10 +12,12 @@ markers, dispatch settings and offer rationale, indexes and race guards.
 It does not remove or anonymise order, payment, review or identity records.
 Existing users and JWTs start at access version zero.
 
-For a separately authorized staging rollout, review the migration and API
-tree, refresh the staging workflow source pin and migration step description
-in a separate release change. The old release pin deliberately cannot deploy
-this tree. Check the exact ledger through 0037, foreign keys, D1 identity,
+For a separately authorized staging rollout, verify the `APPROVED_SOURCE`
+in `.github/workflows/api.yml`. The integration branch pins `f54e16d`:
+the workflow requires that commit to be an ancestor of main and its API
+tree to match. Squashing or rebasing can invalidate this check; in that
+case review and repin the source separately before rollout. Never bypass
+the gate. Check the exact ledger through 0037, foreign keys, D1 identity,
 Worker bindings and Time Travel recovery bookmark before applying only 0038.
 Verify the ledger, schema and foreign keys again. Deploy the Worker and
 updated web dashboard together before distributing the new Android client.
@@ -31,8 +33,10 @@ forward fix. Never replay a wallet credit to recover a UI failure.
   requested, approved and historical manual-pending records. Counts are
   global; queue filters affect results only.
 - Ticket ownership is restricted to active administrators. Internal notes are
-  staff-only. Replies have per-ticket, per-sender retry keys. Conversation
-  pages contain 30 messages, newest page first, chronological within each page.
+  staff-only. Android support replies reuse `clientKey` per attempt, scoped
+  to the ticket and sender. Older clients can omit it. Order chat retains
+  its separate `clientMessageId` contract. Admin conversation pages contain
+  30 messages, newest page first, chronological within each page.
 - A ticket status change never transfers money. Approval reserves one claim
   against the canonical paid delivery, including all its suborders. A separate
   explicit confirmation writes the refund, immutable wallet credit, ticket
