@@ -8,6 +8,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Response
@@ -651,6 +653,11 @@ data class Order(
  * (see MainActivity); a 401 on an authenticated call triggers one refresh-and-retry.
  */
 object ApiClient {
+
+    // Cart mutations and reads share one FIFO gate. This prevents a refresh
+    // started during a burst of add taps from publishing an older cart snapshot
+    // after a newer mutation has completed.
+    private val cartRequestMutex = Mutex()
 
     var accessToken: String? = null
     var refreshToken: String? = null
@@ -1489,36 +1496,43 @@ object ApiClient {
         )
     }
 
-    suspend fun fetchCart(): CartState = parseCart(request("/v1/cart", auth = true))
+    suspend fun fetchCart(): CartState = cartRequestMutex.withLock {
+        parseCart(request("/v1/cart", auth = true))
+    }
 
     suspend fun addToCart(
         menuItemId: String,
         qty: Int,
         note: String?,
         optionIds: List<String>,
-    ): CartState {
+    ): CartState = cartRequestMutex.withLock {
         val body = JSONObject()
             .put("menuItemId", menuItemId)
             .put("qty", qty)
             .put("optionIds", JSONArray(optionIds))
         if (!note.isNullOrBlank()) body.put("note", note)
-        return parseCart(request("/v1/cart/items", "POST", body, auth = true))
+        parseCart(request("/v1/cart/items", "POST", body, auth = true))
     }
 
-    suspend fun patchCartItemNote(itemId: String, note: String?): CartState =
+    suspend fun patchCartItemNote(itemId: String, note: String?): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("note", note ?: JSONObject.NULL), auth = true))
+    }
 
-    suspend fun patchCartItem(itemId: String, qty: Int): CartState =
+    suspend fun patchCartItem(itemId: String, qty: Int): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("qty", qty), auth = true))
+    }
 
-    suspend fun clearCart(): CartState =
+    suspend fun clearCart(): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/clear", "POST", JSONObject(), auth = true))
+    }
 
-    suspend fun applyPromo(code: String): CartState =
+    suspend fun applyPromo(code: String): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/promo", "POST", JSONObject().put("code", code), auth = true))
+    }
 
-    suspend fun removePromo(): CartState =
+    suspend fun removePromo(): CartState = cartRequestMutex.withLock {
         parseCart(request("/v1/cart/promo", "DELETE", null, auth = true))
+    }
 
     // ── Addresses ───────────────────────────────────────────────────────────
 
