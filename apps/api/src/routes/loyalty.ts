@@ -10,6 +10,18 @@ import {
   redeemablePoints,
 } from "../lib/loyalty";
 import { debitStatement, ensureWalletAccount, releaseReservation, reserveWalletFunds } from "../lib/wallet";
+import {
+  MEMBERSHIP_PLAN_COLUMNS,
+  countDeliveryDiscountUses,
+  effectiveVoucherStatus,
+  getActiveMembership,
+  planRowToMembershipPlan,
+  serializeMembershipBenefits,
+  voucherGrantStatements,
+  type MembershipPlanRow,
+  type MembershipVoucherRow,
+  type PlanRowDb,
+} from "../lib/membership";
 
 // Loyalty & subscriptions (Item 8, v1).
 //   GET  /v1/loyalty/me     points balance (derived), active subscription, history, plans
@@ -29,33 +41,25 @@ import { debitStatement, ensureWalletAccount, releaseReservation, reserveWalletF
 
 const app = new Hono<{ Bindings: Env }>();
 
-interface PlanRow {
-  id: string;
-  name: string;
-  price_poisha: number;
-  duration_days: number;
-  earn_multiplier_x100: number;
-  free_delivery_waived: number;
-}
-
-function serializePlan(p: PlanRow) {
+function serializePlan(p: MembershipPlanRow) {
   return {
     id: p.id,
     name: p.name,
-    pricePoisha: p.price_poisha,
-    durationDays: p.duration_days,
-    earnMultiplierX100: p.earn_multiplier_x100,
-    freeDeliveryWaived: p.free_delivery_waived === 1,
+    pricePoisha: p.pricePoisha,
+    durationDays: p.durationDays,
+    earnMultiplierX100: p.earnMultiplierX100,
+    freeDeliveryWaived: p.freeDeliveryWaived,
+    benefits: serializeMembershipBenefits(p),
   };
 }
 
-async function listPlans(db: D1Database): Promise<PlanRow[]> {
+async function listPlans(db: D1Database): Promise<MembershipPlanRow[]> {
   const rows = await db
     .prepare(
-      "SELECT id, name, price_poisha, duration_days, earn_multiplier_x100, free_delivery_waived FROM subscription_plans WHERE is_active = 1 ORDER BY sort_order ASC, price_poisha ASC",
+      `SELECT ${MEMBERSHIP_PLAN_COLUMNS} FROM subscription_plans WHERE is_active = 1 ORDER BY sort_order ASC, price_poisha ASC`,
     )
-    .all<PlanRow>();
-  return rows.results ?? [];
+    .all<PlanRowDb>();
+  return (rows.results ?? []).map(planRowToMembershipPlan);
 }
 
 interface ActiveSubRow {
@@ -120,11 +124,73 @@ app.get("/me", async (c) => {
     listPlans(db),
   ]);
   const pointsBalance = balanceRow?.balance ?? 0;
+  // Membership benefit state (Test 25): usage counters, granted vouchers
+  // (lazy-backfilled for subscriptions bought before voucher grants), and
+  // birthday-claim state. Additive — older clients ignore `membership`.
+  let membershipBlock: Record<string, unknown> | null = null;
+  if (sub) {
+    const active = await getActiveMembership(db, user.id, now).catch(() => null);
+    if (active) {
+      const grants = voucherGrantStatements(db, {
+        userId: user.id,
+        subscriptionId: active.subscriptionId,
+        plan: active.plan,
+        endsAt: active.endsAt,
+        now,
+      });
+      if (grants.length) await db.batch(grants).catch(() => undefined);
+      const [used, voucherRows, birthdayRow] = await Promise.all([
+        countDeliveryDiscountUses(db, active.subscriptionId),
+        db
+          .prepare(
+            `SELECT v.id, v.code, v.value_poisha, v.min_order_poisha, v.status, v.expires_at,
+                    v.used_order_id,
+                    COALESCE(p.status, o.status) AS parent_status,
+                    COALESCE(p.payment_status, o.payment_status) AS parent_payment_status
+             FROM membership_vouchers v
+             LEFT JOIN parent_orders p ON p.id = v.used_order_id
+             LEFT JOIN orders o ON o.id = v.used_order_id
+             WHERE v.subscription_id = ? ORDER BY v.grant_index ASC`,
+          )
+          .bind(active.subscriptionId)
+          .all<Record<string, unknown>>()
+          .catch(() => ({ results: [] as Record<string, unknown>[] })),
+        db
+          .prepare(
+            "SELECT id FROM membership_benefit_usage WHERE user_id = ? AND kind = 'birthday_claim' AND period_key = ?",
+          )
+          .bind(user.id, `birthday-${new Date(now).getUTCFullYear()}`)
+          .first<{ id: string }>()
+          .catch(() => null),
+      ]);
+      membershipBlock = {
+        subscriptionId: active.subscriptionId,
+        planId: active.plan.id,
+        planName: active.plan.name,
+        startsAt: active.startsAt,
+        endsAt: active.endsAt,
+        benefits: serializeMembershipBenefits(active.plan),
+        deliveryDiscountsUsed: used,
+        deliveryDiscountsTotal: active.plan.deliveryDiscountCount,
+        birthdayClaimedThisYear: !!birthdayRow,
+        birthdayRewardPoints: active.plan.birthdayRewardPoints,
+        vouchers: (voucherRows.results ?? []).map((v) => ({
+          id: v.id,
+          code: v.code,
+          valuePoisha: v.value_poisha,
+          minOrderPoisha: v.min_order_poisha,
+          status: effectiveVoucherStatus(v as unknown as MembershipVoucherRow, now),
+          expiresAt: v.expires_at,
+        })),
+      };
+    }
+  }
   return c.json({
     pointsBalance,
     redeemablePoints: redeemablePoints(pointsBalance),
     redeemValuePoisha: redeemValuePoisha(pointsBalance),
     subscription: sub ? serializeSubscription(sub) : null,
+    membership: membershipBlock,
     plans: plans.map(serializePlan),
     history: (history.results ?? []).map((h) => ({
       id: h.id,
@@ -165,13 +231,14 @@ app.post("/subscribe", async (c) => {
     return c.json({ subscription: serializeSubscription(existing), replayed: true });
   }
 
-  const plan = await db
+  const planRow = await db
     .prepare(
-      "SELECT id, name, price_poisha, duration_days, earn_multiplier_x100, free_delivery_waived FROM subscription_plans WHERE id = ? AND is_active = 1",
+      `SELECT ${MEMBERSHIP_PLAN_COLUMNS} FROM subscription_plans WHERE id = ? AND is_active = 1`,
     )
     .bind(planId)
-    .first<PlanRow>();
-  if (!plan) return c.json({ error: "plan_not_found" }, 404);
+    .first<PlanRowDb>();
+  if (!planRow) return c.json({ error: "plan_not_found" }, 404);
+  const plan = planRowToMembershipPlan(planRow);
 
   const now = Date.now();
   // Expiry is lazy but purchase concurrency is serialized by the partial
@@ -182,21 +249,23 @@ app.post("/subscribe", async (c) => {
   const active = await activeSubscription(db, user.id, now);
   if (active) return c.json({ error: "active_subscription_exists", subscription: serializeSubscription(active) }, 409);
 
-  const reservation = await reserveWalletFunds(db, user.id, plan.price_poisha, {
+  const reservation = await reserveWalletFunds(db, user.id, plan.pricePoisha, {
     idempotencyKey: `subscription:${idempotencyKey}`,
   });
   if (!reservation.ok) return c.json({ error: reservation.error }, reservation.status as 400 | 409);
 
   const subscriptionId = randomId();
-  const endsAt = now + plan.duration_days * DAY_MS;
+  const endsAt = now + plan.durationDays * DAY_MS;
   try {
     await db.batch([
-      debitStatement(db, user.id, reservation.reservationId, plan.price_poisha, {}),
+      debitStatement(db, user.id, reservation.reservationId, plan.pricePoisha, {}),
       db
         .prepare(
           "INSERT INTO user_subscriptions (id, user_id, plan_id, status, starts_at, ends_at, purchase_key, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)",
         )
         .bind(subscriptionId, user.id, plan.id, now, endsAt, idempotencyKey, now, now),
+      // Monthly member vouchers are granted atomically with the purchase.
+      ...voucherGrantStatements(db, { userId: user.id, subscriptionId, plan, endsAt, now }),
     ]);
   } catch (e) {
     // Same-key concurrent winner: report its original purchase as a replay.
@@ -229,8 +298,8 @@ app.post("/subscribe", async (c) => {
       planName: plan.name,
       startsAt: now,
       endsAt,
-      earnMultiplierX100: plan.earn_multiplier_x100,
-      freeDeliveryWaived: plan.free_delivery_waived === 1,
+      earnMultiplierX100: plan.earnMultiplierX100,
+      freeDeliveryWaived: plan.freeDeliveryWaived,
     },
     replayed: reservation.alreadyExisted,
   }, 201);
@@ -318,6 +387,68 @@ app.post("/redeem", async (c) => {
     .bind(user.id)
     .first<{ balance: number }>();
   return c.json({ redeemedPoints: points, creditedPoisha, pointsBalance: balanceRow?.balance ?? 0, replayed: false }, 201);
+});
+
+// POST /v1/loyalty/birthday/claim { idempotencyKey } — membership birthday
+// reward: points credited once per calendar year while a subscription is
+// active. Exactly-once via the ledger source_key AND the usage period
+// claim (both in one batch); retries replay the original award.
+app.post("/birthday/claim", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const idempotencyKey = body.idempotencyKey;
+  if (!isValidIdempotencyKey(idempotencyKey)) return c.json({ error: "valid_idempotency_key_required" }, 400);
+  const db = c.env.DB;
+  const now = Date.now();
+  const active = await getActiveMembership(db, user.id, now);
+  if (!active) return c.json({ error: "no_active_membership" }, 409);
+  const pointsAwarded = active.plan.birthdayRewardPoints;
+  if (pointsAwarded <= 0) return c.json({ error: "benefit_not_configured" }, 409);
+  const periodKey = `birthday-${new Date(now).getUTCFullYear()}`;
+  const sourceKey = `birthday:${user.id}:${new Date(now).getUTCFullYear()}`;
+
+  const already = await db
+    .prepare(
+      "SELECT points FROM membership_benefit_usage WHERE user_id = ? AND kind = 'birthday_claim' AND period_key = ?",
+    )
+    .bind(user.id, periodKey)
+    .first<{ points: number }>()
+    .catch(() => null);
+  if (already) {
+    return c.json({ claimed: false, alreadyClaimed: true, pointsAwarded: already.points, replayed: true });
+  }
+
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO membership_benefit_usage
+             (id, user_id, subscription_id, plan_id, kind, points, period_key, idempotency_key, created_at)
+           VALUES (?, ?, ?, ?, 'birthday_claim', ?, ?, ?, ?)`,
+        )
+        .bind(randomId(), user.id, active.subscriptionId, active.plan.id, pointsAwarded, periodKey, idempotencyKey, now),
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO loyalty_ledger
+             (id, user_id, kind, points, source_key, subscription_id, reason, created_at)
+           VALUES (?, ?, 'earn', ?, ?, ?, 'Birthday reward', ?)`,
+        )
+        .bind(randomId(), user.id, pointsAwarded, sourceKey, active.subscriptionId, now),
+    ]);
+  } catch (e) {
+    // Lost a concurrent claim race on the period unique index: replay.
+    const winner = await db
+      .prepare(
+        "SELECT points FROM membership_benefit_usage WHERE user_id = ? AND kind = 'birthday_claim' AND period_key = ?",
+      )
+      .bind(user.id, periodKey)
+      .first<{ points: number }>()
+      .catch(() => null);
+    if (winner) return c.json({ claimed: false, alreadyClaimed: true, pointsAwarded: winner.points, replayed: true });
+    throw e;
+  }
+  return c.json({ claimed: true, alreadyClaimed: false, pointsAwarded, replayed: false }, 201);
 });
 
 export default app;

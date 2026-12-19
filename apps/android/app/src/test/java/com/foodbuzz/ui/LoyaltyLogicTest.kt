@@ -37,6 +37,15 @@ class LoyaltyLogicTest {
     }
 
     @Test
+    fun deliveryUsesAndVoucherStatusLabels() {
+        assertEquals("1 of 3 used this period", membershipDeliveryUsesText(1, 3))
+        assertEquals("10 of 10 used this period", membershipDeliveryUsesText(10, 10))
+        assertEquals("Available", membershipVoucherStatusLabel("available"))
+        assertEquals("Used", membershipVoucherStatusLabel("used"))
+        assertEquals("Expired", membershipVoucherStatusLabel("expired"))
+    }
+
+    @Test
     fun subscribeErrorsAreSubscriptionSpecific() {
         val insufficient = loyaltySubscribeError("insufficient_wallet_balance")
         assertTrue(insufficient.contains("Insufficient wallet balance for this plan"))

@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,6 +67,7 @@ fun ProScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
     // Retain ambiguous subscribe idempotency keys until the server confirms
     // (same discipline as WalletScreen/Rewards redeem).
     var pendingSubscribeKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var pendingBirthdayKey by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -116,6 +119,33 @@ fun ProScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
         }
     }
 
+    fun claimBirthday() {
+        val current = me ?: return
+        if (busy || current.membership?.birthdayClaimedThisYear == true) return
+        busy = true
+        message = null
+        val key = pendingBirthdayKey ?: java.util.UUID.randomUUID().toString()
+            .also { pendingBirthdayKey = it }
+        scope.launch {
+            try {
+                val result = ApiClient.claimBirthdayReward(key)
+                pendingBirthdayKey = null
+                message = if (result.alreadyClaimed) {
+                    "Birthday reward already claimed this year."
+                } else {
+                    "Birthday reward claimed — +${result.pointsAwarded} points added to your balance."
+                }
+                load()
+            } catch (e: ApiException) {
+                message = loyaltySubscribeError(e.code)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                message = friendlyNetworkError(e)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     LaunchedEffect(Unit) { load() }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
@@ -158,6 +188,7 @@ fun ProScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
                     busy = busy,
                     message = message,
                     onSubscribe = { plan -> subscribe(plan.id, plan.name) },
+                    onClaimBirthday = { claimBirthday() },
                     onOpenWallet = onOpenWallet,
                 )
             }
@@ -173,6 +204,7 @@ internal fun ProContent(
     busy: Boolean,
     message: String?,
     onSubscribe: (LoyaltyPlan) -> Unit,
+    onClaimBirthday: () -> Unit,
     onOpenWallet: () -> Unit,
 ) {
     val activePlanId = me.subscription?.planId
@@ -268,6 +300,33 @@ internal fun ProContent(
                             fontSize = 13.sp,
                             color = Color(0xFF756B78),
                         )
+                        me.membership?.let { membership ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Delivery discounts: ${membershipDeliveryUsesText(membership.deliveryDiscountsUsed, membership.deliveryDiscountsTotal)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF780020),
+                            )
+                            if (membership.birthdayRewardPoints > 0) {
+                                Spacer(Modifier.height(6.dp))
+                                if (membership.birthdayClaimedThisYear) {
+                                    Text(
+                                        "Birthday reward claimed this year (+${membership.birthdayRewardPoints} points)",
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF756B78),
+                                    )
+                                } else {
+                                    TextButton(enabled = !busy, onClick = onClaimBirthday) {
+                                        Text(
+                                            if (busy) "Please wait…" else "Claim birthday reward (+${membership.birthdayRewardPoints} points)",
+                                            fontWeight = FontWeight.Bold,
+                                            color = Maroon,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Text(
                             "No active membership",
@@ -310,6 +369,76 @@ internal fun ProContent(
             }
             item {
                 ProComparisonCard(plans = me.plans)
+            }
+        }
+        me.membership?.let { membership ->
+            item {
+                val clipboard = LocalClipboardManager.current
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 20.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Your member vouchers",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF24152A),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (membership.vouchers.isEmpty()) {
+                            Text(
+                                "No vouchers issued for this membership yet.",
+                                fontSize = 13.sp,
+                                color = Color(0xFF756B78),
+                            )
+                        } else {
+                            membership.vouchers.forEach { voucher ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            voucher.code,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF24152A),
+                                        )
+                                        Text(
+                                            "${formatTaka(voucher.valuePoisha)} off participating stores · min ${formatTaka(voucher.minOrderPoisha)} · expires ${formatTime(voucher.expiresAt)}",
+                                            fontSize = 11.5.sp,
+                                            color = Color(0xFF756B78),
+                                        )
+                                    }
+                                    Text(
+                                        membershipVoucherStatusLabel(voucher.status),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (voucher.status == "available") Color(0xFF15803D) else Color(0xFF756B78),
+                                    )
+                                    if (voucher.status == "available") {
+                                        TextButton(onClick = { clipboard.setText(AnnotatedString(voucher.code)) }) {
+                                            Text("Copy", fontWeight = FontWeight.Bold, color = Maroon)
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Paste a voucher code at checkout instead of a promo code — one discount per order.",
+                                fontSize = 12.sp,
+                                color = Color(0xFF756B78),
+                            )
+                        }
+                    }
+                }
             }
         }
         item {
@@ -418,18 +547,43 @@ private fun ProPlanCard(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Text(
-                "✓ Earns ${loyaltyMultiplierLabel(plan.earnMultiplierX100)} points on every delivery",
-                fontSize = 13.5.sp,
-                color = Color(0xFF24152A),
-            )
-            if (plan.freeDeliveryWaived) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "✓ Free delivery included",
-                    fontSize = 13.5.sp,
-                    color = Color(0xFF24152A),
-                )
+            // Every benefit line is rendered from the server plan row —
+            // nothing is hardcoded per plan name.
+            val benefits = plan.benefits
+            val benefitLines = buildList {
+                add("✓ Earns ${loyaltyMultiplierLabel(plan.earnMultiplierX100)} points on every delivery")
+                if (benefits.restaurantDiscountPct > 0) {
+                    add(
+                        "✓ ${benefits.restaurantDiscountPct}% off participating restaurants" +
+                            if (benefits.restaurantDiscountCapPoisha > 0) " (up to ${formatTaka(benefits.restaurantDiscountCapPoisha)})" else ""
+                    )
+                }
+                if (benefits.groceryDiscountPct > 0) {
+                    add(
+                        "✓ ${benefits.groceryDiscountPct}% off participating grocery" +
+                            if (benefits.groceryDiscountCapPoisha > 0) " (up to ${formatTaka(benefits.groceryDiscountCapPoisha)})" else ""
+                    )
+                }
+                if (benefits.deliveryDiscountCount > 0) {
+                    add(
+                        "✓ ${benefits.deliveryDiscountCount} discounted delivery orders per period" +
+                            if (benefits.deliveryDiscountCapPoisha > 0) " (up to ${formatTaka(benefits.deliveryDiscountCapPoisha)} each)" else ""
+                    )
+                }
+                if (benefits.monthlyVoucherCount > 0 && benefits.voucherValuePoisha > 0) {
+                    add("✓ ${benefits.monthlyVoucherCount} member vouchers of ${formatTaka(benefits.voucherValuePoisha)}")
+                }
+                if (benefits.birthdayRewardPoints > 0) {
+                    add("✓ Birthday reward: +${benefits.birthdayRewardPoints} points yearly")
+                }
+                if (plan.freeDeliveryWaived) add("✓ Free delivery included")
+                if (benefits.prioritySupport) add("✓ Priority customer support")
+                if (benefits.memberDealsEnabled) add("✓ Exclusive member restaurant deals")
+                if (benefits.earlyAccessEnabled) add("✓ Early access to selected promotions")
+            }
+            benefitLines.forEach { line ->
+                Text(line, fontSize = 13.5.sp, color = Color(0xFF24152A))
+                Spacer(Modifier.height(3.dp))
             }
             Spacer(Modifier.height(6.dp))
             Text(
@@ -496,6 +650,50 @@ private fun ProComparisonCard(plans: List<LoyaltyPlan>) {
             ProCompareRow(
                 label = "Free delivery",
                 values = plans.map { if (it.freeDeliveryWaived) "Included" else "Standard charges" },
+            )
+            ProCompareRow(
+                label = "Restaurant discount",
+                values = plans.map { plan ->
+                    if (plan.benefits.restaurantDiscountPct > 0) {
+                        "${plan.benefits.restaurantDiscountPct}%" +
+                            if (plan.benefits.restaurantDiscountCapPoisha > 0) " · up to ${formatTaka(plan.benefits.restaurantDiscountCapPoisha)}" else ""
+                    } else "—"
+                },
+            )
+            ProCompareRow(
+                label = "Grocery discount",
+                values = plans.map { plan ->
+                    if (plan.benefits.groceryDiscountPct > 0) {
+                        "${plan.benefits.groceryDiscountPct}%" +
+                            if (plan.benefits.groceryDiscountCapPoisha > 0) " · up to ${formatTaka(plan.benefits.groceryDiscountCapPoisha)}" else ""
+                    } else "—"
+                },
+            )
+            ProCompareRow(
+                label = "Delivery discounts",
+                values = plans.map { plan ->
+                    if (plan.benefits.deliveryDiscountCount > 0) {
+                        "${plan.benefits.deliveryDiscountCount} · up to ${formatTaka(plan.benefits.deliveryDiscountCapPoisha)} each"
+                    } else "—"
+                },
+            )
+            ProCompareRow(
+                label = "Vouchers",
+                values = plans.map { plan ->
+                    if (plan.benefits.monthlyVoucherCount > 0) {
+                        "${plan.benefits.monthlyVoucherCount} × ${formatTaka(plan.benefits.voucherValuePoisha)}"
+                    } else "—"
+                },
+            )
+            ProCompareRow(
+                label = "Birthday reward",
+                values = plans.map { plan ->
+                    if (plan.benefits.birthdayRewardPoints > 0) "+${plan.benefits.birthdayRewardPoints} pts" else "—"
+                },
+            )
+            ProCompareRow(
+                label = "Priority support",
+                values = plans.map { if (it.benefits.prioritySupport) "Yes" else "No" },
             )
         }
     }

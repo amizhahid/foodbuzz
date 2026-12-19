@@ -184,6 +184,16 @@ data class QuoteBusiness(
     val subtotalPoisha: Int,
 )
 
+/** Server-computed membership preview from POST /v1/orders/quote (Test 25). */
+data class MembershipPreview(
+    val planName: String,
+    val restaurantDiscountPoisha: Int,
+    val groceryDiscountPoisha: Int,
+    val voucherDiscountPoisha: Int,
+    val deliveryDiscountPoisha: Int,
+    val deliveryUsesRemaining: Int,
+)
+
 data class Quote(
     val subtotalPoisha: Int,
     val discountPoisha: Int,
@@ -194,6 +204,7 @@ data class Quote(
     val routeDistanceKm: Double? = null,
     val isMultiVendor: Boolean = false,
     val businesses: List<QuoteBusiness> = emptyList(),
+    val membershipPreview: MembershipPreview? = null,
 )
 
 data class OrderItem(
@@ -841,6 +852,25 @@ data class Order(
 )
 
 /** Loyalty/subscription catalogue + balance (Item 8). Points are server-derived; [redeemValuePoisha] is their wallet value. */
+/** Server-configured benefit entitlements for a plan (Test 25). All values
+ *  come from subscription_plans via the API — never hardcoded in Android. */
+data class MembershipBenefits(
+    val restaurantDiscountPct: Int = 0,
+    val restaurantDiscountCapPoisha: Int = 0,
+    val restaurantMinOrderPoisha: Int = 0,
+    val groceryDiscountPct: Int = 0,
+    val groceryDiscountCapPoisha: Int = 0,
+    val deliveryDiscountCount: Int = 0,
+    val deliveryDiscountCapPoisha: Int = 0,
+    val monthlyVoucherCount: Int = 0,
+    val voucherValuePoisha: Int = 0,
+    val voucherMinOrderPoisha: Int = 0,
+    val birthdayRewardPoints: Int = 0,
+    val prioritySupport: Boolean = false,
+    val memberDealsEnabled: Boolean = false,
+    val earlyAccessEnabled: Boolean = false,
+)
+
 data class LoyaltyPlan(
     val id: String,
     val name: String,
@@ -849,6 +879,40 @@ data class LoyaltyPlan(
     /** Earn multiplier in hundredths (150 = 1.5x). */
     val earnMultiplierX100: Int,
     val freeDeliveryWaived: Boolean,
+    val benefits: MembershipBenefits = MembershipBenefits(),
+)
+
+/** One granted member voucher from GET /v1/loyalty/me membership block. */
+data class MembershipVoucher(
+    val id: String,
+    val code: String,
+    val valuePoisha: Int,
+    val minOrderPoisha: Int,
+    /** available | used | expired (server-effective, incl. cancel restore). */
+    val status: String,
+    val expiresAt: Long,
+)
+
+/** Active membership benefit state (usage counters, vouchers, birthday). */
+data class MembershipInfo(
+    val subscriptionId: String,
+    val planId: String,
+    val planName: String,
+    val startsAt: Long,
+    val endsAt: Long,
+    val benefits: MembershipBenefits,
+    val deliveryDiscountsUsed: Int,
+    val deliveryDiscountsTotal: Int,
+    val birthdayClaimedThisYear: Boolean,
+    val birthdayRewardPoints: Int,
+    val vouchers: List<MembershipVoucher> = emptyList(),
+)
+
+data class BirthdayClaimResult(
+    val claimed: Boolean,
+    val alreadyClaimed: Boolean,
+    val pointsAwarded: Int,
+    val replayed: Boolean,
 )
 
 data class LoyaltySubscription(
@@ -879,6 +943,8 @@ data class LoyaltyMe(
     val redeemValuePoisha: Int,
     val subscription: LoyaltySubscription?,
     val plans: List<LoyaltyPlan>,
+    /** Active membership benefit state; null without an active plan. */
+    val membership: MembershipInfo? = null,
     /** Recent ledger entries (newest first); empty when the server sent none. */
     val history: List<LoyaltyHistoryEntry> = emptyList(),
 )
@@ -1930,15 +1996,22 @@ object ApiClient {
         )
     }
 
-    suspend fun quoteOrder(addressId: String?, lat: Double?, lng: Double?): Quote {
+    suspend fun quoteOrder(
+        addressId: String?,
+        lat: Double?,
+        lng: Double?,
+        membershipVoucherCode: String? = null,
+    ): Quote {
         val body = JSONObject()
         if (addressId != null) body.put("addressId", addressId)
         if (lat != null && lng != null) {
             body.put("lat", lat)
             body.put("lng", lng)
         }
+        if (!membershipVoucherCode.isNullOrBlank()) body.put("membershipVoucherCode", membershipVoucherCode.trim())
         val json = request("/v1/orders/quote", "POST", body, auth = true)
         val qBizJson = json.optJSONArray("businesses") ?: JSONArray()
+        val previewJson = json.optJSONObject("membershipPreview")
         return Quote(
             subtotalPoisha = json.optInt("subtotalPoisha"),
             discountPoisha = json.optInt("discountPoisha"),
@@ -1955,6 +2028,16 @@ object ApiClient {
                     name = b.optString("name"),
                     businessType = b.optString("businessType", "restaurant"),
                     subtotalPoisha = b.optInt("subtotalPoisha"),
+                )
+            },
+            membershipPreview = previewJson?.let { pj ->
+                MembershipPreview(
+                    planName = pj.optString("planName"),
+                    restaurantDiscountPoisha = pj.optInt("restaurantDiscountPoisha"),
+                    groceryDiscountPoisha = pj.optInt("groceryDiscountPoisha"),
+                    voucherDiscountPoisha = pj.optInt("voucherDiscountPoisha"),
+                    deliveryDiscountPoisha = pj.optInt("deliveryDiscountPoisha"),
+                    deliveryUsesRemaining = pj.optInt("deliveryUsesRemaining"),
                 )
             },
         )
@@ -2031,6 +2114,7 @@ object ApiClient {
         instructions: String?,
         idempotencyKey: String,
         scheduledAt: Long? = null,
+        membershipVoucherCode: String? = null,
     ): Order = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("paymentMethod", paymentMethod)
@@ -2043,6 +2127,7 @@ object ApiClient {
         }
         if (!instructions.isNullOrBlank()) body.put("deliveryInstructions", instructions)
         if (scheduledAt != null) body.put("scheduledAt", scheduledAt)
+        if (!membershipVoucherCode.isNullOrBlank()) body.put("membershipVoucherCode", membershipVoucherCode.trim())
 
         fun build(): Request {
             val b = Request.Builder()
@@ -2236,6 +2321,26 @@ object ApiClient {
 
     // ── Loyalty & subscriptions (Item 8) ────────────────────────────────────
 
+    internal fun parseMembershipBenefits(json: JSONObject?): MembershipBenefits {
+        if (json == null) return MembershipBenefits()
+        return MembershipBenefits(
+            restaurantDiscountPct = json.optInt("restaurantDiscountPct"),
+            restaurantDiscountCapPoisha = json.optInt("restaurantDiscountCapPoisha"),
+            restaurantMinOrderPoisha = json.optInt("restaurantMinOrderPoisha"),
+            groceryDiscountPct = json.optInt("groceryDiscountPct"),
+            groceryDiscountCapPoisha = json.optInt("groceryDiscountCapPoisha"),
+            deliveryDiscountCount = json.optInt("deliveryDiscountCount"),
+            deliveryDiscountCapPoisha = json.optInt("deliveryDiscountCapPoisha"),
+            monthlyVoucherCount = json.optInt("monthlyVoucherCount"),
+            voucherValuePoisha = json.optInt("voucherValuePoisha"),
+            voucherMinOrderPoisha = json.optInt("voucherMinOrderPoisha"),
+            birthdayRewardPoints = json.optInt("birthdayRewardPoints"),
+            prioritySupport = json.optBoolean("prioritySupport"),
+            memberDealsEnabled = json.optBoolean("memberDealsEnabled"),
+            earlyAccessEnabled = json.optBoolean("earlyAccessEnabled"),
+        )
+    }
+
     private fun parseLoyaltyPlan(json: JSONObject): LoyaltyPlan = LoyaltyPlan(
         id = json.optString("id"),
         name = json.optString("name"),
@@ -2243,6 +2348,7 @@ object ApiClient {
         durationDays = json.optInt("durationDays"),
         earnMultiplierX100 = json.optInt("earnMultiplierX100", 100),
         freeDeliveryWaived = json.optBoolean("freeDeliveryWaived"),
+        benefits = parseMembershipBenefits(json.optJSONObject("benefits")),
     )
 
     private fun parseLoyaltySubscription(json: JSONObject?): LoyaltySubscription? {
@@ -2263,12 +2369,40 @@ object ApiClient {
         // The server returns the last 20 ledger rows as "history"; parse them
         // so the rewards screen can show real earn/redeem activity (Test 23).
         val historyJson = json.optJSONArray("history") ?: JSONArray()
+        val membershipJson = json.optJSONObject("membership")
+        val membership = membershipJson?.let { mj ->
+            val vouchersJson = mj.optJSONArray("vouchers") ?: JSONArray()
+            MembershipInfo(
+                subscriptionId = mj.optString("subscriptionId"),
+                planId = mj.optString("planId"),
+                planName = mj.optString("planName"),
+                startsAt = mj.optLong("startsAt"),
+                endsAt = mj.optLong("endsAt"),
+                benefits = parseMembershipBenefits(mj.optJSONObject("benefits")),
+                deliveryDiscountsUsed = mj.optInt("deliveryDiscountsUsed"),
+                deliveryDiscountsTotal = mj.optInt("deliveryDiscountsTotal"),
+                birthdayClaimedThisYear = mj.optBoolean("birthdayClaimedThisYear"),
+                birthdayRewardPoints = mj.optInt("birthdayRewardPoints"),
+                vouchers = List(vouchersJson.length()) { i ->
+                    val v = vouchersJson.optJSONObject(i) ?: JSONObject()
+                    MembershipVoucher(
+                        id = v.optString("id"),
+                        code = v.optString("code"),
+                        valuePoisha = v.optInt("valuePoisha"),
+                        minOrderPoisha = v.optInt("minOrderPoisha"),
+                        status = v.optString("status", "available"),
+                        expiresAt = v.optLong("expiresAt"),
+                    )
+                },
+            )
+        }
         return LoyaltyMe(
             pointsBalance = json.optInt("pointsBalance"),
             redeemablePoints = json.optInt("redeemablePoints"),
             redeemValuePoisha = json.optInt("redeemValuePoisha"),
             subscription = parseLoyaltySubscription(json.optJSONObject("subscription")),
             plans = List(plansJson.length()) { i -> parseLoyaltyPlan(plansJson.optJSONObject(i) ?: JSONObject()) },
+            membership = membership,
             history = List(historyJson.length()) { i ->
                 val h = historyJson.optJSONObject(i) ?: JSONObject()
                 LoyaltyHistoryEntry(
@@ -2290,6 +2424,19 @@ object ApiClient {
             JSONObject().put("planId", planId).put("idempotencyKey", idempotencyKey), auth = true,
         )
         return parseLoyaltySubscription(json.optJSONObject("subscription")) ?: LoyaltySubscription("", planId, "", 0L, 0L, 100)
+    }
+
+    suspend fun claimBirthdayReward(idempotencyKey: String): BirthdayClaimResult {
+        val json = request(
+            "/v1/loyalty/birthday/claim", "POST",
+            JSONObject().put("idempotencyKey", idempotencyKey), auth = true,
+        )
+        return BirthdayClaimResult(
+            claimed = json.optBoolean("claimed"),
+            alreadyClaimed = json.optBoolean("alreadyClaimed"),
+            pointsAwarded = json.optInt("pointsAwarded"),
+            replayed = json.optBoolean("replayed"),
+        )
     }
 
     suspend fun redeemLoyaltyPoints(points: Int, idempotencyKey: String): LoyaltyRedeemResult {

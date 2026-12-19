@@ -866,7 +866,7 @@ app.get("/restaurants", async (c) => {
       ? "1 = 1"
       : "NOT EXISTS (SELECT 1 FROM business_deletion_audit a WHERE a.business_id = r.id)";
   const rows = await c.env.DB.prepare(
-    `SELECT r.id, r.name, r.slug, r.delivery_mode, r.business_type, r.commission_percent, r.is_open, r.is_active, r.rating_avg,
+    `SELECT r.id, r.name, r.slug, r.delivery_mode, r.business_type, r.commission_percent, r.is_open, r.is_active, r.rating_avg, r.member_discount_enabled,
             r.logo_image_id, r.cover_image_id, r.gallery_image_ids,
             u.email AS owner_email
      FROM restaurants r LEFT JOIN users u ON u.id = r.owner_user_id
@@ -883,6 +883,7 @@ app.get("/restaurants", async (c) => {
     commissionPercent: r.commission_percent,
     isOpen: r.is_open === 1,
     isActive: r.is_active === 1,
+    memberDiscountEnabled: r.member_discount_enabled === 1,
     ratingAvg: r.rating_avg,
     ownerEmail: r.owner_email ?? null,
     ...serializeBranding(
@@ -2112,6 +2113,149 @@ app.delete("/promos/:id", async (c) => {
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   await c.env.DB.prepare("DELETE FROM promos WHERE id = ?").bind(c.req.param("id")).run();
   return c.json({ ok: true });
+});
+
+function serializeMembershipPlanAdmin(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    name: r.name,
+    pricePoisha: r.price_poisha,
+    durationDays: r.duration_days,
+    earnMultiplierX100: r.earn_multiplier_x100,
+    freeDeliveryWaived: r.free_delivery_waived === 1,
+    isActive: r.is_active === 1,
+    benefits: {
+      restaurantDiscountPct: r.restaurant_discount_pct,
+      restaurantDiscountCapPoisha: r.restaurant_discount_cap_poisha,
+      restaurantMinOrderPoisha: r.restaurant_min_order_poisha,
+      groceryDiscountPct: r.grocery_discount_pct,
+      groceryDiscountCapPoisha: r.grocery_discount_cap_poisha,
+      deliveryDiscountCount: r.delivery_discount_count,
+      deliveryDiscountCapPoisha: r.delivery_discount_cap_poisha,
+      monthlyVoucherCount: r.monthly_voucher_count,
+      voucherValuePoisha: r.voucher_value_poisha,
+      voucherMinOrderPoisha: r.voucher_min_order_poisha,
+      birthdayRewardPoints: r.birthday_reward_points,
+      prioritySupport: r.priority_support === 1,
+      memberDealsEnabled: r.member_deals_enabled === 1,
+      earlyAccessEnabled: r.early_access_enabled === 1,
+    },
+  };
+}
+
+// ── Membership plans & benefit usage (Test 25) ──────────────────────────────
+// Plan benefit configuration is server-owned: the dashboard edits these
+// fields; checkout recomputes every discount from them at order time.
+
+const MEMBERSHIP_PLAN_INT_FIELDS = [
+  ["restaurantDiscountPct", "restaurant_discount_pct", 0, 50],
+  ["restaurantDiscountCapPoisha", "restaurant_discount_cap_poisha", 0, 10_000_000],
+  ["restaurantMinOrderPoisha", "restaurant_min_order_poisha", 0, 10_000_000],
+  ["groceryDiscountPct", "grocery_discount_pct", 0, 50],
+  ["groceryDiscountCapPoisha", "grocery_discount_cap_poisha", 0, 10_000_000],
+  ["deliveryDiscountCount", "delivery_discount_count", 0, 100],
+  ["deliveryDiscountCapPoisha", "delivery_discount_cap_poisha", 0, 10_000_000],
+  ["monthlyVoucherCount", "monthly_voucher_count", 0, 20],
+  ["voucherValuePoisha", "voucher_value_poisha", 0, 10_000_000],
+  ["voucherMinOrderPoisha", "voucher_min_order_poisha", 0, 10_000_000],
+  ["birthdayRewardPoints", "birthday_reward_points", 0, 10_000_000],
+  ["earnMultiplierX100", "earn_multiplier_x100", 100, 1000],
+] as const;
+const MEMBERSHIP_PLAN_BOOL_FIELDS = [
+  ["prioritySupport", "priority_support"],
+  ["memberDealsEnabled", "member_deals_enabled"],
+  ["earlyAccessEnabled", "early_access_enabled"],
+  ["freeDeliveryWaived", "free_delivery_waived"],
+  ["isActive", "is_active"],
+] as const;
+
+app.get("/subscription-plans", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare(
+    "SELECT * FROM subscription_plans ORDER BY sort_order ASC, price_poisha ASC",
+  ).all<Record<string, unknown>>();
+  return c.json({ items: (rows.results ?? []).map(serializeMembershipPlanAdmin) });
+});
+
+app.patch("/subscription-plans/:id", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const updates: string[] = [];
+  const values: unknown[] = [];
+  for (const [jsonKey, column, min, max] of MEMBERSHIP_PLAN_INT_FIELDS) {
+    if (b[jsonKey] === undefined) continue;
+    const v = b[jsonKey];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+      return c.json({ error: `${column}_out_of_range` }, 400);
+    }
+    updates.push(`${column} = ?`);
+    values.push(v);
+  }
+  for (const [jsonKey, column] of MEMBERSHIP_PLAN_BOOL_FIELDS) {
+    if (b[jsonKey] === undefined) continue;
+    if (typeof b[jsonKey] !== "boolean") return c.json({ error: `${column}_must_be_boolean` }, 400);
+    updates.push(`${column} = ?`);
+    values.push(b[jsonKey] ? 1 : 0);
+  }
+  if (b.pricePoisha !== undefined) {
+    const v = b.pricePoisha;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 10_000_000) {
+      return c.json({ error: "price_poisha_out_of_range" }, 400);
+    }
+    updates.push("price_poisha = ?");
+    values.push(v);
+  }
+  if (b.durationDays !== undefined) {
+    const v = b.durationDays;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 366) {
+      return c.json({ error: "duration_days_out_of_range" }, 400);
+    }
+    updates.push("duration_days = ?");
+    values.push(v);
+  }
+  if (!updates.length) return c.json({ error: "no_fields_to_update" }, 400);
+  updates.push("updated_at = ?");
+  values.push(Date.now());
+  values.push(c.req.param("id"));
+  const res = await c.env.DB.prepare(
+    `UPDATE subscription_plans SET ${updates.join(", ")} WHERE id = ?`,
+  ).bind(...values).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "plan_not_found" }, 404);
+  const row = await c.env.DB.prepare("SELECT * FROM subscription_plans WHERE id = ?")
+    .bind(c.req.param("id")).first<Record<string, unknown>>();
+  return c.json({ plan: row ? serializeMembershipPlanAdmin(row) : null });
+});
+
+// Merchant participation opt-in for membership item discounts.
+app.patch("/restaurants/:id/member-discount", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  if (typeof b.enabled !== "boolean") return c.json({ error: "enabled_must_be_boolean" }, 400);
+  const res = await c.env.DB.prepare(
+    "UPDATE restaurants SET member_discount_enabled = ? WHERE id = ?",
+  ).bind(b.enabled ? 1 : 0, c.req.param("id")).run();
+  if ((res.meta?.changes ?? 0) === 0) return c.json({ error: "restaurant_not_found" }, 404);
+  return c.json({ ok: true, memberDiscountEnabled: b.enabled });
+});
+
+// Auditable benefit usage report (newest first).
+app.get("/membership/usage", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const limitRaw = Number(c.req.query("limit") ?? 100);
+  const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 100;
+  const rows = await c.env.DB.prepare(
+    `SELECT u.id, u.user_id, usr.email AS user_email, u.subscription_id, u.plan_id,
+            u.kind, u.status, u.discount_poisha, u.points, u.parent_order_id,
+            u.voucher_id, u.slot, u.period_key, u.created_at
+     FROM membership_benefit_usage u
+     LEFT JOIN users usr ON usr.id = u.user_id
+     ORDER BY u.created_at DESC, u.id DESC LIMIT ?`,
+  ).bind(limit).all<Record<string, unknown>>();
+  return c.json({ items: rows.results ?? [] });
 });
 
 export default app;

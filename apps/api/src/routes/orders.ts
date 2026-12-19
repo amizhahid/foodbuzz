@@ -36,6 +36,12 @@ import {
 } from "../lib/reorder";
 import { getOrderLocation } from "../lib/tracking";
 import {
+  effectiveVoucherStatus,
+  loadMembershipVoucher,
+  membershipUsageStatements,
+  resolveMembershipApplication,
+} from "../lib/membership";
+import {
   creditEntryStatement,
   debitAmountForOrder,
   debitAmountForParent,
@@ -495,11 +501,47 @@ app.post("/quote", async (c) => {
     return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
   }
 
+  // Membership benefits preview (Test 25): server-side engine, same rules
+  // as order creation. A supplied voucher code is validated (not consumed).
+  const membershipVoucherCode =
+    typeof b.membershipVoucherCode === "string" && b.membershipVoucherCode.trim()
+      ? b.membershipVoucherCode.trim()
+      : null;
+  const membershipResolved = await resolveMembershipApplication(c.env.DB, {
+    userId: user.id,
+    businesses: state.businesses.map((biz) => ({
+      restaurantId: biz.restaurantId,
+      businessType: biz.businessType,
+      subtotalPoisha: biz.subtotalPoisha,
+      memberDiscountEnabled: biz.memberDiscountEnabled,
+    })),
+    deliveryFeePoisha,
+    feeWaivedPoisha: totals.feeWaivedPoisha,
+    hasPromo: !!promo,
+    voucherCode: membershipVoucherCode,
+  });
+  if (!membershipResolved.ok) {
+    return c.json({ error: membershipResolved.error }, membershipResolved.status as 400 | 404 | 409 | 422);
+  }
+  const mApp = membershipResolved.application;
+  const membershipItemDiscount = mApp?.itemDiscountTotalPoisha ?? 0;
+  const membershipDeliveryDiscount = mApp?.deliveryDiscountPoisha ?? 0;
+
   return c.json({
     subtotalPoisha: state.subtotalPoisha,
-    discountPoisha: totals.discountPoisha,
+    discountPoisha: totals.discountPoisha + membershipItemDiscount + membershipDeliveryDiscount,
     deliveryFeePoisha,
-    totalPoisha: totals.totalPoisha,
+    totalPoisha: totals.totalPoisha - membershipItemDiscount - membershipDeliveryDiscount,
+    membershipPreview: membershipResolved.membership && mApp
+      ? {
+          planName: membershipResolved.membership.plan.name,
+          restaurantDiscountPoisha: mApp.restaurantDiscountPoisha,
+          groceryDiscountPoisha: mApp.groceryDiscountPoisha,
+          voucherDiscountPoisha: mApp.voucherDiscountPoisha,
+          deliveryDiscountPoisha: mApp.deliveryDiscountPoisha,
+          deliveryUsesRemaining: mApp.deliveryUsesRemaining,
+        }
+      : null,
     distanceKm: Math.round(distanceKm * 100) / 100,
     routeDistanceKm: routeKmValue != null ? Math.round(routeKmValue * 100) / 100 : null,
     isMultiVendor: state.businesses.length > 1,
@@ -673,9 +715,43 @@ async function handleMultiVendorCheckout(
       }
     }
   }
+  // Membership benefits (Test 25): server-side only. Item tier is exclusive
+  // with promo/voucher (engine-enforced); delivery tier stacks only with
+  // item tier. Client-sent totals are never trusted.
+  const membershipVoucherCode =
+    typeof b.membershipVoucherCode === "string" && b.membershipVoucherCode.trim()
+      ? b.membershipVoucherCode.trim()
+      : null;
+  const membershipResolved = await resolveMembershipApplication(c.env.DB, {
+    userId: user.id,
+    businesses: state.businesses.map((biz) => ({
+      restaurantId: biz.restaurantId,
+      businessType: biz.businessType,
+      subtotalPoisha: biz.subtotalPoisha,
+      memberDiscountEnabled: biz.memberDiscountEnabled,
+    })),
+    deliveryFeePoisha,
+    feeWaivedPoisha: feeWaived,
+    hasPromo: !!promo,
+    voucherCode: membershipVoucherCode,
+  });
+  if (!membershipResolved.ok) {
+    // Promo usage is only incremented later (just before the batch), so no
+    // compensation is needed here.
+    return c.json({ error: membershipResolved.error }, membershipResolved.status as 400 | 404 | 409 | 422);
+  }
+  const mApp = membershipResolved.application;
+  if (mApp && membershipResolved.membership) {
+    for (const [bizId, amount] of mApp.perBusiness) {
+      if (amount > 0) allocations.set(bizId, (allocations.get(bizId) ?? 0) + amount);
+    }
+    itemDiscountTotal += mApp.itemDiscountTotalPoisha;
+  }
+  const membershipDeliveryDiscount = mApp?.deliveryDiscountPoisha ?? 0;
+
   const grandSubtotal = state.subtotalPoisha;
-  const totalPoisha = grandSubtotal - itemDiscountTotal + (deliveryFeePoisha - feeWaived);
-  const discountPoisha = itemDiscountTotal + feeWaived;
+  const totalPoisha = grandSubtotal - itemDiscountTotal + (deliveryFeePoisha - feeWaived - membershipDeliveryDiscount);
+  const discountPoisha = itemDiscountTotal + feeWaived + membershipDeliveryDiscount;
 
   const now = Date.now();
   const parentId = randomId();
@@ -760,6 +836,20 @@ async function handleMultiVendorCheckout(
       ).bind(randomId(), promo.id, user.id, firstSubId, discountPoisha, now),
     );
   }
+  // Membership benefit claims ride the same atomic batch: delivery slot
+  // and voucher uniqueness are DB-enforced, so a concurrent loser aborts
+  // the whole order batch instead of double-spending a benefit.
+  if (membershipResolved.membership && mApp) {
+    statements.push(
+      ...membershipUsageStatements(c.env.DB, {
+        membership: membershipResolved.membership,
+        application: mApp,
+        voucherId: membershipResolved.voucherId,
+        parentOrderId: parentId,
+        now,
+      }),
+    );
+  }
   statements.push(
     c.env.DB.prepare("DELETE FROM cart_items WHERE cart_id = ?").bind(state.cart!.id),
     c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
@@ -821,6 +911,12 @@ async function handleMultiVendorCheckout(
           const bundle = await serializeParentBundle(c.env.DB, racedParent);
           return c.json({ order: bundle.order, parent: bundle.parent, subOrders: bundle.subOrders, reused: true }, 200);
         }
+      }
+    }
+    if (membershipVoucherCode) {
+      const voucherNow = await loadMembershipVoucher(c.env.DB, user.id, membershipVoucherCode).catch(() => null);
+      if (voucherNow && effectiveVoucherStatus(voucherNow, Date.now()) === "used") {
+        return c.json({ error: "voucher_already_used" }, 409);
       }
     }
     throw err;
@@ -1044,6 +1140,33 @@ app.post("/", async (c) => {
     return c.json({ error: "promo_min_order_not_met", minOrderPoisha: promo.min_order_poisha }, 422);
   }
 
+  // Membership benefits (Test 25) — legacy single-vendor path, same engine.
+  const membershipVoucherCode =
+    typeof b.membershipVoucherCode === "string" && b.membershipVoucherCode.trim()
+      ? b.membershipVoucherCode.trim()
+      : null;
+  const membershipResolved = await resolveMembershipApplication(c.env.DB, {
+    userId: user.id,
+    businesses: state.businesses.map((biz) => ({
+      restaurantId: biz.restaurantId,
+      businessType: biz.businessType,
+      subtotalPoisha: biz.subtotalPoisha,
+      memberDiscountEnabled: biz.memberDiscountEnabled,
+    })),
+    deliveryFeePoisha: checkoutFeePoisha,
+    feeWaivedPoisha: totals.feeWaivedPoisha,
+    hasPromo: !!promo,
+    voucherCode: membershipVoucherCode,
+  });
+  if (!membershipResolved.ok) {
+    return c.json({ error: membershipResolved.error }, membershipResolved.status as 400 | 404 | 409 | 422);
+  }
+  const mApp = membershipResolved.application;
+  const membershipItemDiscount = mApp?.itemDiscountTotalPoisha ?? 0;
+  const membershipDeliveryDiscount = mApp?.deliveryDiscountPoisha ?? 0;
+  const finalDiscountPoisha = totals.discountPoisha + membershipItemDiscount + membershipDeliveryDiscount;
+  const finalTotalPoisha = totals.totalPoisha - membershipItemDiscount - membershipDeliveryDiscount;
+
   const now = Date.now();
   const orderId = randomId();
   const orderCode = genOrderCode();
@@ -1064,7 +1187,7 @@ app.post("/", async (c) => {
       (restaurant as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
       addressId, addressText, lat, lng,
       customerName, customerPhone, instructions,
-      state.subtotalPoisha, totals.discountPoisha, checkoutFeePoisha, totals.totalPoisha,
+      state.subtotalPoisha, finalDiscountPoisha, checkoutFeePoisha, finalTotalPoisha,
       promo?.id ?? null, promo?.code ?? null, Math.round(checkoutDistanceKm * 100) / 100,
       legacyPaymentMethod, paymentMethod, paymentStatus, deliveryType, scheduledAt, now, now,
     ),
@@ -1109,6 +1232,17 @@ app.post("/", async (c) => {
       ).bind(randomId(), promo.id, user.id, orderId, totals.discountPoisha, now),
     );
   }
+  if (membershipResolved.membership && mApp) {
+    statements.push(
+      ...membershipUsageStatements(c.env.DB, {
+        membership: membershipResolved.membership,
+        application: mApp,
+        voucherId: membershipResolved.voucherId,
+        parentOrderId: orderId,
+        now,
+      }),
+    );
+  }
   statements.push(
     c.env.DB.prepare("DELETE FROM cart_items WHERE cart_id = ?").bind(state.cart.id),
     c.env.DB.prepare("UPDATE carts SET restaurant_id = NULL, promo_id = NULL, updated_at = ? WHERE id = ?")
@@ -1126,7 +1260,7 @@ app.post("/", async (c) => {
   let walletReservationFresh = false;
   if (paymentMethod === "wallet") {
     if (!idempotencyKey) return c.json({ error: "wallet_idempotency_key_required" }, 400);
-    const res = await reserveWalletFunds(c.env.DB, user.id, totals.totalPoisha, {
+    const res = await reserveWalletFunds(c.env.DB, user.id, finalTotalPoisha, {
       orderId, idempotencyKey,
     });
     if (!res.ok) {
@@ -1138,7 +1272,7 @@ app.post("/", async (c) => {
     }
     walletReservationId = res.reservationId;
     walletReservationFresh = !res.alreadyExisted;
-    statements.push(debitStatement(c.env.DB, user.id, res.reservationId, totals.totalPoisha, { orderId }));
+    statements.push(debitStatement(c.env.DB, user.id, res.reservationId, finalTotalPoisha, { orderId }));
   }
 
   try {
@@ -1161,6 +1295,12 @@ app.post("/", async (c) => {
       if (raced) {
         const racedOrder = await serializeOrder(c.env.DB, raced.order_id).catch(() => null);
         if (racedOrder) return c.json({ order: racedOrder, reused: true }, 200);
+      }
+    }
+    if (membershipVoucherCode) {
+      const voucherNow = await loadMembershipVoucher(c.env.DB, user.id, membershipVoucherCode).catch(() => null);
+      if (voucherNow && effectiveVoucherStatus(voucherNow, Date.now()) === "used") {
+        return c.json({ error: "voucher_already_used" }, 409);
       }
     }
     throw err;

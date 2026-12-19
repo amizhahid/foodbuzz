@@ -29,6 +29,11 @@ export default function AdminConsole() {
   const [bizDeleteFor, setBizDeleteFor] = useState<AnyRow>(null);
   const [bizConfirmName, setBizConfirmName] = useState("");
   const [rcPreviewSource, setRcPreviewSource] = useState<"draft" | "published">("draft");
+  const [membershipPlans, setMembershipPlans] = useState<AnyRow[]>([]);
+  const [membershipUsage, setMembershipUsage] = useState<AnyRow[]>([]);
+  const [membershipDrafts, setMembershipDrafts] = useState<Record<string, Record<string, string>>>({});
+  const [membershipBools, setMembershipBools] = useState<Record<string, Record<string, boolean>>>({});
+  const [membershipBusy, setMembershipBusy] = useState(false);
   const [walletQuery, setWalletQuery] = useState("");
   const [walletData, setWalletData] = useState<AnyRow>(null);
   const [walletBusy, setWalletBusy] = useState(false);
@@ -829,6 +834,209 @@ export default function AdminConsole() {
       </div>
 
       <div className="card">
+        <h3>Membership plans (FoodBuzz Plus / Pro)</h3>
+        <p className="muted">
+          Benefit configuration is server-owned: checkout recomputes every discount from these
+          values. Money fields are in taka; percentages are whole numbers (5 = 5%).
+          Merchant participation for item discounts is toggled per restaurant below (“Member discount”).
+        </p>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <button
+            className="secondary small"
+            disabled={membershipBusy}
+            onClick={() =>
+              void (async () => {
+                setMembershipBusy(true);
+                setError(null);
+                try {
+                  const res = (await api.get("/v1/admin/subscription-plans")) as AnyRow;
+                  const items: AnyRow[] = res.items ?? [];
+                  setMembershipPlans(items);
+                  const drafts: Record<string, Record<string, string>> = {};
+                  const bools: Record<string, Record<string, boolean>> = {};
+                  for (const plan of items) {
+                    const b = plan.benefits ?? {};
+                    drafts[plan.id] = {
+                      pricePoisha: String((plan.pricePoisha ?? 0) / 100),
+                      durationDays: String(plan.durationDays ?? 30),
+                      earnMultiplierX100: String(plan.earnMultiplierX100 ?? 100),
+                      restaurantDiscountPct: String(b.restaurantDiscountPct ?? 0),
+                      restaurantDiscountCapPoisha: String((b.restaurantDiscountCapPoisha ?? 0) / 100),
+                      restaurantMinOrderPoisha: String((b.restaurantMinOrderPoisha ?? 0) / 100),
+                      groceryDiscountPct: String(b.groceryDiscountPct ?? 0),
+                      groceryDiscountCapPoisha: String((b.groceryDiscountCapPoisha ?? 0) / 100),
+                      deliveryDiscountCount: String(b.deliveryDiscountCount ?? 0),
+                      deliveryDiscountCapPoisha: String((b.deliveryDiscountCapPoisha ?? 0) / 100),
+                      monthlyVoucherCount: String(b.monthlyVoucherCount ?? 0),
+                      voucherValuePoisha: String((b.voucherValuePoisha ?? 0) / 100),
+                      voucherMinOrderPoisha: String((b.voucherMinOrderPoisha ?? 0) / 100),
+                      birthdayRewardPoints: String(b.birthdayRewardPoints ?? 0),
+                    };
+                    bools[plan.id] = {
+                      prioritySupport: b.prioritySupport === true,
+                      memberDealsEnabled: b.memberDealsEnabled === true,
+                      earlyAccessEnabled: b.earlyAccessEnabled === true,
+                      freeDeliveryWaived: plan.freeDeliveryWaived === true,
+                      isActive: plan.isActive !== false,
+                    };
+                  }
+                  setMembershipDrafts(drafts);
+                  setMembershipBools(bools);
+                } catch (e) {
+                  setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
+                } finally {
+                  setMembershipBusy(false);
+                }
+              })()
+            }
+          >
+            Load membership plans
+          </button>
+          <button
+            className="secondary small"
+            disabled={membershipBusy}
+            onClick={() =>
+              void (async () => {
+                setMembershipBusy(true);
+                setError(null);
+                try {
+                  const res = (await api.get("/v1/admin/membership/usage?limit=100")) as AnyRow;
+                  setMembershipUsage(res.items ?? []);
+                } catch (e) {
+                  setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
+                } finally {
+                  setMembershipBusy(false);
+                }
+              })()
+            }
+          >
+            Load benefit usage
+          </button>
+        </div>
+        {membershipPlans.map((plan: AnyRow) => {
+          const draft = membershipDrafts[plan.id] ?? {};
+          const bools = membershipBools[plan.id] ?? {};
+          const moneyFields = new Set([
+            "pricePoisha", "restaurantDiscountCapPoisha", "restaurantMinOrderPoisha",
+            "groceryDiscountCapPoisha", "deliveryDiscountCapPoisha", "voucherValuePoisha", "voucherMinOrderPoisha",
+          ]);
+          const fields: Array<[string, string]> = [
+            ["pricePoisha", "Price (৳)"],
+            ["durationDays", "Duration (days)"],
+            ["earnMultiplierX100", "Earn multiplier ×100"],
+            ["restaurantDiscountPct", "Restaurant discount %"],
+            ["restaurantDiscountCapPoisha", "Restaurant cap (৳)"],
+            ["restaurantMinOrderPoisha", "Restaurant min order (৳)"],
+            ["groceryDiscountPct", "Grocery discount %"],
+            ["groceryDiscountCapPoisha", "Grocery cap (৳)"],
+            ["deliveryDiscountCount", "Delivery discounts / period"],
+            ["deliveryDiscountCapPoisha", "Delivery discount cap (৳)"],
+            ["monthlyVoucherCount", "Vouchers / period"],
+            ["voucherValuePoisha", "Voucher value (৳)"],
+            ["voucherMinOrderPoisha", "Voucher min order (৳)"],
+            ["birthdayRewardPoints", "Birthday reward (points)"],
+          ];
+          const boolFields: Array<[string, string]> = [
+            ["prioritySupport", "Priority support"],
+            ["memberDealsEnabled", "Member deals"],
+            ["earlyAccessEnabled", "Early access"],
+            ["freeDeliveryWaived", "Free delivery waived"],
+            ["isActive", "Plan active"],
+          ];
+          return (
+            <div key={plan.id} style={{ marginTop: 16, borderTop: "1px solid #eadfcf", paddingTop: 12 }}>
+              <strong>{plan.name}</strong> <span className="muted">({plan.id})</span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 8 }}>
+                {fields.map(([key, label]) => (
+                  <label key={key} style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+                    {label}
+                    <input
+                      value={draft[key] ?? ""}
+                      inputMode="decimal"
+                      style={{ width: 130 }}
+                      onChange={(e) =>
+                        setMembershipDrafts((prev) => ({
+                          ...prev,
+                          [plan.id]: { ...(prev[plan.id] ?? {}), [key]: e.target.value },
+                        }))
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 8 }}>
+                {boolFields.map(([key, label]) => (
+                  <label key={key} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={bools[key] === true}
+                      onChange={(e) =>
+                        setMembershipBools((prev) => ({
+                          ...prev,
+                          [plan.id]: { ...(prev[plan.id] ?? {}), [key]: e.target.checked },
+                        }))
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              <button
+                className="secondary small"
+                style={{ marginTop: 10 }}
+                disabled={membershipBusy}
+                onClick={() =>
+                  void (async () => {
+                    setMembershipBusy(true);
+                    setError(null);
+                    try {
+                      const payload: Record<string, unknown> = {};
+                      for (const [key] of fields) {
+                        const raw = draft[key] ?? "";
+                        const num = moneyFields.has(key) ? Math.round(Number.parseFloat(raw) * 100) : Number.parseInt(raw, 10);
+                        if (!Number.isFinite(num)) throw new Error(`invalid_${key}`);
+                        payload[key] = num;
+                      }
+                      for (const [key] of boolFields) payload[key] = bools[key] === true;
+                      await api.patch(`/v1/admin/subscription-plans/${plan.id}`, payload);
+                      setSuccess(`${plan.name} updated.`);
+                    } catch (e) {
+                      setError(friendlyError(e instanceof Error ? e.message : "save_failed"));
+                    } finally {
+                      setMembershipBusy(false);
+                    }
+                  })()
+                }
+              >
+                Save {plan.name}
+              </button>
+            </div>
+          );
+        })}
+        {membershipUsage.length > 0 && (
+          <div style={{ marginTop: 16 }}>
+            <strong>Recent benefit usage</strong>
+            <div className="table-scroll"><table>
+              <thead><tr><th>Kind</th><th>Customer</th><th>Plan</th><th>Discount</th><th>Points</th><th>Status</th><th>When</th></tr></thead>
+              <tbody>
+                {membershipUsage.map((u: AnyRow) => (
+                  <tr key={u.id}>
+                    <td>{u.kind}</td>
+                    <td>{u.user_email ?? u.user_id}</td>
+                    <td>{u.plan_id}</td>
+                    <td>{formatTaka(u.discount_poisha ?? 0)}</td>
+                    <td>{u.points ?? 0}</td>
+                    <td><span className="pill neutral">{u.status}</span></td>
+                    <td>{formatTime(u.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
         <h3>Restaurants</h3>
         <div className="table-scroll"><table>
           <thead>
@@ -888,6 +1096,12 @@ export default function AdminConsole() {
                       onClick={() => void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}`, { isOpen: !r.isOpen }))}
                     >
                       {r.isOpen ? "Close" : "Open"}
+                    </button>
+                    <button
+                      className="secondary small"
+                      onClick={() => void act(r.id, () => api.patch(`/v1/admin/restaurants/${r.id}/member-discount`, { enabled: r.memberDiscountEnabled !== true }))}
+                    >
+                      Member discount: {r.memberDiscountEnabled ? "On" : "Off"}
                     </button>
                   </div>
                 </td>

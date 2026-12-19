@@ -34,23 +34,42 @@ export function isValidIdempotencyKey(key: unknown): key is string {
 }
 
 /** Active subscription multiplier for a user at [now] (100 = no plan / 1x). */
-export async function activeSubscriptionMultiplierX100(
+async function activeSubscriptionForEarn(
   db: D1Database,
   userId: string,
-  now: number = Date.now(),
-): Promise<number> {
+  now: number,
+): Promise<{ mult: number; subscriptionId: string | null }> {
   const row = await db
     .prepare(
-      `SELECT p.earn_multiplier_x100 AS mult
+      `SELECT s.id AS subscription_id, p.earn_multiplier_x100 AS mult
        FROM user_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
        WHERE s.user_id = ? AND s.status = 'active' AND s.starts_at <= ? AND s.ends_at > ?
        ORDER BY s.ends_at DESC LIMIT 1`,
     )
     .bind(userId, now, now)
-    .first<{ mult: number }>()
+    .first<{ mult: number; subscription_id: string }>()
     .catch(() => null);
   const mult = row?.mult;
-  return typeof mult === "number" && mult >= 100 && mult <= 1000 ? mult : 100;
+  if (typeof mult !== "number" || mult < 100 || mult > 1000) return { mult: 100, subscriptionId: null };
+  return { mult, subscriptionId: row?.subscription_id ?? null };
+}
+
+export async function activeSubscriptionMultiplierX100(
+  db: D1Database,
+  userId: string,
+  now: number = Date.now(),
+): Promise<number> {
+  return (await activeSubscriptionForEarn(db, userId, now)).mult;
+}
+
+/** Active subscription id at earn time (recorded on the ledger row so the
+ *  applied multiplier is auditable via the plan join; Test 25). */
+export async function activeSubscriptionId(
+  db: D1Database,
+  userId: string,
+  now: number = Date.now(),
+): Promise<string | null> {
+  return (await activeSubscriptionForEarn(db, userId, now)).subscriptionId;
 }
 
 /** Snapshot the multiplier at the delivery transition and persist the result on the order. */
@@ -70,16 +89,16 @@ export async function loyaltyPointsForDelivery(
  */
 export function loyaltyEarnStatement(
   db: D1Database,
-  input: { userId: string; points: number; sourceKey: string; orderId?: string | null; parentOrderId?: string | null; now?: number },
+  input: { userId: string; points: number; sourceKey: string; orderId?: string | null; parentOrderId?: string | null; subscriptionId?: string | null; now?: number },
 ): D1PreparedStatement | null {
   if (!Number.isInteger(input.points) || input.points <= 0) return null;
   return db.prepare(
     `INSERT OR IGNORE INTO loyalty_ledger
-       (id, user_id, kind, points, source_key, order_id, parent_order_id, created_at)
-     VALUES (?, ?, 'earn', ?, ?, ?, ?, ?)`,
+       (id, user_id, kind, points, source_key, order_id, parent_order_id, subscription_id, created_at)
+     VALUES (?, ?, 'earn', ?, ?, ?, ?, ?, ?)`,
   ).bind(
     randomId(), input.userId, input.points, input.sourceKey,
-    input.orderId ?? null, input.parentOrderId ?? null, input.now ?? Date.now(),
+    input.orderId ?? null, input.parentOrderId ?? null, input.subscriptionId ?? null, input.now ?? Date.now(),
   );
 }
 
@@ -88,8 +107,10 @@ export async function loyaltyEarnStatementForDelivery(
   db: D1Database,
   input: { userId: string; totalPoisha: number; sourceKey: string; orderId?: string | null; parentOrderId?: string | null; now?: number },
 ): Promise<D1PreparedStatement | null> {
-  const points = await loyaltyPointsForDelivery(db, input);
-  return loyaltyEarnStatement(db, { ...input, points, now: input.now ?? Date.now() });
+  const now = input.now ?? Date.now();
+  const { mult, subscriptionId } = await activeSubscriptionForEarn(db, input.userId, now);
+  const points = earnPointsFor(input.totalPoisha, mult);
+  return loyaltyEarnStatement(db, { ...input, points, subscriptionId, now });
 }
 
 export const earnSourceKeyForOrder = (orderId: string): string => `earn:order:${orderId}`;

@@ -68,6 +68,17 @@ internal fun loyaltyHistoryLabel(kind: String): String = when (kind) {
 internal fun loyaltyHistoryPointsText(points: Int): String =
     if (points >= 0) "+$points pts" else "−${-points} pts"
 
+/** Delivery-discount allowance text, e.g. "1 of 3 used this period". */
+internal fun membershipDeliveryUsesText(used: Int, total: Int): String = "$used of $total used this period"
+
+/** Display label for a server-effective membership voucher status. */
+internal fun membershipVoucherStatusLabel(status: String): String = when (status) {
+    "available" -> "Available"
+    "used" -> "Used"
+    "expired" -> "Expired"
+    else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
 /** Wallet-funded subscription errors need subscription-specific wording:
  *  there is no alternate payment method for a plan purchase. */
 internal fun loyaltySubscribeError(code: String): String = when (code) {
@@ -304,6 +315,15 @@ internal fun RewardsContent(
                         fontSize = 13.5.sp,
                         color = Color(0xFF756B78),
                     )
+                    me.subscription?.let { sub ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "• Your ${sub.planName} membership is earning ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points on every delivery.",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF780020),
+                        )
+                    }
                     walletAvailablePoisha?.let { available ->
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {

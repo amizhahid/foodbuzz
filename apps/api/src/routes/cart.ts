@@ -114,6 +114,8 @@ export interface CartBusiness {
   name: string;
   deliveryMode: string;
   businessType: string;
+  /** Admin opt-in for membership item discounts (Test 25). */
+  memberDiscountEnabled: boolean;
   logoImageId: string | null;
   imageUrl: string | null;
   addressText: string | null;
@@ -203,11 +205,11 @@ export async function loadCartState(db: D1Database, userId: string): Promise<Car
   const bizRows = bizIds.length
     ? await db
         .prepare(
-          `SELECT id, name, delivery_mode, business_type, logo_image_id, image_url, address_text, lat, lng
+          `SELECT id, name, delivery_mode, business_type, logo_image_id, image_url, address_text, lat, lng, member_discount_enabled
            FROM restaurants WHERE id IN (${bizIds.map(() => "?").join(",")})`,
         )
         .bind(...bizIds)
-        .all<{ id: string; name: string; delivery_mode: string; business_type: string | null; logo_image_id: string | null; image_url: string | null; address_text: string | null; lat: number | null; lng: number | null }>()
+        .all<{ id: string; name: string; delivery_mode: string; business_type: string | null; logo_image_id: string | null; image_url: string | null; address_text: string | null; lat: number | null; lng: number | null; member_discount_enabled: number | null }>()
     : null;
   const bizById = new Map((bizRows?.results ?? []).map((b) => [b.id, b]));
   const businesses: CartBusiness[] = bizIds.map((id) => {
@@ -218,6 +220,7 @@ export async function loadCartState(db: D1Database, userId: string): Promise<Car
       name: meta?.name ?? "Store",
       deliveryMode: meta?.delivery_mode ?? "both",
       businessType: meta?.business_type === "grocery" ? "grocery" : "restaurant",
+      memberDiscountEnabled: meta?.member_discount_enabled === 1,
       logoImageId: meta?.logo_image_id ?? null,
       imageUrl: meta?.image_url ?? null,
       addressText: meta?.address_text ?? null,

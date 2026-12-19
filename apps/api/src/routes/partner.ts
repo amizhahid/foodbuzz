@@ -17,6 +17,7 @@ import { pushInBackground, sendPushToUser } from "../lib/push";
 import { purgePublicCaches } from "../lib/cache";
 import { busyBoostMinutes, busyRemainingMinutes, effectiveEtaMinutes, isBusy, parseBusyModeBody, prepTimeWithBusyBoost } from "../lib/busy";
 import {
+  activeSubscriptionId,
   deliveredEventKeyForOrder,
   deliveredEventStatement,
   earnSourceKeyForOrder,
@@ -909,6 +910,7 @@ app.post("/orders/:id/transition", async (c) => {
       points: deliveryPoints,
       sourceKey: earnSourceKeyForOrder(orderId),
       orderId,
+      subscriptionId: await activeSubscriptionId(c.env.DB, String(order.user_id), now),
       now,
     });
     if (earnStmt) statements.push(earnStmt);

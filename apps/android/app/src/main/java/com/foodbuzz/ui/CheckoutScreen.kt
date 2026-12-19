@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -146,6 +147,10 @@ fun CheckoutScreen(
     var config by remember { mutableStateOf<PaymentConfig?>(null) }
     var quote by remember { mutableStateOf<Quote?>(null) }
     var quoteError by remember { mutableStateOf<String?>(null) }
+    // Membership voucher typed at checkout (Test 25): applied explicitly so
+    // the quote preview (and the placed order) use the server-validated code.
+    var voucherCodeText by remember { mutableStateOf("") }
+    var appliedVoucherCode by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     // One submission guard per checkout composition: synchronous
@@ -199,6 +204,7 @@ fun CheckoutScreen(
                     addressId = addrId,
                     lat = if (wasNewAddress && addrId != null) null else lat,
                     lng = if (wasNewAddress && addrId != null) null else lng,
+                    membershipVoucherCode = appliedVoucherCode,
                 )
             } catch (e: ApiException) {
                 quote = null
@@ -315,6 +321,7 @@ fun CheckoutScreen(
                             instructions = instructions.ifBlank { null },
                             idempotencyKey = checkoutGuard.idempotencyKey,
                             scheduledAt = scheduledAtMs,
+                            membershipVoucherCode = appliedVoucherCode,
                         )
                         checkoutGuard.onSuccess()
                         onOrderPlaced(order.id)
@@ -548,6 +555,33 @@ fun CheckoutScreen(
         ) { paymentMethod = it }
 
         Spacer(Modifier.height(16.dp))
+        // Membership voucher (Test 25): applying re-quotes server-side so the
+        // summary shows the exact voucher discount before confirmation.
+        // A voucher replaces any promo code on the order (server-enforced).
+        Column {
+            Text("Membership voucher code (optional)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = voucherCodeText,
+                    onValueChange = { voucherCodeText = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("e.g. FBPLUS-XXXXXXXXXX") },
+                    singleLine = true,
+                )
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = {
+                    appliedVoucherCode = voucherCodeText.trim().uppercase().ifBlank { null }
+                    refreshQuote()
+                }) {
+                    Text("Apply", fontWeight = FontWeight.Bold, color = Maroon)
+                }
+            }
+            appliedVoucherCode?.let { code ->
+                Text("Voucher applied: $code", fontSize = 12.5.sp, color = Color(0xFF15803D))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("Order summary", fontWeight = FontWeight.Bold)
@@ -559,7 +593,25 @@ fun CheckoutScreen(
                 val q = quote
                 if (q != null) {
                     SummaryRow("Delivery fee", formatTaka(q.deliveryFeePoisha))
-                    if (q.discountPoisha > c?.discountPoisha.toIntOrZero()) {
+                    val preview = q.membershipPreview
+                    if (preview != null) {
+                        val membershipItemTotal =
+                            preview.restaurantDiscountPoisha + preview.groceryDiscountPoisha + preview.voucherDiscountPoisha
+                        val promoPart = q.discountPoisha - membershipItemTotal - preview.deliveryDiscountPoisha
+                        if (promoPart > c?.discountPoisha.toIntOrZero()) {
+                            SummaryRow("Promo (incl. free delivery)", "-${formatTaka(promoPart)}")
+                        }
+                        val membershipItemDiscount = preview.restaurantDiscountPoisha + preview.groceryDiscountPoisha
+                        if (membershipItemDiscount > 0) {
+                            SummaryRow("${preview.planName} discount", "-${formatTaka(membershipItemDiscount)}")
+                        }
+                        if (preview.voucherDiscountPoisha > 0) {
+                            SummaryRow("Member voucher", "-${formatTaka(preview.voucherDiscountPoisha)}")
+                        }
+                        if (preview.deliveryDiscountPoisha > 0) {
+                            SummaryRow("Membership delivery discount", "-${formatTaka(preview.deliveryDiscountPoisha)}")
+                        }
+                    } else if (q.discountPoisha > c?.discountPoisha.toIntOrZero()) {
                         SummaryRow("Promo (incl. free delivery)", "-${formatTaka(q.discountPoisha)}")
                     }
                     SummaryRow("Distance", "${q.distanceKm} km")

@@ -11,6 +11,7 @@ import { loadParentOrder, recomputeParentStatus, serializeOrder, serializeParent
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import {
   deliveredEventKeyForOrder,
+  activeSubscriptionId,
   deliveredEventKeyForParent,
   deliveredEventStatement,
   earnSourceKeyForOrder,
@@ -383,6 +384,7 @@ app.post("/orders/:id/transition", async (c) => {
         points: earnedPointsP,
         sourceKey: earnSourceKeyForParent(parentRow.id),
         parentOrderId: parentRow.id,
+        subscriptionId: await activeSubscriptionId(c.env.DB, parentRow.user_id, pNow),
         now: pNow,
       });
       if (earnStmtP) stmtsP.push(earnStmtP);
@@ -564,6 +566,7 @@ app.post("/orders/:id/transition", async (c) => {
       points: deliveryPoints,
       sourceKey: earnSourceKeyForOrder(orderId),
       orderId,
+      subscriptionId: await activeSubscriptionId(c.env.DB, String(order.user_id), now),
       now,
     });
     if (earnStmt) statements.push(earnStmt);
