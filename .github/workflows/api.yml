@@ -50,7 +50,7 @@ jobs:
       - name: Checkout approved staging baseline
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: e6d97d3aea34742edd1a368cc9b635ba655e3a58
+          ref: 523a71e2700c06ed1a5939ff8f1ede724acf9970
           fetch-depth: 0
           persist-credentials: true
 
@@ -58,9 +58,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin +refs/heads/orch/ai1-full-remediation:refs/remotes/origin/orch/ai1-full-remediation
-          git merge-base --is-ancestor e6d97d3aea34742edd1a368cc9b635ba655e3a58 refs/remotes/origin/orch/ai1-full-remediation
-          test "$(git rev-parse HEAD)" = "e6d97d3aea34742edd1a368cc9b635ba655e3a58"
+          git fetch --no-tags origin +refs/heads/fix/test22-source-integration:refs/remotes/origin/fix/test22-source-integration
+          git merge-base --is-ancestor 523a71e2700c06ed1a5939ff8f1ede724acf9970 refs/remotes/origin/fix/test22-source-integration
+          test "$(git rev-parse HEAD)" = "523a71e2700c06ed1a5939ff8f1ede724acf9970"
           echo "Approved commit and branch ancestry verified."
 
       - name: Verify Cloudflare account, staging Worker and staging D1 (read-only)
@@ -161,6 +161,19 @@ jobs:
           else
             echo "MIGRATIONS_ALREADY_APPLIED=false" >> "$GITHUB_ENV"
           fi
+          python3 - "$migration_output" >> "$GITHUB_ENV" <<'PY'
+          import re, sys
+          text = sys.argv[1]
+          marker = "Migrations to be applied:"
+          if "No migrations to apply!" in text:
+              sys.exit(0)
+          if marker not in text:
+              raise SystemExit("Wrangler migration state is unrecognized; refusing to continue.")
+          section = text.split(marker, 1)[1].split("Migrations already applied:", 1)[0]
+          found = set(re.findall(r"\b(00\d\d_[a-z0-9_]+\.sql)\b", section))
+          only_0033 = found == {"0033_membership_benefits.sql"}
+          print("MIGRATIONS_ONLY_0033=true" if only_0033 else "MIGRATIONS_ONLY_0033=false")
+          PY
           npx wrangler d1 time-travel info foodbuzz-db-staging --env staging
 
       - name: Audit staging secret names only (read-only)
@@ -229,9 +242,9 @@ jobs:
           PY
           }
 
-          # The six pending migrations 0027-0032 require only the pre-existing
+          # The seven pending migrations 0027-0033 require only the pre-existing
           # core tables. Later migration-created tables must be absent, not required.
-          inventory_sql="SELECT type, name FROM sqlite_master WHERE (type='table' AND name IN ('users','restaurants','orders','parent_orders','wallet_ledger','order_messages','loyalty_ledger','subscription_plans','user_subscriptions','loyalty_backfill_cursors')) OR (type IN ('index','trigger') AND name IN ('idx_order_messages_order','idx_order_messages_parent','idx_order_messages_client_order','idx_order_messages_client_parent','idx_loyalty_source','idx_loyalty_user_created','idx_loyalty_order','idx_loyalty_parent','idx_subscription_purchase_key','idx_user_subscriptions_user_status','idx_orders_loyalty_recovery','idx_parent_orders_loyalty_recovery','idx_user_one_active_subscription','wallet_ledger_debit_requires_active_reservation','wallet_ledger_release_requires_open_reservation','user_subscription_requires_wallet_debit')) ORDER BY type,name;"
+          inventory_sql="SELECT type, name FROM sqlite_master WHERE (type='table' AND name IN ('users','restaurants','orders','parent_orders','wallet_ledger','order_messages','loyalty_ledger','subscription_plans','user_subscriptions','loyalty_backfill_cursors','membership_vouchers','membership_benefit_usage')) OR (type IN ('index','trigger') AND name IN ('idx_order_messages_order','idx_order_messages_parent','idx_order_messages_client_order','idx_order_messages_client_parent','idx_loyalty_source','idx_loyalty_user_created','idx_loyalty_order','idx_loyalty_parent','idx_subscription_purchase_key','idx_user_subscriptions_user_status','idx_orders_loyalty_recovery','idx_parent_orders_loyalty_recovery','idx_user_one_active_subscription','wallet_ledger_debit_requires_active_reservation','wallet_ledger_release_requires_open_reservation','user_subscription_requires_wallet_debit','idx_member_voucher_grant','idx_member_voucher_user_status','idx_benefit_delivery_slot','idx_benefit_voucher','idx_benefit_period','idx_benefit_idempotency','idx_benefit_user_created','idx_benefit_subscription_kind')) ORDER BY type,name;"
           query "$inventory_sql" /tmp/staging-inventory.json
 
           python3 - /tmp/staging-inventory.json <<'PY'
@@ -241,10 +254,14 @@ jobs:
           found={(row.get("type"),row.get("name")) for row in rows}
           required={("table",name) for name in ("users","restaurants","orders","parent_orders","wallet_ledger")}
           missing=sorted(required-found)
-          created={("table",name) for name in ("order_messages","loyalty_ledger","subscription_plans","user_subscriptions","loyalty_backfill_cursors")}
-          created |= {("index",name) for name in ("idx_order_messages_order","idx_order_messages_parent","idx_order_messages_client_order","idx_order_messages_client_parent","idx_loyalty_source","idx_loyalty_user_created","idx_loyalty_order","idx_loyalty_parent","idx_subscription_purchase_key","idx_user_subscriptions_user_status","idx_orders_loyalty_recovery","idx_parent_orders_loyalty_recovery","idx_user_one_active_subscription")}
-          created |= {("trigger",name) for name in ("wallet_ledger_debit_requires_active_reservation","wallet_ledger_release_requires_open_reservation","user_subscription_requires_wallet_debit")}
+          old_created={("table",name) for name in ("order_messages","loyalty_ledger","subscription_plans","user_subscriptions","loyalty_backfill_cursors")}
+          old_created |= {("index",name) for name in ("idx_order_messages_order","idx_order_messages_parent","idx_order_messages_client_order","idx_order_messages_client_parent","idx_loyalty_source","idx_loyalty_user_created","idx_loyalty_order","idx_loyalty_parent","idx_subscription_purchase_key","idx_user_subscriptions_user_status","idx_orders_loyalty_recovery","idx_parent_orders_loyalty_recovery","idx_user_one_active_subscription")}
+          old_created |= {("trigger",name) for name in ("wallet_ledger_debit_requires_active_reservation","wallet_ledger_release_requires_open_reservation","user_subscription_requires_wallet_debit")}
+          new_created={("table",name) for name in ("membership_vouchers","membership_benefit_usage")}
+          new_created |= {("index",name) for name in ("idx_member_voucher_grant","idx_member_voucher_user_status","idx_benefit_delivery_slot","idx_benefit_voucher","idx_benefit_period","idx_benefit_idempotency","idx_benefit_user_created","idx_benefit_subscription_kind")}
+          created = old_created | new_created
           already_applied = __import__("os").environ.get("MIGRATIONS_ALREADY_APPLIED") == "true"
+          only_0033 = __import__("os").environ.get("MIGRATIONS_ONLY_0033") == "true"
           print("Core prerequisite tables:", ", ".join(sorted(name for typ,name in found if typ=="table" and (typ,name) in required)))
           if missing:
               raise SystemExit("Missing pre-existing core tables: "+", ".join(name for typ,name in missing))
@@ -252,16 +269,24 @@ jobs:
               absent=sorted(created-found)
               if absent:
                   raise SystemExit("Migration ledger says applied but schema objects are missing: "+", ".join(f"{typ}:{name}" for typ,name in absent))
-              print("All expected objects from migrations 0027-0032 are present.")
+              print("All expected objects through migration 0033 are present.")
+          elif only_0033:
+              missing_old=sorted(old_created-found)
+              if missing_old:
+                  raise SystemExit("Ledger says only 0033 pending but earlier migration objects are missing: "+", ".join(f"{typ}:{name}" for typ,name in missing_old))
+              conflicts_new=sorted(new_created & found)
+              if conflicts_new:
+                  raise SystemExit("Objects from pending migration 0033 already exist (possible partial application): "+", ".join(f"{typ}:{name}" for typ,name in conflicts_new))
+              print("Previous migrations applied; migration 0033 objects correctly absent.")
           else:
               conflicts=sorted(created & found)
               if conflicts:
                   raise SystemExit("Objects from pending migrations already exist (possible partial application): "+", ".join(f"{typ}:{name}" for typ,name in conflicts))
-              print("No partial objects from migrations 0027-0032 detected.")
+              print("No partial objects from migrations 0027-0033 detected.")
           PY
 
           # Check core columns required by the pending SQL and reject partial
-          # application of ALTER TABLE additions from 0027 and 0031.
+          # application of ALTER TABLE additions from 0027, 0031 and 0033.
           columns_sql="WITH required(table_name,column_name) AS (VALUES
             ('restaurants','id'),('orders','id'),('orders','user_id'),('orders','status'),('orders','parent_order_id'),
             ('parent_orders','id'),('parent_orders','user_id'),('parent_orders','status'),
@@ -270,40 +295,57 @@ jobs:
           ), present AS (
             SELECT m.name AS table_name,p.name AS column_name
             FROM sqlite_master m, pragma_table_info(m.name) p
-            WHERE m.type='table' AND m.name IN ('restaurants','orders','parent_orders','users','wallet_ledger')
+            WHERE m.type='table' AND m.name IN ('restaurants','orders','parent_orders','users','wallet_ledger','subscription_plans')
           ), missing AS (
             SELECT table_name || '.' || column_name AS item FROM required
             EXCEPT SELECT table_name || '.' || column_name FROM present
-          ), partial_additions AS (
+          ), old_additions AS (
             SELECT COUNT(*) AS n FROM (
               SELECT name FROM pragma_table_info('restaurants') WHERE name IN ('busy_until','busy_boost_minutes')
               UNION ALL SELECT name FROM pragma_table_info('orders') WHERE name IN ('delivered_at','loyalty_points_earned','delivered_actor_type','delivered_actor_id')
               UNION ALL SELECT name FROM pragma_table_info('parent_orders') WHERE name IN ('delivered_at','loyalty_points_earned','delivered_actor_type','delivered_actor_id')
             )
+          ), new_additions AS (
+            SELECT COUNT(*) AS n FROM (
+              SELECT name FROM pragma_table_info('subscription_plans') WHERE name IN ('restaurant_discount_pct','restaurant_discount_cap_poisha','restaurant_min_order_poisha','grocery_discount_pct','grocery_discount_cap_poisha','delivery_discount_count','delivery_discount_cap_poisha','monthly_voucher_count','voucher_value_poisha','voucher_min_order_poisha','birthday_reward_points','priority_support','member_deals_enabled','early_access_enabled')
+              UNION ALL SELECT name FROM pragma_table_info('restaurants') WHERE name IN ('member_discount_enabled')
+            )
           )
           SELECT 'missing_core_columns' AS check_name, COUNT(*) AS issue_count FROM missing
-          UNION ALL SELECT 'partial_0027_or_0031_columns', n FROM partial_additions;"
+          UNION ALL SELECT 'old_additions', n FROM old_additions
+          UNION ALL SELECT 'new_additions', n FROM new_additions;"
           query "$columns_sql" /tmp/staging-columns.json
           python3 - /tmp/staging-columns.json <<'PY'
           import json, sys
           data=json.load(open(sys.argv[1], encoding="utf-8"))
           rows=(data.get("result") or [{}])[0].get("results", [])
-          if len(rows) != 2:
+          if len(rows) != 3:
               raise SystemExit("D1 migration safety query returned an unexpected result shape.")
           import os
           already_applied=os.environ.get("MIGRATIONS_ALREADY_APPLIED") == "true"
+          only_0033=os.environ.get("MIGRATIONS_ONLY_0033") == "true"
           failures=[]
           for row in rows:
               name=row.get("check_name")
               count=int(row.get("issue_count",-1))
               print(f"{name}: {count}")
-              expected=10 if already_applied and name=="partial_0027_or_0031_columns" else 0
+              if name == "missing_core_columns":
+                  expected=0
+              elif name == "old_additions":
+                  expected=10 if (already_applied or only_0033) else 0
+              else:
+                  expected=15 if already_applied else 0
               if count != expected:
                   failures.append(f"{name} (expected {expected}, got {count})")
           if failures:
               raise SystemExit("Migration preflight failed: "+", ".join(failures))
-          state="fully applied" if already_applied else "ready for pending migrations"
-          print("Preflight confirms the core schema is "+state+" for migrations 0027-0032.")
+          if already_applied:
+              state="fully applied through 0033"
+          elif only_0033:
+              state="previous migrations applied, 0033 pending"
+          else:
+              state="ready for pending migrations 0027-0033"
+          print("Preflight confirms the core schema is "+state+".")
           PY
 
   apply-staging:
@@ -318,14 +360,14 @@ jobs:
       - name: Checkout approved staging baseline
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: e6d97d3aea34742edd1a368cc9b635ba655e3a58
+          ref: 523a71e2700c06ed1a5939ff8f1ede724acf9970
           fetch-depth: 0
 
       - name: Verify immutable staging-only deployment configuration
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "e6d97d3aea34742edd1a368cc9b635ba655e3a58"
+          test "$(git rev-parse HEAD)" = "523a71e2700c06ed1a5939ff8f1ede724acf9970"
           grep -Fq 'name = "foodbuzz-api-staging"' apps/api/wrangler.toml
           grep -Fq 'database_name = "foodbuzz-db-staging"' apps/api/wrangler.toml
           grep -Fq 'database_id = "24c0ac24-ac14-4427-8fbe-d760d006fe50"' apps/api/wrangler.toml
@@ -375,27 +417,32 @@ jobs:
           import re, sys
           text=sys.argv[1]
           marker="Migrations to be applied:"
-          expected={
+          full={
             "0027_restaurant_busy_mode.sql",
             "0028_order_messages.sql",
             "0029_loyalty_subscriptions.sql",
             "0030_wallet_reservation_guards.sql",
             "0031_loyalty_delivery_intents.sql",
             "0032_single_active_subscription.sql",
+            "0033_membership_benefits.sql",
           }
+          only0033={"0033_membership_benefits.sql"}
           if "No migrations to apply!" in text:
               found=set()
           elif marker in text:
               section=text.split(marker,1)[1].split("Migrations already applied:",1)[0]
-              found=set(re.findall(r"\b(00(?:27|28|29|30|31|32)_[a-z0-9_]+\.sql)\b",section))
+              found=set(re.findall(r"\b(00(?:27|28|29|30|31|32|33)_[a-z0-9_]+\.sql)\b",section))
           else:
               raise SystemExit("Wrangler migration state is unrecognized; refusing to continue.")
-          if found == expected:
+          if found == full:
               needed="true"
-              print("Exact six-file pending migration set verified.")
+              print("Exact seven-file pending migration set verified.")
+          elif found == only0033:
+              needed="true"
+              print("Only migration 0033 pending; previous migrations already applied.")
           elif not found:
               needed="false"
-              print("All reviewed migrations are already applied; skipping reapplication.")
+              print("All reviewed migrations through 0033 are already applied; skipping reapplication.")
           else:
               raise SystemExit("Unexpected partial pending migration set: "+", ".join(sorted(found)))
           print("apply_needed="+needed)
