@@ -795,6 +795,7 @@ private fun CustomerShell(
             is CustomerScreen.Checkout -> CustomerScreen.Cart
             is CustomerScreen.Orders -> CustomerScreen.Home
             is CustomerScreen.OrderDetail -> CustomerScreen.Orders
+            is CustomerScreen.Favourites -> CustomerScreen.Account
             else -> CustomerScreen.Home
         }
     }
