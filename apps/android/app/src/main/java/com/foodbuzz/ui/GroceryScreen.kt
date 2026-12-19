@@ -92,7 +92,7 @@ fun GroceryScreen(
     var groceryCuisine by remember { mutableStateOf<String?>(null) }
     var busyItemId by remember { mutableStateOf<String?>(null) }
     var addedNote by remember { mutableStateOf<String?>(null) }
-    var favoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val favorites = LocalProductFavorites.current
     val scope = rememberCoroutineScope()
     // Pull-to-refresh (same pattern as the Food homepage): separate from the
     // initial `loading` flag so refreshing never hides existing content.
@@ -100,15 +100,6 @@ fun GroceryScreen(
     var refreshError by remember { mutableStateOf<String?>(null) }
     val ptrState = rememberPullToRefreshState()
 
-    var savingFavorite by remember { mutableStateOf(false) }
-    LaunchedEffect(isActive, savingFavorite) {
-        if (isActive && !savingFavorite) {
-            try {
-                favoriteIds = ApiClient.fetchUnifiedFavorites().grocery.map { it.id }.toSet()
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { addedNote = "Couldn't refresh favourites" }
-        }
-    }
 
     /**
      * Grocery data load. With [isRefresh] = false this is the initial/category
@@ -504,20 +495,11 @@ fun GroceryScreen(
                                                 )
                                             }
                                             Text(
-                                                if (item.id in favoriteIds) "♥ Saved" else "♡ Save to favourites",
+                                                if (item.id in favorites.ids) "♥ Saved" else "♡ Save to favourites",
                                                 color = Maroon,
                                                 fontSize = 11.sp,
-                                                modifier = Modifier.fillMaxWidth().clickable(enabled = !savingFavorite) {
-                                                    savingFavorite = true
-                                                    scope.launch {
-                                                        try {
-                                                            if (item.id in favoriteIds) ApiClient.removeProductFavorite("grocery",item.id)
-                                                            else ApiClient.addProductFavorite("grocery",item.id)
-                                                            favoriteIds = if (item.id in favoriteIds) favoriteIds-item.id else favoriteIds+item.id
-                                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                                                        catch(e:Exception) { addedNote=e.message ?: "Couldn't update favourite" }
-                                                        finally { savingFavorite = false }
-                                                    }
+                                                modifier = Modifier.fillMaxWidth().clickable {
+                                                    favorites.toggle("grocery", item.id)
                                                 }.padding(top=7.dp),
                                             )
                                             }

@@ -169,8 +169,8 @@ fun RestaurantScreen(
         cartState?.items?.filter { it.isPlainLine() }?.associateBy { it.menuItemId } ?: emptyMap()
     }
     var isFavourite by remember { mutableStateOf(false) }
-    var favoriteFoodIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var savingFavorite by remember { mutableStateOf(false) }
+    val favorites = LocalProductFavorites.current
+    val favoriteFoodIds = favorites.ids
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
     var restaurantCoupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -253,18 +253,8 @@ fun RestaurantScreen(
     }
 
     fun toggleFoodFavorite(item: MenuItem) {
-        if (savingFavorite) return
-        savingFavorite = true
         val type = if (menu?.restaurant?.businessType == "grocery") "grocery" else "food"
-        scope.launch {
-            try {
-                if (item.id in favoriteFoodIds) ApiClient.removeProductFavorite(type, item.id)
-                else ApiClient.addProductFavorite(type, item.id)
-                favoriteFoodIds = if (item.id in favoriteFoodIds) favoriteFoodIds - item.id else favoriteFoodIds + item.id
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { status = e.message ?: "Couldn't update favourite" }
-            finally { savingFavorite = false }
-        }
+        favorites.toggle(type, item.id)
     }
 
     fun toggleFavourite() {
@@ -321,15 +311,11 @@ fun RestaurantScreen(
         }
     }
 
-    LaunchedEffect(restaurantId, savingFavorite) {
-        if (!savingFavorite) {
-            try {
-                val saved = ApiClient.fetchUnifiedFavorites()
-                isFavourite = saved.restaurants.any { it.id == restaurantId }
-                favoriteFoodIds = (saved.food + saved.grocery).map { it.id }.toSet()
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { status = "Couldn't refresh favourites" }
-        }
+    LaunchedEffect(restaurantId) {
+        try {
+            isFavourite = ApiClient.fetchFavourites().any { it.id == restaurantId }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { status = "Couldn't refresh favourites" }
     }
 
     val headerCollapse = rememberHeaderCollapseProgress(listState)
@@ -1108,7 +1094,23 @@ internal fun MenuAddControl(
                 maxLines = 1,
             )
         }
-    } else if (cartQty > 0) {
+    } else {
+        ProductCartControl(cartQty, onAdd, onIncrement, onDecrement)
+    }
+}
+
+@Composable
+internal fun ProductCartControl(
+    cartQty: Int,
+    onAdd: () -> Unit,
+    onIncrement: () -> Unit,
+    onDecrement: () -> Unit,
+    enabled: Boolean = true,
+    loading: Boolean = false,
+    label: String = "Add +",
+) {
+    val interactive = enabled && !loading
+    if (cartQty > 0) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
@@ -1116,7 +1118,7 @@ internal fun MenuAddControl(
                     .clip(CircleShape)
                     .border(1.dp, Color(0xFFE9E0D4), CircleShape)
                     .background(Color.White)
-                    .clickable { onDecrement() },
+                    .clickable(enabled = interactive) { onDecrement() },
                 contentAlignment = Alignment.Center,
             ) {
                 Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -1127,7 +1129,7 @@ internal fun MenuAddControl(
                     .size(30.dp)
                     .clip(CircleShape)
                     .background(BrandGold)
-                    .clickable { onIncrement() },
+                    .clickable(enabled = interactive) { onIncrement() },
                 contentAlignment = Alignment.Center,
             ) {
                 Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
@@ -1137,11 +1139,11 @@ internal fun MenuAddControl(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
-                .background(BrandGold)
-                .clickable { onAdd() }
+                .background(if (interactive) BrandGold else BrandGold.copy(alpha = 0.55f))
+                .clickable(enabled = interactive) { onAdd() }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
-            Text("Add +", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), maxLines = 1)
+            Text(if (loading) "Loading…" else label, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), maxLines = 1)
         }
     }
 }
