@@ -68,6 +68,7 @@ fun CartScreen(
     onOpenAccount: (() -> Unit)? = null,
     onOpenRestaurant: ((String, String) -> Unit)? = null,
     isActive: Boolean = true,
+    cartRefreshTick: Int = 0,
 ) {
     var cart by remember { mutableStateOf<CartState?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -132,7 +133,7 @@ fun CartScreen(
 
     // Load on first entry and refresh (without blanking content) whenever
     // the preserved Cart becomes active again.
-    LaunchedEffect(isActive) {
+    LaunchedEffect(isActive, cartRefreshTick) {
         if (isActive) reload()
     }
 

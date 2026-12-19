@@ -291,26 +291,21 @@ app.post("/items", async (c) => {
   const modifiersJson = JSON.stringify(snapshot);
   const now = Date.now();
 
-  const existing = await c.env.DB.prepare(
-    "SELECT id, qty FROM cart_items WHERE cart_id = ? AND menu_item_id = ? AND modifiers_json = ? AND IFNULL(note,'') = IFNULL(?, '')",
+  // A single atomic UPSERT prevents concurrent taps from both reading the
+  // same old quantity and overwriting one another. Migration 0036 adds the
+  // matching unique identity index (including normalized note/modifiers).
+  const changed = await c.env.DB.prepare(
+    `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET
+       qty = cart_items.qty + excluded.qty,
+       unit_price_poisha = excluded.unit_price_poisha
+     WHERE cart_items.qty + excluded.qty <= 20
+     RETURNING id`,
   )
-    .bind(cart.id, menuItemId, modifiersJson, note)
-    .first<{ id: string; qty: number }>();
-
-  if (existing) {
-    const newQty = existing.qty + qty;
-    if (newQty > 20) return c.json({ error: "qty_limit_exceeded" }, 422);
-    await c.env.DB.prepare("UPDATE cart_items SET qty = ?, unit_price_poisha = ? WHERE id = ?")
-      .bind(newQty, unitPrice, existing.id)
-      .run();
-  } else {
-    await c.env.DB.prepare(
-      `INSERT INTO cart_items (id, cart_id, menu_item_id, qty, note, modifiers_json, unit_price_poisha, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(randomId(), cart.id, menuItemId, qty, note, modifiersJson, unitPrice, now)
-      .run();
-  }
+    .bind(randomId(), cart.id, menuItemId, qty, note, modifiersJson, unitPrice, now)
+    .first<{ id: string }>();
+  if (!changed) return c.json({ error: "qty_limit_exceeded" }, 422);
   await c.env.DB.prepare("UPDATE carts SET restaurant_id = ?, updated_at = ? WHERE id = ?")
     .bind(item.restaurant_id, now, cart.id)
     .run();
