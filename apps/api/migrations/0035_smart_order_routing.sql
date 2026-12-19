@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS order_routing_settings (
   updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS order_routing_state (
-  order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  order_id TEXT PRIMARY KEY,
   restaurant_deadline_at INTEGER NOT NULL,
   reminder_sent_at INTEGER,
   admin_alert_sent_at INTEGER,
@@ -25,7 +25,7 @@ CREATE INDEX IF NOT EXISTS idx_order_routing_state_deadline
   ON order_routing_state(restaurant_deadline_at, admin_alert_sent_at, resolved_at);
 CREATE TABLE IF NOT EXISTS order_routing_events (
   id TEXT PRIMARY KEY,
-  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  order_id TEXT NOT NULL,
   event_type TEXT NOT NULL,
   actor_type TEXT NOT NULL CHECK (actor_type IN ('system','admin','restaurant','rider')),
   actor_id TEXT,
