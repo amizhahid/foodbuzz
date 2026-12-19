@@ -770,7 +770,7 @@ private fun CustomerShell(
                     is CustomerScreen.Search -> 2
                     is CustomerScreen.Cart, is CustomerScreen.Checkout -> 3
                     is CustomerScreen.Account, is CustomerScreen.Addresses,
-                    is CustomerScreen.Orders, is CustomerScreen.OrderDetail -> 4
+                    is CustomerScreen.Orders, is CustomerScreen.OrderDetail, is CustomerScreen.Favourites -> 4
                     else -> 0
                 },
                 cartBadgeCount = cartCount,
