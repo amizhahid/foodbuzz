@@ -331,7 +331,7 @@ app.get("/favorites", async (c) => {
     type === "restaurant"
       ? Promise.resolve({ results: [] as Record<string, unknown>[] })
       : db.prepare(`SELECT mi.id,mi.name,mi.description,mi.price_poisha,mi.compare_at_poisha,mi.image_url,
-          mi.is_available,mi.stock_status,mi.is_hidden,r.id AS store_id,r.name AS store_name,
+          mi.is_available,mi.stock_status,mi.is_hidden,EXISTS(SELECT 1 FROM modifier_groups mg WHERE mg.menu_item_id=mi.id) AS has_modifiers,r.id AS store_id,r.name AS store_name,
           r.image_url AS store_image_url,r.is_open,r.business_type, mf.created_at
         FROM menu_item_favourites mf JOIN menu_items mi ON mi.id=mf.menu_item_id
         JOIN restaurants r ON r.id=mi.restaurant_id
@@ -354,7 +354,7 @@ app.get("/favorites", async (c) => {
     description:r.description ?? null,pricePoisha:r.price_poisha,
     compareAtPoisha:r.compare_at_poisha ?? null,imageUrl:image(r.image_url),
     isAvailable:r.is_available === 1 && r.stock_status !== "out_of_stock",
-    stockStatus:r.stock_status ?? "in_stock",storeId:r.store_id,storeName:r.store_name,
+    stockStatus:r.stock_status ?? "in_stock",hasModifiers:r.has_modifiers === 1,storeId:r.store_id,storeName:r.store_name,
     storeImageUrl:image(r.store_image_url),storeOpen:r.is_open === 1,
   }));
   return c.json({ restaurants, food:products.filter(p=>p.type==="food"), grocery:products.filter(p=>p.type==="grocery") });
