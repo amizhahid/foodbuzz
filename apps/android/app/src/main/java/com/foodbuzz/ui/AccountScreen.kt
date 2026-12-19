@@ -99,20 +99,7 @@ fun AccountScreen(
         runCatching { loyaltyMe = ApiClient.fetchLoyaltyMe() }
     }
     var error by remember { mutableStateOf<String?>(null) }
-    var showVouchers by remember { mutableStateOf(false) }
-    // Help / Terms / Partner each expand independently (Test 23: they
-    // previously shared one flag, so toggling one showed the other's text).
-    var showHelpCenter by remember { mutableStateOf(false) }
-    var showPartner by remember { mutableStateOf(false) }
-    var showTerms by remember { mutableStateOf(false) }
-    var copiedCode by remember { mutableStateOf<String?>(null) }
-    var verifySent by remember { mutableStateOf(false) }
-    var verifyCode by remember { mutableStateOf("") }
-    var verifyDevCode by remember { mutableStateOf<String?>(null) }
-    var verifyBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(Unit) {
         try {
@@ -126,7 +113,6 @@ fun AccountScreen(
 
     val displayName = me?.displayName?.takeIf { it.isNotBlank() }
         ?: email.substringBefore("@")
-    val initial = displayName.take(1).uppercase()
 
     val listState = rememberLazyListState()
     val headerCollapse = rememberHeaderCollapseProgress(listState)
@@ -159,9 +145,67 @@ fun AccountScreen(
             avatarName = displayName,
             collapseProgress = headerCollapse,
         )
+        AccountContent(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            email = email,
+            displayName = displayName,
+            avatarUrl = unifiedProfile?.avatarUrl,
+            me = me,
+            walletAvailable = walletAvailable,
+            loyaltyMe = loyaltyMe,
+            error = error,
+            onOpenOrders = onOpenOrders,
+            onOpenFavourites = onOpenFavourites,
+            onOpenAddresses = onOpenAddresses,
+            onLogout = onLogout,
+            onOpenWallet = onOpenWallet,
+            onOpenRewards = onOpenRewards,
+            onOpenPro = onOpenPro,
+            onOpenProfileSettings = { showProfileSettings = true },
+            onEmailVerified = { me = me?.copy(emailVerified = true) },
+        )
+    }
+}
+
+/** Stateless Account list content (screenshot-tested with fixtures). */
+@Composable
+internal fun AccountContent(
+    modifier: Modifier = Modifier,
+    email: String,
+    displayName: String,
+    avatarUrl: String?,
+    me: com.foodbuzz.data.Me?,
+    walletAvailable: Int?,
+    loyaltyMe: com.foodbuzz.data.LoyaltyMe?,
+    error: String?,
+    onOpenOrders: () -> Unit,
+    onOpenFavourites: () -> Unit,
+    onOpenAddresses: () -> Unit,
+    onLogout: () -> Unit,
+    onOpenWallet: () -> Unit,
+    onOpenRewards: () -> Unit,
+    onOpenPro: () -> Unit,
+    onOpenProfileSettings: () -> Unit,
+    onEmailVerified: () -> Unit = {},
+) {
+    var localError by remember { mutableStateOf<String?>(null) }
+    var showVouchers by remember { mutableStateOf(false) }
+    var showHelpCenter by remember { mutableStateOf(false) }
+    var showPartner by remember { mutableStateOf(false) }
+    var showTerms by remember { mutableStateOf(false) }
+    var copiedCode by remember { mutableStateOf<String?>(null) }
+    var verifySent by remember { mutableStateOf(false) }
+    var verifyCode by remember { mutableStateOf("") }
+    var verifyDevCode by remember { mutableStateOf<String?>(null) }
+    var verifyBusy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val listState = rememberLazyListState()
+    val headerCollapse = rememberHeaderCollapseProgress(listState)
     LazyColumn(
         state = listState,
-        modifier = Modifier.weight(1f).fillMaxWidth(),
+        modifier = modifier,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -173,11 +217,11 @@ fun AccountScreen(
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color.White)
                     .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(24.dp))
-                    .clickable { showProfileSettings = true }
+                    .clickable { onOpenProfileSettings() }
                     .padding(horizontal = 16.dp, vertical = 15.dp),
             ) {
                 FoodBuzzAvatar(
-                    avatarUrl = unifiedProfile?.avatarUrl,
+                    avatarUrl = avatarUrl,
                     name = displayName,
                     size = 58.dp,
                     background = Color(0xFFF5A623),
@@ -337,6 +381,115 @@ fun AccountScreen(
             }
         }
         item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FoodBuzzIcon(FoodBuzzIcons.Email, tint = Maroon, size = 20.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Email verification", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                        if (me?.emailVerified == true) {
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFDCFCE7))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text("Verified ✓", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF166534))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (me?.emailVerified == true) {
+                        Text("Your email is verified. Thanks!", fontSize = 13.sp, color = Color(0xFF77717A))
+                    } else if (!verifySent) {
+                        Text(
+                            "Optional — your account works without it. Verify to enable password resets by email code.",
+                            fontSize = 13.sp,
+                            color = Color(0xFF77717A),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
+                                .clickable(enabled = !verifyBusy) {
+                                verifyBusy = true
+                                scope.launch {
+                                    try {
+                                        verifyDevCode = ApiClient.requestEmailVerification()
+                                        verifySent = true
+                                    } catch (e: ApiException) {
+                                        localError = friendlyError(e.code)
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                                        localError = e.message ?: "Couldn't send verification code"
+                                    } finally {
+                                        verifyBusy = false
+                                    }
+                                }
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("➤", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                Spacer(Modifier.width(7.dp))
+                                Text("Send verification code", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF390014))
+                            }
+                        }
+                    } else {
+                        Text("Enter the 6-digit code sent to your email.", fontSize = 13.sp, color = Color(0xFF77717A))
+                        verifyDevCode?.let { Text("Dev mode code: $it", fontSize = 13.sp) }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = verifyCode,
+                            onValueChange = { verifyCode = it.filter(Char::isDigit).take(6) },
+                            label = { Text("Verification code") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    brush = if (verifyBusy || verifyCode.length != 6) SolidColor(Color(0xFFF3E4D8))
+                                    else Brush.horizontalGradient(listOf(BrandGold, BrandOrange)),
+                                )
+                                .clickable(enabled = !verifyBusy && verifyCode.length == 6) {
+                                verifyBusy = true
+                                scope.launch {
+                                    try {
+                                        ApiClient.verifyEmailCode(verifyCode.trim())
+                                        onEmailVerified()
+                                        verifySent = false
+                                        verifyCode = ""
+                                    } catch (e: ApiException) {
+                                        localError = friendlyError(e.code)
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                                        localError = e.message ?: "Couldn't verify email"
+                                    } finally {
+                                        verifyBusy = false
+                                    }
+                                }
+                            }
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                                Text("Verify email", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF390014))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
             Button(
                 onClick = onLogout,
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Maroon),
@@ -346,7 +499,6 @@ fun AccountScreen(
             Spacer(Modifier.height(8.dp))
             Text("FoodBuzz • Version ${com.foodbuzz.BuildConfig.VERSION_NAME}", fontSize = 11.5.sp, color = Color(0xFF9A909D), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
-    }
     }
 }
 
@@ -363,8 +515,8 @@ private fun AccountShortcut(modifier: Modifier = Modifier, iconRes: Int, label: 
     ) {
         FoodBuzzIcon(iconRes, tint = iconTint, size = 26.dp)
         Spacer(Modifier.height(6.dp))
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(subtitle, fontSize = 10.5.sp, color = Color(0xFF77717A), maxLines = 1)
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Text(subtitle, fontSize = 10.5.sp, color = Color(0xFF77717A), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -392,30 +544,15 @@ private fun AccountGeneralAction(modifier: Modifier, iconRes: Int, label: String
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         FoodBuzzIcon(iconRes, tint = Maroon, size = 21.dp)
-        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    }
-}
-
-@Composable
-private fun PerkRow(iconRes: Int, label: String, onClick: () -> Unit) {
-    Column {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.White)
-                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(16.dp))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-        ) {
-            Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.Center) {
-                FoodBuzzIcon(iconRes, tint = Maroon, size = 22.dp)
-            }
-            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
-        }
-        Spacer(Modifier.height(8.dp))
+        Text(
+            label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = 12.sp,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }
 
