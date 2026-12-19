@@ -87,7 +87,7 @@ internal fun walletIsCredit(txn: WalletTransaction): Boolean = when (txn.kind) {
 }
 
 @Composable
-fun WalletScreen(onBack: () -> Unit) {
+fun WalletScreen(onBack: () -> Unit, onOpenLoyalty: (() -> Unit)? = null) {
     var summary by remember { mutableStateOf<WalletSummary?>(null) }
     var transactions by remember { mutableStateOf<List<WalletTransaction>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -146,7 +146,7 @@ fun WalletScreen(onBack: () -> Unit) {
                     // allow the next tap to start with a fresh purchase key.
                     pendingSubscribeKeys = pendingSubscribeKeys - planId
                 }
-                loyaltyMsg = friendlyError(e.code)
+                loyaltyMsg = loyaltySubscribeError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 loyaltyMsg = friendlyNetworkError(e)
             } finally {
@@ -299,6 +299,42 @@ fun WalletScreen(onBack: () -> Unit) {
                                         Text("Subscribe", fontWeight = FontWeight.Bold, color = Maroon)
                                     }
                                 }
+                            }
+                        }
+                        // Recent ledger activity (server history) + route to
+                        // the full rewards screen (Test 23).
+                        if (me.history.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Recent points activity",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF24152A),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            me.history.take(3).forEach { entry ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        loyaltyHistoryLabel(entry.kind),
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFF756B78),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        loyaltyHistoryPointsText(entry.points),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (entry.points >= 0) Color(0xFF15803D) else Color(0xFF780020),
+                                    )
+                                }
+                            }
+                        }
+                        if (onOpenLoyalty != null) {
+                            TextButton(onClick = onOpenLoyalty) {
+                                Text("View all rewards & history →", fontWeight = FontWeight.Bold, color = Maroon)
                             }
                         }
                     }

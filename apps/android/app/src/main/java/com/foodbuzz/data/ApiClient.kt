@@ -860,12 +860,27 @@ data class LoyaltySubscription(
     val earnMultiplierX100: Int,
 )
 
+/** One row of the server loyalty ledger history returned by GET /v1/loyalty/me. */
+data class LoyaltyHistoryEntry(
+    val id: String,
+    /** earn | redeem (server ledger kinds). */
+    val kind: String,
+    /** Signed points delta (earn positive, redeem negative). */
+    val points: Int,
+    val orderId: String? = null,
+    val parentOrderId: String? = null,
+    val reason: String? = null,
+    val createdAt: Long = 0L,
+)
+
 data class LoyaltyMe(
     val pointsBalance: Int,
     val redeemablePoints: Int,
     val redeemValuePoisha: Int,
     val subscription: LoyaltySubscription?,
     val plans: List<LoyaltyPlan>,
+    /** Recent ledger entries (newest first); empty when the server sent none. */
+    val history: List<LoyaltyHistoryEntry> = emptyList(),
 )
 
 data class LoyaltyRedeemResult(
@@ -2245,12 +2260,27 @@ object ApiClient {
     suspend fun fetchLoyaltyMe(): LoyaltyMe {
         val json = request("/v1/loyalty/me", auth = true)
         val plansJson = json.optJSONArray("plans") ?: JSONArray()
+        // The server returns the last 20 ledger rows as "history"; parse them
+        // so the rewards screen can show real earn/redeem activity (Test 23).
+        val historyJson = json.optJSONArray("history") ?: JSONArray()
         return LoyaltyMe(
             pointsBalance = json.optInt("pointsBalance"),
             redeemablePoints = json.optInt("redeemablePoints"),
             redeemValuePoisha = json.optInt("redeemValuePoisha"),
             subscription = parseLoyaltySubscription(json.optJSONObject("subscription")),
             plans = List(plansJson.length()) { i -> parseLoyaltyPlan(plansJson.optJSONObject(i) ?: JSONObject()) },
+            history = List(historyJson.length()) { i ->
+                val h = historyJson.optJSONObject(i) ?: JSONObject()
+                LoyaltyHistoryEntry(
+                    id = h.optString("id"),
+                    kind = h.optString("kind"),
+                    points = h.optInt("points"),
+                    orderId = h.optString("orderId").takeIf { it.isNotBlank() && it != "null" },
+                    parentOrderId = h.optString("parentOrderId").takeIf { it.isNotBlank() && it != "null" },
+                    reason = h.optString("reason").takeIf { it.isNotBlank() && it != "null" },
+                    createdAt = h.optLong("createdAt"),
+                )
+            },
         )
     }
 

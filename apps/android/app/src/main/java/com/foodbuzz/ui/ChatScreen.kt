@@ -2,29 +2,33 @@ package com.foodbuzz.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,6 +59,16 @@ private fun chatRoleLabel(role: String): String = when (role) {
     "restaurant" -> "Restaurant"
     "admin" -> "FoodBuzz support"
     else -> role
+}
+
+/**
+ * In-memory conversation cache (Test 23): navigating away and returning to
+ * the same order chat restores the last loaded messages/vendors instantly
+ * and refreshes incrementally from the existing cursor, instead of showing
+ * an empty state while the full history reloads.
+ */
+private object ChatConversationCache {
+    val byTarget = mutableMapOf<String, Pair<List<ChatMessage>, List<ChatVendor>>>()
 }
 
 @Composable
@@ -122,21 +136,32 @@ fun OrderChatScreen(
     isActive: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    var messages by remember(targetId) { mutableStateOf<List<ChatMessage>>(emptyList()) }
-    var vendors by remember(targetId) { mutableStateOf<List<ChatVendor>>(emptyList()) }
+    val cached = remember(targetId) { ChatConversationCache.byTarget[targetId] }
+    var messages by remember(targetId) { mutableStateOf(cached?.first ?: emptyList()) }
+    var vendors by remember(targetId) { mutableStateOf(cached?.second ?: emptyList()) }
     var selectedVendorOrderId by remember(targetId) { mutableStateOf<String?>(null) }
-    var loading by remember(targetId) { mutableStateOf(true) }
+    var loading by remember(targetId) { mutableStateOf(cached == null) }
     var error by remember(targetId) { mutableStateOf<String?>(null) }
     var input by remember(targetId) { mutableStateOf("") }
     var sending by remember(targetId) { mutableStateOf(false) }
-    var hasLoaded by remember(targetId) { mutableStateOf(false) }
+    var hasLoaded by remember(targetId) { mutableStateOf(cached != null) }
+    // Optimistic outgoing bubble (Test 23): shown immediately on Send with a
+    // Sending…/Not-sent caption until the server confirms (then replaced by
+    // the real message) — the draft text is retained on failure for retry.
+    var optimistic by remember(targetId) { mutableStateOf<ChatMessage?>(null) }
+    // Bumped by Retry to restart the load effect with a fresh full fetch.
+    var reloadTick by remember(targetId) { mutableStateOf(0) }
     // AI1 M3: retained client send key for the current draft text/thread;
     // reused across ambiguous retries until the server confirms the message.
     var pendingClientId by remember(targetId) { mutableStateOf<String?>(null) }
     var pendingClientText by remember(targetId) { mutableStateOf("") }
     var pendingClientVendorId by remember(targetId) { mutableStateOf<String?>(null) }
     val isActiveNow = rememberUpdatedState(isActive)
+
+    // Persist every loaded snapshot so returning to this chat is instant.
+    LaunchedEffect(messages, vendors, targetId) {
+        ChatConversationCache.byTarget[targetId] = messages to vendors
+    }
 
     fun appendFresh(fresh: List<ChatMessage>) {
         if (fresh.isEmpty()) return
@@ -157,7 +182,7 @@ fun OrderChatScreen(
     // hidden in a preserved workspace or backgrounded); composite cursor
     // (M4) passes the last message id so same-millisecond neighbours survive.
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(targetId, lifecycleOwner, isActive) {
+    LaunchedEffect(targetId, lifecycleOwner, isActive, reloadTick) {
         if (!isActive) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (!hasLoaded) {
@@ -218,12 +243,6 @@ fun OrderChatScreen(
         }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
-        }
-    }
-
     val selectedVendor = vendors.firstOrNull { it.vendorOrderId == selectedVendorOrderId }
 
     fun send() {
@@ -242,6 +261,19 @@ fun OrderChatScreen(
                 pendingClientVendorId = vendorTarget
             }
         }
+        // Optimistic bubble first (Test 23): the sender sees their message
+        // immediately; it is replaced by the server message on confirmation.
+        optimistic = ChatMessage(
+            id = "pending-$clientId",
+            senderUserId = "",
+            senderRole = "",
+            body = text,
+            createdAt = System.currentTimeMillis(),
+            isMine = true,
+            threadKind = if (vendorTarget != null) "vendor" else "order",
+            vendorOrderId = vendorTarget,
+            vendorName = selectedVendor?.restaurantName,
+        )
         scope.launch {
             try {
                 val sent = ApiClient.sendChatMessage(
@@ -253,12 +285,16 @@ fun OrderChatScreen(
                 pendingClientId = null
                 pendingClientText = ""
                 pendingClientVendorId = null
+                optimistic = null
                 appendFresh(listOf(sent))
                 input = ""
                 error = null
             } catch (e: ApiException) {
+                // Keep the optimistic bubble + draft; caption switches to
+                // "Not sent" and Send retries with the same client key.
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) {
+                optimistic = null
                 throw e
             } catch (e: Exception) {
                 error = friendlyNetworkError(e)
@@ -268,32 +304,87 @@ fun OrderChatScreen(
         }
     }
 
+    key(targetId) {
+        OrderChatContent(
+            orderCode = orderCode,
+            onBack = onBack,
+            note = note,
+            messages = messages,
+            optimistic = optimistic,
+            vendors = vendors,
+            selectedVendorOrderId = selectedVendorOrderId,
+            onSelectVendor = { selectedVendorOrderId = it },
+            input = input,
+            onInputChange = { input = it },
+            onSend = { send() },
+            sending = sending,
+            loading = loading,
+            error = error,
+            onRetry = {
+                loading = true
+                error = null
+                hasLoaded = false
+                reloadTick++
+            },
+        )
+    }
+}
+
+/**
+ * Stateless chat layout (screenshot-tested): the shared unified
+ * [FoodBuzzAppHeader], scrollable vendor chips, bottom-anchored messages
+ * (latest message sits just above the composer with no dead space), and a
+ * composer padded for IME + system navigation bars.
+ */
+@Composable
+internal fun OrderChatContent(
+    orderCode: String,
+    onBack: () -> Unit,
+    note: String?,
+    messages: List<ChatMessage>,
+    optimistic: ChatMessage?,
+    vendors: List<ChatVendor>,
+    selectedVendorOrderId: String?,
+    onSelectVendor: (String?) -> Unit,
+    input: String,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    sending: Boolean,
+    loading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val selectedVendor = vendors.firstOrNull { it.vendorOrderId == selectedVendorOrderId }
+    val displayMessages = messages + listOfNotNull(optimistic)
+
+    // Latest message stays visible whenever content grows.
+    LaunchedEffect(displayMessages.size) {
+        if (displayMessages.isNotEmpty()) {
+            listState.animateScrollToItem(displayMessages.lastIndex)
+        }
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF7F3EE)) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onBack() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    FoodBuzzIcon(FoodBuzzIcons.Back, tint = Maroon, size = 21.dp)
-                }
-                Spacer(Modifier.width(4.dp))
-                Column {
-                    Text("Chat", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
-                    Text(orderCode, fontSize = 13.sp, color = Color(0xFF756B78))
-                    note?.let {
-                        Text(it, fontSize = 11.5.sp, color = Color(0xFF756B78), modifier = Modifier.padding(top = 2.dp))
-                    }
-                }
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            // Exact shared unified header (same component as every other
+            // screen) — burgundy branding, back affordance, order context.
+            FoodBuzzAppHeader(
+                title = "Chat",
+                titleIcon = FoodBuzzIcons.Chat,
+                subtitle = orderCode,
+                onBack = onBack,
+            )
+            note?.let {
+                Text(
+                    it,
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF756B78),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
             }
             if (vendors.isNotEmpty()) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text(
                         if (selectedVendor != null) {
                             "Replying privately to ${selectedVendor.restaurantName?.takeIf { it.isNotBlank() } ?: "restaurant"}"
@@ -303,34 +394,64 @@ fun OrderChatScreen(
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF756B78),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    // Horizontally scrollable chips: LazyRow lays them out
+                    // off-screen instead of clipping at the padding edge.
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ChatTargetChip(
-                            label = "Delivery updates",
-                            selected = selectedVendorOrderId == null,
-                            onClick = { selectedVendorOrderId = null },
-                        )
-                        vendors.forEach { vendor ->
+                        item(key = "delivery") {
+                            ChatTargetChip(
+                                label = "Delivery updates",
+                                selected = selectedVendorOrderId == null,
+                                onClick = { onSelectVendor(null) },
+                            )
+                        }
+                        items(vendors, key = { it.vendorOrderId }) { vendor ->
                             ChatTargetChip(
                                 label = vendor.restaurantName?.takeIf { it.isNotBlank() } ?: "Restaurant",
                                 selected = selectedVendorOrderId == vendor.vendorOrderId,
-                                onClick = { selectedVendorOrderId = vendor.vendorOrderId },
+                                onClick = { onSelectVendor(vendor.vendorOrderId) },
                             )
                         }
                     }
                 }
             }
-            ErrorText(error)
-            if (loading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            when {
+                loading && messages.isEmpty() && optimistic == null -> Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
                     BrandLoader()
                 }
-            } else if (messages.isEmpty()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+
+                error != null && messages.isEmpty() && optimistic == null -> Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        "Couldn't load this conversation",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF390014),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(error, fontSize = 13.5.sp, color = Color(0xFF756B78))
+                    Spacer(Modifier.height(10.dp))
+                    TextButton(onClick = onRetry) {
+                        Text("Retry", fontWeight = FontWeight.Bold, color = Maroon)
+                    }
+                }
+
+                displayMessages.isEmpty() -> Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
                         "No messages yet. Say hello — the other side replies here.",
                         fontSize = 14.sp,
@@ -338,68 +459,95 @@ fun OrderChatScreen(
                         modifier = Modifier.padding(horizontal = 32.dp),
                     )
                 }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(messages, key = { it.id }) { message ->
-                        val mine = message.isMine
-                        val vendorThread = message.threadKind == "vendor" && !message.vendorOrderId.isNullOrBlank()
-                        val vendorLabel = message.vendorName?.takeIf { it.isNotBlank() } ?: "Restaurant"
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+
+                else -> {
+                    if (error != null) {
+                        ErrorText(error)
+                    }
+                    // Bottom-anchored conversation (Test 23): the spacer
+                    // absorbs dead space above short histories so the latest
+                    // message sits directly above the composer; long threads
+                    // scroll inside the LazyColumn as before.
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                    ) {
+                        Spacer(Modifier.weight(1f))
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                            contentPadding = PaddingValues(vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (mine) Maroon else Color.White)
-                                    .padding(horizontal = 13.dp, vertical = 9.dp),
+                        items(displayMessages, key = { it.id }) { message ->
+                            val mine = message.isMine
+                            val isPending = message.id.startsWith("pending-")
+                            val vendorThread = message.threadKind == "vendor" && !message.vendorOrderId.isNullOrBlank()
+                            val vendorLabel = message.vendorName?.takeIf { it.isNotBlank() } ?: "Restaurant"
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
                             ) {
-                                Text(
-                                    message.body,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 19.sp,
-                                    color = if (mine) Color.White else Color(0xFF24152A),
-                                )
-                            }
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                listOfNotNull(
-                                    chatRoleLabel(message.senderRole),
-                                    if (vendorThread) "Private · $vendorLabel" else null,
-                                    formatTime(message.createdAt),
-                                ).joinToString(" · "),
-                                fontSize = 11.sp,
-                                color = Color(0xFF756B78),
-                            )
-                            if (vendorThread && selectedVendorOrderId != message.vendorOrderId) {
-                                Text(
-                                    "↩ Reply privately to $vendorLabel",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Maroon,
+                                Box(
                                     modifier = Modifier
-                                        .padding(top = 1.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { selectedVendorOrderId = message.vendorOrderId }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (mine) Maroon else Color.White)
+                                        .padding(horizontal = 13.dp, vertical = 9.dp),
+                                ) {
+                                    Text(
+                                        message.body,
+                                        fontSize = 14.5.sp,
+                                        lineHeight = 19.sp,
+                                        color = if (mine) Color.White else Color(0xFF24152A),
+                                    )
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    if (isPending) {
+                                        if (sending) "Sending…" else "Not sent — tap Send to retry"
+                                    } else {
+                                        listOfNotNull(
+                                            chatRoleLabel(message.senderRole),
+                                            if (vendorThread) "Private · $vendorLabel" else null,
+                                            formatTime(message.createdAt),
+                                        ).joinToString(" · ")
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (isPending && !sending) Color(0xFFB3261E) else Color(0xFF756B78),
                                 )
+                                if (!isPending && vendorThread && selectedVendorOrderId != message.vendorOrderId) {
+                                    Text(
+                                        "↩ Reply privately to $vendorLabel",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Maroon,
+                                        modifier = Modifier
+                                            .padding(top = 1.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onSelectVendor(message.vendorOrderId) }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    )
+                                }
                             }
+                        }
                         }
                     }
                 }
             }
+            // Composer: lifted above the keyboard (IME) and the system
+            // navigation bar so it is never obscured (Test 23 field report).
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it },
+                    onValueChange = onInputChange,
                     modifier = Modifier.weight(1f),
                     placeholder = {
                         Text(
@@ -418,7 +566,7 @@ fun OrderChatScreen(
                         .height(48.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(Maroon)
-                        .clickable(enabled = !sending && input.isNotBlank()) { send() }
+                        .clickable(enabled = !sending && input.isNotBlank()) { onSend() }
                         .padding(horizontal = 18.dp),
                     contentAlignment = Alignment.Center,
                 ) {

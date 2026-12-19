@@ -84,16 +84,27 @@ fun AccountScreen(
     onOpenAddresses: () -> Unit,
     onLogout: () -> Unit,
     onOpenWallet: () -> Unit = {},
+    onOpenRewards: () -> Unit = {},
+    onOpenSubscription: () -> Unit = {},
 ) {
     var me by remember { mutableStateOf<Me?>(null) }
     var walletAvailable by remember { mutableStateOf<Int?>(null) }
+    // Live loyalty summary for the rewards/subscription rows (Test 23): the
+    // rows show the real server balance/plan and open LoyaltyScreen. A load
+    // failure keeps the rows functional (tap still opens the screen, which
+    // shows its own Retry state) — never fake points.
+    var loyaltyMe by remember { mutableStateOf<com.foodbuzz.data.LoyaltyMe?>(null) }
     LaunchedEffect(Unit) {
         runCatching { walletAvailable = ApiClient.fetchWallet().availablePoisha }
+        runCatching { loyaltyMe = ApiClient.fetchLoyaltyMe() }
     }
     var error by remember { mutableStateOf<String?>(null) }
     var showPro by remember { mutableStateOf(false) }
     var showVouchers by remember { mutableStateOf(false) }
-    var showHelp by remember { mutableStateOf(false) }
+    // Help / Terms / Partner each expand independently (Test 23: they
+    // previously shared one flag, so toggling one showed the other's text).
+    var showHelpCenter by remember { mutableStateOf(false) }
+    var showPartner by remember { mutableStateOf(false) }
     var showTerms by remember { mutableStateOf(false) }
     var copiedCode by remember { mutableStateOf<String?>(null) }
     var verifySent by remember { mutableStateOf(false) }
@@ -391,28 +402,49 @@ fun AccountScreen(
                     }
                     runCatching { context.startActivity(Intent.createChooser(intent, "Invite friends")) }
                 }
-                PerkRow(FoodBuzzIcons.Star, "FoodBuzz rewards") { showHelp = !showHelp }
-                if (showHelp) {
-                    Text(
-                        "Earn points on every order and redeem them for food. Launching soon.",
-                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
-                    )
-                }
+                // Test 23: rewards are live — show the real balance and open
+                // the functional loyalty screen (was a "Launching soon"
+                // placeholder that expanded inline and went nowhere).
+                AccountPerkRowWithSubtitle(
+                    iconRes = FoodBuzzIcons.Star,
+                    title = "FoodBuzz rewards",
+                    subtitle = loyaltyMe?.let { "${it.pointsBalance} points · tap to redeem & view history" }
+                        ?: "Points, redeem & history",
+                    onClick = onOpenRewards,
+                )
+                AccountPerkRowWithSubtitle(
+                    iconRes = FoodBuzzIcons.Crown,
+                    title = "FoodBuzz subscription",
+                    subtitle = loyaltyMe?.let { loyalty ->
+                        loyalty.subscription?.let { sub ->
+                            "Active: ${sub.planName} until ${formatTime(sub.endsAt)}"
+                        } ?: loyalty.plans.minByOrNull { it.pricePoisha }?.let { plan ->
+                            "Plans from ${formatTaka(plan.pricePoisha)} · earn faster"
+                        } ?: "View subscription plans"
+                    } ?: "View subscription plans",
+                    onClick = onOpenSubscription,
+                )
             }
         }
         item {
             Column {
                 Text("General", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(8.dp))
-                PerkRow(FoodBuzzIcons.Chat, "Help center") { showTerms = !showTerms }
-                if (showTerms) {
+                PerkRow(FoodBuzzIcons.Chat, "Help center") { showHelpCenter = !showHelpCenter }
+                if (showHelpCenter) {
                     Text(
-                        "Need help with an order? Email support@foodbuzz.demo (demo address) with your order code and we'll sort it out.",
+                        "Need help with an order? Open Orders, tap your order, then Chat — the restaurant and your rider reply there. For payment issues, mention your order code (for example FB-XXXXXX) in that chat.",
                         fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
                     )
                 }
                 PerkRow(FoodBuzzIcons.Bell, "Order updates") { onOpenOrders() }
-                PerkRow(FoodBuzzIcons.Store, "Become a partner") { onOpenAddresses() }
+                PerkRow(FoodBuzzIcons.Store, "Become a partner") { showPartner = !showPartner }
+                if (showPartner) {
+                    Text(
+                        "Partner and rider accounts are created at registration: sign out, tap sign up, and choose Restaurant, Grocery or Rider — then switch workspaces after signing in. Existing customer accounts can't be upgraded from here yet.",
+                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
+                    )
+                }
                 PerkRow(FoodBuzzIcons.Receipt, "Terms & policies") { showTerms = !showTerms }
                 if (showTerms) {
                     Text(
@@ -470,6 +502,34 @@ private fun PerkRow(iconRes: Int, label: String, onClick: () -> Unit) {
                 FoodBuzzIcon(iconRes, tint = Maroon, size = 22.dp)
             }
             Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Perks row with a live subtitle (rewards balance / active plan). Stateless
+ *  so screenshot tests can render the exact Account rows. */
+@Composable
+internal fun AccountPerkRowWithSubtitle(iconRes: Int, title: String, subtitle: String, onClick: () -> Unit) {
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White)
+                .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+        ) {
+            Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                FoodBuzzIcon(iconRes, tint = Maroon, size = 22.dp)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, fontSize = 12.5.sp, color = Color(0xFF756B78))
+            }
             Text("›", fontSize = 22.sp, color = Color(0xFF9A909D))
         }
         Spacer(Modifier.height(8.dp))
