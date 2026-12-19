@@ -68,7 +68,7 @@ fun FavouritesHubScreen(
     }
 
     Column(Modifier.fillMaxSize().background(CreamBg)) {
-        FoodBuzzAppHeader(title="My Favourites",titleIcon=FoodBuzzIcons.Heart,onBack=onBack,onBellClick=null,onAvatarClick=null)
+        FoodBuzzAppHeader(title="My Favourites",titleIcon=FoodBuzzIcons.Account,onBack=onBack,onBellClick=null,onAvatarClick=null)
         Row(Modifier.fillMaxWidth().padding(horizontal=14.dp, vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
             FavoriteTab.values().forEach { item ->
                 val selected=tab==item
