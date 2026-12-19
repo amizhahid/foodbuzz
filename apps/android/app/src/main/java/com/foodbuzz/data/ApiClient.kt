@@ -44,6 +44,29 @@ data class Me(
     val emailVerified: Boolean = false,
 )
 
+data class FavoriteProduct(
+    val id: String,
+    val type: String,
+    val name: String,
+    val description: String?,
+    val pricePoisha: Int,
+    val compareAtPoisha: Int?,
+    val imageUrl: String?,
+    val isAvailable: Boolean,
+    val stockStatus: String,
+    val storeId: String,
+    val storeName: String,
+    val storeImageUrl: String?,
+    val storeOpen: Boolean,
+    val hasModifiers: Boolean = false,
+)
+
+data class FavoritesData(
+    val restaurants: List<RestaurantSummary>,
+    val food: List<FavoriteProduct>,
+    val grocery: List<FavoriteProduct>,
+)
+
 data class RestaurantSummary(
     val id: String,
     val name: String,
@@ -2661,6 +2684,38 @@ object ApiClient {
 
     suspend fun removeFavourite(restaurantId: String) {
         request("/v1/favourites/$restaurantId", "DELETE", null, auth = true)
+    }
+
+    suspend fun fetchUnifiedFavorites(): FavoritesData {
+        val json=request("/v1/favorites",auth=true)
+        fun products(key:String):List<FavoriteProduct>{
+            val rows=json.optJSONArray(key)?:JSONArray()
+            return List(rows.length()){i->
+                val x=rows.optJSONObject(i)?:JSONObject()
+                FavoriteProduct(
+                    id=x.optString("id"),type=x.optString("type"),name=x.optString("name"),
+                    description=x.optStr("description"),pricePoisha=x.optInt("pricePoisha"),
+                    compareAtPoisha=if(x.isNull("compareAtPoisha")) null else x.optInt("compareAtPoisha"),
+                    imageUrl=x.optStr("imageUrl"),isAvailable=x.optBoolean("isAvailable"),
+                    stockStatus=x.optString("stockStatus","in_stock"),storeId=x.optString("storeId"),
+                    storeName=x.optString("storeName"),storeImageUrl=x.optStr("storeImageUrl"),
+                    storeOpen=x.optBoolean("storeOpen"),hasModifiers=x.optBoolean("hasModifiers"),
+                )
+            }
+        }
+        val restaurantsJson=json.optJSONArray("restaurants")?:JSONArray()
+        return FavoritesData(
+            restaurants=List(restaurantsJson.length()){i->parseRestaurant(restaurantsJson.optJSONObject(i)?:JSONObject())},
+            food=products("food"),grocery=products("grocery"),
+        )
+    }
+
+    suspend fun addProductFavorite(type:String,id:String){
+        request("/v1/favorites","POST",JSONObject().put("type",type).put("id",id),auth=true)
+    }
+
+    suspend fun removeProductFavorite(type:String,id:String){
+        request("/v1/favorites/$type/$id","DELETE",null,auth=true)
     }
 
     // ── Reviews ─────────────────────────────────────────────────────────────

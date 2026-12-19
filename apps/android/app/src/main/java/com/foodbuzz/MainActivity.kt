@@ -770,7 +770,7 @@ private fun CustomerShell(
                     is CustomerScreen.Search -> 2
                     is CustomerScreen.Cart, is CustomerScreen.Checkout -> 3
                     is CustomerScreen.Account, is CustomerScreen.Addresses,
-                    is CustomerScreen.Orders, is CustomerScreen.OrderDetail -> 4
+                    is CustomerScreen.Orders, is CustomerScreen.OrderDetail, is CustomerScreen.Favourites -> 4
                     else -> 0
                 },
                 cartBadgeCount = cartCount,
@@ -795,6 +795,7 @@ private fun CustomerShell(
             is CustomerScreen.Checkout -> CustomerScreen.Cart
             is CustomerScreen.Orders -> CustomerScreen.Home
             is CustomerScreen.OrderDetail -> CustomerScreen.Orders
+            is CustomerScreen.Favourites -> CustomerScreen.Account
             else -> CustomerScreen.Home
         }
     }
@@ -896,24 +897,11 @@ private fun CustomerShell(
         is CustomerScreen.Addresses -> com.foodbuzz.ui.AddressesScreen(
             onBack = { screen = CustomerScreen.Account },
         )
-        is CustomerScreen.Favourites -> HomeScreen(
-            email = email,
-            onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
+        is CustomerScreen.Favourites -> com.foodbuzz.ui.FavouritesHubScreen(
+            onBack = { screen = CustomerScreen.Account },
+            onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             onOpenCart = { screen = CustomerScreen.Cart },
-            onOpenOrders = { screen = CustomerScreen.Orders },
-            onLogout = onLogout,
-            onSwitchWorkspace = onSwitchWorkspace,
-            onOpenAccount = { screen = CustomerScreen.Account },
-            onOpenGrocery = { screen = CustomerScreen.Grocery },
-            initialFavouritesOnly = true,
-            onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             onCartChanged = { cartRefreshTick++ },
-            isActive = active,
-            onSearchSubmitted = { text ->
-                searchHandoffTick++
-                searchHandoff = text to searchHandoffTick
-                screen = CustomerScreen.Search
-            },
         )
         is CustomerScreen.Explore -> RestaurantExploreScreen(
             state = exploreState,

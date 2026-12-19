@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,7 +75,10 @@ fun GroceryScreen(
     var groceryCuisine by remember { mutableStateOf<String?>(null) }
     var busyItemId by remember { mutableStateOf<String?>(null) }
     var addedNote by remember { mutableStateOf<String?>(null) }
+    var favoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) { runCatching { favoriteIds = ApiClient.fetchUnifiedFavorites().grocery.map { it.id }.toSet() } }
 
     LaunchedEffect(groceryCuisine) {
         try {
@@ -350,6 +354,20 @@ fun GroceryScreen(
                                                     color = Color(0xFF390014),
                                                 )
                                             }
+                                            Text(
+                                                if (item.id in favoriteIds) "♥ Saved" else "♡ Save to favourites",
+                                                color = Maroon,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.fillMaxWidth().clickable {
+                                                    scope.launch {
+                                                        try {
+                                                            if (item.id in favoriteIds) ApiClient.removeProductFavorite("grocery",item.id)
+                                                            else ApiClient.addProductFavorite("grocery",item.id)
+                                                            favoriteIds = if (item.id in favoriteIds) favoriteIds-item.id else favoriteIds+item.id
+                                                        } catch(e:Exception) { addedNote=e.message ?: "Couldn't update favourite" }
+                                                    }
+                                                }.padding(top=7.dp),
+                                            )
                                             }
                                         }
                                     }
