@@ -942,6 +942,7 @@ private fun MenuItemRow(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(item.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (isFavorite) "♥ Saved" else "♡ Save", color = Color(0xFFB32650), fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleFavorite))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
@@ -1104,6 +1105,7 @@ private fun MenuItemGridCard(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+                Text(if (isFavorite) "♥" else "♡", color = Color(0xFFB32650), fontSize = 23.sp, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).clip(CircleShape).background(Color.White).clickable(onClick = onToggleFavorite).padding(horizontal = 8.dp, vertical = 3.dp))
                 if (item.isFeatured) {
                     Box(
                         modifier = Modifier
