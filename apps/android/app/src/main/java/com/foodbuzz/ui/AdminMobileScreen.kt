@@ -32,7 +32,6 @@ import coil.compose.AsyncImage
 import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import com.foodbuzz.data.AdminUser
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -66,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.AdminPaymentClaim
 import com.foodbuzz.data.AdminPromo
-import com.foodbuzz.data.AdminRider
 import com.foodbuzz.data.AvailableRider
 import com.foodbuzz.data.OrderAssignment
 import com.foodbuzz.data.MerchCollection
@@ -82,7 +80,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising, Categories, Reviews, Announcement }
+internal enum class AdminTab(val label: String? = null) {
+    Payments, Orders, Support("Support & Refunds"), Routing("Smart Order Routing"),
+    Intervention("Admin Intervention Settings"), Riders, Restaurants, Customers, Banners, Coupons,
+    Merchandising, Categories, Reviews, Announcement
+}
 
 /**
  * Admin mobile app: payment verification, dispatch, rider verification.
@@ -106,9 +108,7 @@ fun AdminMobileScreen(
     var stats by remember { mutableStateOf<AdminStats?>(null) }
     var claims by remember { mutableStateOf<List<AdminPaymentClaim>>(emptyList()) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
-    var riders by remember { mutableStateOf<List<AdminRider>>(emptyList()) }
     var restaurants by remember { mutableStateOf<List<AdminRestaurant>>(emptyList()) }
-    var users by remember { mutableStateOf<List<AdminUser>>(emptyList()) }
     var banners by remember { mutableStateOf<List<HomeBanner>>(emptyList()) }
     var promos by remember { mutableStateOf<List<AdminPromo>>(emptyList()) }
     var confirmDeleteBannerId by remember { mutableStateOf<String?>(null) }
@@ -307,9 +307,7 @@ fun AdminMobileScreen(
                 val statsD = async { ApiClient.fetchAdminStats() }
                 val claimsD = async { ApiClient.fetchAdminPaymentClaims() }
                 val ordersD = async { ApiClient.fetchAdminOrders() }
-                val ridersD = async { ApiClient.fetchAdminRiders() }
                 val restaurantsD = async { ApiClient.fetchAdminRestaurants() }
-                val usersD = async { runCatching { ApiClient.fetchAdminUsers(searchQuery) } }
                 val bannersD = async { runCatching { ApiClient.fetchAdminBanners() } }
                 val promosD = async { runCatching { ApiClient.fetchAdminPromos() } }
                 val placementsD = async { runCatching { ApiClient.fetchMerchPlacements() } }
@@ -327,10 +325,8 @@ fun AdminMobileScreen(
                 stats = statsD.await()
                 claims = claimsD.await()
                 orders = ordersD.await()
-                riders = ridersD.await()
                 restaurants = restaurantsD.await()
                 loading = false
-                usersD.await().onSuccess { users = it }
                 bannersD.await().onSuccess { banners = it }
                 promosD.await().onSuccess { promos = it }
                 placementsD.await().onSuccess { merchPlacements = it }
@@ -413,7 +409,7 @@ fun AdminMobileScreen(
                     2 -> AdminTab.Orders
                     3 -> AdminTab.Riders
                     4 -> AdminTab.Restaurants
-                    else -> tab
+                    else -> AdminTab.Payments
                 }
             },
         )
@@ -449,7 +445,7 @@ fun AdminMobileScreen(
     BackHandler(
         enabled = isActive && (showAdminProfile || tab != AdminTab.Payments),
     ) {
-        if (showAdminProfile) showAdminProfile = false else tab = AdminTab.Payments
+        if (showAdminProfile) showAdminProfile = false else { tab = AdminTab.Payments; bottomTab = 1 }
     }
 
     if (showAdminProfile) {
@@ -471,9 +467,11 @@ fun AdminMobileScreen(
         return
     }
 
+    val operations = tab in listOf(AdminTab.Riders, AdminTab.Customers, AdminTab.Support, AdminTab.Routing, AdminTab.Intervention)
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        MaroonHeader(subtitle = "Admin Panel", collapseProgress = headerCollapse)
-        AccountHeaderCard(
+        if (operations) FoodBuzzAppHeader(tagline = "Admin Panel", onAvatarClick = { showAdminProfile = true })
+        else MaroonHeader(subtitle = "Admin Panel", collapseProgress = headerCollapse)
+        if (!operations) AccountHeaderCard(
             email = email,
             roleLabel = "Admin",
             avatarIconRes = FoodBuzzIcons.Person,
@@ -495,7 +493,7 @@ fun AdminMobileScreen(
             return@Column
         }
 
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) modules@{
 
         // Dashboard stats live inside the LazyColumn below (single scroll surface).
         Spacer(Modifier.height(10.dp))
@@ -518,13 +516,13 @@ fun AdminMobileScreen(
                                 AdminTab.Orders -> 2
                                 AdminTab.Riders -> 3
                                 AdminTab.Restaurants -> 4
-                                else -> bottomTab
+                                else -> -1
                             }
                         }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        t.name,
+                        t.label ?: t.name,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (selected) Color.White else Color(0xFF756B78),
@@ -533,6 +531,12 @@ fun AdminMobileScreen(
             }
         }
         Spacer(Modifier.height(6.dp))
+        if (operations) {
+            androidx.compose.runtime.key(tab) {
+                AdminOperations(tab, isActive, onOrders = { tab = AdminTab.Orders; bottomTab = 2 })
+            }
+            return@modules
+        }
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
@@ -544,7 +548,7 @@ fun AdminMobileScreen(
             Text("↻ Refresh", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
         }
 
-        if (tab == AdminTab.Riders || tab == AdminTab.Restaurants || tab == AdminTab.Customers) {
+        if (tab == AdminTab.Restaurants) {
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
@@ -568,14 +572,6 @@ fun AdminMobileScreen(
             }
         }
 
-        val visibleRiders = if (searchQuery.isBlank()) {
-            riders
-        } else {
-            riders.filter {
-                it.name?.contains(searchQuery, ignoreCase = true) == true ||
-                    it.email.contains(searchQuery, ignoreCase = true)
-            }
-        }
         val visibleRestaurants = restaurants
             .filter { if (bizTypeFilter != "all") it.businessType == bizTypeFilter else true }
             .let { list ->
@@ -880,74 +876,7 @@ fun AdminMobileScreen(
                         }
                     }
                 }
-                AdminTab.Riders -> {
-                    if (riders.isEmpty()) {
-                        item { Text("No riders registered yet.") }
-                    }
-                    items(visibleRiders, key = { it.id }) { rider ->
-                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    FoodBuzzAvatar(avatarUrl = rider.avatarUrl, name = rider.name ?: rider.email, size = 44.dp, fallbackIcon = FoodBuzzIcons.Scooter)
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(rider.name ?: rider.email, fontWeight = FontWeight.Bold)
-                                        Text("${rider.email} • ${rider.phone ?: ""}", fontSize = 13.sp)
-                                    }
-                                }
-                                Text(
-                                    "${rider.vehicleType ?: "Vehicle"} ${rider.vehicleNumber ?: ""} • " +
-                                        "${if (rider.isOnline) "Online" else "Offline"} • " +
-                                        "${if (rider.isVerified) "Verified" else "Unverified"}" +
-                                        if (!rider.isActive) " • Inactive" else "",
-                                    fontSize = 13.sp,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(
-                                        enabled = busyId != rider.id,
-                                        onClick = { act(rider.id) { ApiClient.patchAdminRider(rider.id, isVerified = !rider.isVerified) } },
-                                    ) { Text(if (rider.isVerified) "Unverify" else "Verify") }
-                                    TextButton(
-                                        enabled = busyId != rider.id,
-                                        onClick = { act(rider.id) { ApiClient.patchAdminRider(rider.id, isActive = !rider.isActive) } },
-                                    ) { Text(if (rider.isActive) "Deactivate" else "Activate") }
-                                }
-                            }
-                        }
-                    }
-                }
-                AdminTab.Customers -> {
-                    if (users.isEmpty()) {
-                        item { Text("No customers found.") }
-                    }
-                    items(users, key = { it.id }) { user ->
-                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        user.name ?: user.email,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        user.role.replaceFirstChar { it.uppercase() },
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PandaPink,
-                                    )
-                                }
-                                Text(user.email, fontSize = 13.sp, color = androidx.compose.ui.graphics.Color(0xFF756B78))
-                                user.phone?.let { Text(it, fontSize = 13.sp) }
-                                Text(
-                                    "${if (user.emailVerified) "Email verified" else "Email not verified"} • " +
-                                        "${if (user.isActive) "Active" else "Inactive"} • since ${formatTime(user.createdAt)}",
-                                    fontSize = 12.5.sp,
-                                    color = androidx.compose.ui.graphics.Color(0xFF756B78),
-                                )
-                            }
-                        }
-                    }
-                }
+                AdminTab.Riders, AdminTab.Customers, AdminTab.Support, AdminTab.Routing, AdminTab.Intervention -> Unit
                 AdminTab.Banners -> {
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {

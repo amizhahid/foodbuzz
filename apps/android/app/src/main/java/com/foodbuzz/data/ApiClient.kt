@@ -1153,6 +1153,7 @@ object ApiClient {
 
     private fun cacheTtlMs(path: String): Long {
         val clean = path.substringBefore("?")
+        if (clean.startsWith("/v1/admin/operations/") || clean == "/v1/admin/order-routing") return 0
         // Always-live operational data: never cache.
         if (clean.contains("/orders") || clean.startsWith("/v1/cart") || clean.contains("payment-claims") || clean.contains("tracking")) return 0
         return when {
@@ -3207,8 +3208,11 @@ object ApiClient {
         }
     }
 
-    suspend fun assignRiderToOrderByAdmin(orderId: String, riderId: String, force: Boolean = false, reason: String = ""): Order {
+    suspend fun assignRiderToOrderByAdmin(
+        orderId: String, riderId: String, force: Boolean = false, reason: String = "", expectedRiderId: String? = null,
+    ): Order {
         val body = JSONObject().put("riderId", riderId)
+        if (expectedRiderId != null) body.put("expectedRiderId",expectedRiderId)
         if (force) body.put("force", true)
         if (reason.isNotBlank()) body.put("reason", reason)
         return parseOrder(request("/v1/admin/orders/$orderId/assign-rider", "POST", body, auth = true).optJSONObject("order") ?: JSONObject())
@@ -3462,6 +3466,11 @@ object ApiClient {
         if (clearImage) body.put("imageUrl", JSONObject.NULL)
         else if (imageUrl != null) body.put("imageUrl", imageUrl)
         request("/v1/admin/categories/$id", "PATCH", body, auth = true)
+    }
+
+    internal suspend fun adminOperation(path: String, method: String = "GET", payload: JSONObject? = null): JSONObject {
+        require(path.startsWith("/v1/admin/") || path.startsWith("/v1/support/"))
+        return request(path, method, payload, auth = true)
     }
 
     suspend fun fetchAdminUsers(query: String = ""): List<AdminUser> {
