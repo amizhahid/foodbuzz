@@ -1009,6 +1009,8 @@ data class ChatMessage(
 data class ChatFetchResult(
     val messages: List<ChatMessage>,
     val vendors: List<ChatVendor>,
+    /** Last row fetched by GET, never a local POST receipt. */
+    val cursor: ChatMessage? = messages.lastOrNull(),
 )
 
 /**
@@ -1287,7 +1289,12 @@ object ApiClient {
         return !accessToken.isNullOrBlank()
     }
 
+    // In-memory history belongs only to this signed-in session.
+    var chatHistory = mutableMapOf<String, ChatFetchResult>()
+        private set
+
     fun applySession(session: Session) {
+        chatHistory = mutableMapOf()
         accessToken = session.accessToken
         refreshToken = session.refreshToken
     }
@@ -1308,6 +1315,7 @@ object ApiClient {
     }
 
     suspend fun logout() {
+        chatHistory = mutableMapOf()
         val token = refreshToken
         accessToken = null
         refreshToken = null
@@ -2200,8 +2208,9 @@ object ApiClient {
         return List(items.length()) { i -> items.optJSONObject(i) ?: JSONObject() }
     }
 
-    suspend fun sendSupportMessage(ticketId: String, body: String) {
-        request("/v1/support/$ticketId/messages", "POST", JSONObject().put("body", body), auth = true)
+    suspend fun sendSupportMessage(ticketId: String, body: String): ChatMessage {
+        val receipt = request("/v1/support/$ticketId/messages", "POST", JSONObject().put("body", body), auth = true)
+        return ChatMessage(receipt.getString("id"), "", "customer", body, receipt.getLong("createdAt"), true)
     }
 
     suspend fun fetchOrders(): List<Order> {
