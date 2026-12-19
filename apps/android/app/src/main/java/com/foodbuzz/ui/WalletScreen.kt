@@ -87,7 +87,11 @@ internal fun walletIsCredit(txn: WalletTransaction): Boolean = when (txn.kind) {
 }
 
 @Composable
-fun WalletScreen(onBack: () -> Unit, onOpenLoyalty: (() -> Unit)? = null) {
+fun WalletScreen(
+    onBack: () -> Unit,
+    onOpenLoyalty: (() -> Unit)? = null,
+    onOpenPro: (() -> Unit)? = null,
+) {
     var summary by remember { mutableStateOf<WalletSummary?>(null) }
     var transactions by remember { mutableStateOf<List<WalletTransaction>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -97,10 +101,10 @@ fun WalletScreen(onBack: () -> Unit, onOpenLoyalty: (() -> Unit)? = null) {
     var loyaltyBusy by remember { mutableStateOf(false) }
     var loyaltyMsg by remember { mutableStateOf<String?>(null) }
     // AI1 H5: retain the idempotency key of an ambiguous (possibly
-    // committed-but-response-lost) subscribe/redeem until success is
-    // confirmed, so a retry is the SAME server intent instead of a fresh
-    // charge/redemption. Keys are only consumed server-side on success.
-    var pendingSubscribeKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // committed-but-response-lost) redeem until success is confirmed, so a
+    // retry is the SAME server intent instead of a fresh redemption. Keys
+    // are only consumed server-side on success. (Subscription purchase
+    // lives solely on the FoodBuzz Pro screen — Test 24 separation.)
     var pendingRedeemKey by remember { mutableStateOf<String?>(null) }
     var pendingRedeemPoints by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -122,36 +126,6 @@ fun WalletScreen(onBack: () -> Unit, onOpenLoyalty: (() -> Unit)? = null) {
             // Loyalty is additive: an older backend without it must not break the wallet.
             runCatching { loyalty = ApiClient.fetchLoyaltyMe() }
                 .onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }
-        }
-    }
-
-    fun subscribe(planId: String, planName: String) {
-        if (loyaltyBusy) return
-        loyaltyBusy = true
-        loyaltyMsg = null
-        val key = pendingSubscribeKeys[planId] ?: java.util.UUID.randomUUID().toString()
-            .also { pendingSubscribeKeys = pendingSubscribeKeys + (planId to it) }
-        scope.launch {
-            try {
-                val subscription = ApiClient.subscribePlan(planId, key)
-                pendingSubscribeKeys = pendingSubscribeKeys - planId
-                // Apply the server-confirmed active plan before re-enabling
-                // controls; a fast second tap must not buy the same plan again.
-                loyalty = loyalty?.copy(subscription = subscription)
-                loyaltyMsg = "$planName subscribed — paid from your wallet balance."
-                load()
-            } catch (e: ApiException) {
-                if (e.code == "wallet_reservation_expired") {
-                    // The server guarantees this attempt never debited/activated;
-                    // allow the next tap to start with a fresh purchase key.
-                    pendingSubscribeKeys = pendingSubscribeKeys - planId
-                }
-                loyaltyMsg = loyaltySubscribeError(e.code)
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                loyaltyMsg = friendlyNetworkError(e)
-            } finally {
-                loyaltyBusy = false
-            }
         }
     }
 
@@ -274,31 +248,12 @@ fun WalletScreen(onBack: () -> Unit, onOpenLoyalty: (() -> Unit)? = null) {
                             }
                         }
                         Spacer(Modifier.height(4.dp))
-                        me.plans.forEach { plan ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(plan.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
-                                    Text(
-                                        "${formatTaka(plan.pricePoisha)} / ${plan.durationDays} days · earns ${loyaltyMultiplierLabel(plan.earnMultiplierX100)} points",
-                                        fontSize = 12.5.sp,
-                                        color = Color(0xFF756B78),
-                                    )
-                                }
-                                if (me.subscription != null) {
-                                    Text(
-                                        if (me.subscription.planId == plan.id) "Current plan" else "Plan already active",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF756B78),
-                                    )
-                                } else {
-                                    TextButton(enabled = !loyaltyBusy, onClick = { subscribe(plan.id, plan.name) }) {
-                                        Text("Subscribe", fontWeight = FontWeight.Bold, color = Maroon)
-                                    }
-                                }
+                        // Subscription purchase lives only on FoodBuzz Pro
+                        // (Test 24 separation) — Wallet links there instead
+                        // of running a second purchase mechanism.
+                        if (onOpenPro != null) {
+                            TextButton(onClick = onOpenPro) {
+                                Text("FoodBuzz Pro plans →", fontWeight = FontWeight.Bold, color = Maroon)
                             }
                         }
                         // Recent ledger activity (server history) + route to

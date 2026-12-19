@@ -85,12 +85,12 @@ fun AccountScreen(
     onLogout: () -> Unit,
     onOpenWallet: () -> Unit = {},
     onOpenRewards: () -> Unit = {},
-    onOpenSubscription: () -> Unit = {},
+    onOpenPro: () -> Unit = {},
 ) {
     var me by remember { mutableStateOf<Me?>(null) }
     var walletAvailable by remember { mutableStateOf<Int?>(null) }
     // Live loyalty summary for the rewards/subscription rows (Test 23): the
-    // rows show the real server balance/plan and open LoyaltyScreen. A load
+    // rows show the real server balance/plan and open Rewards/Pro. A load
     // failure keeps the rows functional (tap still opens the screen, which
     // shows its own Retry state) — never fake points.
     var loyaltyMe by remember { mutableStateOf<com.foodbuzz.data.LoyaltyMe?>(null) }
@@ -99,7 +99,6 @@ fun AccountScreen(
         runCatching { loyaltyMe = ApiClient.fetchLoyaltyMe() }
     }
     var error by remember { mutableStateOf<String?>(null) }
-    var showPro by remember { mutableStateOf(false) }
     var showVouchers by remember { mutableStateOf(false) }
     // Help / Terms / Partner each expand independently (Test 23: they
     // previously shared one flag, so toggling one showed the other's text).
@@ -198,7 +197,7 @@ fun AccountScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
                     .background(MaroonGradient)
-                    .clickable { showPro = !showPro },
+                    .clickable { onOpenPro() },
             ) {
                 Box(
                     modifier = Modifier
@@ -215,18 +214,9 @@ fun AccountScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Save on your future orders with FoodBuzz Pro", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 21.sp)
                             Spacer(Modifier.height(4.dp))
-                            Text("Learn more →", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            Text("See Plus & Pro plans →", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
                         FoodBuzzIcon(FoodBuzzIcons.Crown, tint = BrandGold, size = 44.dp)
-                    }
-                    if (showPro) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "Members get free delivery on larger orders and member-only vouchers. Launching soon — the codes below already work in your cart today.",
-                            color = Color.White.copy(alpha = 0.92f),
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                        )
                     }
                 }
             }
@@ -374,13 +364,19 @@ fun AccountScreen(
                     Text("Perks for you", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 }
                 Spacer(Modifier.height(8.dp))
-                PerkRow(FoodBuzzIcons.Crown, "Become a pro") { showPro = !showPro }
-                if (showPro) {
-                    Text(
-                        "FoodBuzz Pro: free delivery on orders over ৳500 plus member vouchers. Coming soon.",
-                        fontSize = 13.sp, color = Color(0xFF756B78), modifier = Modifier.padding(start = 44.dp, bottom = 6.dp),
-                    )
-                }
+                // Test 24: "Become a pro" opens the dedicated FoodBuzz Pro
+                // membership screen (same destination as the banner above) —
+                // no inline "Coming soon" duplicate.
+                AccountPerkRowWithSubtitle(
+                    iconRes = FoodBuzzIcons.Crown,
+                    title = "Become a pro",
+                    subtitle = loyaltyMe?.subscription?.let { sub ->
+                        "Active: ${sub.planName} until ${formatTime(sub.endsAt)}"
+                    } ?: loyaltyMe?.plans?.minByOrNull { it.pricePoisha }?.let { plan ->
+                        "Plus & Pro plans from ${formatTaka(plan.pricePoisha)}"
+                    } ?: "Plus & Pro membership plans",
+                    onClick = onOpenPro,
+                )
                 PerkRow(FoodBuzzIcons.Ticket, "Vouchers") { showVouchers = !showVouchers }
                 if (showVouchers) {
                     Column(modifier = Modifier.padding(start = 44.dp, bottom = 6.dp)) {
@@ -402,27 +398,15 @@ fun AccountScreen(
                     }
                     runCatching { context.startActivity(Intent.createChooser(intent, "Invite friends")) }
                 }
-                // Test 23: rewards are live — show the real balance and open
-                // the functional loyalty screen (was a "Launching soon"
-                // placeholder that expanded inline and went nowhere).
+                // Test 23/24: rewards are live and points-only — show the real
+                // balance and open the Rewards screen (subscriptions moved to
+                // FoodBuzz Pro above; no duplicate subscription row).
                 AccountPerkRowWithSubtitle(
                     iconRes = FoodBuzzIcons.Star,
                     title = "FoodBuzz rewards",
                     subtitle = loyaltyMe?.let { "${it.pointsBalance} points · tap to redeem & view history" }
                         ?: "Points, redeem & history",
                     onClick = onOpenRewards,
-                )
-                AccountPerkRowWithSubtitle(
-                    iconRes = FoodBuzzIcons.Crown,
-                    title = "FoodBuzz subscription",
-                    subtitle = loyaltyMe?.let { loyalty ->
-                        loyalty.subscription?.let { sub ->
-                            "Active: ${sub.planName} until ${formatTime(sub.endsAt)}"
-                        } ?: loyalty.plans.minByOrNull { it.pricePoisha }?.let { plan ->
-                            "Plans from ${formatTaka(plan.pricePoisha)} · earn faster"
-                        } ?: "View subscription plans"
-                    } ?: "View subscription plans",
-                    onClick = onOpenSubscription,
                 )
             }
         }

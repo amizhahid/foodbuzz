@@ -21,16 +21,17 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Renders the rewards experience with fixture data (test-only): Account
- * rewards/subscription rows with live-style subtitles, and the loyalty
- * screen content (points card, plans incl. single-active state, history).
+ * Rewards-only renders (Test 24 separation): Account rows show the live
+ * rewards balance and the Become-a-pro entry; the Rewards content shows
+ * points/redeem/history and NO subscription plans — the fixture carries
+ * plans + an active subscription to prove they are not rendered here.
  */
 class LoyaltyScreenshotTest {
     @get:Rule
-    val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_6.copy(screenHeight = 2800))
+    val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_6.copy(screenHeight = 2600))
 
     @Test
-    fun accountRewardsAndSubscriptionRows() {
+    fun accountRewardsRows() {
         paparazzi.snapshot {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF780020))) {
                 Column(
@@ -40,15 +41,15 @@ class LoyaltyScreenshotTest {
                         .padding(16.dp),
                 ) {
                     AccountPerkRowWithSubtitle(
-                        iconRes = FoodBuzzIcons.Star,
-                        title = "FoodBuzz rewards",
-                        subtitle = "340 points · tap to redeem & view history",
+                        iconRes = FoodBuzzIcons.Crown,
+                        title = "Become a pro",
+                        subtitle = "Plus & Pro plans from ৳199.00",
                         onClick = {},
                     )
                     AccountPerkRowWithSubtitle(
-                        iconRes = FoodBuzzIcons.Crown,
-                        title = "FoodBuzz subscription",
-                        subtitle = "Active: Plus until 20 Jan 2027",
+                        iconRes = FoodBuzzIcons.Star,
+                        title = "FoodBuzz rewards",
+                        subtitle = "340 points · tap to redeem & view history",
                         onClick = {},
                     )
                     Spacer(Modifier.height(8.dp))
@@ -58,18 +59,20 @@ class LoyaltyScreenshotTest {
     }
 
     @Test
-    fun loyaltyContentWithHistoryAndPlans() {
+    fun rewardsContentPointsAndHistoryOnly() {
         val me = LoyaltyMe(
             pointsBalance = 340,
             redeemablePoints = 300,
             redeemValuePoisha = 300,
+            // Present in the fixture on purpose: RewardsContent must ignore
+            // subscription/plans entirely (they live on FoodBuzz Pro).
             subscription = LoyaltySubscription(
-                id = "sub-1", planId = "plus", planName = "Plus",
-                startsAt = 1797000000000L, endsAt = 1799600000000L, earnMultiplierX100 = 150,
+                id = "sub-1", planId = "plan-pro", planName = "FoodBuzz Pro",
+                startsAt = 1797000000000L, endsAt = 1799600000000L, earnMultiplierX100 = 200,
             ),
             plans = listOf(
-                LoyaltyPlan("plus", "Plus", 29900, 30, 150, false),
-                LoyaltyPlan("premium", "Premium", 59900, 30, 200, true),
+                LoyaltyPlan("plan-plus", "FoodBuzz Plus", 19900, 30, 150, false),
+                LoyaltyPlan("plan-pro", "FoodBuzz Pro", 49900, 30, 200, false),
             ),
             history = listOf(
                 LoyaltyHistoryEntry("h1", "earn", 120, orderId = "order-1", createdAt = 1797000000000L),
@@ -85,12 +88,11 @@ class LoyaltyScreenshotTest {
                         titleIcon = FoodBuzzIcons.Star,
                         onBack = {},
                     )
-                    LoyaltyContent(
+                    RewardsContent(
                         me = me,
                         walletAvailablePoisha = 125050,
                         busy = false,
                         message = null,
-                        onSubscribe = {},
                         onRedeem = {},
                         onOpenWallet = {},
                     )

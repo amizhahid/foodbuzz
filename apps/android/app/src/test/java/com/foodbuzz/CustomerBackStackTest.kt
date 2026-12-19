@@ -62,6 +62,23 @@ class CustomerBackStackTest {
     }
 
     @Test
+    fun rewardsAndProPushOverAccountAndWallet() {
+        // Test 24 navigation: Rewards and Pro are detail subpages pushed
+        // over Account (and Pro over Wallet), so system Back returns to the
+        // actual previous screen.
+        var stack = customerBackStackAfter(listOf(home, CustomerScreen.Account), CustomerScreen.Rewards)
+        assertEquals(listOf(home, CustomerScreen.Account, CustomerScreen.Rewards), stack)
+        stack = customerBackStackAfter(listOf(home, CustomerScreen.Account), CustomerScreen.Pro)
+        assertEquals(listOf(home, CustomerScreen.Account, CustomerScreen.Pro), stack)
+        stack = customerBackStackAfter(
+            listOf(home, CustomerScreen.Account, CustomerScreen.Wallet),
+            CustomerScreen.Pro,
+        )
+        assertEquals(CustomerScreen.Wallet, stack.dropLast(1).last())
+        assertEquals(CustomerScreen.Pro, stack.last())
+    }
+
+    @Test
     fun groceryTabRootKeepsHomeUnderneath() {
         assertEquals(
             listOf(home, CustomerScreen.Grocery),

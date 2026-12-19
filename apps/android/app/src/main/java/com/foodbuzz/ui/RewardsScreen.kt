@@ -38,12 +38,12 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.LoyaltyMe
-import com.foodbuzz.data.LoyaltyPlan
 import kotlinx.coroutines.launch
 
 // ── Pure loyalty presentation logic (unit-tested in LoyaltyLogicTest) ──────
-// Backend constants (apps/api/src/lib/loyalty.ts): MIN_REDEEM_POINTS = 100,
-// REDEEM_POINTS_PER_TAKA = 100 (100 points = ৳1). Keep the hint text in sync.
+// Plan helpers are used by ProScreen; history/redeem helpers by this screen
+// and WalletScreen. Backend constants (apps/api/src/lib/loyalty.ts):
+// MIN_REDEEM_POINTS = 100, REDEEM_POINTS_PER_TAKA = 100 (100 pts = ৳1).
 
 /** Button label for a plan given the caller's active subscription, if any. */
 internal fun loyaltyPlanButtonLabel(planId: String, activePlanId: String?): String = when {
@@ -76,27 +76,27 @@ internal fun loyaltySubscribeError(code: String): String = when (code) {
     else -> friendlyError(code)
 }
 
-// ── Screen ──────────────────────────────────────────────────────────────────
+// ── Rewards screen (points only — subscriptions live in FoodBuzz Pro) ──────
 
 /**
- * FoodBuzz rewards (Account → FoodBuzz rewards / Subscription): live points
- * balance from GET /v1/loyalty/me, ledger history, redeem-to-wallet, and
- * wallet-funded subscription plans with single-active enforcement. No fake
- * data: load failure shows a Retry card and an empty account honestly
- * shows 0 points / no activity.
+ * FoodBuzz rewards (Account → FoodBuzz rewards): live points balance from
+ * GET /v1/loyalty/me, how points are earned, redeem-to-wallet, and the
+ * server ledger history (earns and redemptions). Subscription plans are
+ * deliberately NOT shown here (Test 24 product separation) — they live on
+ * the dedicated FoodBuzz Pro screen. No fake data: load failure shows a
+ * Retry card; a new account honestly shows 0 points / no activity.
  */
 @Composable
-fun LoyaltyScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
+fun RewardsScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
     var me by remember { mutableStateOf<LoyaltyMe?>(null) }
     var walletAvailable by remember { mutableStateOf<Int?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    // Retain ambiguous subscribe/redeem idempotency keys until the server
-    // confirms (same discipline as WalletScreen): a retry after a lost
-    // response replays the SAME intent instead of double-charging.
-    var pendingSubscribeKeys by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // Retain the ambiguous redeem idempotency key until the server confirms
+    // (same discipline as WalletScreen): a retry after a lost response
+    // replays the SAME redemption instead of redeeming twice.
     var pendingRedeemKey by remember { mutableStateOf<String?>(null) }
     var pendingRedeemPoints by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -114,39 +114,10 @@ fun LoyaltyScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
             } finally {
                 loading = false
             }
-            // Wallet balance is context for plan purchase; its failure must
-            // not block the rewards themselves.
+            // Wallet balance is context for the redeemed credit; its failure
+            // must not block the rewards themselves.
             runCatching { walletAvailable = ApiClient.fetchWallet().availablePoisha }
                 .onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }
-        }
-    }
-
-    fun subscribe(planId: String, planName: String) {
-        if (busy || me?.subscription != null) return
-        busy = true
-        message = null
-        val key = pendingSubscribeKeys[planId] ?: java.util.UUID.randomUUID().toString()
-            .also { pendingSubscribeKeys = pendingSubscribeKeys + (planId to it) }
-        scope.launch {
-            try {
-                val subscription = ApiClient.subscribePlan(planId, key)
-                pendingSubscribeKeys = pendingSubscribeKeys - planId
-                // Apply the server-confirmed plan before re-enabling actions.
-                me = me?.copy(subscription = subscription)
-                message = "$planName subscribed — paid from your wallet balance. Active until ${formatTime(subscription.endsAt)}."
-                load()
-            } catch (e: ApiException) {
-                if (e.code == "wallet_reservation_expired") {
-                    // Server guarantees this attempt never debited; the next
-                    // tap may start with a fresh purchase key.
-                    pendingSubscribeKeys = pendingSubscribeKeys - planId
-                }
-                message = loyaltySubscribeError(e.code)
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                message = friendlyNetworkError(e)
-            } finally {
-                busy = false
-            }
         }
     }
 
@@ -216,12 +187,11 @@ fun LoyaltyScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
             }
 
             else -> me?.let { current ->
-                LoyaltyContent(
+                RewardsContent(
                     me = current,
                     walletAvailablePoisha = walletAvailable,
                     busy = busy,
                     message = message,
-                    onSubscribe = { plan -> subscribe(plan.id, plan.name) },
                     onRedeem = { redeemPoints() },
                     onOpenWallet = onOpenWallet,
                 )
@@ -232,16 +202,14 @@ fun LoyaltyScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
 
 /** Stateless rewards content (screenshot-tested with fixture data). */
 @Composable
-fun LoyaltyContent(
+internal fun RewardsContent(
     me: LoyaltyMe,
     walletAvailablePoisha: Int?,
     busy: Boolean,
     message: String?,
-    onSubscribe: (LoyaltyPlan) -> Unit,
     onRedeem: () -> Unit,
     onOpenWallet: () -> Unit,
 ) {
-    val activePlanId = me.subscription?.planId
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -284,7 +252,7 @@ fun LoyaltyContent(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(Color.White)
-                                .clickableEnabled(!busy) { onRedeem() }
+                                .clickable(enabled = !busy) { onRedeem() }
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
                         ) {
                             Text(
@@ -304,7 +272,7 @@ fun LoyaltyContent(
             }
         }
         item {
-            // Active subscription / plans card
+            // How points work + redemption options (no subscriptions here)
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -312,67 +280,60 @@ fun LoyaltyContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FoodBuzzIcon(FoodBuzzIcons.Crown, tint = Maroon, size = 20.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Subscription plans", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    val sub = me.subscription
-                    if (sub != null) {
-                        Text(
-                            "Active: ${sub.planName} until ${formatTime(sub.endsAt)} · earns ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points on every delivery",
-                            fontSize = 13.sp,
-                            color = Color(0xFF756B78),
-                        )
-                    } else {
-                        Text(
-                            "Subscribe to earn points faster on every delivery. Plans are paid from your wallet balance.",
-                            fontSize = 13.sp,
-                            color = Color(0xFF756B78),
-                        )
-                    }
-                    walletAvailablePoisha?.let { available ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Wallet balance: ${formatTaka(available)}",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF780020),
-                        )
-                    }
+                    Text(
+                        "How to earn & redeem",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF24152A),
+                    )
                     Spacer(Modifier.height(8.dp))
-                    if (me.plans.isEmpty()) {
-                        Text(
-                            "No subscription plans are available right now.",
-                            fontSize = 13.sp,
-                            color = Color(0xFF756B78),
-                        )
-                    } else {
-                        me.plans.forEach { plan ->
-                            LoyaltyPlanRow(
-                                plan = plan,
-                                activePlanId = activePlanId,
-                                busy = busy,
-                                onSubscribe = { onSubscribe(plan) },
+                    Text(
+                        "• Earn points when your orders are delivered.",
+                        fontSize = 13.5.sp,
+                        color = Color(0xFF756B78),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "• 100 points = ৳1. Redeem from 100 points and the money is added to your wallet balance.",
+                        fontSize = 13.5.sp,
+                        color = Color(0xFF756B78),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "• FoodBuzz Plus & Pro members earn points faster on every delivery — see FoodBuzz Pro in your Account for membership plans.",
+                        fontSize = 13.5.sp,
+                        color = Color(0xFF756B78),
+                    )
+                    walletAvailablePoisha?.let { available ->
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Wallet balance: ${formatTaka(available)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF780020),
+                                modifier = Modifier.weight(1f),
                             )
+                            TextButton(onClick = onOpenWallet) {
+                                Text("Open Wallet", fontWeight = FontWeight.Bold, color = Maroon)
+                            }
                         }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    TextButton(onClick = onOpenWallet) {
-                        Text("Open Wallet", fontWeight = FontWeight.Bold, color = Maroon)
                     }
                 }
             }
         }
         item {
-            // Points history from the server ledger (GET /v1/loyalty/me)
-            Text("Points history", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+            Text(
+                "Points & redemption history",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF24132F),
+            )
         }
         if (me.history.isEmpty()) {
             item {
                 Text(
-                    "No points activity yet. Points are earned when your orders are delivered.",
+                    "No points activity yet. Points are earned when your orders are delivered, and redemptions will appear here too.",
                     fontSize = 13.5.sp,
                     color = Color(0xFF756B78),
                 )
@@ -414,45 +375,3 @@ fun LoyaltyContent(
         item { Spacer(Modifier.height(12.dp)) }
     }
 }
-
-@Composable
-private fun LoyaltyPlanRow(
-    plan: LoyaltyPlan,
-    activePlanId: String?,
-    busy: Boolean,
-    onSubscribe: () -> Unit,
-) {
-    Column(modifier = Modifier.padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(plan.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24152A))
-                Text(
-                    buildString {
-                        append("${formatTaka(plan.pricePoisha)} / ${plan.durationDays} days")
-                        append(" · earns ${loyaltyMultiplierLabel(plan.earnMultiplierX100)} points")
-                        if (plan.freeDeliveryWaived) append(" · free delivery")
-                    },
-                    fontSize = 12.5.sp,
-                    color = Color(0xFF756B78),
-                )
-            }
-            val enabled = loyaltySubscribeEnabled(activePlanId, busy)
-            if (enabled) {
-                TextButton(enabled = !busy, onClick = onSubscribe) {
-                    Text("Subscribe", fontWeight = FontWeight.Bold, color = Maroon)
-                }
-            } else {
-                Text(
-                    loyaltyPlanButtonLabel(plan.id, activePlanId),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF756B78),
-                )
-            }
-        }
-    }
-}
-
-/** clickable that is a no-op (not just disabled-look) while [enabled] is false. */
-private fun Modifier.clickableEnabled(enabled: Boolean, onClick: () -> Unit): Modifier =
-    if (enabled) this.clickable(onClick = onClick) else this
