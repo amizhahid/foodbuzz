@@ -1,0 +1,2 @@
+cea565ee08f5c7a242f4a6de6ca29366364249d1fdee7eddf0a7ca8c4ff9842c  FoodBuzz-Current-Test30-Staging.apk
+6fc6cb93f3e1d730a274c61db42a9fb23e50aea5797711f09cd7d344324c9dd2  FoodBuzz-Next-Test30-Staging.apk
