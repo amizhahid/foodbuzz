@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  APPROVED_SOURCE: f54e16d74a6e7f7bdfab07f798ed59d7b1da5a82
+  APPROVED_SOURCE: 42cb1df1b820e375f9d47af9516ca171725dc112
 
 defaults:
   run:
@@ -60,6 +60,7 @@ jobs:
           git merge-base --is-ancestor "$APPROVED_SOURCE" HEAD
           git diff --exit-code --quiet "$APPROVED_SOURCE" HEAD -- . ':(exclude).github/workflows/api.yml'
           git diff --exit-code --quiet 523a71e2700c06ed1a5939ff8f1ede724acf9970 HEAD -- 'migrations/00[012]*' 'migrations/003[0-3]*'
+          git diff --exit-code --quiet ec868bc543ffeda36eafa4e0c475fe5d72d21f49 HEAD -- 'migrations/003[4-8]*'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
