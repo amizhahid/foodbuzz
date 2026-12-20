@@ -17,7 +17,9 @@
 
 The bell shows the most recent 50 notices and counts unread items in that window. Notifications are produced for new events; no old events are imported. The authenticated `/v1/notices/:id/read` response determines the destination. Push intents carry the notice ID, never authorization to read a specific order. Check delivery, store chat, wallet and order destinations after signing in and after switching accounts.
 
-Firebase is optional for this inbox. To enable system alerts, register **both** Android package names in Firebase. Each variant needs its own matching app ID. Supply `firebase.enabled`, `firebase.api.key`, `firebase.app.id`, `firebase.project.id` and `firebase.gcm.sender.id` as Gradle properties for that build, and provision the matching `FIREBASE_SERVICE_ACCOUNT_JSON` Worker secret. Never commit service credentials. Check Android 13+ permission acceptance/denial, disabled notifications, foreground/background delivery and logout on real devices.
+Firebase is optional for this inbox. For staging, place the Android client JSON from `foodbuzz-staging-33ed3` containing **both** `com.foodbuzz` and `com.foodbuzz.next` at `apps/android/firebase-staging.json` on the build machine (ignored by Git). Gradle selects each client by package for Next and for Standard with `-Papi.base.url=https://foodbuzz-api-staging.amiz.workers.dev/`. Leave `firebase.enabled` unset for automatic selection; `-Pfirebase.enabled=false` disables it. Without the file, Firebase defaults to off. Explicit Firebase properties override automatic selection and are for single-client builds only.
+
+Enable the Firebase Cloud Messaging API (V1) and provision the matching `FIREBASE_SERVICE_ACCOUNT_JSON` secret on `foodbuzz-api-staging`. Never put a service account key in the Android project. Check Android 13+ permission acceptance/denial, disabled notifications, foreground/background delivery and logout on real devices.
 
 ## Language, recovery and accounts
 

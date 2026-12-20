@@ -1,8 +1,36 @@
+import groovy.json.JsonSlurper
+
 plugins {
     id("app.cash.paparazzi") version "1.3.5"
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+}
+
+// The staging console download contains both Android clients, in no fixed order.
+val stagingUrl = "https://foodbuzz-api-staging.amiz.workers.dev/"
+val stagingFile = rootProject.file("firebase-staging.json")
+val stagingFirebase = if (stagingFile.isFile && !project.hasProperty("firebase.enabled"))
+    JsonSlurper().parse(stagingFile) as Map<*, *> else null
+
+fun com.android.build.api.dsl.ApplicationProductFlavor.stagingMessaging() {
+    val config = stagingFirebase ?: return
+    val info = config["project_info"] as Map<*, *>
+    val client = (config["client"] as List<*>).filterIsInstance<Map<*, *>>().single {
+        val details = it["client_info"] as Map<*, *>
+        (details["android_client_info"] as Map<*, *>)["package_name"] == applicationId
+    }
+    val appId = (client["client_info"] as Map<*, *>)["mobilesdk_app_id"] as String
+    val key = ((client["api_key"] as List<*>).first() as Map<*, *>)["current_key"] as String
+    val sender = info["project_number"] as String
+    require(info["project_id"] == "foodbuzz-staging-33ed3" && appId.startsWith("1:$sender:android:") && key.isNotBlank()) {
+        "Invalid staging Firebase client for $applicationId"
+    }
+    buildConfigField("Boolean", "FIREBASE_ENABLED", "true")
+    buildConfigField("String", "FIREBASE_API_KEY", "\"$key\"")
+    buildConfigField("String", "FIREBASE_APP_ID", "\"$appId\"")
+    buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${info["project_id"]}\"")
+    buildConfigField("String", "FIREBASE_GCM_SENDER_ID", "\"$sender\"")
 }
 
 android {
@@ -59,15 +87,17 @@ android {
         create("standard") {
             dimension = "env"
             applicationId = "com.foodbuzz"
+            if (project.findProperty("api.base.url") == stagingUrl) stagingMessaging()
             // versionCode/versionName/API_BASE_URL inherited from defaultConfig.
         }
         create("next") {
             dimension = "env"
             applicationId = "com.foodbuzz.next"
+            stagingMessaging()
             versionCode = 24
             versionName = "0.24.0-next"
             // Staging ONLY: unconditional (a -Papi.base.url production value can never leak in).
-            buildConfigField("String", "API_BASE_URL", "\"https://foodbuzz-api-staging.amiz.workers.dev/\"")
+            buildConfigField("String", "API_BASE_URL", "\"$stagingUrl\"")
             buildConfigField("Boolean", "IS_NEXT", "true")
             // App label/icon come from shared main resources ("FoodBuzz",
             // burgundy background) — flavor parity (owner direction 2026-12-11).
