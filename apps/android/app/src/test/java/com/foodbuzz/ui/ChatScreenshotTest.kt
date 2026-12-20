@@ -2,20 +2,19 @@ package com.foodbuzz.ui
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.graphics.Color
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.foodbuzz.data.ChatMessage
 import com.foodbuzz.data.ChatVendor
 import org.junit.Rule
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
  * Renders the stateless chat layout with fixture data: unified header,
- * scrollable vendor chips, bottom-anchored messages next to the composer,
+ * scrollable vendor chips, full-height message list, insets and composer,
  * and the empty state. Guards the Test 22 field defects (custom header,
  * clipped chips, dead space, obscured composer).
  */
@@ -49,9 +48,71 @@ class ChatScreenshotTest {
     )
 
     @Test
+    fun readerKeepsPositionOnArrival() = arrivalWhileReading(8)
+
+    @Test
+    fun newestFollowsArrival() = arrivalWhileReading(0)
+
+    private fun arrivalWhileReading(start: Int) {
+        val history = List(30) { messages[it % 2].copy(id = "m$it", body = "Message $it", createdAt = 1797000000000L + it * 60000L) }
+        val state = LazyListState(start)
+        fun render(arrived: Boolean) {
+            paparazzi.snapshot(if (arrived) "after" else "before") {
+                FoodBuzzTheme {
+                    OrderChatContent(
+                        "FB-ARRIVAL", {}, null, if (arrived) history else history.dropLast(1),
+                        null, emptyList(), null, {}, "", {}, {}, false, false, null, {},
+                        bottomInsets = WindowInsets(bottom = if (arrived) 24.dp else 300.dp), listState = state,
+                    )
+                }
+            }
+        }
+        // Content padding can also expose a sliver of the adjacent row.
+        fun anchor() = state.layoutInfo.visibleItemsInfo.first { it.index == state.firstVisibleItemIndex }.key
+        render(false)
+        assertEquals("m${28 - start}", anchor())
+        render(true)
+        assertEquals(if (start == 0) "m29" else "m${28 - start}", anchor())
+    }
+
+    @Test
+    fun supportAcrossDates() {
+        paparazzi.snapshot {
+            FoodBuzzTheme {
+                OrderChatContent(
+                    "FB-SUP-1042", {}, "Order assistance",
+                    listOf(
+                        messages[0].copy(senderRole = "admin", body = "Welcome to FoodBuzz! How can I help you today?"),
+                        messages[1].copy(body = "I’m missing a drink from my order.\nCould you check it for me?"),
+                        messages[2].copy(senderRole = "admin", vendorOrderId = null, createdAt = 1797086520000L,
+                            body = "Of course. I’ve contacted the restaurant and will update you here."),
+                    ), null, emptyList(), null, {}, "", {}, {}, false, false, null, {},
+                    bottomInsets = WindowInsets(bottom = 24.dp),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun longHistoryAndMultilineKeyboard() {
+        paparazzi.snapshot {
+            FoodBuzzTheme {
+                OrderChatContent(
+                    "FB-SUP-1042", {}, null,
+                    List(30) { messages[it % 2].copy(id = "m$it", createdAt = 1797000000000L + it * 60000L,
+                        body = if (it == 28) "Delivery instructions ".repeat(35) else "Message $it") },
+                    null, emptyList(), null, {}, "First line\nSecond line\nThird line\nFourth line\nFifth line",
+                    {}, {}, false, false, null, {},
+                    bottomInsets = WindowInsets(bottom = 320.dp).union(WindowInsets(bottom = 48.dp)),
+                )
+            }
+        }
+    }
+
+    @Test
     fun chatKeyboardAndNavigationOverlap() {
         paparazzi.snapshot {
-            MaterialTheme {
+            FoodBuzzTheme {
                 OrderChatContent(
                     orderCode = "FB-KEYBOARD", onBack = {}, note = null, messages = messages,
                     optimistic = null, vendors = vendors, selectedVendorOrderId = null, onSelectVendor = {},
@@ -66,7 +127,7 @@ class ChatScreenshotTest {
     @Test
     fun chatWithVendorsAndMessages() {
         paparazzi.snapshot {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF780020))) {
+            FoodBuzzTheme {
                 OrderChatContent(
                     orderCode = "FB-YK34DF",
                     onBack = {},
@@ -91,7 +152,7 @@ class ChatScreenshotTest {
     @Test
     fun chatEmptyState() {
         paparazzi.snapshot {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF780020))) {
+            FoodBuzzTheme {
                 OrderChatContent(
                     orderCode = "FB-YK34DF",
                     onBack = {},
@@ -116,7 +177,7 @@ class ChatScreenshotTest {
     @Test
     fun chatLoadErrorWithRetry() {
         paparazzi.snapshot {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF780020))) {
+            FoodBuzzTheme {
                 OrderChatContent(
                     orderCode = "FB-YK34DF",
                     onBack = {},

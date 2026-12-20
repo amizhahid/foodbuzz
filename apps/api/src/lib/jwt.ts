@@ -3,6 +3,7 @@ import { base64UrlDecode, base64UrlEncode, timingSafeEqual } from "./crypto";
 /** Minimal HS256 JWT using WebCrypto (fast, no dependencies). */
 
 export interface AccessTokenClaims {
+  version?: number;
   sub: string;
   email: string;
   role: string;
@@ -25,7 +26,7 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 
 export async function signAccessToken(
   secret: string,
-  claims: Pick<AccessTokenClaims, "sub" | "email" | "role">,
+  claims: Pick<AccessTokenClaims, "sub" | "email" | "role" | "version">,
   ttlSeconds = 15 * 60,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);

@@ -1,11 +1,17 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import android.util.Log
 
 import androidx.compose.ui.res.painterResource
 import com.foodbuzz.BuildConfig
 
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -191,10 +197,10 @@ fun DiscoverySectionBlock(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             if (section.type != "collection") {
                 Text(
-                    section.title,
+                    if (section.title == "Featured Products") stringResource(R.string.featured) else section.title,
                     fontSize = remoteTheme.sectionTitleSp.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF24132F),
+                    color = BuzzInk,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                 )
@@ -207,7 +213,7 @@ fun DiscoverySectionBlock(
             }
             if (section.seeAll && (section.type == "restaurant_carousel" || section.type == "banner" || section.type == "collection")) {
                 Text(
-                    "See All",
+                    stringResource(R.string.see_all),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Maroon,
@@ -224,15 +230,15 @@ fun DiscoverySectionBlock(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(remoteTheme.cardRadiusDp.dp))
-                        .background(Color(0xFFFFF9F2))
-                        .border(1.dp, Color(0xFFF0E2D6), RoundedCornerShape(remoteTheme.cardRadiusDp.dp))
+                        .background(CreamBg)
+                        .border(1.dp, Buzz.outline, RoundedCornerShape(remoteTheme.cardRadiusDp.dp))
                         .padding(18.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         FoodBuzzIcon(FoodBuzzIcons.Food, tint = Maroon, size = 26.dp)
                         Spacer(Modifier.height(6.dp))
-                        Text("Nothing here right now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                        Text("Nothing here right now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                     }
                 }
             }
@@ -276,7 +282,7 @@ fun DiscoverySectionBlock(
                     onClick = { onOpenExplore("recommended") },
                 )
                 Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                     items(section.restaurants, key = { it.id }) { restaurant ->
                         DiscoveryRestaurantCard(
                             restaurant = restaurant,
@@ -330,7 +336,7 @@ fun DiscoverySectionBlock(
                 )
                 if (section.products.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         items(section.products, key = { it.id }) { product ->
                             DiscoveryProductCard(
                                 product = product,
@@ -345,7 +351,7 @@ fun DiscoverySectionBlock(
                 }
                 if (section.restaurants.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         items(section.restaurants, key = { it.id }) { restaurant ->
                             DiscoveryRestaurantCard(
                                 restaurant = restaurant,
@@ -389,7 +395,7 @@ fun DiscoverySectionBlock(
                         }
                     }
                 } else {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                                         items(section.promos, key = { it.id }) { promo ->
                                             DiscoveryPromoCard(
                                                 promo = promo,
@@ -447,11 +453,9 @@ internal fun DiscoveryRestaurantCard(
     val radiusDp = (card?.radiusDp ?: theme?.cardRadiusDp ?: 18).dp
     val shapedModifier = if (fillWidth) modifier.fillMaxWidth()
         else modifier.width(when (card?.variant) { "compact" -> 208.dp; "wide" -> 288.dp; else -> 248.dp })
-    Card(
+    BuzzCard(
         modifier = shapedModifier.clickable { onClick() },
         shape = RoundedCornerShape(radiusDp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column {
             Box(
@@ -469,21 +473,13 @@ internal fun DiscoveryRestaurantCard(
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(categoryIconRes(restaurant), contentDescription = null, tint = Maroon, size = 52.dp)
-                AsyncImage(
-                    model = ApiClient.absoluteImageUrl(
-                        ApiClient.shopCoverImageUrl(restaurant),
-                    ),
-                    contentDescription = restaurant.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                CatalogPhoto(restaurant.name, ApiClient.shopCoverImageUrl(restaurant), Modifier.matchParentSize(), categoryIconRes(restaurant))
                 if (card?.showOffer != false) restaurant.offer?.let { offer ->
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(8.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
                             .background(themeColor(theme?.goldColor, BrandGold))
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     ) {
@@ -491,7 +487,7 @@ internal fun DiscoveryRestaurantCard(
                             offerHeadline(offer),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF390014),
+                            color = MaroonDark,
                             maxLines = 1,
                         )
                     }
@@ -502,7 +498,7 @@ internal fun DiscoveryRestaurantCard(
                     restaurant.name,
                     fontSize = (theme?.cardTitleSp ?: 15).sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF24132F),
+                    color = BuzzInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -516,7 +512,7 @@ internal fun DiscoveryRestaurantCard(
                     )
                     restaurant.cuisine?.let { cuisine ->
                         Spacer(Modifier.width(6.dp))
-                        Text(cuisine, fontSize = 12.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(cuisine, fontSize = 12.sp, color = BuzzSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.height(3.dp))
@@ -528,21 +524,21 @@ internal fun DiscoveryRestaurantCard(
                             if (dist < 1.0) "${(dist * 1000).toInt()} m" else "${"%.1f".format(dist)} km",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF780020),
+                            color = Maroon,
                         )
                         Spacer(Modifier.width(8.dp))
                     }
                     if (card?.showDeliveryTime != false) restaurant.etaMinutes?.let { eta ->
-                        FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF756B78), size = 12.dp)
+                        FoodBuzzIcon(FoodBuzzIcons.Clock, tint = BuzzSecondary, size = 12.dp)
                         Spacer(Modifier.width(3.dp))
-                        Text("~$eta min", fontSize = 12.sp, color = Color(0xFF756B78))
+                        Text("~$eta min", fontSize = 12.sp, color = BuzzSecondary)
                         Spacer(Modifier.width(8.dp))
                     }
                     if (card?.showMinOrder != false) {
                         Text(
                             "Min ${formatTaka(restaurant.minOrderPoisha)}",
                             fontSize = 12.sp,
-                            color = Color(0xFF756B78),
+                            color = BuzzSecondary,
                         )
                     }
                 }
@@ -561,11 +557,12 @@ internal fun DiscoveryProductCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    val favorites = LocalProductFavorites.current
+    val saved = product.id in favorites.ids
+    val heartScale by animateFloatAsState(if (saved) 1.1f else 1f, label = "Product favourite")
+    BuzzCard(
         modifier = modifier.width(168.dp).clickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = Buzz.card,
     ) {
         Column {
             Box(
@@ -576,21 +573,28 @@ internal fun DiscoveryProductCard(
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(dishIconRes(product.name), contentDescription = null, tint = Maroon, size = 40.dp)
-                if (!product.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ApiClient.absoluteImageUrl(product.imageUrl),
-                        contentDescription = product.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                CatalogPhoto(product.name, product.imageUrl, Modifier.matchParentSize())
                 if (product.isSoldOut) {
                     Box(
-                        modifier = Modifier.fillMaxSize().background(Color(0xFF390014).copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxSize().background(MaroonDark.copy(alpha = 0.45f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("Sold out", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        Text(stringResource(R.string.out), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
+                }
+                IconToggleButton(
+                    checked = saved,
+                    onCheckedChange = { favorites.toggle("food", product.id) },
+                    modifier = Modifier.align(Alignment.TopEnd),
+                ) {
+                    Box(Modifier.size(32.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
+                        FoodBuzzIcon(
+                            if (saved) com.foodbuzz.R.drawable.ic_fb_heart_filled else FoodBuzzIcons.Heart,
+                            contentDescription = if (saved) "Remove ${product.name} from favourites" else "Save ${product.name} to favourites",
+                            modifier = Modifier.scale(heartScale),
+                            tint = Maroon,
+                            size = 23.dp,
+                        )
                     }
                 }
             }
@@ -607,7 +611,7 @@ internal fun DiscoveryProductCard(
                 Text(
                     product.restaurantName,
                     fontSize = 11.5.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -617,7 +621,7 @@ internal fun DiscoveryProductCard(
                         formatTaka(product.pricePoisha),
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 14.sp,
-                        color = Color(0xFF24132F),
+                        color = BuzzInk,
                         maxLines = 1,
                     )
                     product.compareAtPoisha?.takeIf { it > product.pricePoisha }?.let { cmp ->
@@ -654,7 +658,7 @@ internal fun DiscoveryPromoCard(
     Box(
         modifier = modifier
             .width(248.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(Buzz.card)
             .background(
                 if (promo.type == "free_delivery") PromoFreeDeliveryBrush
                 else MaroonGradient,
@@ -698,7 +702,7 @@ internal fun DiscoveryPromoCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(Buzz.pill)
                     .background(Color.White)
                     .clickable { onCopy() }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -707,7 +711,7 @@ internal fun DiscoveryPromoCard(
                     promo.code,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF390014),
+                    color = MaroonDark,
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     maxLines = 1,
@@ -728,7 +732,7 @@ internal fun LateNightBanner(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Brush.horizontalGradient(listOf(MaroonDark, Color(0xFF4A0015))))
+            .background(Brush.horizontalGradient(listOf(MaroonDark, MaroonDark)))
             .clickable { onClick() }
             .padding(16.dp),
     ) {
@@ -813,7 +817,7 @@ internal fun CollectionBanner(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.horizontalGradient(listOf(Maroon, Color(0xFF4A0015)))),
+                        .background(Brush.horizontalGradient(listOf(Maroon, MaroonDark))),
                 )
             }
         }
@@ -824,8 +828,8 @@ internal fun CollectionBanner(
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            Color(0xFF390014).copy(alpha = 0.82f),
-                            Color(0xFF390014).copy(alpha = 0.45f),
+                            MaroonDark.copy(alpha = 0.82f),
+                            MaroonDark.copy(alpha = 0.45f),
                             Color.Transparent,
                         ),
                     ),
@@ -850,13 +854,13 @@ internal fun CollectionBanner(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(Buzz.pill)
                         .background(BrandGold)
                         .padding(horizontal = 9.dp, vertical = 3.dp),
                 ) {
-                    FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF390014), size = 12.dp)
+                    FoodBuzzIcon(FoodBuzzIcons.Clock, tint = MaroonDark, size = 12.dp)
                     Spacer(Modifier.width(4.dp))
-                    Text(timeLabel, color = Color(0xFF390014), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    Text(timeLabel, color = MaroonDark, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                 }
             }
             Spacer(Modifier.height(5.dp))

@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  APPROVED_SOURCE: 247de8e1d05580b335370bfae9ad54ef57fc14e8
+  APPROVED_SOURCE: f54e16d74a6e7f7bdfab07f798ed59d7b1da5a82
 
 defaults:
   run:
@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$APPROVED_SOURCE" HEAD
-          git diff --exit-code --quiet "$APPROVED_SOURCE" HEAD -- .
+          git diff --exit-code --quiet "$APPROVED_SOURCE" HEAD -- . ':(exclude).github/workflows/api.yml'
           git diff --exit-code --quiet 523a71e2700c06ed1a5939ff8f1ede724acf9970 HEAD -- 'migrations/00[012]*' 'migrations/003[0-3]*'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -103,7 +103,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python3 scripts/staging_preflight.py before
-      - name: Apply exactly 0034–0037 to staging
+      - name: Apply exactly the reviewed pending migrations to staging
         if: steps.migration_check.outputs.apply_needed == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

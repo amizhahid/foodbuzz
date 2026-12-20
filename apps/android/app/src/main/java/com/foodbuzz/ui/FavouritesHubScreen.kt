@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,7 +29,9 @@ import com.foodbuzz.data.FavoritesData
 import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.launch
 
-private enum class FavoriteTab(val title:String) { Restaurants("Restaurants"), Food("Food"), Grocery("Grocery") }
+private enum class FavoriteTab(val title: Int) {
+    Restaurants(R.string.restaurants), Food(R.string.food), Grocery(R.string.grocery)
+}
 
 internal fun List<FavoriteProduct>.matchingProducts(query: String, sort: String): List<FavoriteProduct> {
     val results = filter { it.name.contains(query.trim(), true) || it.storeName.contains(query.trim(), true) }
@@ -48,30 +52,37 @@ fun FavouritesHubScreen(
     onBack: () -> Unit,
     onOpenRestaurant: (String,String) -> Unit,
     onOpenCart: () -> Unit,
+    cart: CartState?,
+    sync: CartQuantitySync,
     onCartChanged: (CartState) -> Unit,
     isActive: Boolean = true,
 ) {
     val scope= rememberCoroutineScope()
-    var data by remember { mutableStateOf(FavoritesData(emptyList(),emptyList(),emptyList())) }
+    val favorites = LocalProductFavorites.current
+    val saved = favorites.data
+    val ids = favorites.ids
+    val data = remember(saved, ids) {
+        saved?.copy(food = saved.food.filter { it.id in ids }, grocery = saved.grocery.filter { it.id in ids })
+            ?: FavoritesData(emptyList(),emptyList(),emptyList())
+    }
+    val lines = remember(cart) { cart?.items?.filter { it.isPlainLine() }?.associateBy { it.menuItemId }.orEmpty() }
     var tab by remember { mutableStateOf(FavoriteTab.Restaurants) }
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf("recent") }
-    var loading by remember { mutableStateOf(true) }
-    var busyId by remember { mutableStateOf<String?>(null) }
+    val loading = saved == null && !favorites.loadFailed
     var error by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<FavoriteProduct?>(null) }
 
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(isActive, reload) {
         if (!isActive) return@LaunchedEffect
-        loading = true
         error = null
         notice = null
-        try { data = ApiClient.fetchUnifiedFavorites() }
+        if (cart != null) return@LaunchedEffect
+        try { onCartChanged(ApiClient.fetchCart()) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: ApiException) { error = friendlyError(e.code) }
-        catch (e: Exception) { error = e.message ?: "Couldn't load favourites" }
-        finally { loading = false }
+        catch (e: Exception) { error = "Couldn't load cart" }
     }
 
     val count=when(tab){FavoriteTab.Restaurants->data.restaurants.size;FavoriteTab.Food->data.food.size;FavoriteTab.Grocery->data.grocery.size}
@@ -80,25 +91,25 @@ fun FavouritesHubScreen(
     val filteredRestaurants = remember(data.restaurants, query, sort) { data.restaurants.matchingStores(query, sort) }
 
     Column(Modifier.fillMaxSize().background(CreamBg)) {
-        FoodBuzzAppHeader(title="My Favourites",titleIcon=FoodBuzzIcons.Account,onBack=onBack,onBellClick=null,onAvatarClick=null)
+        FoodBuzzAppHeader(title=stringResource(R.string.my_favourites),titleIcon=FoodBuzzIcons.Account,onBack=onBack,onBellClick=null,onAvatarClick=null)
         Row(Modifier.fillMaxWidth().padding(horizontal=14.dp, vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
             FavoriteTab.values().forEach { item ->
                 val selected=tab==item
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(if(selected) Maroon else Color.White)
-                    .border(1.dp,if(selected) Maroon else Color(0xFFE9E0D4),RoundedCornerShape(999.dp))
+                Box(Modifier.weight(1f).clip(Buzz.pill).background(if(selected) Maroon else Color.White)
+                    .border(1.dp,if(selected) Maroon else Color(0xFFE9E0D4),Buzz.pill)
                     .clickable { tab=item; query=""; notice=null; sort="recent" }.padding(vertical=11.dp),contentAlignment=Alignment.Center) {
-                    Text(item.title,fontSize=12.sp,fontWeight=FontWeight.Bold,color=if(selected) Color.White else Color(0xFF514852))
+                    Text(stringResource(item.title), style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else MaroonDark)
                 }
             }
         }
         OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp),
-            singleLine=true,shape=RoundedCornerShape(14.dp),placeholder={Text("Search your favourites…")},
+            singleLine=true,shape=RoundedCornerShape(14.dp),placeholder={Text(stringResource(R.string.search_saved))},
             leadingIcon={Text("⌕",fontSize=22.sp,color=Maroon)})
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text("$count saved",fontSize=13.sp,color=Color(0xFF756B78),modifier=Modifier.weight(1f))
+            Text("$count saved",fontSize=13.sp,color=BuzzSecondary,modifier=Modifier.weight(1f))
             var expanded by remember { mutableStateOf(false) }
             Box {
-                TextButton(onClick={expanded=true}) { Text("Sort",color=Maroon) }
+                TextButton(onClick={expanded=true}) { Text(stringResource(R.string.sort),color=Maroon) }
                 DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
                     val sorts = if (tab == FavoriteTab.Restaurants) listOf("rating" to "Highest rated")
                         else listOf("price_asc" to "Price: low to high", "price_desc" to "Price: high to low")
@@ -108,42 +119,40 @@ fun FavouritesHubScreen(
                 }
             }
         }
-        error?.let { message ->
-            TextButton(onClick = { reload++ }) { Text("$message · Retry", color = Color(0xFFB3261E)) }
+        (error ?: if (favorites.loadFailed) "Couldn't load favourites" else null)?.let { message ->
+            TextButton(onClick = { favorites.refresh(); reload++ }) { Text("$message · Retry", color = Color(0xFFB3261E)) }
         }
-        notice?.let { message ->
-            TextButton(onClick = onOpenCart) { Text("$message View cart", color = Color(0xFF15803D)) }
+        notice?.let { product ->
+            val line = lines[product.id]
+            if (line != null && sync.displayedQty(line) > 0) {
+                TextButton(onClick = onOpenCart) { Text("${product.name} added. View cart", color = Color(0xFF15803D)) }
+            }
         }
         when {
-            loading -> Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){CircularProgressIndicator(color=Maroon)}
-            error != null && count == 0 -> Unit
+            loading -> Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){BrandLoader()}
+            favorites.loadFailed && count == 0 -> Unit
             query.isNotBlank() && (if (tab == FavoriteTab.Restaurants) filteredRestaurants.isEmpty() else filteredProducts.isEmpty()) ->
-                FavoriteEmptyState("No matches", "Try another search.")
-            tab==FavoriteTab.Restaurants && filteredRestaurants.isEmpty() -> FavoriteEmptyState("No favourite restaurants yet","Save restaurants using the heart button while browsing.")
-            tab!=FavoriteTab.Restaurants && filteredProducts.isEmpty() -> FavoriteEmptyState(if(tab==FavoriteTab.Food)"No favourite food yet" else "No favourite groceries yet","Tap the heart on a product to save it here.")
-            else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=4.dp,bottom=22.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                FavoriteEmptyState(stringResource(R.string.no_match), stringResource(R.string.try_search))
+            tab==FavoriteTab.Restaurants && filteredRestaurants.isEmpty() -> FavoriteEmptyState(stringResource(R.string.no_restaurants),stringResource(R.string.save_restaurant))
+            tab!=FavoriteTab.Restaurants && filteredProducts.isEmpty() -> FavoriteEmptyState(if(tab==FavoriteTab.Food)stringResource(R.string.no_food) else stringResource(R.string.no_groceries),stringResource(R.string.save_heart))
+            else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=4.dp,bottom=22.dp),verticalArrangement=Arrangement.spacedBy(Buzz.inset)) {
                 if(tab==FavoriteTab.Restaurants) items(filteredRestaurants,key={it.id}) { restaurant ->
                     FavoriteRestaurantCard(restaurant=restaurant,onOpen={onOpenRestaurant(restaurant.id,restaurant.name)},onRemove={
-                        scope.launch { try { ApiClient.removeFavourite(restaurant.id);data=data.copy(restaurants=data.restaurants.filterNot{it.id==restaurant.id}) } catch(e:Exception){error=e.message} }
+                        scope.launch { try { ApiClient.removeFavourite(restaurant.id); favorites.restaurantRemoved(restaurant.id) } catch(e:Exception){error=e.message} }
                     })
                 } else items(filteredProducts,key={it.id}) { product ->
-                    FavoriteProductCard(product=product,busy=busyId!=null,onOpenStore={onOpenRestaurant(product.storeId,product.storeName)},onRemove={
-                        scope.launch { try { ApiClient.removeProductFavorite(product.type,product.id);data=if(product.type=="food")data.copy(food=data.food.filterNot{it.id==product.id}) else data.copy(grocery=data.grocery.filterNot{it.id==product.id}) } catch(e:Exception){error=e.message} }
-                    },onAdd={
-                        if(product.hasModifiers){onOpenRestaurant(product.storeId,product.storeName)}
-                        else scope.launch {
-                            busyId=product.id;error=null;notice=null
-                            try {
-                                val cart = ApiClient.addToCart(product.id, 1, null, emptyList(), java.util.UUID.randomUUID().toString())
-                                onCartChanged(cart)
-                                notice = "${product.name} added."
-                            }
-                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch(e:ApiException){error=friendlyError(e.code)}
-                            catch(e:Exception){error=e.message ?: "Couldn't add item"}
-                            finally{busyId=null}
-                        }
-                    })
+                    val line = lines[product.id]
+                    val qty = line?.let(sync::displayedQty) ?: sync.addDisplayedQty(product.id)
+                    FavoriteProductCard(
+                        product = product, loading = cart == null, qty = qty,
+                        onOpenStore = { onOpenRestaurant(product.storeId,product.storeName) },
+                        onRemove = { favorites.toggle(product.type, product.id) },
+                        step = { delta ->
+                            if (line == null) sync.tapAdd(product.id, qty, delta)
+                            else sync.tap(line.id, qty, delta)
+                            if (qty == 0 && delta > 0) notice = product
+                        },
+                    )
                 }
             }
         }
@@ -152,24 +161,20 @@ fun FavouritesHubScreen(
 
 @Composable
 private fun FavoriteEmptyState(title:String,subtitle:String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal=28.dp,vertical=42.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-        Text("♡",fontSize=48.sp,color=Maroon)
-        Spacer(Modifier.height(10.dp));Text(title,fontWeight=FontWeight.Bold,fontSize=18.sp,color=Color(0xFF24152A))
-        Text(subtitle,color=Color(0xFF756B78),fontSize=13.sp)
-    }
+    EmptyState(FoodBuzzIcons.Heart, title, subtitle)
 }
 
 @Composable
 private fun FavoriteRestaurantCard(restaurant:RestaurantSummary,onOpen:()->Unit,onRemove:()->Unit) {
-    Card(shape=RoundedCornerShape(18.dp),colors=CardDefaults.cardColors(containerColor=Color.White),modifier=Modifier.fillMaxWidth().clickable(onClick=onOpen)) {
+    BuzzCard(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-            AsyncImage(model=restaurant.coverUrl ?: restaurant.imageUrl ?: restaurant.logoUrl,contentDescription=restaurant.name,
-                modifier=Modifier.size(104.dp).clip(RoundedCornerShape(13.dp)),contentScale=ContentScale.Crop)
+            CatalogPhoto(restaurant.name, ApiClient.shopCoverImageUrl(restaurant),
+                Modifier.size(100.dp).clip(Buzz.field), categoryIconRes(restaurant))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(restaurant.name,fontWeight=FontWeight.Bold,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(restaurant.description ?: "Restaurant",fontSize=12.sp,color=Color(0xFF756B78),maxLines=2,overflow=TextOverflow.Ellipsis)
-                Text(if(restaurant.ratingCount>0)"★ ${"%.1f".format(restaurant.ratingAvg)} · ${restaurant.ratingCount} reviews" else "Discover the menu",fontSize=12.sp,color=Color(0xFF756B78))
+                Text(restaurant.description ?: "Restaurant",fontSize=12.sp,color=BuzzSecondary,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(if(restaurant.ratingCount>0)"★ ${"%.1f".format(restaurant.ratingAvg)} · ${restaurant.ratingCount} reviews" else "Discover the menu",fontSize=12.sp,color=BuzzSecondary)
                 Text(if(restaurant.businessType=="grocery")"Grocery shop" else if(restaurant.deliveryMode=="restaurant")"Restaurant delivery" else "FoodBuzz delivery",
                     fontSize=11.sp,color=Maroon,fontWeight=FontWeight.SemiBold)
                 Row(verticalAlignment=Alignment.CenterVertically) {
@@ -182,20 +187,29 @@ private fun FavoriteRestaurantCard(restaurant:RestaurantSummary,onOpen:()->Unit,
 }
 
 @Composable
-private fun FavoriteProductCard(product:FavoriteProduct,busy:Boolean,onOpenStore:()->Unit,onRemove:()->Unit,onAdd:()->Unit) {
-    Card(shape=RoundedCornerShape(18.dp),colors=CardDefaults.cardColors(containerColor=Color.White),modifier=Modifier.fillMaxWidth()) {
+internal fun FavoriteProductCard(
+    product: FavoriteProduct, loading: Boolean, qty: Int, onOpenStore: () -> Unit,
+    onRemove: () -> Unit, step: (Int) -> Unit,
+) {
+    BuzzCard(Modifier.fillMaxWidth()) {
         Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-            AsyncImage(model=product.imageUrl,contentDescription=product.name,modifier=Modifier.size(104.dp).clip(RoundedCornerShape(13.dp)),contentScale=ContentScale.Crop)
+            CatalogPhoto(product.name, product.imageUrl, Modifier.size(100.dp).clip(Buzz.field))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(product.name,fontWeight=FontWeight.Bold,fontSize=15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                TextButton(onClick=onOpenStore,contentPadding=PaddingValues(0.dp)){Text(product.storeName,color=Color(0xFF756B78),fontSize=12.sp)}
+                TextButton(onClick=onOpenStore,contentPadding=PaddingValues(0.dp)){Text(product.storeName,color=BuzzSecondary,fontSize=12.sp)}
                 Text(formatTaka(product.pricePoisha),fontWeight=FontWeight.ExtraBold,color=BrandOrange,fontSize=16.sp)
-                if(!product.isAvailable) Text("Currently unavailable",fontSize=11.sp,color=Color(0xFFB3261E))
-                else if(!product.storeOpen) Text("Store currently closed",fontSize=11.sp,color=Color(0xFF9A6A20))
+                if(!product.isAvailable) Text(stringResource(R.string.unavailable),fontSize=11.sp,color=Color(0xFFB3261E))
+                else if(!product.storeOpen) Text(stringResource(R.string.closed),fontSize=11.sp,color=Color(0xFF9A6A20))
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-                    Button(onClick=onAdd,enabled=!busy && product.isAvailable && product.storeOpen,contentPadding=PaddingValues(horizontal=12.dp,vertical=5.dp),
-                        colors=ButtonDefaults.buttonColors(containerColor=Maroon)){Text(if(busy)"Adding…" else if(product.hasModifiers)"Choose options" else "Add to cart",fontSize=11.sp)}
+                    ProductCartControl(
+                        cartQty = qty,
+                        onAdd = { if (product.hasModifiers) onOpenStore() else step(1) },
+                        onIncrement = { step(1) }, onDecrement = { step(-1) },
+                        enabled = product.isAvailable && product.storeOpen && product.stockStatus != "out_of_stock",
+                        loading = loading,
+                        label = stringResource(if (product.hasModifiers) R.string.customize else R.string.add),
+                    )
                     TextButton(onClick=onRemove,contentPadding=PaddingValues(horizontal=6.dp,vertical=5.dp)){Text("♥",color=Color(0xFFB32650),fontSize=18.sp)}
                 }
             }

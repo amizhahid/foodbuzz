@@ -7,6 +7,13 @@ import org.junit.Test
 
 /** Home category grid registry: every chip unique, Street Foods present once. */
 class HomeCategoriesTest {
+    @Test fun banglaMenusUseTheExistingFoodIllustrations() {
+        assertEquals(R.drawable.ic_cat_biryani, dishIconRes("কাচ্চি বিরিয়ানি"))
+        assertEquals(R.drawable.ic_cat_fish, dishIconRes("সরষে ইলিশ"))
+        assertEquals(R.drawable.ic_cat_street, dishIconRes("ফুচকা"))
+        assertEquals(R.drawable.ic_cat_drinks, dishIconRes("বোরহানি"))
+        assertEquals(R.drawable.ic_cat_dessert, dishIconRes("মিষ্টি দই"))
+    }
 
     @Test
     fun streetFoodsChipPresentExactlyOnce() {

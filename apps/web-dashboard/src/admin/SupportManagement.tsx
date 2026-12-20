@@ -26,10 +26,8 @@ export default function SupportManagement(){
    try {
      await api.post(`/v1/support/${selected.id}/messages`, {body:reply.trim()});
      setReply(""); setNotice("Reply sent.");
-     if (["submitted", "waiting_customer"].includes(selected.status)) {
-       setSelected({...selected, status:"under_review"});
-       setStatus("under_review");
-     }
+     const detail=await api.get<{ticket:Ticket}>(`/v1/support/admin/tickets/${selected.id}`);
+     setSelected(detail.ticket); setStatus(detail.ticket.status);
      await load();
      const d = await api.get<{messages:Message[]}>(`/v1/support/${selected.id}/messages`);
      setMessages(d.messages ?? []);
@@ -42,10 +40,11 @@ export default function SupportManagement(){
    setBusy(true); setError(""); setNotice("");
    try {
      const amount = refundAmount ? Math.round(Number(refundAmount)*100) : null;
-     await api.patch(`/v1/support/admin/tickets/${selected.id}`,{status,...(refundStatus?{refundStatus}:{}),...(amount!==null?{refundAmountPoisha:amount}:{}),...(refundReference.trim()?{refundReference:refundReference.trim()}: {})});
+     if (refundStatus==="completed" && !window.confirm(`Credit ${formatTaka(selected.refund_amount_poisha??0)} to this customer's FoodBuzz Wallet? This cannot be undone.`)) return;
+     const saved=await api.patch<{version:number;reference:string|null}>(`/v1/support/admin/tickets/${selected.id}`,{status,version:selected.updated_at,...(refundStatus?{refundStatus}:{}),...(refundStatus==="approved"?{refundAmountPoisha:amount}:{}),...(refundStatus==="rejected"?{rejectionReason:refundReference.trim()}:{}),...(refundStatus==="completed"?{creditWallet:true}:{})});
      setNotice("Ticket updated."); await load();
-     setSelected({...selected,status,refund_status:refundStatus||selected.refund_status,
-       refund_amount_poisha:amount??selected.refund_amount_poisha,refund_reference:refundReference.trim()||selected.refund_reference});
+     setSelected({...selected,status,updated_at:saved.version,refund_status:refundStatus||selected.refund_status,
+       refund_amount_poisha:refundStatus==="approved"?amount:selected.refund_amount_poisha,refund_reference:saved.reference??selected.refund_reference});
      setRefundStatus(""); setRefundAmount(""); setRefundReference("");
    } catch(e) { setError(friendlyError(e instanceof Error?e.message:"ticket_update_failed")) }
    finally { setBusy(false) }
@@ -72,26 +71,25 @@ export default function SupportManagement(){
        {statuses.map(s=><option key={s} value={s}>{label(s)}</option>)}
      </select>
    </label>
-   {selected.requested_refund_poisha != null && selected.refund_status !== "completed" && <>
+   {selected.requested_refund_poisha != null && !["completed","rejected"].includes(selected.refund_status) && <>
      <label className="field">Refund workflow
        <select value={refundStatus} onChange={e=>{
          setRefundStatus(e.target.value);
          if (!e.target.value) { setRefundAmount(""); setRefundReference(""); }
        }}>
          <option value="">No change</option>
-         <option value="approved">Approved (manual processing required)</option>
+         {selected.refund_status==="requested"&&<option value="approved">Approve only (paid deliveries)</option>}
          <option value="rejected">Rejected</option>
-         <option value="manual_pending">Manual refund pending</option>
-         <option value="completed">Completed (reference required)</option>
+         {selected.refund_status==="approved"&&<option value="completed">Credit approved amount to FoodBuzz Wallet</option>}
        </select>
      </label>
      {refundStatus && <>
-       <label className="field">Refund amount (BDT)
+       {refundStatus==="approved"&&<label className="field">Refund amount (BDT)
          <input type="number" min="0.01" step="0.01" value={refundAmount} onChange={e=>setRefundAmount(e.target.value)}/>
-       </label>
-       <label className="field">Refund reference
-         <input value={refundReference} onChange={e=>setRefundReference(e.target.value)} placeholder="Transaction/reference ID"/>
-       </label>
+       </label>}
+       {refundStatus==="rejected"&&<label className="field">Rejection reason
+         <input value={refundReference} onChange={e=>setRefundReference(e.target.value)} required/>
+       </label>}
      </>}
    </>}
    <button type="button" disabled={busy} onClick={()=>void saveTicket()}>Save ticket & refund status</button>

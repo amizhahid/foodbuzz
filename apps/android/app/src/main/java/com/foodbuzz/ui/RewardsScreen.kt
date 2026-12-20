@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -185,16 +187,16 @@ fun RewardsScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
                     "Couldn't load your rewards",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF390014),
+                    color = MaroonDark,
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(loadError ?: "", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                Text(loadError ?: "", fontSize = 13.5.sp, color = BuzzSecondary)
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = { load() },
                     colors = ButtonDefaults.buttonColors(containerColor = Maroon),
-                    shape = RoundedCornerShape(999.dp),
-                ) { Text("Retry", fontWeight = FontWeight.Bold, color = Color.White) }
+                    shape = Buzz.pill,
+                ) { Text(stringResource(R.string.retry), fontWeight = FontWeight.Bold, color = Color.White) }
             }
 
             else -> me?.let { current ->
@@ -261,7 +263,7 @@ internal fun RewardsContent(
                         Spacer(Modifier.height(10.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(Color.White)
                                 .clickable(enabled = !busy) { onRedeem() }
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
@@ -279,7 +281,7 @@ internal fun RewardsContent(
         }
         message?.let { msg ->
             item {
-                Text(msg, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF780020))
+                Text(msg, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
             }
         }
         item {
@@ -295,25 +297,25 @@ internal fun RewardsContent(
                         "How to earn & redeem",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF24152A),
+                        color = BuzzInk,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "• Earn points when your orders are delivered.",
                         fontSize = 13.5.sp,
-                        color = Color(0xFF756B78),
+                        color = BuzzSecondary,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "• 100 points = ৳1. Redeem from 100 points and the money is added to your wallet balance.",
                         fontSize = 13.5.sp,
-                        color = Color(0xFF756B78),
+                        color = BuzzSecondary,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "• FoodBuzz Plus & Pro members earn points faster on every delivery — see FoodBuzz Pro in your Account for membership plans.",
                         fontSize = 13.5.sp,
-                        color = Color(0xFF756B78),
+                        color = BuzzSecondary,
                     )
                     me.subscription?.let { sub ->
                         Spacer(Modifier.height(4.dp))
@@ -321,7 +323,7 @@ internal fun RewardsContent(
                             "• Your ${sub.planName} membership is earning ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points on every delivery.",
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF780020),
+                            color = Maroon,
                         )
                     }
                     walletAvailablePoisha?.let { available ->
@@ -331,7 +333,7 @@ internal fun RewardsContent(
                                 "Wallet balance: ${formatTaka(available)}",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF780020),
+                                color = Maroon,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(onClick = onOpenWallet) {
@@ -347,7 +349,7 @@ internal fun RewardsContent(
                 "Points & redemption history",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color(0xFF24132F),
+                color = BuzzInk,
             )
         }
         if (me.history.isEmpty()) {
@@ -355,7 +357,7 @@ internal fun RewardsContent(
                 Text(
                     "No points activity yet. Points are earned when your orders are delivered, and redemptions will appear here too.",
                     fontSize = 13.5.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                 )
             }
         } else {
@@ -372,21 +374,21 @@ internal fun RewardsContent(
                                 loyaltyHistoryLabel(entry.kind),
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF24152A),
+                                color = BuzzInk,
                             )
                             val detail = listOfNotNull(
                                 entry.reason?.takeIf { it.isNotBlank() },
                                 formatTime(entry.createdAt),
                             ).joinToString(" · ")
                             if (detail.isNotBlank()) {
-                                Text(detail, fontSize = 12.sp, color = Color(0xFF756B78))
+                                Text(detail, fontSize = 12.sp, color = BuzzSecondary)
                             }
                         }
                         Text(
                             loyaltyHistoryPointsText(entry.points),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = if (entry.points >= 0) Color(0xFF15803D) else Color(0xFF780020),
+                            color = if (entry.points >= 0) Color(0xFF15803D) else Maroon,
                         )
                     }
                 }

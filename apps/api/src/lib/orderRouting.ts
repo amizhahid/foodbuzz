@@ -4,6 +4,12 @@ import { pushInBackground, sendPushToAdmins, sendPushToUser } from "./push";
 
 export type RoutingStrategy = "restaurant_first" | "rider_first" | "parallel";
 export interface OrderRoutingConfig {
+  enabled: boolean;
+  assignmentPaused: boolean;
+  offerTimeoutSec: number | null;
+  offerDistanceKm: number | null;
+  offerRetries: number | null;
+  version: number;
   strategy: RoutingStrategy;
   restaurantResponseTimeoutSec: number;
   reminderAfterSec: number;
@@ -13,6 +19,8 @@ export interface OrderRoutingConfig {
   autoCancelUnresponsiveOrders: false;
 }
 export const DEFAULT_ORDER_ROUTING: OrderRoutingConfig = {
+  enabled: true, assignmentPaused: false, version: 0,
+  offerTimeoutSec:null, offerDistanceKm:null, offerRetries:null,
   strategy: "parallel", restaurantResponseTimeoutSec: 180, reminderAfterSec: 120,
   adminAlertAfterSec: 300, interventionAfterSec: 420, autoEscalation: true,
   autoCancelUnresponsiveOrders: false,
@@ -26,6 +34,10 @@ export async function getOrderRoutingConfig(db: D1Database, env: Env): Promise<O
     const row = await db.prepare("SELECT * FROM order_routing_settings WHERE environment = ?").bind(envName(env)).first<Record<string, unknown>>();
     if (!row) return { ...DEFAULT_ORDER_ROUTING };
     return {
+      enabled: row.enabled !== 0, assignmentPaused: row.assignment_paused === 1, version: Number(row.updated_at),
+      offerTimeoutSec:row.offer_timeout_sec==null?null:Number(row.offer_timeout_sec),
+      offerDistanceKm:row.offer_distance_km==null?null:Number(row.offer_distance_km),
+      offerRetries:row.offer_retries==null?null:Number(row.offer_retries),
       strategy: ["restaurant_first","rider_first","parallel"].includes(String(row.strategy)) ? row.strategy as RoutingStrategy : "parallel",
       restaurantResponseTimeoutSec: bounded(row.restaurant_response_timeout_sec,30,1800,180),
       reminderAfterSec: bounded(row.reminder_after_sec,30,1800,120),
@@ -39,7 +51,13 @@ export async function getOrderRoutingConfig(db: D1Database, env: Env): Promise<O
 
 export async function saveOrderRoutingConfig(db: D1Database, env: Env, actorId: string, input: Partial<OrderRoutingConfig>) {
   const current = await getOrderRoutingConfig(db, env);
+  if (input.version !== undefined && input.version !== current.version) throw new Error("routing_changed");
   const next: OrderRoutingConfig = {
+    enabled: input.enabled ?? current.enabled, assignmentPaused: input.assignmentPaused ?? current.assignmentPaused,
+    offerTimeoutSec:input.offerTimeoutSec===undefined?current.offerTimeoutSec:input.offerTimeoutSec,
+    offerDistanceKm:input.offerDistanceKm===undefined?current.offerDistanceKm:input.offerDistanceKm,
+    offerRetries:input.offerRetries===undefined?current.offerRetries:input.offerRetries,
+    version: Math.max(Date.now(),current.version+1),
     strategy: input.strategy && ["restaurant_first","rider_first","parallel"].includes(input.strategy) ? input.strategy : current.strategy,
     restaurantResponseTimeoutSec: bounded(input.restaurantResponseTimeoutSec,30,1800,current.restaurantResponseTimeoutSec),
     reminderAfterSec: bounded(input.reminderAfterSec,30,1800,current.reminderAfterSec),
@@ -51,16 +69,29 @@ export async function saveOrderRoutingConfig(db: D1Database, env: Env, actorId: 
   if (next.reminderAfterSec >= next.restaurantResponseTimeoutSec || next.adminAlertAfterSec < next.restaurantResponseTimeoutSec || next.interventionAfterSec < next.adminAlertAfterSec) {
     throw new Error("routing_timing_order_invalid");
   }
-  const now = Date.now();
-  await db.prepare(`INSERT INTO order_routing_settings (environment,strategy,restaurant_response_timeout_sec,reminder_after_sec,admin_alert_after_sec,intervention_after_sec,auto_escalation,auto_cancel_unresponsive,updated_by,updated_at)
-    VALUES (?,?,?,?,?,?,?,0,?,?) ON CONFLICT(environment) DO UPDATE SET strategy=excluded.strategy,restaurant_response_timeout_sec=excluded.restaurant_response_timeout_sec,reminder_after_sec=excluded.reminder_after_sec,admin_alert_after_sec=excluded.admin_alert_after_sec,intervention_after_sec=excluded.intervention_after_sec,auto_escalation=excluded.auto_escalation,auto_cancel_unresponsive=0,updated_by=excluded.updated_by,updated_at=excluded.updated_at`)
-    .bind(envName(env),next.strategy,next.restaurantResponseTimeoutSec,next.reminderAfterSec,next.adminAlertAfterSec,next.interventionAfterSec,next.autoEscalation?1:0,actorId,now).run();
+  const [saved] = await db.batch([
+    db.prepare(`INSERT INTO order_routing_settings (environment,strategy,restaurant_response_timeout_sec,reminder_after_sec,admin_alert_after_sec,intervention_after_sec,auto_escalation,auto_cancel_unresponsive,updated_by,updated_at,enabled,assignment_paused,offer_timeout_sec,offer_distance_km,offer_retries)
+      VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?,?,?) ON CONFLICT(environment) DO UPDATE SET strategy=excluded.strategy,
+      offer_timeout_sec=excluded.offer_timeout_sec,offer_distance_km=excluded.offer_distance_km,offer_retries=excluded.offer_retries,
+      restaurant_response_timeout_sec=excluded.restaurant_response_timeout_sec,reminder_after_sec=excluded.reminder_after_sec,
+      admin_alert_after_sec=excluded.admin_alert_after_sec,intervention_after_sec=excluded.intervention_after_sec,
+      auto_escalation=excluded.auto_escalation,enabled=excluded.enabled,assignment_paused=excluded.assignment_paused,
+      updated_by=excluded.updated_by,updated_at=excluded.updated_at WHERE order_routing_settings.updated_at=?`)
+      .bind(envName(env),next.strategy,next.restaurantResponseTimeoutSec,next.reminderAfterSec,next.adminAlertAfterSec,
+        next.interventionAfterSec,next.autoEscalation?1:0,actorId,next.version,next.enabled?1:0,next.assignmentPaused?1:0,
+        next.offerTimeoutSec,next.offerDistanceKm,next.offerRetries,current.version),
+    db.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,entity_type,entity_id,metadata_json,created_at)
+      SELECT ?,'admin',?,'routing_settings_updated','order_routing',?,?,? WHERE changes()=1`)
+      .bind(randomId(),actorId,envName(env),JSON.stringify({before:current,after:next}),next.version),
+  ]);
+  if(!saved.meta.changes) throw new Error("routing_changed");
   return next;
 }
 
 // Append to the checkout batch, after the order rows. No order can commit
 // without its policy, and changing settings never retimes an existing window.
 export function responseWindowStatements(db: D1Database, targetId: string, cfg: OrderRoutingConfig, now: number) {
+  if (!cfg.enabled) return [];
   return [
     db.prepare(`INSERT INTO order_routing_state
       (order_id,parent_order_id,strategy,restaurant_deadline_at,reminder_due_at,admin_alert_due_at,intervention_due_at,created_at,updated_at)
@@ -94,7 +125,7 @@ export async function awaitingRestaurant(db: D1Database, targetId: string) {
 
 export async function processRestaurantEscalations(db: D1Database, env: Env, ctx: {executionCtx?:{waitUntil:(p:Promise<unknown>)=>void}}, now = Date.now()) {
   const cfg = await getOrderRoutingConfig(db,env);
-  if (!cfg.autoEscalation) return { reminders:0, alerts:0, interventions:0 };
+  if (!cfg.enabled || !cfg.autoEscalation) return { reminders:0, alerts:0, interventions:0 };
   const rows = await db.prepare(`SELECT s.order_id,s.reminder_due_at,s.admin_alert_due_at,s.intervention_due_at,s.reminder_sent_at,s.admin_alert_sent_at,s.intervention_at,
       o.order_code,r.owner_user_id,r.name AS restaurant_name
     FROM order_routing_state s JOIN orders o ON o.id=s.order_id JOIN restaurants r ON r.id=o.restaurant_id

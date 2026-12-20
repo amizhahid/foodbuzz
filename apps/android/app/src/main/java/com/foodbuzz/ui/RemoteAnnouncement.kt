@@ -41,8 +41,8 @@ fun AnnouncementBanner(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.horizontalGradient(listOf(parsed, Color(0xFF390014))))
+            .clip(Buzz.card)
+            .background(Brush.horizontalGradient(listOf(parsed, MaroonDark)))
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         val image = ApiClient.absoluteImageUrl(announcement.imageUrl)

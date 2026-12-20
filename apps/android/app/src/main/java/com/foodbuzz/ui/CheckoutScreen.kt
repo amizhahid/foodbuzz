@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import android.Manifest
@@ -364,7 +366,7 @@ fun CheckoutScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
-            title = "Checkout",
+            title = stringResource(R.string.checkout),
             titleIcon = FoodBuzzIcons.Receipt,
             // Header back is gated while a submission is in flight,
             // matching the system-back BackHandler above.
@@ -392,7 +394,7 @@ fun CheckoutScreen(
                         "Your order may already have been placed",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF390014),
+                        color = MaroonDark,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -402,14 +404,14 @@ fun CheckoutScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = onOpenOrders) {
-                        Text("View my orders", fontWeight = FontWeight.Bold, color = PandaPink)
+                        Text(stringResource(R.string.view_orders), fontWeight = FontWeight.Bold, color = Maroon)
                     }
                 }
             }
             Spacer(Modifier.height(16.dp))
         }
 
-        Text("Delivery address", fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.delivery_address), fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         for (address in addresses) {
             Row(
@@ -441,25 +443,25 @@ fun CheckoutScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RadioButton(selected = useNewAddress, onClick = { useNewAddress = true })
-            Text("New address")
+            Text(stringResource(R.string.new_address))
         }
         if (useNewAddress) {
             OutlinedTextField(
                 value = newAddressText,
                 onValueChange = { newAddressText = it },
-                label = { Text("House / flat, road, landmark") },
+                label = { Text(stringResource(R.string.house)) },
                 modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
             )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = area,
                 onValueChange = { area = it },
-                label = { Text("Area (e.g. Chandpur)") },
+                label = { Text(stringResource(R.string.area)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                 OutlinedTextField(
                     value = latText,
                     onValueChange = { latText = it },
@@ -475,10 +477,10 @@ fun CheckoutScreen(
                     modifier = Modifier.weight(1f).bringFocusedIntoView(),
                 )
             }
-            TextButton(onClick = { useMyLocation() }) { Text("Use my current location") }
-            TextButton(onClick = { refreshQuote() }) { Text("Check delivery fee") }
+            TextButton(onClick = { useMyLocation() }) { Text(stringResource(R.string.current_location)) }
+            TextButton(onClick = { refreshQuote() }) { Text(stringResource(R.string.check_fee)) }
             Spacer(Modifier.height(8.dp))
-            Text("Tap the map to drop your pin", fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.pin), fontWeight = FontWeight.Bold)
             MapPinPicker(
                 initialLat = latText.trim().toDoubleOrNull() ?: 23.239157,
                 initialLng = lngText.trim().toDoubleOrNull() ?: 90.680671,
@@ -496,7 +498,7 @@ fun CheckoutScreen(
         OutlinedTextField(
             value = phone,
             onValueChange = { phone = it },
-            label = { Text("Phone (rider will call)") },
+            label = { Text(stringResource(R.string.rider_phone)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
         )
@@ -504,12 +506,12 @@ fun CheckoutScreen(
         OutlinedTextField(
             value = instructions,
             onValueChange = { instructions = it },
-            label = { Text("Delivery instructions (optional)") },
+            label = { Text(stringResource(R.string.instructions)) },
             modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
         )
 
         Spacer(Modifier.height(16.dp))
-        Text("When", fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.time), fontWeight = FontWeight.Bold)
         val nowMs = System.currentTimeMillis()
         val tonightMs = java.util.Calendar.getInstance().apply {
             set(java.util.Calendar.HOUR_OF_DAY, 20)
@@ -525,7 +527,7 @@ fun CheckoutScreen(
             "Tonight 8 PM" to tonightMs,
         )
         androidx.compose.foundation.lazy.LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(Buzz.gap),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(end = 4.dp),
         ) {
             items(scheduleOptions, key = { it.first }) { (label, ms) ->
@@ -538,11 +540,11 @@ fun CheckoutScreen(
         scheduledAtMs?.let { Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp) }
 
         Spacer(Modifier.height(16.dp))
-        Text("Payment", fontWeight = FontWeight.Bold)
-        PaymentOption("cod", "Cash on Delivery", "Pay cash when your food arrives", paymentMethod) { paymentMethod = it }
-        PaymentOption("bkash", "bKash", config?.bkashNumber?.let { "Send money to $it, then enter the TrxID" } ?: "Pay with bKash, then enter the TrxID", paymentMethod) { paymentMethod = it }
-        PaymentOption("nagad", "Nagad", config?.nagadNumber?.let { "Send money to $it, then enter the TrxID" } ?: "Pay with Nagad, then enter the TrxID", paymentMethod) { paymentMethod = it }
-        PaymentOption(
+        Text(stringResource(R.string.payment), fontWeight = FontWeight.Bold)
+        BuzzOption("cod", stringResource(R.string.cash), stringResource(R.string.cash_info), paymentMethod) { paymentMethod = it }
+        BuzzOption("bkash", "bKash", config?.bkashNumber?.let { stringResource(R.string.pay_mobile, it) } ?: stringResource(R.string.pay_mobile_fallback, "bKash"), paymentMethod) { paymentMethod = it }
+        BuzzOption("nagad", "Nagad", config?.nagadNumber?.let { stringResource(R.string.pay_mobile, it) } ?: stringResource(R.string.pay_mobile_fallback, "Nagad"), paymentMethod) { paymentMethod = it }
+        BuzzOption(
             "wallet",
             "FoodBuzz Wallet",
             when {
@@ -574,7 +576,7 @@ fun CheckoutScreen(
                     appliedVoucherCode = voucherCodeText.trim().uppercase().ifBlank { null }
                     refreshQuote()
                 }) {
-                    Text("Apply", fontWeight = FontWeight.Bold, color = Maroon)
+                    Text(stringResource(R.string.apply), fontWeight = FontWeight.Bold, color = Maroon)
                 }
             }
             appliedVoucherCode?.let { code ->
@@ -584,15 +586,15 @@ fun CheckoutScreen(
         Spacer(Modifier.height(12.dp))
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
-                Text("Order summary", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.summary), fontWeight = FontWeight.Bold)
                 val c = cart
                 if (c != null) {
-                    SummaryRow("Subtotal", formatTaka(c.subtotalPoisha))
+                    SummaryRow(stringResource(R.string.subtotal), formatTaka(c.subtotalPoisha))
                     if (c.discountPoisha > 0) SummaryRow("Discount", "-${formatTaka(c.discountPoisha)}")
                 }
                 val q = quote
                 if (q != null) {
-                    SummaryRow("Delivery fee", formatTaka(q.deliveryFeePoisha))
+                    SummaryRow(stringResource(R.string.fee), formatTaka(q.deliveryFeePoisha))
                     val preview = q.membershipPreview
                     if (preview != null) {
                         val membershipItemTotal =
@@ -615,10 +617,10 @@ fun CheckoutScreen(
                         SummaryRow("Promo (incl. free delivery)", "-${formatTaka(q.discountPoisha)}")
                     }
                     SummaryRow("Distance", "${q.distanceKm} km")
-                    SummaryRow("Total", formatTaka(q.totalPoisha))
+                    SummaryRow(stringResource(R.string.total), formatTaka(q.totalPoisha))
                     if (q.isMultiVendor) {
                         Spacer(Modifier.height(8.dp))
-                        Text("Store subtotals", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color(0xFF24152A))
+                        Text("Store subtotals", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                         q.businesses.forEach { biz ->
                             SummaryRow(biz.name, formatTaka(biz.subtotalPoisha))
                         }
@@ -626,7 +628,7 @@ fun CheckoutScreen(
                         Text(
                             "One rider will collect from all stores and deliver your complete order.",
                             fontSize = 12.5.sp,
-                            color = Color(0xFF756B78),
+                            color = BuzzSecondary,
                             lineHeight = 17.sp,
                         )
                     }
@@ -642,15 +644,11 @@ fun CheckoutScreen(
                 BrandLoader()
             }
         } else {
-            Button(
+            FoodBuzzPrimaryButton(
+                text = stringResource(R.string.place) + (quote?.let { " • ${formatTaka(it.totalPoisha)}" } ?: ""),
+                iconRes = FoodBuzzIcons.Bag,
                 onClick = { placeOrder() },
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = PandaPink),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) {
-                val q = quote
-                Text(if (q != null) "Place Order • ${formatTaka(q.totalPoisha)}" else "Place Order")
-            }
+            )
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -658,26 +656,6 @@ fun CheckoutScreen(
 }
 
 private fun Int?.toIntOrZero(): Int = this ?: 0
-
-@Composable
-private fun PaymentOption(
-    value: String,
-    title: String,
-    subtitle: String,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().clickable { onSelect(value) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected == value, onClick = { onSelect(value) })
-        Column {
-            Text(title, fontWeight = FontWeight.Bold)
-            Text(subtitle, fontSize = 13.sp)
-        }
-    }
-}
 
 @Composable
 private fun SummaryRow(label: String, value: String) {

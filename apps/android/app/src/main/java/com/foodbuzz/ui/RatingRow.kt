@@ -43,7 +43,7 @@ fun RatingRow(
             if (showCount) "${formatRating(ratingAvg)} ($ratingCount reviews)" else formatRating(ratingAvg),
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF24132F),
+            color = BuzzInk,
             maxLines = 1,
         )
     }

@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -169,16 +171,16 @@ fun ProScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
                     "Couldn't load membership",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF390014),
+                    color = MaroonDark,
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(loadError ?: "", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                Text(loadError ?: "", fontSize = 13.5.sp, color = BuzzSecondary)
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = { load() },
                     colors = ButtonDefaults.buttonColors(containerColor = Maroon),
-                    shape = RoundedCornerShape(999.dp),
-                ) { Text("Retry", fontWeight = FontWeight.Bold, color = Color.White) }
+                    shape = Buzz.pill,
+                ) { Text(stringResource(R.string.retry), fontWeight = FontWeight.Bold, color = Color.White) }
             }
 
             else -> me?.let { current ->
@@ -284,7 +286,7 @@ internal fun ProContent(
                                 "Active membership",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF24152A),
+                                color = BuzzInk,
                             )
                         }
                         Spacer(Modifier.height(8.dp))
@@ -292,13 +294,13 @@ internal fun ProContent(
                             sub.planName,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF780020),
+                            color = Maroon,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Active until ${formatTime(sub.endsAt)} · earns ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points on every delivery",
                             fontSize = 13.sp,
-                            color = Color(0xFF756B78),
+                            color = BuzzSecondary,
                         )
                         me.membership?.let { membership ->
                             Spacer(Modifier.height(6.dp))
@@ -306,7 +308,7 @@ internal fun ProContent(
                                 "Delivery discounts: ${membershipDeliveryUsesText(membership.deliveryDiscountsUsed, membership.deliveryDiscountsTotal)}",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF780020),
+                                color = Maroon,
                             )
                             if (membership.birthdayRewardPoints > 0) {
                                 Spacer(Modifier.height(6.dp))
@@ -314,7 +316,7 @@ internal fun ProContent(
                                     Text(
                                         "Birthday reward claimed this year (+${membership.birthdayRewardPoints} points)",
                                         fontSize = 13.sp,
-                                        color = Color(0xFF756B78),
+                                        color = BuzzSecondary,
                                     )
                                 } else {
                                     TextButton(enabled = !busy, onClick = onClaimBirthday) {
@@ -332,13 +334,13 @@ internal fun ProContent(
                             "No active membership",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF24152A),
+                            color = BuzzInk,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Choose a plan below — your membership starts as soon as the wallet payment succeeds. Only one membership can be active at a time.",
                             fontSize = 13.sp,
-                            color = Color(0xFF756B78),
+                            color = BuzzSecondary,
                         )
                     }
                 }
@@ -346,7 +348,7 @@ internal fun ProContent(
         }
         message?.let { msg ->
             item {
-                Text(msg, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF780020))
+                Text(msg, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
             }
         }
         if (me.plans.isEmpty()) {
@@ -354,7 +356,7 @@ internal fun ProContent(
                 Text(
                     "No membership plans are available right now. Please check again later.",
                     fontSize = 13.5.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                 )
             }
         } else {
@@ -388,7 +390,7 @@ internal fun ProContent(
                                 "Your member vouchers",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF24152A),
+                                color = BuzzInk,
                             )
                         }
                         Spacer(Modifier.height(8.dp))
@@ -396,7 +398,7 @@ internal fun ProContent(
                             Text(
                                 "No vouchers issued for this membership yet.",
                                 fontSize = 13.sp,
-                                color = Color(0xFF756B78),
+                                color = BuzzSecondary,
                             )
                         } else {
                             membership.vouchers.forEach { voucher ->
@@ -409,19 +411,19 @@ internal fun ProContent(
                                             voucher.code,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFF24152A),
+                                            color = BuzzInk,
                                         )
                                         Text(
                                             "${formatTaka(voucher.valuePoisha)} off participating stores · min ${formatTaka(voucher.minOrderPoisha)} · expires ${formatTime(voucher.expiresAt)}",
                                             fontSize = 11.5.sp,
-                                            color = Color(0xFF756B78),
+                                            color = BuzzSecondary,
                                         )
                                     }
                                     Text(
                                         membershipVoucherStatusLabel(voucher.status),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (voucher.status == "available") Color(0xFF15803D) else Color(0xFF756B78),
+                                        color = if (voucher.status == "available") Color(0xFF15803D) else BuzzSecondary,
                                     )
                                     if (voucher.status == "available") {
                                         TextButton(onClick = { clipboard.setText(AnnotatedString(voucher.code)) }) {
@@ -434,7 +436,7 @@ internal fun ProContent(
                             Text(
                                 "Paste a voucher code at checkout instead of a promo code — one discount per order.",
                                 fontSize = 12.sp,
-                                color = Color(0xFF756B78),
+                                color = BuzzSecondary,
                             )
                         }
                     }
@@ -457,7 +459,7 @@ internal fun ProContent(
                             "Paid from your wallet",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF24152A),
+                            color = BuzzInk,
                         )
                     }
                     Spacer(Modifier.height(6.dp))
@@ -466,14 +468,14 @@ internal fun ProContent(
                             "Wallet balance: ${formatTaka(available)}",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF780020),
+                            color = Maroon,
                         )
                         Spacer(Modifier.height(4.dp))
                     }
                     Text(
                         "Subscriptions are paid from your FoodBuzz wallet balance. If your balance is too low, top up via a refund or adjustment and try again — no charge is made on a failed purchase.",
                         fontSize = 13.sp,
-                        color = Color(0xFF756B78),
+                        color = BuzzSecondary,
                     )
                     Spacer(Modifier.height(6.dp))
                     TextButton(onClick = onOpenWallet) {
@@ -511,13 +513,13 @@ private fun ProPlanCard(
                     plan.name,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF24152A),
+                    color = BuzzInk,
                     modifier = Modifier.weight(1f),
                 )
                 if (isHighestEarnRate) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
                             .background(BrandGold.copy(alpha = 0.18f))
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
@@ -542,7 +544,7 @@ private fun ProPlanCard(
                 Text(
                     "/ ${plan.durationDays} days",
                     fontSize = 13.5.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                     modifier = Modifier.padding(bottom = 3.dp),
                 )
             }
@@ -582,14 +584,14 @@ private fun ProPlanCard(
                 if (benefits.earlyAccessEnabled) add("✓ Early access to selected promotions")
             }
             benefitLines.forEach { line ->
-                Text(line, fontSize = 13.5.sp, color = Color(0xFF24152A))
+                Text(line, fontSize = 13.5.sp, color = BuzzInk)
                 Spacer(Modifier.height(3.dp))
             }
             Spacer(Modifier.height(6.dp))
             Text(
                 "Duration: ${plan.durationDays} days from activation",
                 fontSize = 12.5.sp,
-                color = Color(0xFF756B78),
+                color = BuzzSecondary,
             )
             Spacer(Modifier.height(14.dp))
             if (loyaltySubscribeEnabled(activePlanId, busy)) {
@@ -597,7 +599,7 @@ private fun ProPlanCard(
                     onClick = onSubscribe,
                     enabled = !busy,
                     colors = ButtonDefaults.buttonColors(containerColor = Maroon),
-                    shape = RoundedCornerShape(999.dp),
+                    shape = Buzz.pill,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
                     Text(
@@ -612,7 +614,7 @@ private fun ProPlanCard(
                     loyaltyPlanButtonLabel(plan.id, activePlanId),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
@@ -635,7 +637,7 @@ private fun ProComparisonCard(plans: List<LoyaltyPlan>) {
                 "Compare plans",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color(0xFF24152A),
+                color = BuzzInk,
             )
             Spacer(Modifier.height(10.dp))
             ProCompareRow(label = "", values = plans.map { it.name })
@@ -709,7 +711,7 @@ private fun ProCompareRow(label: String, values: List<String>) {
             label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF756B78),
+            color = BuzzSecondary,
             modifier = Modifier.weight(1f),
         )
         values.forEach { value ->
@@ -717,7 +719,7 @@ private fun ProCompareRow(label: String, values: List<String>) {
                 value,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF24152A),
+                color = BuzzInk,
                 textAlign = TextAlign.End,
                 modifier = Modifier.weight(1f),
             )

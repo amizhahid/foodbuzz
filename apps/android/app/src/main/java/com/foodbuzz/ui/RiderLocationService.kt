@@ -209,19 +209,22 @@ class RiderLocationService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Delivery tracking",
+                getString(R.string.tracking),
                 NotificationManager.IMPORTANCE_LOW,
             ).apply { description = "Shows while your live location is shared with the customer during a delivery" }
             manager.createNotificationChannel(channel)
         }
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.logo_cloche)
-            .setContentTitle(if (orderId == null) "You're online \u2014 waiting for orders" else "Delivering your order")
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setColor(getColor(R.color.burgundy))
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentTitle(getString(if (orderId == null) R.string.rider_online else R.string.rider_active))
             .setContentText(
                 if (orderId == null) {
-                    "Sharing your location so nearby orders can reach you"
+                    getString(R.string.sharing_nearby)
                 } else {
-                    "Sharing your live location with the customer"
+                    getString(R.string.sharing_customer)
                 },
             )
             .setOngoing(true)

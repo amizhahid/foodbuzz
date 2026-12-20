@@ -1009,6 +1009,8 @@ data class ChatMessage(
 data class ChatFetchResult(
     val messages: List<ChatMessage>,
     val vendors: List<ChatVendor>,
+    /** Last row fetched by GET, never a local POST receipt. */
+    val cursor: ChatMessage? = messages.lastOrNull(),
 )
 
 /**
@@ -1153,6 +1155,7 @@ object ApiClient {
 
     private fun cacheTtlMs(path: String): Long {
         val clean = path.substringBefore("?")
+        if (clean.startsWith("/v1/admin/operations/") || clean == "/v1/admin/order-routing") return 0
         // Always-live operational data: never cache.
         if (clean.contains("/orders") || clean.startsWith("/v1/cart") || clean.contains("payment-claims") || clean.contains("tracking")) return 0
         return when {
@@ -1286,7 +1289,12 @@ object ApiClient {
         return !accessToken.isNullOrBlank()
     }
 
+    // In-memory history belongs only to this signed-in session.
+    var chatHistory = mutableMapOf<String, ChatFetchResult>()
+        private set
+
     fun applySession(session: Session) {
+        chatHistory = mutableMapOf()
         accessToken = session.accessToken
         refreshToken = session.refreshToken
     }
@@ -1307,6 +1315,7 @@ object ApiClient {
     }
 
     suspend fun logout() {
+        chatHistory = mutableMapOf()
         val token = refreshToken
         accessToken = null
         refreshToken = null
@@ -2199,8 +2208,10 @@ object ApiClient {
         return List(items.length()) { i -> items.optJSONObject(i) ?: JSONObject() }
     }
 
-    suspend fun sendSupportMessage(ticketId: String, body: String) {
-        request("/v1/support/$ticketId/messages", "POST", JSONObject().put("body", body), auth = true)
+    suspend fun sendSupportMessage(ticketId: String, body: String, clientKey: String): ChatMessage {
+        val payload = JSONObject().put("body", body).put("clientKey", clientKey)
+        val receipt = request("/v1/support/$ticketId/messages", "POST", payload, auth = true)
+        return ChatMessage(receipt.getString("id"), "", "customer", body, receipt.getLong("createdAt"), true)
     }
 
     suspend fun fetchOrders(): List<Order> {
@@ -3207,8 +3218,11 @@ object ApiClient {
         }
     }
 
-    suspend fun assignRiderToOrderByAdmin(orderId: String, riderId: String, force: Boolean = false, reason: String = ""): Order {
+    suspend fun assignRiderToOrderByAdmin(
+        orderId: String, riderId: String, force: Boolean = false, reason: String = "", expectedRiderId: String? = null,
+    ): Order {
         val body = JSONObject().put("riderId", riderId)
+        if (expectedRiderId != null) body.put("expectedRiderId",expectedRiderId)
         if (force) body.put("force", true)
         if (reason.isNotBlank()) body.put("reason", reason)
         return parseOrder(request("/v1/admin/orders/$orderId/assign-rider", "POST", body, auth = true).optJSONObject("order") ?: JSONObject())
@@ -3462,6 +3476,11 @@ object ApiClient {
         if (clearImage) body.put("imageUrl", JSONObject.NULL)
         else if (imageUrl != null) body.put("imageUrl", imageUrl)
         request("/v1/admin/categories/$id", "PATCH", body, auth = true)
+    }
+
+    internal suspend fun adminOperation(path: String, method: String = "GET", payload: JSONObject? = null): JSONObject {
+        require(path.startsWith("/v1/admin/") || path.startsWith("/v1/support/"))
+        return request(path, method, payload, auth = true)
     }
 
     suspend fun fetchAdminUsers(query: String = ""): List<AdminUser> {

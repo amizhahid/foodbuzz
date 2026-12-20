@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -208,7 +210,7 @@ internal fun PixabayPickerContent(
                 "Find Images",
                 fontSize = 19.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color(0xFF24152A),
+                color = BuzzInk,
                 modifier = Modifier.weight(1f),
             )
             Box(
@@ -218,16 +220,16 @@ internal fun PixabayPickerContent(
                     .clickable(onClick = onCancel),
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(FoodBuzzIcons.Close, tint = Color(0xFF756B78), size = 20.dp)
+                FoodBuzzIcon(FoodBuzzIcons.Close, tint = BuzzSecondary, size = 20.dp)
             }
         }
         Text(
             "Photos from Pixabay — tap a photo to preview, then confirm. The photo is saved to your shop and credited to its photographer.",
             fontSize = 12.5.sp,
-            color = Color(0xFF756B78),
+            color = BuzzSecondary,
             lineHeight = 17.sp,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -242,10 +244,10 @@ internal fun PixabayPickerContent(
             Button(
                 onClick = onSearch,
                 enabled = !loading && !loadingMore,
-                shape = RoundedCornerShape(999.dp),
+                shape = Buzz.pill,
                 colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
                 modifier = Modifier.height(48.dp),
-            ) { Text("Search", fontWeight = FontWeight.Bold) }
+            ) { Text(stringResource(R.string.search), fontWeight = FontWeight.Bold) }
         }
 
         when {
@@ -257,9 +259,9 @@ internal fun PixabayPickerContent(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(error, fontSize = 13.5.sp, color = Color(0xFFB4232E), fontWeight = FontWeight.SemiBold)
+                Text(error, fontSize = 13.5.sp, color = Buzz.error, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(10.dp))
-                TextButton(onClick = onSearch) { Text("Retry", fontWeight = FontWeight.Bold, color = Maroon) }
+                TextButton(onClick = onSearch) { Text(stringResource(R.string.retry), fontWeight = FontWeight.Bold, color = Maroon) }
             }
             results.isEmpty() -> Box(
                 modifier = Modifier.fillMaxWidth().height(160.dp),
@@ -268,14 +270,14 @@ internal fun PixabayPickerContent(
                 Text(
                     "No photos found. Try another search.",
                     fontSize = 13.5.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                 )
             }
             else -> {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Buzz.gap),
+                    verticalArrangement = Arrangement.spacedBy(Buzz.gap),
                     modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
                 ) {
                     items(results, key = { it.id }) { img ->
@@ -345,7 +347,7 @@ internal fun PixabayPickerContent(
         }
 
         if (error != null && results.isNotEmpty()) {
-            Text(error, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB4232E))
+            Text(error, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Buzz.error)
         }
 
         Text(
@@ -363,19 +365,19 @@ internal fun PixabayPickerContent(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(Buzz.pill)
                     .background(Color.White)
-                    .border(1.5.dp, Maroon, RoundedCornerShape(999.dp))
+                    .border(1.5.dp, Maroon, Buzz.pill)
                     .clickable(onClick = onCancel),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Cancel", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                Text(stringResource(R.string.cancel), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
             }
             Button(
                 onClick = onConfirm,
                 enabled = confirmEnabled,
                 modifier = Modifier.weight(1.3f).height(48.dp),
-                shape = RoundedCornerShape(999.dp),
+                shape = Buzz.pill,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Maroon,
                     contentColor = Color.White,

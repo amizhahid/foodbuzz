@@ -1,5 +1,7 @@
 package com.foodbuzz.ui.profile
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +47,13 @@ import com.foodbuzz.ui.FoodBuzzPasswordField
 import com.foodbuzz.ui.FoodBuzzPrimaryButton
 import com.foodbuzz.ui.FoodBuzzTextField
 import com.foodbuzz.ui.Maroon
+import com.foodbuzz.ui.Buzz
+import com.foodbuzz.ui.BuzzCard
+import com.foodbuzz.ui.BuzzNotice
+import com.foodbuzz.ui.LanguageChoice
+import com.foodbuzz.ui.BuzzSecondary
+import com.foodbuzz.ui.BuzzInk
+import com.foodbuzz.ui.MaroonDark
 import com.foodbuzz.ui.SectionHeading
 import kotlinx.coroutines.launch
 
@@ -121,21 +130,28 @@ fun FoodBuzzProfileSettings(
         }
 
         if (status != null) {
-            Text(status ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
+            BuzzNotice(status.orEmpty(), success = true)
         }
         if (error != null) {
-            Text(error ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB4232E))
+            BuzzNotice(error.orEmpty())
+        }
+
+        SettingsCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.language), modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                LanguageChoice(enabled = !busy)
+            }
         }
 
         // ── Photo (all roles) ─────────────────────────────────────────
         if (profile.canEditPhoto) {
             SettingsCard {
-                SectionHeading(FoodBuzzIcons.Person, "Profile photo")
+                SectionHeading(FoodBuzzIcons.Person, stringResource(R.string.photo))
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FoodBuzzAvatar(avatarUrl = profile.avatarUrl, name = profile.displayLabel, size = 64.dp)
                         Spacer(Modifier.width(14.dp))
-                        Text("Shown across FoodBuzz for your account.", fontSize = 12.5.sp, color = Color(0xFF756B78), modifier = Modifier.weight(1f), lineHeight = 17.sp)
+                        Text("Shown across FoodBuzz for your account.", fontSize = 12.5.sp, color = BuzzSecondary, modifier = Modifier.weight(1f), lineHeight = 17.sp)
                     }
                     Spacer(Modifier.height(10.dp))
                     FoodBuzzImagePicker(
@@ -164,11 +180,11 @@ fun FoodBuzzProfileSettings(
 
         // ── Details (all roles) ───────────────────────────────────────
         SettingsCard {
-            SectionHeading(FoodBuzzIcons.Edit, "Details")
+            SectionHeading(FoodBuzzIcons.Edit, stringResource(R.string.details))
             FoodBuzzTextField(
                 value = name,
                 onValueChange = { name = it },
-                placeholder = "Display name",
+                placeholder = stringResource(R.string.display_name),
                 iconRes = FoodBuzzIcons.Person,
             )
             FoodBuzzTextField(
@@ -179,7 +195,7 @@ fun FoodBuzzProfileSettings(
                 keyboardType = KeyboardType.Phone,
             )
             FoodBuzzPrimaryButton(
-                text = if (busy) "Saving…" else "Save details",
+                text = if (busy) "Saving…" else stringResource(R.string.save_details),
                 enabled = !busy,
                 onClick = {
                     val trimmedPhone = phone.trim().ifBlank { null }
@@ -191,11 +207,11 @@ fun FoodBuzzProfileSettings(
         // ── Password (all roles) ──────────────────────────────────────
         if (profile.canChangePassword) {
             SettingsCard {
-                SectionHeading(FoodBuzzIcons.Lock, "Change password")
-                FoodBuzzPasswordField(value = currentPassword, onValueChange = { currentPassword = it }, placeholder = "Current password")
+                SectionHeading(FoodBuzzIcons.Lock, stringResource(R.string.change_password))
+                FoodBuzzPasswordField(value = currentPassword, onValueChange = { currentPassword = it }, placeholder = stringResource(R.string.current_password))
                 FoodBuzzPasswordField(value = newPassword, onValueChange = { newPassword = it }, placeholder = "New password (8+ chars)")
                 FoodBuzzPrimaryButton(
-                    text = if (busy) "Updating…" else "Change password",
+                    text = if (busy) "Updating…" else stringResource(R.string.change_password),
                     enabled = !busy && currentPassword.isNotEmpty() && newPassword.length >= 8,
                     onClick = {
                         run("Password changed") {
@@ -211,10 +227,10 @@ fun FoodBuzzProfileSettings(
         // ── Notifications (all roles) ─────────────────────────────────
         if (profile.canEditNotifications) {
             SettingsCard {
-                SectionHeading(FoodBuzzIcons.Bell, "Notifications")
+                SectionHeading(FoodBuzzIcons.Bell, stringResource(R.string.notifications))
                 SettingsSwitchRow(
                     iconRes = FoodBuzzIcons.Bell,
-                    label = "Order updates",
+                    label = stringResource(R.string.order_updates),
                     checked = notifications,
                     enabled = !busy,
                     onCheckedChange = { value ->
@@ -224,7 +240,7 @@ fun FoodBuzzProfileSettings(
                 )
                 SettingsSwitchRow(
                     iconRes = FoodBuzzIcons.Tag,
-                    label = "Offers & promotions",
+                    label = stringResource(R.string.promotions),
                     checked = offers,
                     enabled = !busy,
                     onCheckedChange = { value ->
@@ -243,7 +259,7 @@ fun FoodBuzzProfileSettings(
                     if (adminAuthorized) "Authorized admin view — changes apply to the selected restaurant."
                     else "Logo, cover and gallery for your restaurant. Your account photo above stays separate.",
                     fontSize = 12.5.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                     lineHeight = 17.sp,
                 )
                 if (brandingRestaurants.size > 1) {
@@ -262,7 +278,7 @@ fun FoodBuzzProfileSettings(
                                     t.name,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) Color.White else Color(0xFF756B78),
+                                    color = if (selected) Color.White else BuzzSecondary,
                                     maxLines = 1,
                                 )
                             }
@@ -311,7 +327,7 @@ fun FoodBuzzProfileSettings(
                     },
                 )
 
-                Text("Gallery", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                Text("Gallery", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(galleryIds, key = { _, id -> id }) { idx, id ->
                         val url = galleryUrls.getOrNull(idx) ?: ApiClient.absoluteImageUrl("/v1/partner/images/$id")
@@ -333,7 +349,7 @@ fun FoodBuzzProfileSettings(
                                     .padding(4.dp)
                                     .size(20.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF390014).copy(alpha = 0.75f))
+                                    .background(MaroonDark.copy(alpha = 0.75f))
                                     .clickable {
                                         val newIds = galleryIds.filterIndexed { i, _ -> i != idx }
                                         val newUrls = galleryUrls.filterIndexed { i, _ -> i != idx }
@@ -387,7 +403,7 @@ fun FoodBuzzProfileSettings(
                 Text(
                     "Rider verification is managed from Admin → Riders. Payment claims are verified from Admin → Payments.",
                     fontSize = 13.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                     lineHeight = 18.sp,
                 )
             }
@@ -397,12 +413,7 @@ fun FoodBuzzProfileSettings(
 
 @Composable
 private fun SettingsCard(content: @Composable () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
+    BuzzCard(Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             content()
         }
@@ -425,7 +436,7 @@ private fun SettingsSwitchRow(
             FoodBuzzIcon(iconRes, tint = Maroon, size = 19.dp)
         }
         Spacer(Modifier.width(10.dp))
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F), modifier = Modifier.weight(1f))
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk, modifier = Modifier.weight(1f))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -449,7 +460,7 @@ private fun BrandingImageRow(
     onRemove: (() -> Unit)? = null,
 ) {
     Column {
-        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
         Text(
             when {
                 busy -> "Uploading…"
@@ -458,7 +469,7 @@ private fun BrandingImageRow(
                 else -> "Shown in your restaurant gallery"
             },
             fontSize = 12.sp,
-            color = Color(0xFF756B78),
+            color = BuzzSecondary,
         )
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { awaitingRestaurant } from "./orderRouting";
+import { awaitingRestaurant, getOrderRoutingConfig } from "./orderRouting";
 import { randomId } from "./crypto";
 import { haversineKm } from "./pricing";
 import { eventStatement } from "./orderStatus";
@@ -55,7 +55,7 @@ function clampNum(v: unknown, min: number, max: number, fallback: number): numbe
   return typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
 }
 
-export async function getAssignmentConfig(db: D1Database, env: Env): Promise<AssignmentConfig> {
+async function publishedAssignment(db: D1Database, env: Env): Promise<AssignmentConfig> {
   try {
     const row = await db
       .prepare(
@@ -75,6 +75,16 @@ export async function getAssignmentConfig(db: D1Database, env: Env): Promise<Ass
   } catch {
     return { ...ASSIGNMENT_DEFAULTS };
   }
+}
+
+export async function getAssignmentConfig(db: D1Database, env: Env): Promise<AssignmentConfig> {
+  const [policy,settings] = await Promise.all([publishedAssignment(db,env),getOrderRoutingConfig(db,env)]);
+  return {
+    enabled:policy.enabled && !settings.assignmentPaused,
+    timeoutSec:settings.offerTimeoutSec??policy.timeoutSec,
+    maxRetries:settings.offerRetries??policy.maxRetries,
+    maxDistanceKm:settings.offerDistanceKm??policy.maxDistanceKm,
+  };
 }
 
 type PushCtx = { executionCtx?: { waitUntil: (p: Promise<unknown>) => void } } | undefined;
@@ -212,7 +222,7 @@ async function rankCandidates(
         (SELECT COUNT(*) FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('accepted','preparing','ready','picked_up','on_the_way'))
          + (SELECT COUNT(*) FROM parent_orders p2 WHERE p2.rider_id = rd.id AND p2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
        FROM riders rd JOIN users u ON u.id = rd.user_id
-       WHERE rd.is_verified = 1 AND rd.is_active = 1 AND rd.is_online = 1
+       WHERE rd.is_verified = 1 AND rd.is_active = 1 AND rd.is_online = 1 AND u.is_active = 1
          AND rd.current_lat IS NOT NULL AND rd.current_lng IS NOT NULL
          AND rd.last_seen_at IS NOT NULL AND rd.last_seen_at >= ?
          AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.rider_id = rd.id AND o3.status IN ('picked_up','on_the_way'))
@@ -264,7 +274,7 @@ export async function createNextOffer(
   if (["delivered", "cancelled", "rejected"].includes(target.status)) return { status: "not_ready" };
   if (await awaitingRestaurant(db, target.id)) return { status: "not_ready" };
   const col = offerColumn(target.kind);
-  if (!cfg.enabled && !opts?.force) return { status: "disabled" };
+  if (!opts?.force && !cfg.enabled) return { status: "disabled" };
 
   const now = Date.now();
   await expireStaleOffer(db, orderId, now);
@@ -279,11 +289,17 @@ export async function createNextOffer(
     .bind(target.anchorOrderId)
     .first<{ m: number | null }>();
   const chainStart = retryRow?.m ?? 0;
+  async function recordFailure(type: string, note: string) {
+    await db.prepare(`INSERT INTO order_routing_events(id,order_id,event_type,actor_type,note,created_at)
+      SELECT ?||order_id,order_id,?,'system',?,? FROM order_routing_state WHERE order_id=? OR parent_order_id=?
+      ON CONFLICT(id) DO NOTHING`).bind(`${type}:${chainStart}:`,type,note,now,orderId,orderId).run();
+  }
   const countRow = await db
     .prepare(`SELECT COUNT(*) AS n FROM rider_assignment_offers WHERE ${col} = ? AND created_at > ?`)
     .bind(orderId, chainStart)
     .first<{ n: number }>();
   if (!opts?.force && (countRow?.n ?? 0) >= cfg.maxRetries) {
+    await recordFailure("assignment_exhausted",`Automatic offer limit reached (${cfg.maxRetries})`);
     pushInBackground(ctx ?? {},
       sendPushToAdmins(db, env, "No rider assigned", `Order ${String(order.order_code)} exhausted automatic offers`, { orderId, type: "assignment_exhausted" }),
     );
@@ -307,6 +323,7 @@ export async function createNextOffer(
     now,
   );
   if (candidates.length === 0) {
+    await recordFailure("assignment_waiting",`No eligible online rider within ${cfg.maxDistanceKm} km with a fresh location`);
     pushInBackground(ctx ?? {},
       sendPushToAdmins(db, env, "Waiting for a rider", `Order ${String(order.order_code)} from ${String(order.r_name)} has no eligible rider`, { orderId, type: "assignment_waiting" }),
     );
@@ -320,13 +337,14 @@ export async function createNextOffer(
   try {
     await db
       .prepare(
-        "INSERT INTO rider_assignment_offers (id, order_id, parent_order_id, rider_id, status, offered_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'offered', ?, ?, ?, ?)",
+        "INSERT INTO rider_assignment_offers (id, order_id, parent_order_id, rider_id, status, offered_at, expires_at, created_at, updated_at, decision) VALUES (?, ?, ?, ?, 'offered', ?, ?, ?, ?, ?)",
       )
       .bind(
         offerId,
         target.kind === "order" ? orderId : null,
         target.kind === "parent" ? orderId : null,
         candidate.id, now, expiresAt, now, now,
+        `Ranked first of ${candidates.length} by distance, workload and GPS freshness; ${target.firstLat == null ? "distance unavailable" : candidate.distanceKm.toFixed(2)+" km"}, ${candidate.workload} active`,
       )
       .run();
   } catch {

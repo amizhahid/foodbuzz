@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyListState
@@ -169,8 +170,8 @@ fun RestaurantScreen(
         cartState?.items?.filter { it.isPlainLine() }?.associateBy { it.menuItemId } ?: emptyMap()
     }
     var isFavourite by remember { mutableStateOf(false) }
-    var favoriteFoodIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var savingFavorite by remember { mutableStateOf(false) }
+    val favorites = LocalProductFavorites.current
+    val favoriteFoodIds = favorites.ids
     var reviewsData by remember { mutableStateOf<ReviewsData?>(null) }
     var restaurantCoupons by remember { mutableStateOf<List<HomeCoupon>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -253,18 +254,8 @@ fun RestaurantScreen(
     }
 
     fun toggleFoodFavorite(item: MenuItem) {
-        if (savingFavorite) return
-        savingFavorite = true
         val type = if (menu?.restaurant?.businessType == "grocery") "grocery" else "food"
-        scope.launch {
-            try {
-                if (item.id in favoriteFoodIds) ApiClient.removeProductFavorite(type, item.id)
-                else ApiClient.addProductFavorite(type, item.id)
-                favoriteFoodIds = if (item.id in favoriteFoodIds) favoriteFoodIds - item.id else favoriteFoodIds + item.id
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { status = e.message ?: "Couldn't update favourite" }
-            finally { savingFavorite = false }
-        }
+        favorites.toggle(type, item.id)
     }
 
     fun toggleFavourite() {
@@ -321,15 +312,11 @@ fun RestaurantScreen(
         }
     }
 
-    LaunchedEffect(restaurantId, savingFavorite) {
-        if (!savingFavorite) {
-            try {
-                val saved = ApiClient.fetchUnifiedFavorites()
-                isFavourite = saved.restaurants.any { it.id == restaurantId }
-                favoriteFoodIds = (saved.food + saved.grocery).map { it.id }.toSet()
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { status = "Couldn't refresh favourites" }
-        }
+    LaunchedEffect(restaurantId) {
+        try {
+            isFavourite = ApiClient.fetchFavourites().any { it.id == restaurantId }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { status = "Couldn't refresh favourites" }
     }
 
     val headerCollapse = rememberHeaderCollapseProgress(listState)
@@ -367,7 +354,7 @@ fun RestaurantScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(100.dp)
-                .background(Brush.horizontalGradient(listOf(PandaPinkDark, Color(0xFF3B2548)))),
+                .background(Brush.horizontalGradient(listOf(MaroonDark, Color(0xFF3B2548)))),
             contentAlignment = Alignment.Center,
         ) {
             if (restaurant != null) {
@@ -400,7 +387,7 @@ fun RestaurantScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.weight(1f))
-                CircleIconButton(FoodBuzzIcons.Heart, tint = if (isFavourite) Color(0xFFE11D48) else Color(0xFF24132F)) { toggleFavourite() }
+                CircleIconButton(FoodBuzzIcons.Heart, tint = if (isFavourite) Color(0xFFE11D48) else BuzzInk) { toggleFavourite() }
                 Spacer(Modifier.width(8.dp))
                 CircleIconButton(FoodBuzzIcons.Share) { shareRestaurant() }
             }
@@ -426,7 +413,7 @@ fun RestaurantScreen(
                             restaurant?.name?.take(1)?.uppercase() ?: "F",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = PandaPinkDark,
+                            color = MaroonDark,
                         )
                         val avatarUrl = restaurant?.let { ApiClient.shopLogoImageUrl(it) }
                         if (!avatarUrl.isNullOrBlank()) {
@@ -444,12 +431,12 @@ fun RestaurantScreen(
                             restaurant?.name ?: "Restaurant",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF24132F),
+                            color = BuzzInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         restaurant?.description?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, fontSize = 11.5.sp, color = Color(0xFF756B78), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(it, fontSize = 11.5.sp, color = BuzzSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.height(3.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -503,12 +490,12 @@ fun RestaurantScreen(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) PandaPinkDark else Color.White)
+                                .clip(Buzz.pill)
+                                .background(if (selected) MaroonDark else Color.White)
                                 .border(
                                     1.dp,
-                                    if (selected) PandaPinkDark else Color(0xFFE9E0D4),
-                                    RoundedCornerShape(999.dp),
+                                    if (selected) MaroonDark else Color(0xFFE9E0D4),
+                                    Buzz.pill,
                                 )
                                 .height(44.dp)
                                 .clickable { selectedTab = tab }
@@ -527,7 +514,7 @@ fun RestaurantScreen(
                                 },
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (selected) Color.White else Color(0xFF756B78),
+                                color = if (selected) Color.White else BuzzSecondary,
                                 maxLines = 1,
                             )
                         }
@@ -538,7 +525,7 @@ fun RestaurantScreen(
                     Row(
                         modifier = Modifier
                             .height(44.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
                             .background(Color(0xFFF6EFE9))
                             .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -546,7 +533,7 @@ fun RestaurantScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(if (!menuLayoutGrid) Maroon else Color.Transparent)
                                 .clickable { menuLayoutGrid = false }
                                 .padding(6.dp),
@@ -562,7 +549,7 @@ fun RestaurantScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(Buzz.pill)
                                 .background(if (menuLayoutGrid) Maroon else Color.Transparent)
                                 .clickable { menuLayoutGrid = true }
                                 .padding(6.dp),
@@ -607,7 +594,7 @@ fun RestaurantScreen(
 
                             // Category filters (fixed above the scrolling menu)
                             LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(Buzz.gap),
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                             ) {
                                 item(key = "cat-all") {
@@ -640,7 +627,7 @@ fun RestaurantScreen(
                             ) {
                                 if (recommended.isNotEmpty()) {
                                     item(key = "recommended-header") {
-                                        Text("Recommended", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                        Text("Recommended", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                                     }
                                     if (menuLayoutGrid) {
                                         items(recommended.chunked(2), key = { rowItems -> "rec-" + rowItems.first().id }) { pair ->
@@ -671,7 +658,7 @@ fun RestaurantScreen(
                                 for ((title, sectionItems) in visibleSections) {
                                     if (selectedCategory == null) {
                                         item(key = "section-$title") {
-                                            Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                            Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                                         }
                                     }
                                     if (menuLayoutGrid) {
@@ -701,7 +688,7 @@ fun RestaurantScreen(
                                     }
                                 }
                                 if (visibleSections.isEmpty()) {
-                                    item { Text("No dishes in this category yet.", color = Color(0xFF756B78)) }
+                                    item { Text("No dishes in this category yet.", color = BuzzSecondary) }
                                 }
                                 item { Spacer(Modifier.height(4.dp)) }
                             }
@@ -716,9 +703,9 @@ fun RestaurantScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 18.dp)
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Restaurant coupons", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                            Text("Restaurant coupons", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                                             Spacer(Modifier.weight(1f))
-                                            Text("Tap a code to copy", fontSize = 12.sp, color = Color(0xFF756B78))
+                                            Text("Tap a code to copy", fontSize = 12.sp, color = BuzzSecondary)
                                         }
                                         Spacer(Modifier.height(10.dp))
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -731,7 +718,7 @@ fun RestaurantScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .width(208.dp)
-                                                        .clip(RoundedCornerShape(18.dp))
+                                                        .clip(Buzz.card)
                                                         .background(
                                                             if (coupon.type == "free_delivery") PromoFreeDeliveryBrush
                                                             else MaroonGradient,
@@ -749,11 +736,11 @@ fun RestaurantScreen(
                                                         }
                                                         Spacer(Modifier.height(8.dp))
                                                         Row(
-                                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).background(Color.White)
+                                                            modifier = Modifier.fillMaxWidth().clip(Buzz.pill).background(Color.White)
                                                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                                                             verticalAlignment = Alignment.CenterVertically,
                                                         ) {
-                                                            Text(coupon.code, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                                            Text(coupon.code, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                                             Text("⧉", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BrandOrange)
                                                         }
                                                     }
@@ -768,8 +755,8 @@ fun RestaurantScreen(
                                     shape = RoundedCornerShape(20.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("WELCOME10", fontWeight = FontWeight.ExtraBold, color = PandaPinkDark, fontSize = 16.sp)
-                                        Text("10% off up to ${formatTaka(10000)} on orders over ${formatTaka(30000)} — apply in cart.", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                                        Text("WELCOME10", fontWeight = FontWeight.ExtraBold, color = MaroonDark, fontSize = 16.sp)
+                                        Text("10% off up to ${formatTaka(10000)} on orders over ${formatTaka(30000)} — apply in cart.", fontSize = 13.5.sp, color = BuzzSecondary)
                                     }
                                 }
                             }
@@ -779,8 +766,8 @@ fun RestaurantScreen(
                                     shape = RoundedCornerShape(20.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("FREEDEL", fontWeight = FontWeight.ExtraBold, color = PandaPinkDark, fontSize = 16.sp)
-                                        Text("Free delivery on orders over ${formatTaka(50000)} — apply in cart.", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                                        Text("FREEDEL", fontWeight = FontWeight.ExtraBold, color = MaroonDark, fontSize = 16.sp)
+                                        Text("Free delivery on orders over ${formatTaka(50000)} — apply in cart.", fontSize = 13.5.sp, color = BuzzSecondary)
                                     }
                                 }
                             }
@@ -805,15 +792,15 @@ fun RestaurantScreen(
                                         Text("Restaurant info", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(8.dp))
                                         data.restaurant.description?.let { Text(it, fontSize = 14.sp) }
-                                        Text("Delivery: ${deliveryModeLabel(data.restaurant.deliveryMode)}", fontSize = 13.5.sp, color = Color(0xFF756B78))
-                                        Text("Minimum order: ${formatTaka(data.restaurant.minOrderPoisha)}", fontSize = 13.5.sp, color = Color(0xFF756B78))
+                                        Text("Delivery: ${deliveryModeLabel(data.restaurant.deliveryMode)}", fontSize = 13.5.sp, color = BuzzSecondary)
+                                        Text("Minimum order: ${formatTaka(data.restaurant.minOrderPoisha)}", fontSize = 13.5.sp, color = BuzzSecondary)
                                         RatingRow(ratingAvg = data.restaurant.ratingAvg, ratingCount = data.restaurant.ratingCount)
-                                        data.restaurant.addressText?.let { Text("Address: $it", fontSize = 13.5.sp, color = Color(0xFF756B78)) }
+                                        data.restaurant.addressText?.let { Text("Address: $it", fontSize = 13.5.sp, color = BuzzSecondary) }
                                         if (data.categories.isNotEmpty()) {
                                             Text(
                                                 "Categories: ${data.categories.joinToString(", ") { it.name }}",
                                                 fontSize = 13.5.sp,
-                                                color = Color(0xFF756B78),
+                                                color = BuzzSecondary,
                                             )
                                         }
                                     }
@@ -831,22 +818,22 @@ fun RestaurantScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(Buzz.pill)
                     .background(Brush.horizontalGradient(listOf(BrandGold, Color(0xFFF59E0B))))
                     .clickable { onOpenCart() }
                     .padding(horizontal = 20.dp, vertical = 15.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color(0xFF390014), size = 21.dp)
+                    FoodBuzzIcon(FoodBuzzIcons.Carts, tint = MaroonDark, size = 21.dp)
                     Spacer(Modifier.width(10.dp))
                     Text(
                         "View Cart ($tickerCount)  •  ${formatTaka(tickerSubtotal)}",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp,
-                        color = Color(0xFF390014),
+                        color = MaroonDark,
                     )
                     Spacer(Modifier.weight(1f))
-                    Text("→", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color(0xFF390014))
+                    Text("→", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = MaroonDark)
                 }
             }
         }
@@ -910,7 +897,7 @@ fun RestaurantScreen(
     }
 
     deletingReview?.let { review ->
-        AlertDialog(
+        BuzzDialog(
             onDismissRequest = { deletingReview = null },
             title = { Text("Delete your review?") },
             text = { Text("Your rating will be removed from this restaurant's average. This can't be undone.") },
@@ -926,16 +913,16 @@ fun RestaurantScreen(
                             error = e.message ?: "Couldn't delete review"
                         }
                     }
-                }) { Text("Delete", color = Color(0xFFB4232E), fontWeight = FontWeight.Bold) }
+                }) { Text(stringResource(R.string.delete), color = Buzz.error, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { deletingReview = null }) { Text("Cancel") }
+                TextButton(onClick = { deletingReview = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
 
     pendingAdd?.let { pending ->
-        AlertDialog(
+        BuzzDialog(
             onDismissRequest = { pendingAdd = null },
             title = { Text("Start a new cart?") },
             text = { Text("Your cart has items from another restaurant. Clear it and add this item instead?") },
@@ -949,14 +936,14 @@ fun RestaurantScreen(
                 }) { Text("Start new cart") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingAdd = null }) { Text("Cancel") }
+                TextButton(onClick = { pendingAdd = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
 }
 
 @Composable
-private fun CircleIconButton(iconRes: Int, tint: Color = Color(0xFF24132F), onClick: () -> Unit) {
+private fun CircleIconButton(iconRes: Int, tint: Color = BuzzInk, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(36.dp)
@@ -973,7 +960,7 @@ private fun CircleIconButton(iconRes: Int, tint: Color = Color(0xFF24132F), onCl
 private fun InfoStat(modifier: Modifier = Modifier, value: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
         Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-        Text(label, fontSize = 11.sp, color = Color(0xFF756B78))
+        Text(label, fontSize = 11.sp, color = BuzzSecondary)
     }
 }
 
@@ -989,7 +976,7 @@ private fun MenuItemRow(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = Buzz.card,
         colors = CardDefaults.cardColors(containerColor = Color.White),
     ) {
         Row(
@@ -1003,15 +990,7 @@ private fun MenuItemRow(
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 32.dp)
-                if (!item.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ApiClient.absoluteImageUrl(item.imageUrl),
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                CatalogPhoto(item.name, item.imageUrl, Modifier.matchParentSize())
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1022,19 +1001,19 @@ private fun MenuItemRow(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E)),
+                            .background(if (item.isVeg) Color(0xFF15803D) else Buzz.error),
                     )
                     Spacer(Modifier.width(5.dp))
-                    Text(if (item.isVeg) "Veg" else "Non-veg", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E))
+                    Text(if (item.isVeg) "Veg" else "Non-veg", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (item.isVeg) Color(0xFF15803D) else Buzz.error)
                 }
                 item.description?.let {
-                    Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(it, fontSize = 12.5.sp, color = BuzzSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (item.modifiers.isNotEmpty()) {
-                    Text("Customisable", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                    Text("Customisable", fontSize = 11.5.sp, color = BuzzSecondary)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = Color(0xFF24132F))
+                    Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = BuzzInk)
                     item.compareAtPoisha?.takeIf { it > item.pricePoisha }?.let { cmp ->
                         Spacer(Modifier.width(7.dp))
                         Text(
@@ -1068,9 +1047,9 @@ private fun MenuItemRow(
 private fun CategoryPill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(Buzz.pill)
             .background(if (selected) Maroon else Color.White)
-            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
             .clickable { onClick() }
             .padding(horizontal = 13.dp, vertical = 11.dp),
     ) {
@@ -1078,7 +1057,7 @@ private fun CategoryPill(label: String, selected: Boolean, onClick: () -> Unit) 
             label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else Color(0xFF756B78),
+            color = if (selected) Color.White else BuzzSecondary,
             maxLines = 1,
         )
     }
@@ -1096,19 +1075,35 @@ internal fun MenuAddControl(
     if (item.isSoldOut) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFFFDECEC))
+                .clip(Buzz.pill)
+                .background(Buzz.rose)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
             Text(
                 if (item.stockStatus == "out_of_stock") "Sold out" else "Unavailable",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFB4232E),
+                color = Buzz.error,
                 maxLines = 1,
             )
         }
-    } else if (cartQty > 0) {
+    } else {
+        ProductCartControl(cartQty, onAdd, onIncrement, onDecrement)
+    }
+}
+
+@Composable
+internal fun ProductCartControl(
+    cartQty: Int,
+    onAdd: () -> Unit,
+    onIncrement: () -> Unit,
+    onDecrement: () -> Unit,
+    enabled: Boolean = true,
+    loading: Boolean = false,
+    label: String = stringResource(R.string.add),
+) {
+    val interactive = enabled && !loading
+    if (cartQty > 0) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
@@ -1116,7 +1111,7 @@ internal fun MenuAddControl(
                     .clip(CircleShape)
                     .border(1.dp, Color(0xFFE9E0D4), CircleShape)
                     .background(Color.White)
-                    .clickable { onDecrement() },
+                    .clickable(enabled = interactive) { onDecrement() },
                 contentAlignment = Alignment.Center,
             ) {
                 Text("−", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -1127,21 +1122,21 @@ internal fun MenuAddControl(
                     .size(30.dp)
                     .clip(CircleShape)
                     .background(BrandGold)
-                    .clickable { onIncrement() },
+                    .clickable(enabled = interactive) { onIncrement() },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                Text("+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
             }
         }
     } else {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(BrandGold)
-                .clickable { onAdd() }
+                .clip(Buzz.pill)
+                .background(if (interactive) BrandGold else BrandGold.copy(alpha = 0.55f))
+                .clickable(enabled = interactive) { onAdd() }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
-            Text("Add +", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014), maxLines = 1)
+            Text(if (loading) "Loading…" else label, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark, maxLines = 1)
         }
     }
 }
@@ -1157,11 +1152,9 @@ private fun MenuItemGridCard(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
 ) {
-    Card(
+    BuzzCard(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = Buzz.card,
     ) {
         Column {
             Box(
@@ -1172,34 +1165,26 @@ private fun MenuItemGridCard(
                     .background(Color(0xFFF8EFD9)),
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(dishIconRes(item.name), contentDescription = null, tint = Maroon, size = 44.dp)
-                if (!item.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ApiClient.absoluteImageUrl(item.imageUrl),
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                CatalogPhoto(item.name, item.imageUrl, Modifier.matchParentSize())
                 Text(if (isFavorite) "♥" else "♡", color = Color(0xFFB32650), fontSize = 23.sp, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).clip(CircleShape).background(Color.White).clickable(onClick = onToggleFavorite).padding(horizontal = 8.dp, vertical = 3.dp))
                 if (item.isFeatured) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(8.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(Buzz.pill)
                             .background(BrandGold)
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     ) {
-                        Text("Bestseller", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                        Text("Bestseller", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                     }
                 }
                 if (item.isSoldOut) {
                     Box(
-                        modifier = Modifier.fillMaxSize().background(Color(0xFF390014).copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxSize().background(MaroonDark.copy(alpha = 0.45f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("Sold out", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                        Text(stringResource(R.string.out), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     }
                 }
             }
@@ -1219,14 +1204,14 @@ private fun MenuItemGridCard(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E)),
+                            .background(if (item.isVeg) Color(0xFF15803D) else Buzz.error),
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
                         if (item.isVeg) "Veg" else "Non-veg",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (item.isVeg) Color(0xFF15803D) else Color(0xFFB4232E),
+                        color = if (item.isVeg) Color(0xFF15803D) else Buzz.error,
                     )
                     item.prepTimeMin?.let { mins ->
                         Spacer(Modifier.width(7.dp))
@@ -1245,7 +1230,7 @@ private fun MenuItemGridCard(
                         formatTaka(item.pricePoisha),
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp,
-                        color = Color(0xFF24132F),
+                        color = BuzzInk,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                     )
@@ -1304,11 +1289,13 @@ internal fun ModifierDialog(
         count in group.minSelect..group.maxSelect
     }
 
-    AlertDialog(
+    BuzzSheet(
         onDismissRequest = onDismiss,
         title = { Text(item.name) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column {
+                CatalogPhoto(item.name, item.imageUrl, Modifier.fillMaxWidth().height(144.dp).clip(Buzz.card))
+                Spacer(Modifier.height(Buzz.inset))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold)
                     item.compareAtPoisha?.takeIf { it > item.pricePoisha }?.let { cmp ->
@@ -1344,8 +1331,8 @@ internal fun ModifierDialog(
                     }
                     Spacer(Modifier.height(8.dp))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Qty")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.inset)) {
+                    Text(stringResource(R.string.quantity))
                     TextButton(onClick = { if (qty > 1) qty-- }) { Text("−") }
                     Text("$qty", fontWeight = FontWeight.Bold)
                     TextButton(onClick = { if (qty < 20) qty++ }) { Text("+") }
@@ -1353,7 +1340,7 @@ internal fun ModifierDialog(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("Note (optional)") },
+                    label = { Text(stringResource(R.string.note)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
@@ -1367,10 +1354,10 @@ internal fun ModifierDialog(
             TextButton(
                 enabled = selectionValid,
                 onClick = { onConfirm(qty, note.ifBlank { null }, selected.toList()) },
-            ) { Text("Add to cart") }
+            ) { Text(stringResource(R.string.cart_action)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         },
     )
 }

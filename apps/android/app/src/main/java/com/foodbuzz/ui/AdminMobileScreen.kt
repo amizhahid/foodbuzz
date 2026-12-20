@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import com.foodbuzz.BuildConfig
 import androidx.activity.compose.BackHandler
 
@@ -32,7 +34,6 @@ import coil.compose.AsyncImage
 import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import com.foodbuzz.data.AdminUser
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -66,7 +67,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.AdminPaymentClaim
 import com.foodbuzz.data.AdminPromo
-import com.foodbuzz.data.AdminRider
 import com.foodbuzz.data.AvailableRider
 import com.foodbuzz.data.OrderAssignment
 import com.foodbuzz.data.MerchCollection
@@ -82,7 +82,24 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-private enum class AdminTab { Payments, Orders, Riders, Restaurants, Customers, Banners, Coupons, Merchandising, Categories, Reviews, Announcement }
+internal enum class AdminTab(val label: String? = null) {
+    Payments, Orders, Support("Support & Refunds"), Routing("Smart Order Routing"),
+    Intervention("Admin Intervention Settings"), Riders, Restaurants, Customers, Banners, Coupons,
+    Merchandising, Categories, Reviews, Announcement
+}
+
+@Composable
+internal fun AdminTab.displayName() = when (this) {
+    AdminTab.Support -> stringResource(R.string.support_admin)
+    AdminTab.Routing -> stringResource(R.string.routing_admin)
+    AdminTab.Intervention -> stringResource(R.string.intervention_admin)
+    AdminTab.Customers -> stringResource(R.string.customers)
+    AdminTab.Restaurants -> stringResource(R.string.restaurants)
+    AdminTab.Riders -> stringResource(R.string.riders)
+    AdminTab.Orders -> stringResource(R.string.orders)
+    AdminTab.Payments -> stringResource(R.string.payments)
+    else -> label ?: name
+}
 
 /**
  * Admin mobile app: payment verification, dispatch, rider verification.
@@ -106,9 +123,7 @@ fun AdminMobileScreen(
     var stats by remember { mutableStateOf<AdminStats?>(null) }
     var claims by remember { mutableStateOf<List<AdminPaymentClaim>>(emptyList()) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
-    var riders by remember { mutableStateOf<List<AdminRider>>(emptyList()) }
     var restaurants by remember { mutableStateOf<List<AdminRestaurant>>(emptyList()) }
-    var users by remember { mutableStateOf<List<AdminUser>>(emptyList()) }
     var banners by remember { mutableStateOf<List<HomeBanner>>(emptyList()) }
     var promos by remember { mutableStateOf<List<AdminPromo>>(emptyList()) }
     var confirmDeleteBannerId by remember { mutableStateOf<String?>(null) }
@@ -307,9 +322,7 @@ fun AdminMobileScreen(
                 val statsD = async { ApiClient.fetchAdminStats() }
                 val claimsD = async { ApiClient.fetchAdminPaymentClaims() }
                 val ordersD = async { ApiClient.fetchAdminOrders() }
-                val ridersD = async { ApiClient.fetchAdminRiders() }
                 val restaurantsD = async { ApiClient.fetchAdminRestaurants() }
-                val usersD = async { runCatching { ApiClient.fetchAdminUsers(searchQuery) } }
                 val bannersD = async { runCatching { ApiClient.fetchAdminBanners() } }
                 val promosD = async { runCatching { ApiClient.fetchAdminPromos() } }
                 val placementsD = async { runCatching { ApiClient.fetchMerchPlacements() } }
@@ -327,10 +340,8 @@ fun AdminMobileScreen(
                 stats = statsD.await()
                 claims = claimsD.await()
                 orders = ordersD.await()
-                riders = ridersD.await()
                 restaurants = restaurantsD.await()
                 loading = false
-                usersD.await().onSuccess { users = it }
                 bannersD.await().onSuccess { banners = it }
                 promosD.await().onSuccess { promos = it }
                 placementsD.await().onSuccess { merchPlacements = it }
@@ -399,11 +410,11 @@ fun AdminMobileScreen(
     fun AdminBottomBar() {
         WorkspaceBottomNav(
             items = listOf(
-                BottomNavItem(FoodBuzzIcons.Food, "Dashboard"),
-                BottomNavItem(FoodBuzzIcons.Card, "Payments"),
-                BottomNavItem(FoodBuzzIcons.Receipt, "Orders"),
-                BottomNavItem(FoodBuzzIcons.Scooter, "Riders"),
-                BottomNavItem(FoodBuzzIcons.Store, "Restaurants"),
+                BottomNavItem(FoodBuzzIcons.Food, stringResource(R.string.dashboard)),
+                BottomNavItem(FoodBuzzIcons.Card, stringResource(R.string.payments)),
+                BottomNavItem(FoodBuzzIcons.Receipt, stringResource(R.string.orders)),
+                BottomNavItem(FoodBuzzIcons.Scooter, stringResource(R.string.riders)),
+                BottomNavItem(FoodBuzzIcons.Store, stringResource(R.string.restaurants)),
             ),
             selected = bottomTab,
             onSelect = { idx ->
@@ -413,7 +424,7 @@ fun AdminMobileScreen(
                     2 -> AdminTab.Orders
                     3 -> AdminTab.Riders
                     4 -> AdminTab.Restaurants
-                    else -> tab
+                    else -> AdminTab.Payments
                 }
             },
         )
@@ -449,7 +460,7 @@ fun AdminMobileScreen(
     BackHandler(
         enabled = isActive && (showAdminProfile || tab != AdminTab.Payments),
     ) {
-        if (showAdminProfile) showAdminProfile = false else tab = AdminTab.Payments
+        if (showAdminProfile) showAdminProfile = false else { tab = AdminTab.Payments; bottomTab = 1 }
     }
 
     if (showAdminProfile) {
@@ -471,9 +482,11 @@ fun AdminMobileScreen(
         return
     }
 
+    val operations = tab in listOf(AdminTab.Riders, AdminTab.Customers, AdminTab.Support, AdminTab.Routing, AdminTab.Intervention)
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        MaroonHeader(subtitle = "Admin Panel", collapseProgress = headerCollapse)
-        AccountHeaderCard(
+        if (operations) FoodBuzzAppHeader(tagline = stringResource(R.string.admin), onAvatarClick = { showAdminProfile = true })
+        else MaroonHeader(subtitle = stringResource(R.string.admin), collapseProgress = headerCollapse)
+        if (!operations) AccountHeaderCard(
             email = email,
             roleLabel = "Admin",
             avatarIconRes = FoodBuzzIcons.Person,
@@ -481,7 +494,7 @@ fun AdminMobileScreen(
             avatarName = unifiedProfile?.displayName,
             onAvatarClick = { showAdminProfile = true },
             trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                     if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace)
                     LogoutPill(onLogout)
                 }
@@ -495,21 +508,21 @@ fun AdminMobileScreen(
             return@Column
         }
 
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) modules@{
 
         // Dashboard stats live inside the LazyColumn below (single scroll surface).
         Spacer(Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
             items(AdminTab.entries, key = { it.name }) { t ->
                 val selected = tab == t
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(Buzz.pill)
                         .background(if (selected) Maroon else Color.White)
                         .border(
                             1.dp,
                             if (selected) Maroon else Color(0xFFE9E0D4),
-                            RoundedCornerShape(999.dp),
+                            Buzz.pill,
                         )
                         .clickable {
                             tab = t
@@ -518,24 +531,30 @@ fun AdminMobileScreen(
                                 AdminTab.Orders -> 2
                                 AdminTab.Riders -> 3
                                 AdminTab.Restaurants -> 4
-                                else -> bottomTab
+                                else -> -1
                             }
                         }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        t.name,
+                        t.displayName(),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (selected) Color.White else Color(0xFF756B78),
+                        color = if (selected) Color.White else BuzzSecondary,
                     )
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
+        if (operations) {
+            androidx.compose.runtime.key(tab) {
+                AdminOperations(tab, isActive, onOrders = { tab = AdminTab.Orders; bottomTab = 2 })
+            }
+            return@modules
+        }
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
+                .clip(Buzz.pill)
                 .background(Color(0xFFFFF1DE))
                 .clickable { scope.launch { loading = true; loadAll() } }
                 .padding(horizontal = 14.dp, vertical = 9.dp),
@@ -544,38 +563,30 @@ fun AdminMobileScreen(
             Text("↻ Refresh", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
         }
 
-        if (tab == AdminTab.Riders || tab == AdminTab.Restaurants || tab == AdminTab.Customers) {
+        if (tab == AdminTab.Restaurants) {
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     placeholder = { Text("Search name or email") },
-                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color(0xFF756B78), size = 19.dp) },
+                    leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = BuzzSecondary, size = 19.dp) },
                     singleLine = true,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = Buzz.pill,
                     modifier = Modifier.weight(1f).bringFocusedIntoView(),
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(Buzz.pill)
                         .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFFFBBF24), Color(0xFFF97316))))
                         .clickable { scope.launch { loadAll() } }
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                 ) {
-                    Text("Search", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(stringResource(R.string.search), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }
 
-        val visibleRiders = if (searchQuery.isBlank()) {
-            riders
-        } else {
-            riders.filter {
-                it.name?.contains(searchQuery, ignoreCase = true) == true ||
-                    it.email.contains(searchQuery, ignoreCase = true)
-            }
-        }
         val visibleRestaurants = restaurants
             .filter { if (bizTypeFilter != "all") it.businessType == bizTypeFilter else true }
             .let { list ->
@@ -591,16 +602,16 @@ fun AdminMobileScreen(
                     Column {
             stats?.let { s ->
                 Spacer(Modifier.height(12.dp))
-                SectionHeading(FoodBuzzIcons.Bag, "Workspaces")
+                SectionHeading(FoodBuzzIcons.Chart, stringResource(R.string.dashboard))
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Carts, value = "${s.ordersToday}", label = "Orders today", background = Color(0xFFFDECEC), iconBackground = Color(0xFFF8CDD2))
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Wallet, value = "${s.pendingClaims}", label = "Payments to verify", background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Carts, value = "${s.ordersToday}", label = stringResource(R.string.orders_today), background = Buzz.rose, iconBackground = Color(0xFFF8CDD2))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Wallet, value = "${s.pendingClaims}", label = stringResource(R.string.pending_claims), background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Bag, value = "${s.activeOrders}", label = "Active orders", background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Scooter, value = "${s.ridersOnline}", label = "Riders online", background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Bag, value = "${s.activeOrders}", label = stringResource(R.string.active_orders), background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
+                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Scooter, value = "${s.ridersOnline}", label = stringResource(R.string.online_riders), background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -616,11 +627,11 @@ fun AdminMobileScreen(
                     Box(modifier = Modifier.width(1.dp).height(38.dp).background(Color.White.copy(alpha = 0.25f)))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Paid revenue", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
+                        Text(stringResource(R.string.revenue), fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
                         Text(formatTaka(s.paidRevenuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("COD outstanding", fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
+                        Text(stringResource(R.string.cod_due), fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
                         Text(formatTaka(s.codDuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     }
                     FoodBuzzIcon(FoodBuzzIcons.Food, tint = Color.White.copy(alpha = 0.3f), size = 30.dp)
@@ -629,30 +640,28 @@ fun AdminMobileScreen(
 
             if (orders.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
-                Card(
+                BuzzCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        SectionHeading(FoodBuzzIcons.Chart, "Recent orders by status")
+                        SectionHeading(FoodBuzzIcons.Chart, stringResource(R.string.by_status))
                         Spacer(Modifier.height(10.dp))
                         for ((status, group) in orders.groupBy { it.status }.entries.sortedByDescending { it.value.size }) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 3.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xFFFDECEC))
+                                    .clip(Buzz.pill)
+                                    .background(Buzz.rose)
                                     .padding(horizontal = 14.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(orderStatusLabel(status), modifier = Modifier.weight(1f), fontSize = 13.5.sp)
+                                Box(Modifier.weight(1f)) { OrderBadge(status) }
                                 Box(
-                                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF8CDD2)).padding(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.clip(Buzz.pill).background(Color(0xFFF8CDD2)).padding(horizontal = 10.dp, vertical = 2.dp),
                                 ) {
-                                    Text("${group.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFFB4232E))
+                                    Text("${group.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Buzz.error)
                                 }
                             }
                         }
@@ -674,7 +683,7 @@ fun AdminMobileScreen(
                                 Text("TrxID: ${claim.trxId} • From: ${claim.senderNumber ?: "—"}", fontSize = 13.sp)
                                 Text("${claim.customerEmail ?: ""} • ${claim.restaurantName}", fontSize = 13.sp)
                                 Text(formatTime(claim.createdAt), fontSize = 12.sp)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Button(
                                         enabled = busyId != claim.id,
                                         onClick = { act(claim.id) { ApiClient.verifyPaymentClaim(claim.id) } },
@@ -682,7 +691,7 @@ fun AdminMobileScreen(
                                     Button(
                                         enabled = busyId != claim.id,
                                         onClick = { act(claim.id) { ApiClient.rejectPaymentClaim(claim.id) } },
-                                    ) { Text("Reject") }
+                                    ) { Text(stringResource(R.string.reject)) }
                                 }
                             }
                         }
@@ -700,14 +709,14 @@ fun AdminMobileScreen(
                                     Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.Bold)
                                 }
                                 Text(order.restaurantName, fontSize = 13.sp)
-                                Text(orderStatusLabel(order.status), fontSize = 13.sp)
+                                OrderBadge(order.status)
                                 Text(
                                     "${order.deliveryType} • ${order.paymentMethod.uppercase()}/${order.paymentStatus}" +
                                         (if (order.riderId != null) " • rider: ${order.riderName ?: "assigned"}" else "") +
                                         (if (order.deliveryType == "platform") " • " + assignmentStatusLabel(order.assignmentStatus) else ""),
                                     fontSize = 13.sp,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     if (order.deliveryType == "platform" &&
                                         order.status in listOf("accepted", "preparing", "ready") &&
                                         order.riderId == null
@@ -811,7 +820,7 @@ fun AdminMobileScreen(
                                                             if (rider.hasFreshGps) "GPS fresh" else "GPS stale",
                                                         ).joinToString(" • "),
                                                         fontSize = 12.sp,
-                                                        color = Color(0xFF756B78),
+                                                        color = BuzzSecondary,
                                                     )
                                                 }
                                                 when {
@@ -837,7 +846,7 @@ fun AdminMobileScreen(
                                                     else -> TextButton(
                                                         enabled = busyId != order.id,
                                                         onClick = { reassignTargetId = null },
-                                                    ) { Text("Cancel") }
+                                                    ) { Text(stringResource(R.string.cancel)) }
                                                 }
                                             }
                                             if (reassignTargetId == rider.id && view.assignedRiderId != null && view.assignedRiderId != rider.id) {
@@ -870,7 +879,7 @@ fun AdminMobileScreen(
                                                 Text(
                                                     "${h.riderName ?: h.riderId} — ${h.status} • ${formatTime(h.offeredAt)}",
                                                     fontSize = 12.5.sp,
-                                                    color = Color(0xFF756B78),
+                                                    color = BuzzSecondary,
                                                 )
                                             }
                                         }
@@ -880,78 +889,11 @@ fun AdminMobileScreen(
                         }
                     }
                 }
-                AdminTab.Riders -> {
-                    if (riders.isEmpty()) {
-                        item { Text("No riders registered yet.") }
-                    }
-                    items(visibleRiders, key = { it.id }) { rider ->
-                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    FoodBuzzAvatar(avatarUrl = rider.avatarUrl, name = rider.name ?: rider.email, size = 44.dp, fallbackIcon = FoodBuzzIcons.Scooter)
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(rider.name ?: rider.email, fontWeight = FontWeight.Bold)
-                                        Text("${rider.email} • ${rider.phone ?: ""}", fontSize = 13.sp)
-                                    }
-                                }
-                                Text(
-                                    "${rider.vehicleType ?: "Vehicle"} ${rider.vehicleNumber ?: ""} • " +
-                                        "${if (rider.isOnline) "Online" else "Offline"} • " +
-                                        "${if (rider.isVerified) "Verified" else "Unverified"}" +
-                                        if (!rider.isActive) " • Inactive" else "",
-                                    fontSize = 13.sp,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(
-                                        enabled = busyId != rider.id,
-                                        onClick = { act(rider.id) { ApiClient.patchAdminRider(rider.id, isVerified = !rider.isVerified) } },
-                                    ) { Text(if (rider.isVerified) "Unverify" else "Verify") }
-                                    TextButton(
-                                        enabled = busyId != rider.id,
-                                        onClick = { act(rider.id) { ApiClient.patchAdminRider(rider.id, isActive = !rider.isActive) } },
-                                    ) { Text(if (rider.isActive) "Deactivate" else "Activate") }
-                                }
-                            }
-                        }
-                    }
-                }
-                AdminTab.Customers -> {
-                    if (users.isEmpty()) {
-                        item { Text("No customers found.") }
-                    }
-                    items(users, key = { it.id }) { user ->
-                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        user.name ?: user.email,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        user.role.replaceFirstChar { it.uppercase() },
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PandaPink,
-                                    )
-                                }
-                                Text(user.email, fontSize = 13.sp, color = androidx.compose.ui.graphics.Color(0xFF756B78))
-                                user.phone?.let { Text(it, fontSize = 13.sp) }
-                                Text(
-                                    "${if (user.emailVerified) "Email verified" else "Email not verified"} • " +
-                                        "${if (user.isActive) "Active" else "Inactive"} • since ${formatTime(user.createdAt)}",
-                                    fontSize = 12.5.sp,
-                                    color = androidx.compose.ui.graphics.Color(0xFF756B78),
-                                )
-                            }
-                        }
-                    }
-                }
+                AdminTab.Riders, AdminTab.Customers, AdminTab.Support, AdminTab.Routing, AdminTab.Intervention -> Unit
                 AdminTab.Banners -> {
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                 Text(
                                     if (editingBannerId == null) "New slider banner" else "Editing banner",
                                     fontWeight = FontWeight.Bold,
@@ -960,7 +902,7 @@ fun AdminMobileScreen(
                                 OutlinedTextField(value = bSubtitle, onValueChange = { bSubtitle = it }, label = { Text("Subtitle") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 OutlinedTextField(value = bImageUrl, onValueChange = { bImageUrl = it }, label = { Text("Photo URL (https://…)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 OutlinedTextField(value = bCta, onValueChange = { bCta = it }, label = { Text("Button text (e.g. Order now)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Text("Tap opens:", fontSize = 13.sp)
                                     TextButton(onClick = {
                                         val types = listOf("none", "category", "restaurant", "promo")
@@ -968,7 +910,7 @@ fun AdminMobileScreen(
                                     }) { Text(bTargetType.uppercase(), fontWeight = FontWeight.Bold) }
                                     Text("Active:", fontSize = 13.sp)
                                     TextButton(onClick = { bActive = !bActive }) {
-                                        Text(if (bActive) "Yes" else "No", fontWeight = FontWeight.Bold, color = if (bActive) PandaPink else Color.Gray)
+                                        Text(if (bActive) "Yes" else "No", fontWeight = FontWeight.Bold, color = if (bActive) Maroon else Color.Gray)
                                     }
                                 }
                                 if (bTargetType != "none") {
@@ -981,7 +923,7 @@ fun AdminMobileScreen(
                                     )
                                 }
                                 OutlinedTextField(value = bSort, onValueChange = { bSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Order (lower = first)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Button(
                                         enabled = bTitle.isNotBlank() && busyId != "save-banner",
                                         onClick = {
@@ -1005,7 +947,7 @@ fun AdminMobileScreen(
                                         }) { Text("Cancel edit") }
                                     }
                                 }
-                                Text("Tip: active banners appear in the app homepage slider, lowest order first.", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                Text("Tip: active banners appear in the app homepage slider, lowest order first.", fontSize = 11.5.sp, color = BuzzSecondary)
                             }
                         }
                     }
@@ -1030,9 +972,9 @@ fun AdminMobileScreen(
                                         (banner.targetValue?.let { " ($it)" } ?: "") +
                                         (banner.ctaLabel?.let { " • button \"$it\"" } ?: ""),
                                     fontSize = 12.5.sp,
-                                    color = Color(0xFF756B78),
+                                    color = BuzzSecondary,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     TextButton(onClick = {
                                         editingBannerId = banner.id
                                         bTitle = banner.title
@@ -1065,14 +1007,14 @@ fun AdminMobileScreen(
                 AdminTab.Coupons -> {
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                 Text(
                                     if (editingPromoId == null) "New coupon code" else "Editing coupon",
                                     fontWeight = FontWeight.Bold,
                                 )
                                 OutlinedTextField(value = cCode, onValueChange = { cCode = it.uppercase() }, label = { Text("Code * (e.g. EID50)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 OutlinedTextField(value = cDesc, onValueChange = { cDesc = it }, label = { Text("Description shown on homepage") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Text("Type:", fontSize = 13.sp)
                                     TextButton(onClick = {
                                         val types = listOf("percent", "flat", "free_delivery")
@@ -1080,7 +1022,7 @@ fun AdminMobileScreen(
                                     }) { Text(cType.replace("_", " ").uppercase(), fontWeight = FontWeight.Bold) }
                                     Text("Active:", fontSize = 13.sp)
                                     TextButton(onClick = { cActive = !cActive }) {
-                                        Text(if (cActive) "Yes" else "No", fontWeight = FontWeight.Bold, color = if (cActive) PandaPink else Color.Gray)
+                                        Text(if (cActive) "Yes" else "No", fontWeight = FontWeight.Bold, color = if (cActive) Maroon else Color.Gray)
                                     }
                                 }
                                 if (cType != "free_delivery") {
@@ -1096,7 +1038,7 @@ fun AdminMobileScreen(
                                     OutlinedTextField(value = cMaxDisc, onValueChange = { cMaxDisc = it.filter { ch -> ch.isDigit() } }, label = { Text("Max discount ৳ (blank = no cap)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 }
                                 OutlinedTextField(value = cMinOrder, onValueChange = { cMinOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Minimum order ৳ (blank = 0)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Button(
                                         enabled = cCode.isNotBlank() && (cType == "free_delivery" || cValue.isNotBlank()) && busyId != "save-coupon",
                                         onClick = {
@@ -1123,7 +1065,7 @@ fun AdminMobileScreen(
                                         }) { Text("Cancel edit") }
                                     }
                                 }
-                                Text("Active coupons appear under “Deals for you” on the app homepage. Customers apply the code in their cart.", fontSize = 11.5.sp, color = Color(0xFF756B78))
+                                Text("Active coupons appear under “Deals for you” on the app homepage. Customers apply the code in their cart.", fontSize = 11.5.sp, color = BuzzSecondary)
                             }
                         }
                     }
@@ -1152,8 +1094,8 @@ fun AdminMobileScreen(
                                     )
                                 }
                                 Text("$valueText • min order ${formatTaka(promo.minOrderPoisha)} • used ${promo.usedCount}x", fontSize = 13.sp)
-                                promo.description?.let { Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78)) }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                promo.description?.let { Text(it, fontSize = 12.5.sp, color = BuzzSecondary) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     TextButton(onClick = {
                                         editingPromoId = promo.id
                                         cCode = promo.code
@@ -1185,10 +1127,10 @@ fun AdminMobileScreen(
                 AdminTab.Merchandising -> {
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                 Text("New homepage placement", fontWeight = FontWeight.Bold)
-                                Text("Platform-wide curation for the customer homepage. Restaurant owners keep control of their own menu items' Recommended flags.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Platform-wide curation for the customer homepage. Restaurant owners keep control of their own menu items' Recommended flags.", fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     items(
                                         listOf(
                                             "featured_products" to "Featured products",
@@ -1202,9 +1144,9 @@ fun AdminMobileScreen(
                                         val selected = merchSection == key
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(Buzz.pill)
                                                 .background(if (selected) Maroon else Color.White)
-                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
                                                 .clickable {
                                                     merchSection = key
                                                     merchSelectedItemId = null
@@ -1212,7 +1154,7 @@ fun AdminMobileScreen(
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                         ) {
-                                            Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF756B78))
+                                            Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else BuzzSecondary)
                                         }
                                     }
                                 }
@@ -1232,7 +1174,7 @@ fun AdminMobileScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .background(if (merchSelectedRestaurantId == r.id) Color(0xFFFDECEC) else Color.White)
+                                                .background(if (merchSelectedRestaurantId == r.id) Buzz.rose else Color.White)
                                                 .clickable {
                                                     merchSelectedRestaurantId = r.id
                                                     merchSelectedRestaurantName = r.name
@@ -1245,7 +1187,7 @@ fun AdminMobileScreen(
                                                 r.name,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (merchSelectedRestaurantId == r.id) Maroon else Color(0xFF24132F),
+                                                color = if (merchSelectedRestaurantId == r.id) Maroon else BuzzInk,
                                                 modifier = Modifier.weight(1f),
                                                 maxLines = 1,
                                             )
@@ -1269,7 +1211,7 @@ fun AdminMobileScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .background(if (merchSelectedItemId == opt.id) Color(0xFFFDECEC) else Color.White)
+                                                    .background(if (merchSelectedItemId == opt.id) Buzz.rose else Color.White)
                                                     .clickable {
                                                         merchSelectedItemId = opt.id
                                                         merchSelectedItemName = opt.name
@@ -1280,7 +1222,7 @@ fun AdminMobileScreen(
                                                     "${opt.name} • ${formatTaka(opt.pricePoisha)}",
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = if (merchSelectedItemId == opt.id) Maroon else Color(0xFF24132F),
+                                                    color = if (merchSelectedItemId == opt.id) Maroon else BuzzInk,
                                                     modifier = Modifier.weight(1f),
                                                     maxLines = 1,
                                                 )
@@ -1317,16 +1259,16 @@ fun AdminMobileScreen(
                         }
                     }
                     if (merchPlacements.isEmpty()) {
-                        item { Text("No placements yet. Add one above — homepage sections also auto-fill from ratings and valid promos.", color = Color(0xFF756B78)) }
+                        item { Text("No placements yet. Add one above — homepage sections also auto-fill from ratings and valid promos.", color = BuzzSecondary) }
                     }
                     items(merchPlacements, key = { it.id }) { placement ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.tight)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(Color(0xFFFDECEC))
+                                            .clip(Buzz.pill)
+                                            .background(Buzz.rose)
                                             .padding(horizontal = 8.dp, vertical = 3.dp),
                                     ) {
                                         Text(
@@ -1356,54 +1298,54 @@ fun AdminMobileScreen(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                 )
-                                Text("Display order ${placement.sortOrder}", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                Text("Display order ${placement.sortOrder}", fontSize = 12.5.sp, color = BuzzSecondary)
                                 TextButton(
                                     enabled = busyId == null,
                                     onClick = { act(placement.id) { ApiClient.deleteMerchPlacement(placement.id) } },
-                                ) { Text("Delete", color = Color(0xFFB91C1C)) }
+                                ) { Text(stringResource(R.string.delete), color = Color(0xFFB91C1C)) }
                             }
                         }
                     }
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                 Text("New time-based collection", fontWeight = FontWeight.Bold)
-                                Text("Asia/Dhaka schedule. Empty days = every day. Overnight windows (e.g. 22:00–06:00) wrap midnight.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                                Text("Asia/Dhaka schedule. Empty days = every day. Overnight windows (e.g. 22:00–06:00) wrap midnight.", fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
                                 OutlinedTextField(value = collTitle, onValueChange = { collTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 OutlinedTextField(value = collDesc, onValueChange = { collDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     OutlinedTextField(value = collStart, onValueChange = { collStart = it }, label = { Text("Start HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
                                     OutlinedTextField(value = collEnd, onValueChange = { collEnd = it }, label = { Text("End HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
                                 }
-                                Text("Days of week", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                                Text("Days of week", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     for ((day, label) in listOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri", 6 to "Sat", 0 to "Sun")) {
                                         val selected = day in collDays
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(Buzz.pill)
                                                 .background(if (selected) Maroon else Color.White)
-                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
                                                 .clickable { collDays = if (selected) collDays - day else collDays + day }
                                                 .padding(horizontal = 9.dp, vertical = 7.dp),
                                         ) {
-                                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF756B78))
+                                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else BuzzSecondary)
                                         }
                                     }
                                 }
-                                Text("Cuisines (global categories)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Cuisines (global categories)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     items(adminCategories.filter { it.isActive }, key = { it.id }) { gcat ->
                                         val selected = gcat.id in collCuisineIds
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(Buzz.pill)
                                                 .background(if (selected) Maroon else Color.White)
-                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
                                                 .clickable { collCuisineIds = if (selected) collCuisineIds - gcat.id else collCuisineIds + gcat.id }
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                         ) {
-                                            Text(gcat.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF756B78))
+                                            Text(gcat.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else BuzzSecondary)
                                         }
                                     }
                                 }
@@ -1461,13 +1403,11 @@ fun AdminMobileScreen(
                     }
                     items(merchCollections, key = { it.id }) { coll ->
                         val isPinTarget = pinCollectionId == coll.id
-                        Card(
+                        BuzzCard(
                             modifier = Modifier.fillMaxWidth().clickable { pinCollectionId = coll.id },
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.tight)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (!coll.bannerUrl.isNullOrBlank()) {
                                         AsyncImage(
@@ -1479,11 +1419,11 @@ fun AdminMobileScreen(
                                         Spacer(Modifier.width(10.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(coll.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = if (isPinTarget) Maroon else Color(0xFF24132F))
+                                        Text(coll.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = if (isPinTarget) Maroon else BuzzInk)
                                         Text(
                                             "${coll.startTime}–${coll.endTime} • ${collDaysText(coll.daysOfWeek)} • ${coll.itemCount} pins",
                                             fontSize = 12.5.sp,
-                                            color = Color(0xFF756B78),
+                                            color = BuzzSecondary,
                                         )
                                     }
                                     Switch(
@@ -1498,8 +1438,8 @@ fun AdminMobileScreen(
                                         ),
                                     )
                                 }
-                                coll.description?.let { Text(it, fontSize = 12.5.sp, color = Color(0xFF756B78)) }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                coll.description?.let { Text(it, fontSize = 12.5.sp, color = BuzzSecondary) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Text(if (isPinTarget) "Selected for pinning" else "Tap to pin items", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
                                     Spacer(Modifier.weight(1f))
                                     TextButton(
@@ -1521,20 +1461,20 @@ fun AdminMobileScreen(
                     if (pinCollectionId != null) {
                         item {
                             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Text("Pins for ${merchCollections.firstOrNull { it.id == pinCollectionId }?.title ?: "collection"}", fontWeight = FontWeight.Bold)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                         for ((value, label) in listOf("restaurant" to "Restaurant", "product" to "Product")) {
                                             val selected = pinType == value
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clip(Buzz.pill)
                                                     .background(if (selected) Maroon else Color.White)
-                                                    .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                    .border(1.dp, if (selected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
                                                     .clickable { pinType = value }
                                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                             ) {
-                                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF756B78))
+                                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else BuzzSecondary)
                                             }
                                         }
                                     }
@@ -1548,7 +1488,7 @@ fun AdminMobileScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .background(if (pinRestaurantId == r.id) Color(0xFFFDECEC) else Color.White)
+                                                    .background(if (pinRestaurantId == r.id) Buzz.rose else Color.White)
                                                     .clickable {
                                                         pinRestaurantId = r.id
                                                         pinRestaurantName = r.name
@@ -1557,7 +1497,7 @@ fun AdminMobileScreen(
                                                     }
                                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                             ) {
-                                                Text(r.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (pinRestaurantId == r.id) Maroon else Color(0xFF24132F), modifier = Modifier.weight(1f), maxLines = 1)
+                                                Text(r.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (pinRestaurantId == r.id) Maroon else BuzzInk, modifier = Modifier.weight(1f), maxLines = 1)
                                                 if (pinRestaurantId == r.id) {
                                                     FoodBuzzIcon(FoodBuzzIcons.Check, tint = Maroon, size = 16.dp)
                                                 }
@@ -1571,14 +1511,14 @@ fun AdminMobileScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .background(if (pinItemId == opt.id) Color(0xFFFDECEC) else Color.White)
+                                                    .background(if (pinItemId == opt.id) Buzz.rose else Color.White)
                                                     .clickable {
                                                         pinItemId = opt.id
                                                         pinItemName = opt.name
                                                     }
                                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                             ) {
-                                                Text("${opt.name} • ${formatTaka(opt.pricePoisha)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (pinItemId == opt.id) Maroon else Color(0xFF24132F), modifier = Modifier.weight(1f), maxLines = 1)
+                                                Text("${opt.name} • ${formatTaka(opt.pricePoisha)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (pinItemId == opt.id) Maroon else BuzzInk, modifier = Modifier.weight(1f), maxLines = 1)
                                                 if (pinItemId == opt.id) {
                                                     FoodBuzzIcon(FoodBuzzIcons.Check, tint = Maroon, size = 16.dp)
                                                 }
@@ -1623,7 +1563,7 @@ fun AdminMobileScreen(
                                         Text(
                                             if (pin.menuItemId != null) "Product • ${pin.restaurantName ?: ""}" else "Restaurant",
                                             fontSize = 12.sp,
-                                            color = Color(0xFF756B78),
+                                            color = BuzzSecondary,
                                         )
                                     }
                                     TextButton(
@@ -1635,7 +1575,7 @@ fun AdminMobileScreen(
                                                 if (cid != null) pinCollectionItems = ApiClient.fetchCollectionItems(cid)
                                             }
                                         },
-                                    ) { Text("Delete", color = Color(0xFFB91C1C)) }
+                                    ) { Text(stringResource(R.string.delete), color = Color(0xFFB91C1C)) }
                                 }
                             }
                         }
@@ -1644,9 +1584,9 @@ fun AdminMobileScreen(
                 AdminTab.Categories -> {
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                 Text(if (editCategoryId == null) "New global category" else "Edit global category", fontWeight = FontWeight.Bold)
-                                Text("One shared definition for every restaurant. Renaming updates it everywhere; deactivating hides it from new selections but preserves existing menu items.", fontSize = 12.5.sp, color = Color(0xFF756B78), lineHeight = 17.sp)
+                                Text("One shared definition for every restaurant. Renaming updates it everywhere; deactivating hides it from new selections but preserves existing menu items.", fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
                                 OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 OutlinedTextField(value = catDesc, onValueChange = { catDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 OutlinedTextField(value = catSort, onValueChange = { catSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
@@ -1720,13 +1660,13 @@ fun AdminMobileScreen(
                                         catDesc = ""
                                         catImageId = null
                                         catImageCleared = false
-                                    }) { Text("Cancel edit", color = Color(0xFF756B78)) }
+                                    }) { Text("Cancel edit", color = BuzzSecondary) }
                                 }
                             }
                         }
                     }
                     if (adminCategories.isEmpty()) {
-                        item { Text("No global categories yet.", color = Color(0xFF756B78)) }
+                        item { Text("No global categories yet.", color = BuzzSecondary) }
                     }
                     items(adminCategories, key = { it.id }) { gcat ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -1751,8 +1691,8 @@ fun AdminMobileScreen(
                                     Spacer(Modifier.width(10.dp))
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(gcat.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (editCategoryId == gcat.id) Maroon else Color(0xFF24132F))
-                                    Text("Order ${gcat.sortOrder} • ${if (gcat.isActive) "Active" else "Inactive"} • Tap to edit", fontSize = 12.5.sp, color = Color(0xFF756B78))
+                                    Text(gcat.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (editCategoryId == gcat.id) Maroon else BuzzInk)
+                                    Text("Order ${gcat.sortOrder} • ${if (gcat.isActive) "Active" else "Inactive"} • Tap to edit", fontSize = 12.5.sp, color = BuzzSecondary)
                                 }
                                 Switch(
                                     checked = gcat.isActive,
@@ -1771,25 +1711,23 @@ fun AdminMobileScreen(
                 }
                 AdminTab.Announcement -> {
                     item {
-                        Card(
+                        BuzzCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Home Announcement", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                Text("Home Announcement", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                                 Text(
                                     "Homepage banner in the installed app. Message, background color, icon image and schedule publish immediately (no APK). Text color, icon background and icon names apply with the next approved app release.",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF756B78),
+                                    color = BuzzSecondary,
                                     lineHeight = 16.sp,
                                 )
                                 if (annPublishedVersion > 0) {
                                     Text("Published config v$annPublishedVersion", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
                                 }
                                 annError?.let { err ->
-                                    Text(err, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFB4232E))
+                                    Text(err, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Buzz.error)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Switch(
@@ -1801,7 +1739,7 @@ fun AdminMobileScreen(
                                         ),
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Visible on homepage", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+                                    Text("Visible on homepage", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
                                 }
                                 OutlinedTextField(
                                     value = annMessage,
@@ -1811,12 +1749,12 @@ fun AdminMobileScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Box(
                                         modifier = Modifier
                                             .size(36.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(themeColor(annBgColor, Color(0xFF780020)))
+                                            .background(themeColor(annBgColor, Maroon))
                                             .border(1.dp, Color(0xFFE9E0D4), RoundedCornerShape(10.dp)),
                                     )
                                     OutlinedTextField(
@@ -1841,15 +1779,15 @@ fun AdminMobileScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
-                                Text("Icon (next app release; installed app shows uploaded image or bell):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                                Text("Icon (next app release; installed app shows uploaded image or bell):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf("bell", "star", "tag", "gift", "clock", "percent").forEach { iconName ->
                                         val selectedIcon = annIcon == iconName
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(Buzz.pill)
                                                 .background(if (selectedIcon) Maroon else Color.White)
-                                                .border(1.dp, if (selectedIcon) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                                .border(1.dp, if (selectedIcon) Maroon else Color(0xFFE9E0D4), Buzz.pill)
                                                 .clickable { annIcon = iconName }
                                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                                         ) {
@@ -1857,12 +1795,12 @@ fun AdminMobileScreen(
                                                 iconName.replaceFirstChar { it.uppercase() },
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (selectedIcon) Color.White else Color(0xFF756B78),
+                                                color = if (selectedIcon) Color.White else BuzzSecondary,
                                             )
                                         }
                                     }
                                 }
-                                Text("Icon image (optional — replaces bell in installed app):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                                Text("Icon image (optional — replaces bell in installed app):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                                 if (annImageUrl.isNotBlank()) {
                                     AsyncImage(
                                         model = ApiClient.absoluteImageUrl(annImageUrl),
@@ -1902,7 +1840,7 @@ fun AdminMobileScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
-                                Text("Preview (exact customer component):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF756B78))
+                                Text("Preview (exact customer component):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                                 AnnouncementBanner(
                                     announcement = com.foodbuzz.data.RemoteAnnouncement(
                                         visible = annEnabled,
@@ -1911,7 +1849,7 @@ fun AdminMobileScreen(
                                     ),
                                     colorHex = annBgColor.ifBlank { "#780020" },
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     TextButton(
                                         onClick = {
                                             scope.launch {
@@ -1961,7 +1899,7 @@ fun AdminMobileScreen(
                                 }) { Text("Publish", fontWeight = FontWeight.ExtraBold, color = Maroon) }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showAnnPublishConfirm = false }) { Text("Cancel") }
+                                TextButton(onClick = { showAnnPublishConfirm = false }) { Text(stringResource(R.string.cancel)) }
                             },
                         )
                     }
@@ -1970,14 +1908,12 @@ fun AdminMobileScreen(
                 }
                 AdminTab.Reviews -> {
                     if (adminReviews.isEmpty()) {
-                        item { Text("No reviews to moderate.", color = Color(0xFF756B78)) }
+                        item { Text("No reviews to moderate.", color = BuzzSecondary) }
                     }
                     items(adminReviews, key = { it.id }) { review ->
-                        Card(
+                        BuzzCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1985,24 +1921,24 @@ fun AdminMobileScreen(
                                     if (review.isHidden) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(Color(0xFFFDECEC))
+                                                .clip(Buzz.pill)
+                                                .background(Buzz.rose)
                                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                                         ) {
-                                            Text("Hidden", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+                                            Text("Hidden", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
                                         }
                                     }
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     ReviewStars(review.rating, size = 13.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("${review.customerName} • ${formatTime(review.createdAt)}", fontSize = 12.sp, color = Color(0xFF756B78))
+                                    Text("${review.customerName} • ${formatTime(review.createdAt)}", fontSize = 12.sp, color = BuzzSecondary)
                                 }
                                 review.comment?.takeIf { it.isNotBlank() }?.let {
-                                    Text(it, fontSize = 13.sp, color = Color(0xFF24132F), lineHeight = 18.sp)
+                                    Text(it, fontSize = 13.sp, color = BuzzInk, lineHeight = 18.sp)
                                 }
                                 review.moderationReason?.takeIf { it.isNotBlank() }?.let {
-                                    Text("Reason: $it", fontSize = 12.sp, color = Color(0xFFB4232E))
+                                    Text("Reason: $it", fontSize = 12.sp, color = Buzz.error)
                                 }
                                 if (moderationForId == review.id) {
                                     OutlinedTextField(
@@ -2012,9 +1948,9 @@ fun AdminMobileScreen(
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                         TextButton(onClick = { moderationForId = null; moderationReason = "" }) {
-                                            Text("Cancel", color = Color(0xFF756B78))
+                                            Text(stringResource(R.string.cancel), color = BuzzSecondary)
                                         }
                                         TextButton(
                                             enabled = busyId == null && moderationReason.isNotBlank(),
@@ -2025,10 +1961,10 @@ fun AdminMobileScreen(
                                                 moderationReason = ""
                                                 act(rid) { ApiClient.patchAdminReview(rid, isHidden = true, reason = reason) }
                                             },
-                                        ) { Text("Confirm hide", fontWeight = FontWeight.Bold, color = Color(0xFFB4232E)) }
+                                        ) { Text("Confirm hide", fontWeight = FontWeight.Bold, color = Buzz.error) }
                                     }
                                 } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Buzz.tight)) {
                                         if (review.isHidden) {
                                             TextButton(
                                                 enabled = busyId == null,
@@ -2038,7 +1974,7 @@ fun AdminMobileScreen(
                                             TextButton(
                                                 enabled = busyId == null,
                                                 onClick = { moderationForId = review.id; moderationReason = "" },
-                                            ) { Text("Hide", fontWeight = FontWeight.Bold, color = Color(0xFFB4232E)) }
+                                            ) { Text("Hide", fontWeight = FontWeight.Bold, color = Buzz.error) }
                                         }
                                     }
                                 }
@@ -2048,14 +1984,14 @@ fun AdminMobileScreen(
                 }
                 AdminTab.Restaurants -> {
                     item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                 listOf("all" to "All", "restaurant" to "Restaurants", "grocery" to "Grocery").forEach { (value, label) ->
                                     val selectedFilter = bizTypeFilter == value
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
+                                            .clip(Buzz.pill)
                                             .background(if (selectedFilter) Maroon else Color.White)
-                                            .border(1.dp, if (selectedFilter) Maroon else Color(0xFFE9E0D4), RoundedCornerShape(999.dp))
+                                            .border(1.dp, if (selectedFilter) Maroon else Color(0xFFE9E0D4), Buzz.pill)
                                             .clickable { bizTypeFilter = value }
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                     ) {
@@ -2063,7 +1999,7 @@ fun AdminMobileScreen(
                                             label,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (selectedFilter) Color.White else Color(0xFF756B78),
+                                            color = if (selectedFilter) Color.White else BuzzSecondary,
                                         )
                                     }
                                 }
@@ -2095,7 +2031,7 @@ fun AdminMobileScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(restaurant.name, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                                         Box(
-                                                modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xFFFFF1DE)).padding(horizontal = 8.dp, vertical = 3.dp),
+                                                modifier = Modifier.padding(end = 6.dp).clip(Buzz.pill).background(Color(0xFFFFF1DE)).padding(horizontal = 8.dp, vertical = 3.dp),
                                             ) {
                                                 Text(
                                                     if (restaurant.businessType == "grocery") "Grocery" else "Restaurant",
@@ -2105,25 +2041,25 @@ fun AdminMobileScreen(
                                                 )
                                             }
                                         Box(
-                                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(if (isOpen) Color(0xFFD9F5E3) else Color(0xFFFDE3E5)).padding(horizontal = 9.dp, vertical = 3.dp),
+                                            modifier = Modifier.clip(Buzz.pill).background(if (isOpen) Color(0xFFD9F5E3) else Color(0xFFFDE3E5)).padding(horizontal = 9.dp, vertical = 3.dp),
                                         ) {
                                             Text(
                                                 if (isOpen) "Open" else "Closed",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (isOpen) Color(0xFF15803D) else Color(0xFFB4232E),
+                                                color = if (isOpen) Color(0xFF15803D) else Buzz.error,
                                             )
                                         }
                                     }
                                     Text(
                                         "${restaurant.deliveryMode} • commission ${restaurant.commissionPercent}%",
                                         fontSize = 12.5.sp,
-                                        color = Color(0xFF756B78),
+                                        color = BuzzSecondary,
                                     )
                                     Text(
                                         "Owner: ${restaurant.ownerEmail ?: "—"}",
                                         fontSize = 12.5.sp,
-                                        color = Color(0xFF756B78),
+                                        color = BuzzSecondary,
                                     )
                                     var nameDraft by remember(restaurant.id) { mutableStateOf(restaurant.name) }
                                     Spacer(Modifier.height(8.dp))
@@ -2144,8 +2080,8 @@ fun AdminMobileScreen(
                                     Spacer(Modifier.height(6.dp))
                                     Row(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(if (restaurant.isOpen) Color(0xFFFDECEC) else Color(0xFFE3F7EC))
+                                            .clip(Buzz.pill)
+                                            .background(if (restaurant.isOpen) Buzz.rose else Color(0xFFE3F7EC))
                                             .clickable(enabled = busyId != restaurant.id) {
                                                 act(restaurant.id) { ApiClient.patchAdminRestaurant(restaurant.id, !restaurant.isOpen) }
                                             }
@@ -2160,7 +2096,7 @@ fun AdminMobileScreen(
                                         )
                                     }
                                     Spacer(Modifier.height(8.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                             TextButton(
                                                 enabled = busyId == null,
                                                 onClick = {
@@ -2188,7 +2124,7 @@ fun AdminMobileScreen(
                                                     }
                                                 },
                                             ) {
-                                                Text("Delete…", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E))
+                                                Text("Delete…", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
                                             }
                                         }
                                 }
@@ -2226,7 +2162,7 @@ fun AdminMobileScreen(
                                 "Blocked: active orders must complete or be cancelled first.",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFB4232E),
+                                color = Buzz.error,
                             )
                         }
                         Spacer(Modifier.height(8.dp))
@@ -2250,10 +2186,10 @@ fun AdminMobileScreen(
                                 bizConfirmName = ""
                             }
                         },
-                    ) { Text("Delete business", fontWeight = FontWeight.ExtraBold, color = Color(0xFFB4232E)) }
+                    ) { Text("Delete business", fontWeight = FontWeight.ExtraBold, color = Buzz.error) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { bizDeleteFor = null }) { Text("Cancel") }
+                    TextButton(onClick = { bizDeleteFor = null }) { Text(stringResource(R.string.cancel)) }
                 },
             )
         }
@@ -2429,22 +2365,20 @@ internal fun DeliveryPricingCard() {
         }
     }
 
-    Card(
+    BuzzCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeading(FoodBuzzIcons.Coins, "Delivery Pricing")
             Text(
                 "One shared backend pricing engine for Android + Web Admin. Amounts in BDT. Publishing applies to the whole configuration draft.",
                 fontSize = 12.5.sp,
-                color = Color(0xFF756B78),
+                color = BuzzSecondary,
                 lineHeight = 17.sp,
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("Pricing engine enabled", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24152A), modifier = Modifier.weight(1f))
+                Text("Pricing engine enabled", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk, modifier = Modifier.weight(1f))
                 Switch(checked = dpEnabled, onCheckedChange = { dpEnabled = it },
                     colors = SwitchDefaults.colors(checkedTrackColor = Maroon, checkedThumbColor = Color.White))
             }
@@ -2478,7 +2412,7 @@ internal fun DeliveryPricingCard() {
                 Triple("Mixed restaurant + grocery orders", dpMixed, { v: Boolean -> dpMixed = v }),
             ).forEach { (label, checked, onChange) ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(label, fontSize = 13.5.sp, color = Color(0xFF24152A), modifier = Modifier.weight(1f))
+                    Text(label, fontSize = 13.5.sp, color = BuzzInk, modifier = Modifier.weight(1f))
                     Switch(checked = checked, onCheckedChange = onChange,
                         colors = SwitchDefaults.colors(checkedTrackColor = Maroon, checkedThumbColor = Color.White))
                 }
@@ -2487,12 +2421,12 @@ internal fun DeliveryPricingCard() {
                 Text(
                     "Preview example (2 restaurants + 1 grocery, 5.4 km route): ${formatTaka(fee)} — backend calculates the real fee at checkout.",
                     fontSize = 12.5.sp,
-                    color = Color(0xFF756B78),
+                    color = BuzzSecondary,
                     lineHeight = 17.sp,
                 )
             }
             dpStatus?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Maroon) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                 TextButton(enabled = !dpBusy, onClick = { saveDraftAndMaybePublish(false) }) {
                     Text("Save draft", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Maroon)
                 }
@@ -2505,7 +2439,7 @@ internal fun DeliveryPricingCard() {
                     "Version history & rollback (published v$dpCurrentVersion)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF24152A),
+                    color = BuzzInk,
                 )
                 dpHistory.take(8).forEach { (version, status, note) ->
                     Row(
@@ -2515,7 +2449,7 @@ internal fun DeliveryPricingCard() {
                         Text(
                             "v$version · $status${if (note.isNotBlank()) " · $note" else ""}",
                             fontSize = 12.sp,
-                            color = Color(0xFF756B78),
+                            color = BuzzSecondary,
                             modifier = Modifier.weight(1f),
                             maxLines = 2,
                         )
@@ -2524,11 +2458,11 @@ internal fun DeliveryPricingCard() {
                                 TextButton(
                                     enabled = !dpBusy,
                                     onClick = { dpPendingRollback = null },
-                                ) { Text("Cancel", fontSize = 12.sp, color = Color(0xFF756B78)) }
+                                ) { Text(stringResource(R.string.cancel), fontSize = 12.sp, color = BuzzSecondary) }
                                 TextButton(
                                     enabled = !dpBusy,
                                     onClick = { rollbackTo(version) },
-                                ) { Text("Confirm rollback", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB4232E)) }
+                                ) { Text("Confirm rollback", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Buzz.error) }
                             } else {
                                 TextButton(
                                     enabled = !dpBusy,

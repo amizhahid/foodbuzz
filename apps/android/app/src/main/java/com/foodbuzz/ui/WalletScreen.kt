@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -217,30 +219,30 @@ fun WalletScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Star, tint = Maroon, size = 20.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Loyalty points", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24152A))
+                            Text("Loyalty points", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "${me.pointsBalance} points (${formatTaka(me.redeemValuePoisha)} in wallet)",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF780020),
+                            color = Maroon,
                         )
                         Spacer(Modifier.height(4.dp))
                         me.subscription?.let { sub ->
                             Text(
                                 "Active: ${sub.planName} until ${formatTime(sub.endsAt)} · earns ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points",
                                 fontSize = 13.sp,
-                                color = Color(0xFF756B78),
+                                color = BuzzSecondary,
                             )
                         } ?: Text(
                             "No active plan — subscribe to earn points faster on every delivery.",
                             fontSize = 13.sp,
-                            color = Color(0xFF756B78),
+                            color = BuzzSecondary,
                         )
                         loyaltyMsg?.let { msg ->
                             Spacer(Modifier.height(6.dp))
-                            Text(msg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF780020))
+                            Text(msg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
                         }
                         if (me.redeemablePoints > 0) {
                             TextButton(enabled = !loyaltyBusy, onClick = { redeemPoints() }) {
@@ -264,7 +266,7 @@ fun WalletScreen(
                                 "Recent points activity",
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF24152A),
+                                color = BuzzInk,
                             )
                             Spacer(Modifier.height(4.dp))
                             me.history.take(3).forEach { entry ->
@@ -275,14 +277,14 @@ fun WalletScreen(
                                     Text(
                                         loyaltyHistoryLabel(entry.kind),
                                         fontSize = 12.5.sp,
-                                        color = Color(0xFF756B78),
+                                        color = BuzzSecondary,
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(
                                         loyaltyHistoryPointsText(entry.points),
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (entry.points >= 0) Color(0xFF15803D) else Color(0xFF780020),
+                                        color = if (entry.points >= 0) Color(0xFF15803D) else Maroon,
                                     )
                                 }
                             }
@@ -307,9 +309,9 @@ fun WalletScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("Couldn't load your wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF390014))
+                    Text("Couldn't load your wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                     Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = { load() }) { Text("Retry", fontWeight = FontWeight.Bold, color = Maroon) }
+                    TextButton(onClick = { load() }) { Text(stringResource(R.string.retry), fontWeight = FontWeight.Bold, color = Maroon) }
                 }
 
                 transactions.isEmpty() -> Column(
@@ -323,21 +325,21 @@ fun WalletScreen(
                         FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 52.dp)
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("No wallet activity yet", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                    Text("No wallet activity yet", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                     Spacer(Modifier.height(5.dp))
                     Text(
                         "Refunds and wallet payments will appear here.",
                         fontSize = 13.sp,
-                        color = Color(0xFF756B78),
+                        color = BuzzSecondary,
                     )
                 }
 
                 else -> LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(Buzz.gap),
                     modifier = Modifier.weight(1f),
                 ) {
                     item {
-                        Text("Transactions", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF24132F))
+                        Text("Transactions", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                         Spacer(Modifier.height(4.dp))
                     }
                     items(transactions, key = { it.id }) { txn ->
@@ -354,7 +356,7 @@ fun WalletScreen(
                         ) {
                             Row(modifier = Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
-                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(Color(0xFFFFF3D9)),
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(Buzz.warm),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     FoodBuzzIcon(
@@ -369,7 +371,7 @@ fun WalletScreen(
                                         walletKindLabel(txn.kind),
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF24132F),
+                                        color = BuzzInk,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -380,7 +382,7 @@ fun WalletScreen(
                                             formatTime(txn.createdAt),
                                         ).joinToString(" • "),
                                         fontSize = 12.sp,
-                                        color = Color(0xFF756B78),
+                                        color = BuzzSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -389,7 +391,7 @@ fun WalletScreen(
                                     walletAmountText(txn),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (walletIsCredit(txn)) Color(0xFF15803D) else Color(0xFF24132F),
+                                    color = if (walletIsCredit(txn)) Color(0xFF15803D) else BuzzInk,
                                 )
                             }
                         }
@@ -402,14 +404,14 @@ fun WalletScreen(
     detail?.let { d ->
         AlertDialog(
             onDismissRequest = { detail = null },
-            title = { Text(walletKindLabel(d.transaction.kind), fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014)) },
+            title = { Text(walletKindLabel(d.transaction.kind), fontWeight = FontWeight.ExtraBold, color = MaroonDark) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         walletAmountText(d.transaction),
                         fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (walletIsCredit(d.transaction)) Color(0xFF15803D) else Color(0xFF24132F),
+                        color = if (walletIsCredit(d.transaction)) Color(0xFF15803D) else BuzzInk,
                     )
                     Spacer(Modifier.height(8.dp))
                     WalletDetailRow("Status", walletStatusLabel(d.transaction.status))
@@ -421,12 +423,12 @@ fun WalletScreen(
                     WalletDetailRow("Balance after", formatTaka(d.transaction.balanceAfterPoisha))
                     if (d.chain.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
-                        Text("Related entries", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24132F))
+                        Text("Related entries", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                         d.chain.filter { it.id != d.transaction.id }.forEach { entry ->
                             Text(
                                 "• ${walletKindLabel(entry.kind)} — ${walletAmountText(entry)} (${walletStatusLabel(entry.status)})",
                                 fontSize = 13.sp,
-                                color = Color(0xFF756B78),
+                                color = BuzzSecondary,
                                 modifier = Modifier.padding(top = 3.dp),
                             )
                         }
@@ -446,7 +448,7 @@ private fun WalletDetailRow(label: String, value: String) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, fontSize = 13.5.sp, color = Color(0xFF756B78))
-        Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24132F))
+        Text(label, fontSize = 13.5.sp, color = BuzzSecondary)
+        Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
     }
 }

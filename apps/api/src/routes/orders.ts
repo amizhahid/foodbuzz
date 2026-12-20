@@ -940,7 +940,7 @@ async function handleMultiVendorCheckout(
 
   // Smart routing: restaurant-first waits for acceptance; rider-first and
   // parallel begin matching immediately while the restaurant is notified.
-  if (routing.strategy !== "restaurant_first") {
+  if (!routing.enabled || routing.strategy !== "restaurant_first") {
     pushInBackground(c, (async () => {
       try {
         const kick = await createNextOffer(c.env.DB, c.env, c, parentId, { allowPlaced: true });
@@ -1335,7 +1335,7 @@ app.post("/", async (c) => {
   // Smart routing applies only to platform delivery. Restaurant-first
   // holds rider matching until restaurant acceptance; other modes match now.
   if (routing) {
-    if (routing.strategy !== "restaurant_first") {
+    if (!routing.enabled || routing.strategy !== "restaurant_first") {
       pushInBackground(c, (async () => {
         try {
           const kick = await createNextOffer(c.env.DB, c.env, c, orderId, { allowPlaced: true });

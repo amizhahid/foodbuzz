@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.foodbuzz.MainActivity
+import com.foodbuzz.R
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.PushRegistrar
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -41,7 +42,7 @@ class FirebaseNoticeService : FirebaseMessagingService() {
             val manager = getSystemService(NotificationManager::class.java) ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 manager.createNotificationChannel(
-                    NotificationChannel("orders", "Order updates", NotificationManager.IMPORTANCE_DEFAULT),
+                    NotificationChannel("orders", getString(R.string.order_updates), NotificationManager.IMPORTANCE_DEFAULT),
                 )
             }
             val intent = Intent(this, MainActivity::class.java).apply {
@@ -54,7 +55,11 @@ class FirebaseNoticeService : FirebaseMessagingService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val notification = NotificationCompat.Builder(this, "orders")
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setColor(getColor(R.color.burgundy))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setAutoCancel(true)
