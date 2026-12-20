@@ -120,24 +120,24 @@ internal fun menuSections(
             val gid = normId(global.id) ?: continue
             val group = items.filter { normId(it.globalCategoryId) == gid }
             if (group.isNotEmpty()) {
-                add((cleanTitle(global.name) ?: "Other") to group)
+                add((cleanTitle(global.name) ?: tr(R.string.msg_other, "Other")) to group)
                 assignedGlobalIds += group.map { it.id }
             }
         }
         val leftoverGlobal = items.filter { normId(it.globalCategoryId) != null && it.id !in assignedGlobalIds }
-        for ((gName, group) in leftoverGlobal.groupBy { cleanTitle(it.globalCategoryName) ?: "Other" }) {
+        for ((gName, group) in leftoverGlobal.groupBy { cleanTitle(it.globalCategoryName) ?: tr(R.string.msg_other, "Other") }) {
             add(gName to group)
         }
         for (category in categories) {
             val cid = normId(category.id) ?: continue
             val group = items.filter { normId(it.globalCategoryId) == null && normId(it.categoryId) == cid }
-            if (group.isNotEmpty()) add((cleanTitle(category.name) ?: "Other") to group)
+            if (group.isNotEmpty()) add((cleanTitle(category.name) ?: tr(R.string.msg_other, "Other")) to group)
         }
         val knownIds = categories.mapNotNull { normId(it.id) }.toSet()
         val other = items.filter {
             normId(it.globalCategoryId) == null && (normId(it.categoryId) == null || normId(it.categoryId) !in knownIds)
         }
-        if (other.isNotEmpty()) add("Popular" to other)
+        if (other.isNotEmpty()) add(tr(R.string.msg_popular, "Popular") to other)
     }
 }
 
@@ -213,7 +213,7 @@ fun RestaurantScreen(
         try {
             val cart = ApiClient.addToCart(pending.menuItemId, pending.qty, pending.note, pending.optionIds)
             applyCart(cart)
-            status = "Added to cart"
+            status = tr(R.string.msg_added_to_cart, "Added to cart")
             pendingAdd = null
         } catch (e: ApiException) {
             if (e.code == "cart_has_other_restaurant") {
@@ -222,7 +222,7 @@ fun RestaurantScreen(
                 error = friendlyError(e.code)
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            error = e.message ?: "Couldn't add item"
+            error = e.message ?: tr(R.string.msg_couldn_t_add_item, "Couldn't add item")
         }
     }
 
@@ -271,7 +271,7 @@ fun RestaurantScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't update favourite"
+                error = e.message ?: tr(R.string.msg_couldn_t_update_favourite, "Couldn't update favourite")
             }
         }
     }
@@ -279,16 +279,16 @@ fun RestaurantScreen(
     fun shareRestaurant() {
         val shareIntent = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
-            .putExtra(Intent.EXTRA_TEXT, "Check out ${menu?.restaurant?.name ?: "this restaurant"} on FoodBuzz!")
+            .putExtra(Intent.EXTRA_TEXT, tr(R.string.msg_check_out_1_on_foodbuzz, "Check out %1\$s on FoodBuzz!", menu?.restaurant?.name ?: tr(R.string.msg_this_restaurant, "this restaurant")))
         runCatching {
-            context.startActivity(Intent.createChooser(shareIntent, "Share restaurant"))
+            context.startActivity(Intent.createChooser(shareIntent, tr(R.string.msg_share_restaurant, "Share restaurant")))
         }
     }
 
     fun copyCouponCode(code: String) {
         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FoodBuzz promo code", code))
-        android.widget.Toast.makeText(context, "Code $code copied — apply it in your cart", android.widget.Toast.LENGTH_LONG).show()
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(tr(R.string.msg_foodbuzz_promo_code, "FoodBuzz promo code"), code))
+        android.widget.Toast.makeText(context, tr(R.string.msg_code_1_copied_apply_it_in_your_cart, "Code %1\$s copied — apply it in your cart", code), android.widget.Toast.LENGTH_LONG).show()
     }
 
     LaunchedEffect(Unit) {
@@ -306,7 +306,7 @@ fun RestaurantScreen(
         } catch (e: ApiException) {
             error = friendlyError(e.code)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            error = e.message ?: "Couldn't load menu"
+            error = e.message ?: tr(R.string.msg_couldn_t_load_menu, "Couldn't load menu")
         } finally {
             loading = false
         }
@@ -316,7 +316,7 @@ fun RestaurantScreen(
         try {
             isFavourite = ApiClient.fetchFavourites().any { it.id == restaurantId }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { status = "Couldn't refresh favourites" }
+        catch (_: Exception) { status = tr(R.string.msg_couldn_t_refresh_favourites, "Couldn't refresh favourites") }
     }
 
     val headerCollapse = rememberHeaderCollapseProgress(listState)
@@ -328,9 +328,9 @@ fun RestaurantScreen(
     }
 
     fun reviewErrorText(code: String): String = when (code) {
-        "no_completed_order" -> "You can review after a delivered order from this restaurant"
-        "already_reviewed" -> "You already reviewed this restaurant for that order"
-        "order_not_delivered" -> "You can review once your order is delivered"
+        "no_completed_order" -> tr(R.string.msg_you_can_review_after_a_delivered_order_from_this_res, "You can review after a delivered order from this restaurant")
+        "already_reviewed" -> tr(R.string.msg_you_already_reviewed_this_restaurant_for_that_order, "You already reviewed this restaurant for that order")
+        "order_not_delivered" -> tr(R.string.msg_you_can_review_once_your_order_is_delivered, "You can review once your order is delivered")
         else -> friendlyError(code)
     }
 
@@ -343,7 +343,7 @@ fun RestaurantScreen(
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Unified global header: branding + restaurant name (back lives on the cover) ──
         FoodBuzzAppHeader(
-            title = restaurant?.name ?: "Restaurant",
+            title = restaurant?.name ?: tr(R.string.msg_restaurant, "Restaurant"),
             onBellClick = onOpenOrders,
             onAvatarClick = onOpenAccount,
             collapseProgress = if (selectedTab == RestaurantTab.Menu) headerCollapse else 0f,
@@ -380,7 +380,7 @@ fun RestaurantScreen(
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center,
             ) {
-                FoodBuzzIcon(FoodBuzzIcons.Back, tint = Maroon, size = 17.dp, contentDescription = "Back")
+                FoodBuzzIcon(FoodBuzzIcons.Back, tint = Maroon, size = 17.dp, contentDescription = tr(R.string.msg_back, "Back"))
             }
             Row(
                 modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth().padding(10.dp),
@@ -428,7 +428,7 @@ fun RestaurantScreen(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            restaurant?.name ?: "Restaurant",
+                            restaurant?.name ?: tr(R.string.msg_restaurant, "Restaurant"),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = BuzzInk,
@@ -446,7 +446,7 @@ fun RestaurantScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (restaurant == null) "—" else "Min ${formatTaka(restaurant.minOrderPoisha)}",
+                                if (restaurant == null) "—" else tr(R.string.msg_min_1_53, "Min %1\$s", formatTaka(restaurant.minOrderPoisha)),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF4A4450),
@@ -456,9 +456,9 @@ fun RestaurantScreen(
                             Text(
                                 when (restaurant?.deliveryMode) {
                                     null -> "—"
-                                    "platform" -> "FoodBuzz delivery"
-                                    "restaurant" -> "Restaurant delivery"
-                                    else -> "Both delivery"
+                                    "platform" -> tr(R.string.msg_foodbuzz_delivery, "FoodBuzz delivery")
+                                    "restaurant" -> tr(R.string.msg_restaurant_delivery, "Restaurant delivery")
+                                    else -> tr(R.string.msg_both_delivery, "Both delivery")
                                 },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -503,14 +503,14 @@ fun RestaurantScreen(
                         ) {
                             Text(
                                 when (tab) {
-                                    RestaurantTab.Menu -> "Menu"
-                                    RestaurantTab.Offers -> "Offers"
+                                    RestaurantTab.Menu -> tr(R.string.msg_menu, "Menu")
+                                    RestaurantTab.Offers -> tr(R.string.msg_offers, "Offers")
                                     RestaurantTab.Reviews -> {
                                         val count = reviewsData?.ratingCount ?: 0
-                                        if (count > 0) "Reviews ($count)" else "Reviews"
+                                        if (count > 0) tr(R.string.msg_reviews_1, "Reviews (%1\$s)", count) else tr(R.string.msg_reviews, "Reviews")
                                     }
 
-                        RestaurantTab.Info -> "Info"
+                        RestaurantTab.Info -> tr(R.string.msg_info, "Info")
                                 },
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -541,7 +541,7 @@ fun RestaurantScreen(
                         ) {
                             FoodBuzzIcon(
                                 FoodBuzzIcons.ListIcon,
-                                contentDescription = "List view",
+                                contentDescription = tr(R.string.msg_list_view, "List view"),
                                 tint = if (!menuLayoutGrid) Color.White else Maroon,
                                 size = 17.dp,
                                 active = !menuLayoutGrid,
@@ -557,7 +557,7 @@ fun RestaurantScreen(
                         ) {
                             FoodBuzzIcon(
                                 FoodBuzzIcons.Grid,
-                                contentDescription = "Grid view",
+                                contentDescription = tr(R.string.msg_grid_view, "Grid view"),
                                 tint = if (menuLayoutGrid) Color.White else Maroon,
                                 size = 17.dp,
                                 active = menuLayoutGrid,
@@ -573,7 +573,7 @@ fun RestaurantScreen(
 
             when {
                 loading -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
-                menu == null -> Text("Menu unavailable.")
+                menu == null -> Text(stringResource(R.string.msg_menu_unavailable))
                 else -> {
                     val data = menu!!
                     val sections = menuSections(data.items, data.categories, data.globalCategories)
@@ -599,7 +599,7 @@ fun RestaurantScreen(
                             ) {
                                 item(key = "cat-all") {
                                     CategoryPill(
-                                        label = "All",
+                                        label = tr(R.string.msg_all, "All"),
                                         selected = selectedCategory == null,
                                         onClick = {
                                             selectedCategory = null
@@ -627,7 +627,7 @@ fun RestaurantScreen(
                             ) {
                                 if (recommended.isNotEmpty()) {
                                     item(key = "recommended-header") {
-                                        Text("Recommended", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                                        Text(stringResource(R.string.msg_recommended), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                                     }
                                     if (menuLayoutGrid) {
                                         items(recommended.chunked(2), key = { rowItems -> "rec-" + rowItems.first().id }) { pair ->
@@ -688,7 +688,7 @@ fun RestaurantScreen(
                                     }
                                 }
                                 if (visibleSections.isEmpty()) {
-                                    item { Text("No dishes in this category yet.", color = BuzzSecondary) }
+                                    item { Text(stringResource(R.string.msg_no_dishes_in_this_category_yet), color = BuzzSecondary) }
                                 }
                                 item { Spacer(Modifier.height(4.dp)) }
                             }
@@ -703,17 +703,17 @@ fun RestaurantScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 18.dp)
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Restaurant coupons", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                                            Text(stringResource(R.string.msg_restaurant_coupons), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                                             Spacer(Modifier.weight(1f))
-                                            Text("Tap a code to copy", fontSize = 12.sp, color = BuzzSecondary)
+                                            Text(stringResource(R.string.msg_tap_a_code_to_copy_1621), fontSize = 12.sp, color = BuzzSecondary)
                                         }
                                         Spacer(Modifier.height(10.dp))
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                             items(restaurantCoupons, key = { it.code }) { coupon ->
                                                 val headline = when (coupon.type) {
-                                                    "percent" -> "${coupon.value}% OFF" + (coupon.maxDiscountPoisha?.let { " up to ${formatTaka(it)}" } ?: "")
-                                                    "free_delivery" -> "FREE DELIVERY"
-                                                    else -> "${formatTaka(coupon.value)} OFF"
+                                                    "percent" -> tr(R.string.msg_1_off, "%1\$s%% OFF", coupon.value) + (coupon.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1_29, " up to %1\$s", formatTaka(it)) } ?: "")
+                                                    "free_delivery" -> tr(R.string.msg_free_delivery_485, "FREE DELIVERY")
+                                                    else -> tr(R.string.msg_1_off_42, "%1\$s OFF", formatTaka(coupon.value))
                                                 }
                                                 Box(
                                                     modifier = Modifier
@@ -732,7 +732,7 @@ fun RestaurantScreen(
                                                             Text(it, color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         }
                                                         if (coupon.minOrderPoisha > 0) {
-                                                            Text("Min order ${formatTaka(coupon.minOrderPoisha)}", color = Color.White.copy(alpha = 0.8f), fontSize = 11.5.sp)
+                                                            Text(stringResource(R.string.msg_min_order_1_1622, formatTaka(coupon.minOrderPoisha)), color = Color.White.copy(alpha = 0.8f), fontSize = 11.5.sp)
                                                         }
                                                         Spacer(Modifier.height(8.dp))
                                                         Row(
@@ -749,28 +749,6 @@ fun RestaurantScreen(
                                         }
                                     }
                                 }
-                            item {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { onOpenCart() },
-                                    shape = RoundedCornerShape(20.dp),
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("WELCOME10", fontWeight = FontWeight.ExtraBold, color = MaroonDark, fontSize = 16.sp)
-                                        Text("10% off up to ${formatTaka(10000)} on orders over ${formatTaka(30000)} — apply in cart.", fontSize = 13.5.sp, color = BuzzSecondary)
-                                    }
-                                }
-                            }
-                            item {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth().clickable { onOpenCart() },
-                                    shape = RoundedCornerShape(20.dp),
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("FREEDEL", fontWeight = FontWeight.ExtraBold, color = MaroonDark, fontSize = 16.sp)
-                                        Text("Free delivery on orders over ${formatTaka(50000)} — apply in cart.", fontSize = 13.5.sp, color = BuzzSecondary)
-                                    }
-                                }
-                            }
                         }
 
                         RestaurantTab.Reviews -> {
@@ -789,16 +767,16 @@ fun RestaurantScreen(
                             item {
                                 Card(modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("Restaurant info", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                        Text(stringResource(R.string.msg_restaurant_info), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(8.dp))
                                         data.restaurant.description?.let { Text(it, fontSize = 14.sp) }
-                                        Text("Delivery: ${deliveryModeLabel(data.restaurant.deliveryMode)}", fontSize = 13.5.sp, color = BuzzSecondary)
-                                        Text("Minimum order: ${formatTaka(data.restaurant.minOrderPoisha)}", fontSize = 13.5.sp, color = BuzzSecondary)
+                                        Text(stringResource(R.string.msg_delivery_1, deliveryModeLabel(data.restaurant.deliveryMode)), fontSize = 13.5.sp, color = BuzzSecondary)
+                                        Text(stringResource(R.string.msg_minimum_order_1, formatTaka(data.restaurant.minOrderPoisha)), fontSize = 13.5.sp, color = BuzzSecondary)
                                         RatingRow(ratingAvg = data.restaurant.ratingAvg, ratingCount = data.restaurant.ratingCount)
-                                        data.restaurant.addressText?.let { Text("Address: $it", fontSize = 13.5.sp, color = BuzzSecondary) }
+                                        data.restaurant.addressText?.let { Text(stringResource(R.string.msg_address_1, it), fontSize = 13.5.sp, color = BuzzSecondary) }
                                         if (data.categories.isNotEmpty()) {
                                             Text(
-                                                "Categories: ${data.categories.joinToString(", ") { it.name }}",
+                                                stringResource(R.string.msg_categories_1, data.categories.joinToString(", ") { it.name }),
                                                 fontSize = 13.5.sp,
                                                 color = BuzzSecondary,
                                             )
@@ -827,7 +805,7 @@ fun RestaurantScreen(
                     FoodBuzzIcon(FoodBuzzIcons.Carts, tint = MaroonDark, size = 21.dp)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "View Cart ($tickerCount)  •  ${formatTaka(tickerSubtotal)}",
+                        stringResource(R.string.msg_view_cart_1_2, tickerCount, formatTaka(tickerSubtotal)),
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp,
                         color = MaroonDark,
@@ -852,7 +830,7 @@ fun RestaurantScreen(
 
     if (showWriteReview) {
         ReviewEditorDialog(
-            title = "Write a review",
+            title = tr(R.string.msg_write_a_review, "Write a review"),
             initialRating = 0,
             initialComment = "",
             onDismiss = { showWriteReview = false },
@@ -861,12 +839,12 @@ fun RestaurantScreen(
                 scope.launch {
                     try {
                         ApiClient.submitRestaurantReview(restaurantId, rating, comment)
-                        status = "Review submitted"
+                        status = tr(R.string.msg_review_submitted, "Review submitted")
                         refreshReviews()
                     } catch (e: ApiException) {
                         error = reviewErrorText(e.code)
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                        error = e.message ?: "Couldn't submit review"
+                        error = e.message ?: tr(R.string.msg_couldn_t_submit_review, "Couldn't submit review")
                     }
                 }
             },
@@ -875,7 +853,7 @@ fun RestaurantScreen(
 
     editingReview?.let { review ->
         ReviewEditorDialog(
-            title = "Edit your review",
+            title = tr(R.string.msg_edit_your_review, "Edit your review"),
             initialRating = review.rating,
             initialComment = review.comment.orEmpty(),
             onDismiss = { editingReview = null },
@@ -884,12 +862,12 @@ fun RestaurantScreen(
                 scope.launch {
                     try {
                         ApiClient.patchOwnReview(review.id, rating, comment)
-                        status = "Review updated"
+                        status = tr(R.string.msg_review_updated, "Review updated")
                         refreshReviews()
                     } catch (e: ApiException) {
                         error = reviewErrorText(e.code)
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                        error = e.message ?: "Couldn't update review"
+                        error = e.message ?: tr(R.string.msg_couldn_t_update_review, "Couldn't update review")
                     }
                 }
             },
@@ -899,18 +877,18 @@ fun RestaurantScreen(
     deletingReview?.let { review ->
         BuzzDialog(
             onDismissRequest = { deletingReview = null },
-            title = { Text("Delete your review?") },
-            text = { Text("Your rating will be removed from this restaurant's average. This can't be undone.") },
+            title = { Text(stringResource(R.string.msg_delete_your_review)) },
+            text = { Text(stringResource(R.string.msg_your_rating_will_be_removed_from_this_restaurant_s_a)) },
             confirmButton = {
                 TextButton(onClick = {
                     deletingReview = null
                     scope.launch {
                         try {
                             ApiClient.deleteOwnReview(review.id)
-                            status = "Review deleted"
+                            status = tr(R.string.msg_review_deleted, "Review deleted")
                             refreshReviews()
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                            error = e.message ?: "Couldn't delete review"
+                            error = e.message ?: tr(R.string.msg_couldn_t_delete_review, "Couldn't delete review")
                         }
                     }
                 }) { Text(stringResource(R.string.delete), color = Buzz.error, fontWeight = FontWeight.Bold) }
@@ -924,8 +902,8 @@ fun RestaurantScreen(
     pendingAdd?.let { pending ->
         BuzzDialog(
             onDismissRequest = { pendingAdd = null },
-            title = { Text("Start a new cart?") },
-            text = { Text("Your cart has items from another restaurant. Clear it and add this item instead?") },
+            title = { Text(stringResource(R.string.msg_start_a_new_cart)) },
+            text = { Text(stringResource(R.string.msg_your_cart_has_items_from_another_restaurant_clear_it)) },
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
@@ -933,7 +911,7 @@ fun RestaurantScreen(
                         pendingAdd = null
                         performAdd(pending)
                     }
-                }) { Text("Start new cart") }
+                }) { Text(stringResource(R.string.msg_start_new_cart)) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingAdd = null }) { Text(stringResource(R.string.cancel)) }
@@ -995,7 +973,7 @@ private fun MenuItemRow(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(item.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (isFavorite) "♥ Saved" else "♡ Save", color = Color(0xFFB32650), fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleFavorite))
+                Text(if (isFavorite) tr(R.string.msg_saved, "♥ Saved") else tr(R.string.msg_save_1639, "♡ Save"), color = Color(0xFFB32650), fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleFavorite))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
@@ -1004,13 +982,13 @@ private fun MenuItemRow(
                             .background(if (item.isVeg) Color(0xFF15803D) else Buzz.error),
                     )
                     Spacer(Modifier.width(5.dp))
-                    Text(if (item.isVeg) "Veg" else "Non-veg", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (item.isVeg) Color(0xFF15803D) else Buzz.error)
+                    Text(if (item.isVeg) tr(R.string.msg_veg, "Veg") else tr(R.string.msg_non_veg, "Non-veg"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (item.isVeg) Color(0xFF15803D) else Buzz.error)
                 }
                 item.description?.let {
                     Text(it, fontSize = 12.5.sp, color = BuzzSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (item.modifiers.isNotEmpty()) {
-                    Text("Customisable", fontSize = 11.5.sp, color = BuzzSecondary)
+                    Text(stringResource(R.string.msg_customisable), fontSize = 11.5.sp, color = BuzzSecondary)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(formatTaka(item.pricePoisha), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = BuzzInk)
@@ -1027,7 +1005,7 @@ private fun MenuItemRow(
                         Spacer(Modifier.width(7.dp))
                         FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF9A909D), size = 12.dp)
                         Spacer(Modifier.width(3.dp))
-                        Text("$mins min", fontSize = 12.sp, color = Color(0xFF9A909D))
+                        Text(stringResource(R.string.msg_1_min_1642, mins), fontSize = 12.sp, color = Color(0xFF9A909D))
                     }
                 }
             }
@@ -1080,7 +1058,7 @@ internal fun MenuAddControl(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
             Text(
-                if (item.stockStatus == "out_of_stock") "Sold out" else "Unavailable",
+                if (item.stockStatus == "out_of_stock") tr(R.string.msg_sold_out, "Sold out") else tr(R.string.msg_unavailable, "Unavailable"),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = Buzz.error,
@@ -1136,7 +1114,7 @@ internal fun ProductCartControl(
                 .clickable(enabled = interactive) { onAdd() }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
-            Text(if (loading) "Loading…" else label, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark, maxLines = 1)
+            Text(if (loading) tr(R.string.msg_loading, "Loading…") else label, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark, maxLines = 1)
         }
     }
 }
@@ -1176,7 +1154,7 @@ private fun MenuItemGridCard(
                             .background(BrandGold)
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     ) {
-                        Text("Bestseller", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                        Text(stringResource(R.string.msg_bestseller), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                     }
                 }
                 if (item.isSoldOut) {
@@ -1208,7 +1186,7 @@ private fun MenuItemGridCard(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        if (item.isVeg) "Veg" else "Non-veg",
+                        if (item.isVeg) tr(R.string.msg_veg, "Veg") else tr(R.string.msg_non_veg, "Non-veg"),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (item.isVeg) Color(0xFF15803D) else Buzz.error,
@@ -1217,12 +1195,12 @@ private fun MenuItemGridCard(
                         Spacer(Modifier.width(7.dp))
                         FoodBuzzIcon(FoodBuzzIcons.Clock, tint = Color(0xFF9A909D), size = 11.dp)
                         Spacer(Modifier.width(3.dp))
-                        Text("$mins min", fontSize = 11.sp, color = Color(0xFF9A909D))
+                        Text(stringResource(R.string.msg_1_min_1642, mins), fontSize = 11.sp, color = Color(0xFF9A909D))
                     }
                 }
                 if (item.modifiers.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
-                    Text("Customisable", fontSize = 11.sp, color = Color(0xFF9A909D))
+                    Text(stringResource(R.string.msg_customisable), fontSize = 11.sp, color = Color(0xFF9A909D))
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1311,7 +1289,7 @@ internal fun ModifierDialog(
                 Spacer(Modifier.height(8.dp))
                 for (group in item.modifiers) {
                     Text(group.name, fontWeight = FontWeight.Bold)
-                    if (group.minSelect > 0) Text("Required — choose ${group.minSelect} to ${group.maxSelect}", fontSize = 12.sp)
+                    if (group.minSelect > 0) Text(stringResource(R.string.msg_required_choose_1_to_2, group.minSelect, group.maxSelect), fontSize = 12.sp)
                     for (option in group.options) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
@@ -1346,7 +1324,7 @@ internal fun ModifierDialog(
                 )
                 if (!selectionValid) {
                     Spacer(Modifier.height(8.dp))
-                    Text("Please choose options within the limits shown.")
+                    Text(stringResource(R.string.msg_please_choose_options_within_the_limits_shown))
                 }
             }
         },

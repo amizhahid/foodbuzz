@@ -122,12 +122,12 @@ fun ReviewsTabContent(
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ExploreSortChip("Newest", sort == "newest") { onSortChange("newest") }
+                    ExploreSortChip(tr(R.string.msg_newest, "Newest"), sort == "newest") { onSortChange("newest") }
                     Spacer(Modifier.width(8.dp))
-                    ExploreSortChip("Highest rated", sort == "highest") { onSortChange("highest") }
+                    ExploreSortChip(tr(R.string.msg_highest_rated, "Highest rated"), sort == "highest") { onSortChange("highest") }
                     Spacer(Modifier.weight(1f))
                     FoodBuzzPrimaryButton(
-                        text = "Write a review",
+                        text = tr(R.string.msg_write_a_review, "Write a review"),
                         onClick = onWriteReview,
                         modifier = Modifier.width(150.dp),
                     )
@@ -155,10 +155,10 @@ fun ReviewsTabContent(
                     FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 34.dp)
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("No reviews yet", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                Text(stringResource(R.string.msg_no_reviews_yet), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Be the first to review this restaurant after a delivered order.",
+                    stringResource(R.string.msg_be_the_first_to_review_this_restaurant_after_a_deliv),
                     fontSize = 13.sp,
                     color = BuzzSecondary,
                 )
@@ -190,7 +190,7 @@ fun ReviewsTabContent(
                             if (review.orderId != null) {
                                 FoodBuzzIcon(FoodBuzzIcons.Shield, tint = Color(0xFF15803D), size = 13.dp)
                                 Spacer(Modifier.width(3.dp))
-                                Text("Verified order", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
+                                Text(stringResource(R.string.msg_verified_order), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
                                 Spacer(Modifier.width(8.dp))
                             }
                             Text(formatTime(review.createdAt), fontSize = 11.5.sp, color = Color(0xFF9A909D))
@@ -212,7 +212,7 @@ fun ReviewsTabContent(
                                     .padding(10.dp),
                             ) {
                                 Column {
-                                    Text("Response from the restaurant", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                    Text(stringResource(R.string.msg_response_from_the_restaurant), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Maroon)
                                     Spacer(Modifier.height(2.dp))
                                     Text(reply, fontSize = 12.5.sp, color = Color(0xFF4A4450), lineHeight = 17.sp)
                                 }
@@ -222,7 +222,7 @@ fun ReviewsTabContent(
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(Buzz.tight)) {
                                 TextButton(onClick = { onEditReview(review) }) {
-                                    Text("Edit", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                    Text(stringResource(R.string.msg_edit), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
                                 }
                                 TextButton(onClick = { onDeleteReview(review) }) {
                                     Text(stringResource(R.string.delete), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
@@ -295,8 +295,8 @@ fun ReviewEditorDialog(
                 OutlinedTextField(
                     value = comment,
                     onValueChange = { if (it.length <= 500) comment = it },
-                    label = { Text("Your review (optional)") },
-                    placeholder = { Text("How was the food and delivery?") },
+                    label = { Text(stringResource(R.string.msg_your_review_optional)) },
+                    placeholder = { Text(stringResource(R.string.msg_how_was_the_food_and_delivery)) },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                 )
@@ -306,7 +306,7 @@ fun ReviewEditorDialog(
             TextButton(
                 enabled = rating in 1..5,
                 onClick = { onSubmit(rating, comment.trim().ifBlank { null }) },
-            ) { Text("Submit review", fontWeight = FontWeight.ExtraBold, color = Maroon) }
+            ) { Text(stringResource(R.string.msg_submit_review), fontWeight = FontWeight.ExtraBold, color = Maroon) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = BuzzSecondary) }

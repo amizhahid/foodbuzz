@@ -1156,6 +1156,7 @@ object ApiClient {
 
     private fun cacheTtlMs(path: String): Long {
         val clean = path.substringBefore("?")
+        if (clean.endsWith("/coupons")) return 0
         if (clean == "/v1/admin/funding" || clean.startsWith("/v1/admin/operations/") || clean == "/v1/admin/order-routing") return 0
         // Always-live operational data: never cache.
         if (clean.contains("/orders") || clean.startsWith("/v1/cart") || clean.contains("payment-claims") || clean.contains("tracking")) return 0
@@ -2271,15 +2272,24 @@ object ApiClient {
         ReorderResult(added, skipped, json.optJSONObject("cart")?.let { parseCart(it) }, json.optBoolean("replayed"))
     }
 
-    suspend fun funding(admin: Boolean = false) =
-        request(if (admin) "/v1/admin/funding" else "/v1/wallet/funding", auth = true)
+    suspend fun notices() = request("/v1/notices", auth = true).getJSONArray("notices")
+
+    suspend fun readNotice(id: String) =
+        request("/v1/notices/${android.net.Uri.encode(id)}/read", "POST", JSONObject(), auth = true)
+
+    suspend fun unregisterDevice(token: String) =
+        request("/v1/devices", "DELETE", JSONObject().put("token", token), auth = true)
+
+    suspend fun funding(admin: Boolean = false, offset: Int = 0) =
+        request(if (admin) "/v1/admin/funding" else "/v1/wallet/funding?offset=$offset", auth = true)
 
     suspend fun requestFunds(method: String, amount: Int, sender: String, trx: String, key: String) =
         request("/v1/wallet/funding", "POST", JSONObject().put("method", method).put("amountPoisha", amount)
             .put("sender", sender).put("trxId", trx).put("idempotencyKey", key), auth = true)
 
-    suspend fun reviewFunds(id: String, status: String, receipt: String) =
-        request("/v1/admin/funding/$id/review", "POST", JSONObject().put("status", status).put("receipt", receipt), auth = true)
+    suspend fun reviewFunds(id: String, status: String, receipt: String, reason: String) =
+        request("/v1/admin/funding/$id/review", "POST", JSONObject().put("status", status)
+            .put("receipt", receipt).put("reason", reason.trim()), auth = true)
 
     suspend fun saveDeliveryRate(version: Int, points: Int) =
         request("/v1/admin/funding/rate", "POST", JSONObject().put("version", version).put("pointsPer100", points), auth = true)
@@ -2448,8 +2458,8 @@ object ApiClient {
         )
     }
 
-    suspend fun fetchLoyaltyMe(): LoyaltyMe {
-        val json = request("/v1/loyalty/me", auth = true)
+    suspend fun fetchLoyaltyMe(offset: Int = 0): LoyaltyMe {
+        val json = request("/v1/loyalty/me?offset=$offset", auth = true)
         val plansJson = json.optJSONArray("plans") ?: JSONArray()
         // The server returns the last 20 ledger rows as "history"; parse them
         // so the rewards screen can show real earn/redeem activity (Test 23).
@@ -3069,7 +3079,7 @@ object ApiClient {
     }
 
     suspend fun fetchRestaurantCoupons(restaurantId: String): List<HomeCoupon> {
-        val items = request("/v1/restaurants/$restaurantId/coupons").optJSONArray("items") ?: JSONArray()
+        val items = request("/v1/restaurants/$restaurantId/coupons", auth = true).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i ->
             val c = items.optJSONObject(i) ?: JSONObject()
             HomeCoupon(

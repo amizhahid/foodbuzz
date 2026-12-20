@@ -97,19 +97,24 @@ internal class Conversation(
     private val fetch: suspend (Long, String) -> ChatFetchResult,
     private val post: suspend (String, String, String?) -> ChatMessage,
     private val workspace: ChatWorkspace = ChatWorkspace.Customer,
+    private val drafts: Drafts = Drafts(),
 ) {
     var history by mutableStateOf(cached)
         private set
     var vendor by mutableStateOf<String?>(null)
     // Draft, retry key and closed state belong to a recipient, not the order.
-    private class ThreadState {
+    internal class Drafts {
+        val threads = mutableMapOf<String?, ThreadState>()
+        var beforeSend = emptySet<String>()
+    }
+
+    internal class ThreadState {
         var text by mutableStateOf("")
         var pending by mutableStateOf<ChatMessage?>(null)
         var error by mutableStateOf<String?>(null)
         var closed by mutableStateOf(false)
     }
-    private val threads = mutableMapOf<String?, ThreadState>()
-    private val current get() = threads.getOrPut(vendor) { ThreadState() }
+    private val current get() = drafts.threads.getOrPut(vendor) { ThreadState() }
     private val initiallyClosed = closedInitially
     var draft: String
         get() = current.text
@@ -132,7 +137,6 @@ internal class Conversation(
     // Cached rows can include POST acknowledgements ahead of the poll cursor.
     private var cursor = cached?.cursor
     private var sendGeneration = 0
-    private var beforeSend = emptySet<String>()
 
     private fun merge(rows: List<ChatMessage>) =
         (history?.messages.orEmpty() + rows).distinctBy { it.id }.sortedWith(chronological)
@@ -163,7 +167,7 @@ internal class Conversation(
     }
 
     private fun hasReceipt(attempt: ChatMessage) = history?.messages.orEmpty().any {
-        it.id !in beforeSend && it.isMine && it.body == attempt.body
+        it.id !in drafts.beforeSend && it.isMine && it.body == attempt.body
     }
 
     private fun confirmed(attempt: ChatMessage) {
@@ -194,7 +198,7 @@ internal class Conversation(
                 threadKind = if (target == null) "order" else "vendor", vendorOrderId = target,
                 vendorName = history?.vendors?.find { it.vendorOrderId == target }?.restaurantName,
             )
-            beforeSend = history?.messages.orEmpty().mapTo(mutableSetOf()) { it.id }
+            drafts.beforeSend = history?.messages.orEmpty().mapTo(mutableSetOf()) { it.id }
             pending = attempt
             sendError = null
             val sent = post(body, attempt.id.removePrefix("pending-"), target)
@@ -219,10 +223,12 @@ private fun OrderChatScreen(
 ) {
     val scope = rememberCoroutineScope()
     val cache = remember { ApiClient.chatHistory }
+    val requests = LocalRequests.current
     val chat = remember {
         Conversation(
             support, closed, if (support) null else cache[targetId],
             workspace = workspace,
+            drafts = requests.drafts(support, targetId, workspace),
             fetch = { after, id ->
                 if (support) ticketHistory(targetId) else ApiClient.fetchChatMessages(targetId, after, id)
             },

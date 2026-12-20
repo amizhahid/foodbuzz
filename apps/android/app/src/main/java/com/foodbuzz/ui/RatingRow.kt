@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.R
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -40,7 +41,7 @@ fun RatingRow(
         FoodBuzzIcon(FoodBuzzIcons.Star, tint = starTint, size = 13.dp)
         Spacer(Modifier.width(3.dp))
         Text(
-            if (showCount) "${formatRating(ratingAvg)} ($ratingCount reviews)" else formatRating(ratingAvg),
+            if (showCount) tr(R.string.msg_1_2_reviews_1397, "%1\$s (%2\$s reviews)", formatRating(ratingAvg), ratingCount) else formatRating(ratingAvg),
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = BuzzInk,

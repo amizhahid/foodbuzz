@@ -56,16 +56,20 @@ import java.util.Locale
 fun formatTaka(poisha: Int): String {
     val taka = poisha / 100
     val remainder = kotlin.math.abs(poisha % 100)
-    return if (remainder == 0) "৳$taka" else "৳$taka.${remainder.toString().padStart(2, '0')}"
+    val amount = if (remainder == 0) "৳$taka" else "৳$taka.${remainder.toString().padStart(2, '0')}"
+    return if (displayLocale.language == "bn") amount.map {
+        if (it in '0'..'9') '০' + (it - '0') else it
+    }.joinToString("") else amount
 }
 
 fun formatTime(epochMs: Long): String =
-    SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH).format(Date(epochMs))
+    SimpleDateFormat(if (displayLocale.language == "bn") "dd MMM, HH:mm" else "dd MMM, hh:mm a",
+        displayLocale).format(Date(epochMs))
 
 fun deliveryModeLabel(mode: String): String = when (mode) {
-    "platform" -> "FoodBuzz delivery"
-    "restaurant" -> "Restaurant delivery"
-    else -> "FoodBuzz delivery"
+    "platform" -> tr(R.string.msg_foodbuzz_delivery, "FoodBuzz delivery")
+    "restaurant" -> tr(R.string.msg_restaurant_delivery, "Restaurant delivery")
+    else -> tr(R.string.msg_foodbuzz_delivery, "FoodBuzz delivery")
 }
 
 @Composable
@@ -111,9 +115,9 @@ fun friendlyNetworkError(e: Throwable): String = when (e) {
     is java.net.UnknownHostException,
     is java.net.SocketTimeoutException,
     is java.io.IOException ->
-        "Couldn't reach the server — check your connection and try again."
+        tr(R.string.msg_couldn_t_reach_the_server_check_your_connection_and, "Couldn't reach the server — check your connection and try again.")
     else -> e.message?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-        ?: "Something went wrong. Please try again."
+        ?: tr(R.string.msg_something_went_wrong_please_try_again, "Something went wrong. Please try again.")
 }
 
 /**
@@ -143,52 +147,52 @@ fun Modifier.bringFocusedIntoView(): Modifier {
 }
 
 fun friendlyError(code: String): String = when (code) {
-    "cart_has_other_restaurant" -> "Your cart has items from another restaurant. Start a new cart to add this item."
-    "restaurant_closed" -> "This restaurant is closed right now."
-    "outside_delivery_zone" -> "Sorry, we don't deliver to that location yet. Try a pin inside the city zone."
-    "outside_bangladesh" -> "We currently deliver within Bangladesh — that pin looks outside the country."
-    "address_pin_required" -> "Please set a location pin for this address."
-    "trx_already_used" -> "This TrxID was already used. Check the number and try again."
-    "amount_mismatch" -> "Amount doesn't match the order total."
-    "valid_trx_id_required" -> "Enter a valid TrxID from your bKash/Nagad app."
-    "invalid_promo" -> "Promo code not valid."
-    "promo_wrong_restaurant" -> "This coupon only works at its own restaurant."
-    "promo_limit_reached_for_you" -> "You've already used this coupon the maximum number of times."
-    "promo_usage_limit_reached" -> "This coupon has reached its usage limit."
-    "promo_no_longer_valid" -> "This coupon is no longer valid."
-    "item_out_of_stock" -> "Sorry, this item is out of stock."
-    "item_no_longer_available" -> "An item in your cart is no longer available. Please remove it and try again."
-    "category_not_empty" -> "This category still has items. Move or delete them first."
-    "expiry_must_be_after_start" -> "Expiry date must be after the start date."
-    "promo_min_order_not_met" -> "Order doesn't meet the minimum for this promo."
-    "insufficient_wallet_balance" -> "Insufficient wallet balance for this order. Choose another payment method."
-    "wallet_idempotency_key_required" -> "Wallet checkout couldn't be verified. Please try again."
-    "wallet_reservation_expired" -> "Your wallet hold expired before the order was placed. Please retry; no wallet debit was made."
-    "wallet_reservation_consumed" -> "This wallet payment is already settled. Refresh your orders before trying again."
-    "active_subscription_exists" -> "You already have an active plan. Wait for it to expire before subscribing again."
-    "no_active_membership" -> "This needs an active FoodBuzz Plus or Pro membership."
-    "benefit_not_configured" -> "This benefit isn't configured for your plan right now."
-    "voucher_not_found" -> "We couldn't find that membership voucher code. Check the code and try again."
-    "voucher_already_used" -> "That membership voucher has already been used."
-    "voucher_expired" -> "That membership voucher has expired."
-    "voucher_min_order_not_met" -> "This voucher needs a higher order total at participating stores."
-    "voucher_no_eligible_items" -> "This voucher only works at participating stores in your cart."
-    "voucher_promo_conflict" -> "Use either a promo code or a membership voucher on an order, not both together."
-    "cart_empty" -> "Your cart is empty."
-    "item_unavailable" -> "That item is no longer available."
-    "unauthorized" -> "Session expired — please sign in again."
-    "business_type_change_blocked" -> "Can't change business type while orders are active or carts contain its items."
-    "business_type_admin_only" -> "Only an admin can change the business type."
-    "active_orders_exist" -> "This business has active orders — complete or cancel them first."
-    "confirmation_name_mismatch" -> "Typed name doesn't match the business name."
-    "already_deleted" -> "This business was already deleted."
-    "image_search_not_configured" -> "Image search isn't set up yet — upload a photo instead."
-    "pixabay_rate_limited" -> "Image search is busy right now — try again in a moment."
-    "pixabay_unavailable" -> "Image search is unavailable right now."
-    "pixabay_image_not_found" -> "That photo is no longer available."
-    "pixabay_image_unusable" -> "That photo couldn't be used — try another one."
-    "valid_search_query_required" -> "Enter at least 2 characters to search."
-    "valid_pixabay_id_required" -> "Pick a photo first."
+    "cart_has_other_restaurant" -> tr(R.string.msg_your_cart_has_items_from_another_restaurant_start_a, "Your cart has items from another restaurant. Start a new cart to add this item.")
+    "restaurant_closed" -> tr(R.string.msg_this_restaurant_is_closed_right_now, "This restaurant is closed right now.")
+    "outside_delivery_zone" -> tr(R.string.msg_sorry_we_don_t_deliver_to_that_location_yet_try_a_pi, "Sorry, we don't deliver to that location yet. Try a pin inside the city zone.")
+    "outside_bangladesh" -> tr(R.string.msg_we_currently_deliver_within_bangladesh_that_pin_look, "We currently deliver within Bangladesh — that pin looks outside the country.")
+    "address_pin_required" -> tr(R.string.msg_please_set_a_location_pin_for_this_address, "Please set a location pin for this address.")
+    "trx_already_used" -> tr(R.string.msg_this_trxid_was_already_used_check_the_number_and_try, "This TrxID was already used. Check the number and try again.")
+    "amount_mismatch" -> tr(R.string.msg_amount_doesn_t_match_the_order_total, "Amount doesn't match the order total.")
+    "valid_trx_id_required" -> tr(R.string.msg_enter_a_valid_trxid_from_your_bkash_nagad_app, "Enter a valid TrxID from your bKash/Nagad app.")
+    "invalid_promo" -> tr(R.string.msg_promo_code_not_valid, "Promo code not valid.")
+    "promo_wrong_restaurant" -> tr(R.string.msg_this_coupon_only_works_at_its_own_restaurant, "This coupon only works at its own restaurant.")
+    "promo_limit_reached_for_you" -> tr(R.string.msg_you_ve_already_used_this_coupon_the_maximum_number_o, "You've already used this coupon the maximum number of times.")
+    "promo_usage_limit_reached" -> tr(R.string.msg_this_coupon_has_reached_its_usage_limit, "This coupon has reached its usage limit.")
+    "promo_no_longer_valid" -> tr(R.string.msg_this_coupon_is_no_longer_valid, "This coupon is no longer valid.")
+    "item_out_of_stock" -> tr(R.string.msg_sorry_this_item_is_out_of_stock, "Sorry, this item is out of stock.")
+    "item_no_longer_available" -> tr(R.string.msg_an_item_in_your_cart_is_no_longer_available_please_r, "An item in your cart is no longer available. Please remove it and try again.")
+    "category_not_empty" -> tr(R.string.msg_this_category_still_has_items_move_or_delete_them_fi, "This category still has items. Move or delete them first.")
+    "expiry_must_be_after_start" -> tr(R.string.msg_expiry_date_must_be_after_the_start_date, "Expiry date must be after the start date.")
+    "promo_min_order_not_met" -> tr(R.string.msg_order_doesn_t_meet_the_minimum_for_this_promo, "Order doesn't meet the minimum for this promo.")
+    "insufficient_wallet_balance" -> tr(R.string.msg_insufficient_wallet_balance_for_this_order_choose_an, "Insufficient wallet balance for this order. Choose another payment method.")
+    "wallet_idempotency_key_required" -> tr(R.string.msg_wallet_checkout_couldn_t_be_verified_please_try_agai, "Wallet checkout couldn't be verified. Please try again.")
+    "wallet_reservation_expired" -> tr(R.string.msg_your_wallet_hold_expired_before_the_order_was_placed, "Your wallet hold expired before the order was placed. Please retry; no wallet debit was made.")
+    "wallet_reservation_consumed" -> tr(R.string.msg_this_wallet_payment_is_already_settled_refresh_your, "This wallet payment is already settled. Refresh your orders before trying again.")
+    "active_subscription_exists" -> tr(R.string.msg_you_already_have_an_active_plan_wait_for_it_to_expir, "You already have an active plan. Wait for it to expire before subscribing again.")
+    "no_active_membership" -> tr(R.string.msg_this_needs_an_active_foodbuzz_plus_or_pro_membership, "This needs an active FoodBuzz Plus or Pro membership.")
+    "benefit_not_configured" -> tr(R.string.msg_this_benefit_isn_t_configured_for_your_plan_right_no, "This benefit isn't configured for your plan right now.")
+    "voucher_not_found" -> tr(R.string.msg_we_couldn_t_find_that_membership_voucher_code_check, "We couldn't find that membership voucher code. Check the code and try again.")
+    "voucher_already_used" -> tr(R.string.msg_that_membership_voucher_has_already_been_used, "That membership voucher has already been used.")
+    "voucher_expired" -> tr(R.string.msg_that_membership_voucher_has_expired, "That membership voucher has expired.")
+    "voucher_min_order_not_met" -> tr(R.string.msg_this_voucher_needs_a_higher_order_total_at_participa, "This voucher needs a higher order total at participating stores.")
+    "voucher_no_eligible_items" -> tr(R.string.msg_this_voucher_only_works_at_participating_stores_in_y, "This voucher only works at participating stores in your cart.")
+    "voucher_promo_conflict" -> tr(R.string.msg_use_either_a_promo_code_or_a_membership_voucher_on_a, "Use either a promo code or a membership voucher on an order, not both together.")
+    "cart_empty" -> tr(R.string.msg_your_cart_is_empty, "Your cart is empty.")
+    "item_unavailable" -> tr(R.string.msg_that_item_is_no_longer_available, "That item is no longer available.")
+    "unauthorized" -> tr(R.string.msg_session_expired_please_sign_in_again, "Session expired — please sign in again.")
+    "business_type_change_blocked" -> tr(R.string.msg_can_t_change_business_type_while_orders_are_active_o, "Can't change business type while orders are active or carts contain its items.")
+    "business_type_admin_only" -> tr(R.string.msg_only_an_admin_can_change_the_business_type, "Only an admin can change the business type.")
+    "active_orders_exist" -> tr(R.string.msg_this_business_has_active_orders_complete_or_cancel_t, "This business has active orders — complete or cancel them first.")
+    "confirmation_name_mismatch" -> tr(R.string.msg_typed_name_doesn_t_match_the_business_name, "Typed name doesn't match the business name.")
+    "already_deleted" -> tr(R.string.msg_this_business_was_already_deleted, "This business was already deleted.")
+    "image_search_not_configured" -> tr(R.string.msg_image_search_isn_t_set_up_yet_upload_a_photo_instead, "Image search isn't set up yet — upload a photo instead.")
+    "pixabay_rate_limited" -> tr(R.string.msg_image_search_is_busy_right_now_try_again_in_a_moment, "Image search is busy right now — try again in a moment.")
+    "pixabay_unavailable" -> tr(R.string.msg_image_search_is_unavailable_right_now, "Image search is unavailable right now.")
+    "pixabay_image_not_found" -> tr(R.string.msg_that_photo_is_no_longer_available, "That photo is no longer available.")
+    "pixabay_image_unusable" -> tr(R.string.msg_that_photo_couldn_t_be_used_try_another_one, "That photo couldn't be used — try another one.")
+    "valid_search_query_required" -> tr(R.string.msg_enter_at_least_2_characters_to_search, "Enter at least 2 characters to search.")
+    "valid_pixabay_id_required" -> tr(R.string.msg_pick_a_photo_first, "Pick a photo first.")
     else -> code.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 

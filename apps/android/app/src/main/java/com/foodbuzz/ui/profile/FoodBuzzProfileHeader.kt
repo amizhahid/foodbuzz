@@ -1,5 +1,8 @@
 package com.foodbuzz.ui.profile
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.ui.tr
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,13 +67,13 @@ fun FoodBuzzProfileHeader(
                     Spacer(Modifier.width(8.dp))
                     FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color(0xFF15803D), size = 13.dp)
                     Spacer(Modifier.width(3.dp))
-                    Text("Email verified", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
+                    Text(stringResource(R.string.msg_email_verified), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
                 }
                 if (profile.riderVerified == true) {
                     Spacer(Modifier.width(8.dp))
                     FoodBuzzIcon(FoodBuzzIcons.Shield, tint = Maroon, size = 13.dp)
                     Spacer(Modifier.width(3.dp))
-                    Text("Verified rider", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF780020))
+                    Text(stringResource(R.string.msg_verified_rider), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF780020))
                 }
             }
         }

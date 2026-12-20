@@ -211,7 +211,7 @@ class RiderLocationService : Service() {
                 CHANNEL_ID,
                 getString(R.string.tracking),
                 NotificationManager.IMPORTANCE_LOW,
-            ).apply { description = "Shows while your live location is shared with the customer during a delivery" }
+            ).apply { description = tr(R.string.msg_shows_while_your_live_location_is_shared_with_the_cu, "Shows while your live location is shared with the customer during a delivery") }
             manager.createNotificationChannel(channel)
         }
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)

@@ -1,5 +1,7 @@
 package com.foodbuzz.ui.profile
 
+import com.foodbuzz.ui.tr
+import com.foodbuzz.R
 import com.foodbuzz.data.Me
 import com.foodbuzz.data.UnifiedProfile
 
@@ -53,7 +55,7 @@ data class ProfileUi(
     fun ownBrandingTarget(): BrandingTarget? = restaurantId?.let { id ->
         BrandingTarget(
             id = id,
-            name = restaurantName ?: "Restaurant",
+            name = restaurantName ?: tr(R.string.msg_restaurant, "Restaurant"),
             logoImageId = logoImageId,
             logoUrl = logoUrl,
             coverImageId = coverImageId,
@@ -121,8 +123,8 @@ data class ProfileUi(
 }
 
 fun roleLabel(role: String): String = when (role) {
-    "restaurant" -> "Restaurant"
-    "rider" -> "Rider"
-    "admin" -> "Admin"
-    else -> "Customer"
+    "restaurant" -> tr(R.string.msg_restaurant, "Restaurant")
+    "rider" -> tr(R.string.msg_rider, "Rider")
+    "admin" -> tr(R.string.msg_admin, "Admin")
+    else -> tr(R.string.msg_customer, "Customer")
 }

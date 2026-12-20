@@ -115,7 +115,7 @@ fun RiderParentDetailContent(
                 ) {
                     Text("←", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
                     Spacer(Modifier.width(6.dp))
-                    Text("Back to assigned orders", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                    Text(stringResource(R.string.msg_back_to_assigned_orders), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
                 }
 
                 // ── Multi-store summary card ──
@@ -143,7 +143,7 @@ fun RiderParentDetailContent(
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Multi-store delivery · ${parent.subs.size} stores",
+                                    stringResource(R.string.msg_multi_store_delivery_1_stores, parent.subs.size),
                                     fontSize = 13.sp,
                                     color = Color.White.copy(alpha = 0.82f),
                                 )
@@ -160,7 +160,7 @@ fun RiderParentDetailContent(
                                     FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = BrandOrange, size = 20.dp)
                                     Spacer(Modifier.width(7.dp))
                                     Text(
-                                        "${activeSubs.size} active pickup${if (activeSubs.size == 1) "" else "s"}",
+                                        stringResource(R.string.msg_1_active_pickup_2, activeSubs.size, if (activeSubs.size == 1) "" else "s"),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White,
@@ -172,7 +172,7 @@ fun RiderParentDetailContent(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Spacer(Modifier.width(27.dp))
                                         Text(
-                                            "$cancelledCount cancelled",
+                                            stringResource(R.string.msg_1_cancelled, cancelledCount),
                                             fontSize = 13.sp,
                                             color = Color.White.copy(alpha = 0.85f),
                                             softWrap = false,
@@ -186,7 +186,7 @@ fun RiderParentDetailContent(
                             StatusPill(orderStatusLabel(parent.status), parent.status)
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                "Pickups $pickedCount of ${activeSubs.size} completed",
+                                stringResource(R.string.msg_pickups_1_of_2_completed, pickedCount, activeSubs.size),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
@@ -208,7 +208,7 @@ fun RiderParentDetailContent(
                         Spacer(Modifier.width(10.dp))
                         when {
                             parent.status == "on_the_way" && gpsOff -> Text(
-                                "Device location is turned off — the customer can't see you. Turn on location to resume sharing.",
+                                stringResource(R.string.msg_device_location_is_turned_off_the_customer_can_t_see),
                                 fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
                                 color = Buzz.error, lineHeight = 18.sp,
                             )
@@ -216,18 +216,18 @@ fun RiderParentDetailContent(
                                 Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF16A34A)))
                                 Spacer(Modifier.width(7.dp))
                                 Text(
-                                    "Live location sharing with customer",
+                                    stringResource(R.string.msg_live_location_sharing_with_customer),
                                     fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
                                     color = Buzz.success, lineHeight = 18.sp,
                                 )
                             }
                             parent.status == "on_the_way" -> Text(
-                                "Starting live location…",
+                                stringResource(R.string.msg_starting_live_location),
                                 fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
                                 color = BuzzInk, lineHeight = 18.sp,
                             )
                             else -> Text(
-                                "Your location will be shared with the customer once you confirm On The Way.",
+                                stringResource(R.string.msg_your_location_will_be_shared_with_the_customer_once),
                                 fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
                                 color = BuzzInk, lineHeight = 18.sp,
                             )
@@ -321,14 +321,14 @@ fun RiderParentDetailContent(
                                 Spacer(Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     val prepAction = when (sub.status) {
-                                        "placed" -> "accept" to "Accept"
-                                        "accepted" -> "preparing" to "Start preparing"
-                                        "preparing" -> "ready" to "Mark ready"
+                                        "placed" -> "accept" to tr(R.string.msg_accept, "Accept")
+                                        "accepted" -> "preparing" to tr(R.string.msg_start_preparing_108, "Start preparing")
+                                        "preparing" -> "ready" to tr(R.string.msg_mark_ready_109, "Mark ready")
                                         else -> null
                                     }
                                     if (prepAction != null) {
                                         OutlinedButtonCompat(
-                                            label = if (busyAction == "prep-${prepAction.first}-${sub.id}") "Working\u2026" else prepAction.second,
+                                            label = if (busyAction == "prep-${prepAction.first}-${sub.id}") tr(R.string.msg_working_u2026, "Working\u2026") else prepAction.second,
                                             iconRes = FoodBuzzIcons.Check,
                                             onClick = { onSubPrep(sub.id, prepAction.first) },
                                             modifier = Modifier.weight(1f).height(48.dp),
@@ -349,17 +349,17 @@ fun RiderParentDetailContent(
                                                     strokeWidth = 2.5.dp,
                                                 )
                                                 Spacer(Modifier.width(8.dp))
-                                                Text("Confirming…", fontWeight = FontWeight.Bold)
+                                                Text(stringResource(R.string.msg_confirming), fontWeight = FontWeight.Bold)
                                             } else {
                                                 FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 18.dp)
                                                 Spacer(Modifier.width(7.dp))
-                                                Text("Confirm pickup", fontWeight = FontWeight.Bold)
+                                                Text(stringResource(R.string.msg_confirm_pickup), fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
                                     if (sub.pickupLat != null && sub.pickupLng != null) {
                                         OutlinedButtonCompat(
-                                            label = "Navigate",
+                                            label = tr(R.string.msg_navigate, "Navigate"),
                                             iconRes = FoodBuzzIcons.Target,
                                             onClick = { onNavigateStop(sub) },
                                             modifier = Modifier.weight(1f).height(48.dp),
@@ -387,12 +387,12 @@ fun RiderParentDetailContent(
                                 FoodBuzzIcon(FoodBuzzIcons.Person, tint = Maroon, size = 20.dp)
                             }
                             Spacer(Modifier.width(10.dp))
-                            Text("Customer delivery", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                            Text(stringResource(R.string.msg_customer_delivery), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(verticalAlignment = Alignment.Top) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(order.customerName ?: "Customer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                                Text(order.customerName ?: tr(R.string.msg_customer, "Customer"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                                 order.customerPhone?.let { phone ->
                                     Spacer(Modifier.height(5.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -426,7 +426,7 @@ fun RiderParentDetailContent(
                                         FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Color(0xFF15803D), size = 22.dp)
                                         Spacer(Modifier.width(8.dp))
                                         Column {
-                                            Text("Collect", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Buzz.success, softWrap = false)
+                                            Text(stringResource(R.string.msg_collect), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Buzz.success, softWrap = false)
                                             Text(
                                                 formatTaka(parent.totalPoisha),
                                                 fontSize = 17.sp,
@@ -434,7 +434,7 @@ fun RiderParentDetailContent(
                                                 color = Color(0xFF15803D),
                                                 softWrap = false,
                                             )
-                                            Text("Cash on delivery", fontSize = 11.5.sp, color = Color(0xFF4A4450), softWrap = false)
+                                            Text(stringResource(R.string.msg_cash_on_delivery), fontSize = 11.5.sp, color = Color(0xFF4A4450), softWrap = false)
                                         }
                                     }
                                 }
@@ -451,12 +451,12 @@ fun RiderParentDetailContent(
                                 ) {
                                     FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Color.White, size = 17.dp)
                                     Spacer(Modifier.width(7.dp))
-                                    Text("Call", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.msg_call), fontWeight = FontWeight.Bold)
                                 }
                             }
                             if (order.lat != null && order.lng != null) {
                                 OutlinedButtonCompat(
-                                    label = "Navigate",
+                                    label = tr(R.string.msg_navigate, "Navigate"),
                                     iconRes = FoodBuzzIcons.Target,
                                     onClick = onNavigateCustomer,
                                     modifier = Modifier.weight(1f).height(48.dp),
@@ -476,7 +476,7 @@ fun RiderParentDetailContent(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Color.White, size = 17.dp)
                                 Spacer(Modifier.width(7.dp))
-                                Text("Chat with customer & restaurants", fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(stringResource(R.string.msg_chat_with_customer_restaurants), fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         }
                     }
@@ -510,7 +510,7 @@ fun RiderParentDetailContent(
                                 FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 16.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "Customer location — tap Navigate for turn-by-turn directions.",
+                                    stringResource(R.string.msg_customer_location_tap_navigate_for_turn_by_turn_dire),
                                     fontSize = 13.sp, fontWeight = FontWeight.Medium, color = BuzzInk,
                                 )
                             }
@@ -534,7 +534,7 @@ fun RiderParentDetailContent(
                             FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFFC2410C), size = 16.dp)
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "Confirm pickup before starting delivery.",
+                                stringResource(R.string.msg_confirm_pickup_before_starting_delivery),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFC2410C),
@@ -557,13 +557,13 @@ fun RiderParentDetailContent(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
                                 Spacer(Modifier.width(10.dp))
-                                Text("Updating…", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(stringResource(R.string.msg_updating), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color.White, size = 26.dp)
                                 Spacer(Modifier.width(10.dp))
-                                Text("Start delivery (on the way)", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                Text(stringResource(R.string.msg_start_delivery_on_the_way), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                             }
                         }
                     }
@@ -586,14 +586,14 @@ fun RiderParentDetailContent(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
                                 Spacer(Modifier.width(10.dp))
-                                Text("Updating…", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(stringResource(R.string.msg_updating), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 26.dp)
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    if (order.paymentMethod == "cod") "Mark delivered — collected ${formatTaka(parent.totalPoisha)}" else "Mark delivered",
+                                    if (order.paymentMethod == "cod") tr(R.string.msg_mark_delivered_collected_1, "Mark delivered — collected %1\$s", formatTaka(parent.totalPoisha)) else tr(R.string.msg_mark_delivered_112, "Mark delivered"),
                                     fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1,
                                 )
                             }
@@ -605,7 +605,7 @@ fun RiderParentDetailContent(
                 modifier = Modifier.fillMaxWidth().background(CreamBg).padding(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Delivered ✓", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                Text(stringResource(R.string.msg_delivered_48), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon)
             }
         }
     }
@@ -782,9 +782,9 @@ fun RiderParentDetailScreen(
     val current = bundle
     if (current == null) {
         Column(modifier = Modifier.fillMaxSize().background(CreamBg).padding(16.dp)) {
-            TextButton(onClick = onBack) { Text("← Back", fontWeight = FontWeight.Bold, color = Maroon) }
+            TextButton(onClick = onBack) { Text(stringResource(R.string.msg_back_467), fontWeight = FontWeight.Bold, color = Maroon) }
             if (error != null) {
-                Text(error ?: "Couldn't load delivery", color = Buzz.error)
+                Text(error ?: tr(R.string.msg_couldn_t_load_delivery, "Couldn't load delivery"), color = Buzz.error)
             } else {
                 Box(modifier = Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
                     BrandLoader()
@@ -881,7 +881,7 @@ fun RiderParentDetailScreen(
             targetId = if (showChat) parentId else null,
             orderCode = bundle?.parent?.orderCode ?: parentId,
             onDismiss = { showChat = false },
-            note = "Delivery includes the customer, assigned rider and support. A shop chat also includes that shop. Other shops cannot see it.",
+            note = tr(R.string.msg_delivery_includes_the_customer_assigned_rider_and_su, "Delivery includes the customer, assigned rider and support. A shop chat also includes that shop. Other shops cannot see it."),
             isActive = isActive,
         )
 
@@ -889,10 +889,10 @@ fun RiderParentDetailScreen(
             AlertDialog(
                 onDismissRequest = { showLocationOffDialog = false; pendingDepart = false },
                 containerColor = Color.White,
-                title = { Text("Turn On Your Location", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
+                title = { Text(stringResource(R.string.msg_turn_on_your_location), fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
                 text = {
                     Text(
-                        "Your device location is currently turned off. Please enable location to share your live delivery position with the customer.",
+                        stringResource(R.string.msg_your_device_location_is_currently_turned_off_please),
                         color = Color(0xFF4A4450),
                     )
                 },
@@ -904,7 +904,7 @@ fun RiderParentDetailScreen(
                                 .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
-                    ) { Text("Turn On Location", fontWeight = FontWeight.Bold) }
+                    ) { Text(stringResource(R.string.msg_turn_on_location), fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
                     TextButton(onClick = { showLocationOffDialog = false; pendingDepart = false }) {
@@ -917,10 +917,10 @@ fun RiderParentDetailScreen(
             AlertDialog(
                 onDismissRequest = { showPermDeniedDialog = false; pendingDepart = false },
                 containerColor = Color.White,
-                title = { Text("Location Permission Needed", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
+                title = { Text(stringResource(R.string.msg_location_permission_needed), fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
                 text = {
                     Text(
-                        "FoodBuzz needs your device location only while you are delivering, so the customer can follow your order live. Your location is never shared outside an active delivery.",
+                        stringResource(R.string.msg_foodbuzz_needs_your_device_location_only_while_you_a),
                         color = Color(0xFF4A4450),
                     )
                 },
@@ -931,7 +931,7 @@ fun RiderParentDetailScreen(
                             permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
-                    ) { Text("Try Again", fontWeight = FontWeight.Bold) }
+                    ) { Text(stringResource(R.string.msg_try_again), fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
                     Row {
@@ -943,7 +943,7 @@ fun RiderParentDetailScreen(
                                     Uri.parse("package:${context.packageName}"),
                                 )
                                 runCatching { context.startActivity(intent) }
-                            }) { Text("Open App Settings", fontWeight = FontWeight.Bold, color = Maroon) }
+                            }) { Text(stringResource(R.string.msg_open_app_settings), fontWeight = FontWeight.Bold, color = Maroon) }
                         }
                         TextButton(onClick = { showPermDeniedDialog = false; pendingDepart = false }) {
                             Text(stringResource(R.string.cancel), fontWeight = FontWeight.Bold, color = Maroon)

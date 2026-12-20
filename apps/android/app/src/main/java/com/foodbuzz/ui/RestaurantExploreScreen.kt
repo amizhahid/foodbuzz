@@ -85,17 +85,17 @@ class ExploreFilterState {
 }
 
 private fun sortLabel(sort: String): String = when (sort) {
-    "rating" -> "Top rated"
-    "fastest" -> "Fastest"
-    "price_low" -> "Price: low to high"
-    else -> "Recommended"
+    "rating" -> tr(R.string.msg_top_rated_887, "Top rated")
+    "fastest" -> tr(R.string.msg_fastest, "Fastest")
+    "price_low" -> tr(R.string.msg_price_low_to_high, "Price: low to high")
+    else -> tr(R.string.msg_recommended, "Recommended")
 }
 
 private fun priceLabel(maxMinOrder: Int?): String = when (maxMinOrder) {
-    null -> "Price"
-    20000 -> "Under ৳200"
-    50000 -> "Under ৳500"
-    else -> "Any price"
+    null -> tr(R.string.msg_price_167, "Price")
+    20000 -> tr(R.string.msg_under_200, "Under ৳200")
+    50000 -> tr(R.string.msg_under_500, "Under ৳500")
+    else -> tr(R.string.msg_any_price, "Any price")
 }
 
 /**
@@ -149,7 +149,7 @@ fun RestaurantExploreScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't load restaurants"
+                error = e.message ?: tr(R.string.msg_couldn_t_load_restaurants, "Couldn't load restaurants")
             } finally {
                 loading = false
                 loadingMore = false
@@ -173,7 +173,7 @@ fun RestaurantExploreScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
-            title = "Explore Restaurants",
+            title = tr(R.string.msg_explore_restaurants, "Explore Restaurants"),
             titleIcon = FoodBuzzIcons.Store,
             onBack = onBack,
             onBellClick = null,
@@ -205,12 +205,12 @@ fun RestaurantExploreScreen(
                 ExploreChip(label = sortLabel(state.sort), selected = state.sort != "recommended") { showFilters = true }
             }
             item {
-                ExploreChip(label = "Offers", selected = state.offersOnly) {
+                ExploreChip(label = tr(R.string.msg_offers, "Offers"), selected = state.offersOnly) {
                     state.offersOnly = !state.offersOnly
                 }
             }
             item {
-                ExploreChip(label = "Ratings 4.0+", selected = state.minRating >= 4.0f) {
+                ExploreChip(label = tr(R.string.msg_ratings_4_0, "Ratings 4.0+"), selected = state.minRating >= 4.0f) {
                     state.minRating = if (state.minRating >= 4.0f) 0f else 4.0f
                 }
             }
@@ -225,7 +225,7 @@ fun RestaurantExploreScreen(
             }
             item {
                 ExploreChip(
-                    label = cuisines.firstOrNull { it.id == state.cuisine }?.name ?: "Cuisine",
+                    label = cuisines.firstOrNull { it.id == state.cuisine }?.name ?: tr(R.string.msg_cuisine, "Cuisine"),
                     selected = state.cuisine != null,
                 ) { showFilters = true }
             }
@@ -235,7 +235,7 @@ fun RestaurantExploreScreen(
                 }
             }
             item {
-                ExploreChip(label = "Fast delivery", selected = state.sort == "fastest") {
+                ExploreChip(label = tr(R.string.msg_fast_delivery, "Fast delivery"), selected = state.sort == "fastest") {
                     state.sort = if (state.sort == "fastest") "recommended" else "fastest"
                 }
             }
@@ -260,12 +260,12 @@ fun RestaurantExploreScreen(
             ) {
                 FoodBuzzIcon(FoodBuzzIcons.Search, tint = Maroon, size = 44.dp)
                 Spacer(Modifier.height(10.dp))
-                Text("No restaurants match your filters", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                Text(stringResource(R.string.msg_no_restaurants_match_your_filters), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 Spacer(Modifier.height(6.dp))
-                Text("Try removing a filter or two.", fontSize = 13.sp, color = BuzzSecondary)
+                Text(stringResource(R.string.msg_try_removing_a_filter_or_two), fontSize = 13.sp, color = BuzzSecondary)
                 Spacer(Modifier.height(12.dp))
                 FoodBuzzPrimaryButton(
-                    text = "Reset filters",
+                    text = tr(R.string.msg_reset_filters, "Reset filters"),
                     onClick = { state.reset(); filterVersion++ },
                     modifier = Modifier.width(200.dp),
                 )
@@ -349,10 +349,10 @@ private fun ExploreFiltersDialog(
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.sort_by), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 for ((value, label) in listOf(
-                    "recommended" to "Recommended",
-                    "rating" to "Highest rating",
-                    "fastest" to "Fastest delivery",
-                    "price_low" to "Price: low to high",
+                    "recommended" to tr(R.string.msg_recommended, "Recommended"),
+                    "rating" to tr(R.string.msg_highest_rating, "Highest rating"),
+                    "fastest" to tr(R.string.msg_fastest_delivery, "Fastest delivery"),
+                    "price_low" to tr(R.string.msg_price_low_to_high, "Price: low to high"),
                 )) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { sort = value }.padding(vertical = 2.dp)) {
                         RadioButton(
@@ -367,7 +367,7 @@ private fun ExploreFiltersDialog(
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.rating), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.padding(top = 6.dp)) {
-                    for (option in listOf(0f to "Any", 3.5f to "3.5+", 4.0f to "4.0+", 4.5f to "4.5+")) {
+                    for (option in listOf(0f to tr(R.string.msg_any, "Any"), 3.5f to "3.5+", 4.0f to "4.0+", 4.5f to "4.5+")) {
                         ExploreChip(label = option.second, selected = minRating == option.first) { minRating = option.first }
                     }
                 }
@@ -375,9 +375,9 @@ private fun ExploreFiltersDialog(
                 Spacer(Modifier.height(10.dp))
                 Text(stringResource(R.string.minimum_order), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.padding(top = 6.dp)) {
-                    ExploreChip(label = "Any", selected = priceChoice == null) { priceChoice = null }
-                    ExploreChip(label = "Under ৳200", selected = priceChoice == 20000) { priceChoice = 20000 }
-                    ExploreChip(label = "Under ৳500", selected = priceChoice == 50000) { priceChoice = 50000 }
+                    ExploreChip(label = tr(R.string.msg_any, "Any"), selected = priceChoice == null) { priceChoice = null }
+                    ExploreChip(label = tr(R.string.msg_under_200, "Under ৳200"), selected = priceChoice == 20000) { priceChoice = 20000 }
+                    ExploreChip(label = tr(R.string.msg_under_500, "Under ৳500"), selected = priceChoice == 50000) { priceChoice = 50000 }
                 }
 
                 if (cuisines.isNotEmpty()) {
@@ -489,10 +489,10 @@ internal fun RestaurantListCard(
                     restaurant.etaMinutes?.let { eta ->
                         FoodBuzzIcon(FoodBuzzIcons.Clock, tint = BuzzSecondary, size = 13.dp)
                         Spacer(Modifier.width(3.dp))
-                        Text("~$eta min", fontSize = 12.5.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_1_min, eta), fontSize = 12.5.sp, color = BuzzSecondary)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("Min ${formatTaka(restaurant.minOrderPoisha)}", fontSize = 12.5.sp, color = BuzzSecondary)
+                    Text(stringResource(R.string.msg_min_1_53, formatTaka(restaurant.minOrderPoisha)), fontSize = 12.5.sp, color = BuzzSecondary)
                     restaurant.cuisine?.let { cuisine ->
                         Spacer(Modifier.width(8.dp))
                         Text("• $cuisine", fontSize = 12.5.sp, color = BuzzSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

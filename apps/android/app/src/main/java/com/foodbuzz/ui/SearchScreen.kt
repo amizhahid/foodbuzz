@@ -113,7 +113,7 @@ fun SearchScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Search failed"
+                error = e.message ?: tr(R.string.msg_search_failed, "Search failed")
             } finally {
                 loading = false
             }
@@ -179,7 +179,7 @@ fun SearchScreen(
                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = BuzzSecondary, size = 19.dp) },
                     trailingIcon = {
                         if (query.isNotBlank()) {
-                            TextButton(onClick = { doSearch(query) }) { Text("Go", color = Maroon, fontWeight = FontWeight.Bold) }
+                            TextButton(onClick = { doSearch(query) }) { Text(stringResource(R.string.msg_go), color = Maroon, fontWeight = FontWeight.Bold) }
                         }
                     },
                     singleLine = true,
@@ -265,7 +265,7 @@ fun SearchScreen(
             if (searched) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Results for “${query}”", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.msg_results_for_1, query), fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         TextButton(onClick = {
                             searched = false
                             results = emptyList()
@@ -273,7 +273,7 @@ fun SearchScreen(
                             groceryShopResults = emptyList()
                             groceryProductResults = emptyList()
                             lastSearchKey = null
-                        }) { Text("Clear") }
+                        }) { Text(stringResource(R.string.msg_clear)) }
                     }
                 }
                 when {
@@ -281,10 +281,10 @@ fun SearchScreen(
                     error != null -> item { ErrorText(error) }
                     groceryMode -> {
                         if (groceryShopResults.isEmpty() && groceryProductResults.isEmpty()) {
-                            item { Text("No grocery results for “${query}”. Try rice, snacks or drinks.", color = BuzzSecondary) }
+                            item { Text(stringResource(R.string.msg_no_grocery_results_for_1_try_rice_snacks_or_drinks, query), color = BuzzSecondary) }
                         } else {
                             if (groceryShopResults.isNotEmpty()) {
-                                item { Text("Shops", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark) }
+                                item { Text(stringResource(R.string.msg_shops), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark) }
                                 items(groceryShopResults, key = { "gshop-" + it.id }) { shop ->
                                     SearchRestaurantRow(restaurant = shop, onClick = { onOpenRestaurant(shop) })
                                 }
@@ -312,7 +312,7 @@ fun SearchScreen(
                             }
                         }
                     }
-                    results.isEmpty() && foodResults.isEmpty() -> item { Text("No restaurants or food match “${query}”. Try biryani, burger or coffee.", color = BuzzSecondary) }
+                    results.isEmpty() && foodResults.isEmpty() -> item { Text(stringResource(R.string.msg_no_restaurants_or_food_match_1_try_biryani_burger_or, query), color = BuzzSecondary) }
                     else -> {
                         if (results.isNotEmpty()) {
                             item { Text(stringResource(R.string.restaurants), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark) }
@@ -356,7 +356,7 @@ fun SearchScreen(
                                                 foodLoadingMore = false
                                             }
                                         },
-                                    ) { Text(if (foodLoadingMore) "Loading…" else "Load more food results", fontWeight = FontWeight.Bold, color = Maroon) }
+                                    ) { Text(if (foodLoadingMore) tr(R.string.msg_loading, "Loading…") else tr(R.string.msg_load_more_food_results, "Load more food results"), fontWeight = FontWeight.Bold, color = Maroon) }
                                 }
                             }
                         }
@@ -368,11 +368,11 @@ fun SearchScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Grocery, tint = Maroon, size = 18.dp)
                             Spacer(Modifier.width(6.dp))
-                            Text("Grocery shops", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(stringResource(R.string.msg_grocery_shops), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         Spacer(Modifier.height(10.dp))
                         if (groceryFeatured.isEmpty()) {
-                            Text("No grocery shops yet — check back soon.", color = BuzzSecondary)
+                            Text(stringResource(R.string.msg_no_grocery_shops_yet_check_back_soon), color = BuzzSecondary)
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                                 groceryFeatured.take(6).forEach { shop ->
@@ -384,7 +384,7 @@ fun SearchScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Flame, tint = BrandOrange, size = 18.dp)
                             Spacer(Modifier.width(7.dp))
-                            Text("Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(stringResource(R.string.msg_popular_searches_in_shops), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
@@ -400,7 +400,7 @@ fun SearchScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Fork, tint = Maroon, size = 18.dp)
                             Spacer(Modifier.width(6.dp))
-                            Text("Cuisines", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(stringResource(R.string.msg_cuisines), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -429,7 +429,7 @@ fun SearchScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 18.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Featured on FoodBuzz", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(stringResource(R.string.msg_featured_on_foodbuzz), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                             }
                             Spacer(Modifier.height(10.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
@@ -465,7 +465,7 @@ fun SearchScreen(
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                                         FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 12.dp)
                                                         Text(
-                                                            " ${restaurant.ratingAvg} · Min ${formatTaka(restaurant.minOrderPoisha)}",
+                                                            stringResource(R.string.msg_1_min_2, restaurant.ratingAvg, formatTaka(restaurant.minOrderPoisha)),
                                                             fontSize = 12.sp,
                                                             color = BuzzSecondary,
                                                         )
@@ -485,7 +485,7 @@ fun SearchScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Flame, tint = BrandOrange, size = 18.dp)
                             Spacer(Modifier.width(7.dp))
-                            Text("Popular searches in restaurants", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(stringResource(R.string.msg_popular_searches_in_restaurants), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
@@ -497,7 +497,7 @@ fun SearchScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 18.dp)
                             Spacer(Modifier.width(7.dp))
-                            Text("Popular searches in shops", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(stringResource(R.string.msg_popular_searches_in_shops), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
@@ -592,7 +592,7 @@ private fun SearchRestaurantRow(restaurant: RestaurantSummary, onClick: () -> Un
                 RatingRow(ratingAvg = restaurant.ratingAvg, ratingCount = restaurant.ratingCount)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "• Min ${formatTaka(restaurant.minOrderPoisha)} • ${deliveryModeLabel(restaurant.deliveryMode)}",
+                    stringResource(R.string.msg_min_1_2, formatTaka(restaurant.minOrderPoisha), deliveryModeLabel(restaurant.deliveryMode)),
                     fontSize = 12.5.sp,
                     color = BuzzSecondary,
                     maxLines = 1,
@@ -631,7 +631,7 @@ private fun SearchFoodRow(food: ApiClient.FoodSearchItem, onClick: () -> Unit) {
                 Text(formatTaka(food.pricePoisha), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                 if (food.stockStatus != "in_stock") {
                     Spacer(Modifier.width(6.dp))
-                    Text(food.stockStatus.replace('_', ' ').uppercase(), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                    Text(food.stockStatus.pretty().uppercase(), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
                 }
                 food.categoryName?.let { cat ->
                     Spacer(Modifier.width(6.dp))

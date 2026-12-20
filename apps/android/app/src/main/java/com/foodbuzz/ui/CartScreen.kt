@@ -95,7 +95,7 @@ fun CartScreen(
                     ApiClient.fetchCart()
                 }
                 if (loaded == null) {
-                    error = "Cart is taking too long to load. Check your connection and retry."
+                    error = tr(R.string.msg_cart_is_taking_too_long_to_load_check_your_connectio, "Cart is taking too long to load. Check your connection and retry.")
                 } else {
                     onCartStateChange(loaded)
                     // A tap during this read still belongs to the shell.
@@ -104,7 +104,7 @@ fun CartScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't load cart"
+                error = e.message ?: tr(R.string.msg_couldn_t_load_cart, "Couldn't load cart")
             } finally {
                 loading = false
             }
@@ -125,7 +125,7 @@ fun CartScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Something went wrong"
+                error = e.message ?: tr(R.string.msg_something_went_wrong, "Something went wrong")
             } finally {
                 busy = false
             }
@@ -169,7 +169,7 @@ fun CartScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        "Couldn't load your cart",
+                        stringResource(R.string.msg_couldn_t_load_your_cart),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaroonDark,
@@ -237,7 +237,7 @@ fun CartScreen(
                                 }
                                 Spacer(Modifier.width(11.dp))
                                 Text(
-                                    "From $restaurantName",
+                                    stringResource(R.string.msg_from_1, restaurantName),
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 16.5.sp,
                                     color = BuzzInk,
@@ -253,7 +253,7 @@ fun CartScreen(
                                     FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 17.dp)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "Deliver to: $it",
+                                        stringResource(R.string.msg_deliver_to_1, it),
                                         fontSize = 13.5.sp,
                                         color = BuzzSecondary,
                                     )
@@ -311,7 +311,7 @@ fun CartScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = MaroonDark, size = 17.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Promo: ${current.promoCode}", fontWeight = FontWeight.Bold, color = MaroonDark)
+                            Text(stringResource(R.string.msg_promo_1, current.promoCode), fontWeight = FontWeight.Bold, color = MaroonDark)
                         }
                         TextButton(enabled = !busy, onClick = { runBusy { ApiClient.removePromo() } }) {
                             Text(stringResource(R.string.remove), color = Color(0xFFDC2626), fontWeight = FontWeight.Bold)
@@ -354,7 +354,7 @@ fun CartScreen(
                 if (current.discountPoisha > 0) {
                     Spacer(Modifier.height(4.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Discount", fontSize = 14.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_discount), fontSize = 14.sp, color = BuzzSecondary)
                         Text("-${formatTaka(current.discountPoisha)}", fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
                     }
                 }
@@ -386,7 +386,7 @@ fun CartScreen(
         val editingItem = cartState?.items?.firstOrNull { it.id == editingId }
         AlertDialog(
             onDismissRequest = { noteEditingItemId = null },
-            title = { Text("Item note") },
+            title = { Text(stringResource(R.string.msg_item_note)) },
             text = {
                 Column {
                     editingItem?.let { Text(it.name, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
@@ -394,8 +394,8 @@ fun CartScreen(
                     OutlinedTextField(
                         value = noteDraft,
                         onValueChange = { if (it.length <= 200) noteDraft = it },
-                        label = { Text("Special instructions (${noteDraft.length}/200)") },
-                        placeholder = { Text("Less spicy, no onion, extra sauce…") },
+                        label = { Text(stringResource(R.string.msg_special_instructions_1_200, noteDraft.length)) },
+                        placeholder = { Text(stringResource(R.string.msg_less_spicy_no_onion_extra_sauce)) },
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
@@ -422,7 +422,7 @@ fun CartScreen(
                                 noteEditingItemId = null
                                 runBusy { ApiClient.patchCartItemNote(targetId, null) }
                             },
-                        ) { Text("Clear note", color = Buzz.error) }
+                        ) { Text(stringResource(R.string.msg_clear_note), color = Buzz.error) }
                     }
                     TextButton(onClick = { noteEditingItemId = null }) { Text(stringResource(R.string.cancel)) }
                 }
@@ -476,7 +476,7 @@ internal fun CartBusinessHeader(biz: com.foodbuzz.data.CartBusiness) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(biz.name, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (biz.businessType == "grocery") "Grocery Shop" else "Restaurant",
+                    if (biz.businessType == "grocery") tr(R.string.msg_grocery_shop, "Grocery Shop") else tr(R.string.msg_restaurant, "Restaurant"),
                     fontSize = 12.sp,
                     color = BuzzSecondary,
                 )
@@ -540,14 +540,14 @@ private fun CartItemCard(
                                             }
                                             val validNote = item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
                                             validNote?.let {
-                                                Text("Note: $it", fontSize = 12.5.sp, color = BuzzSecondary)
+                                                Text(stringResource(R.string.msg_note_1, it), fontSize = 12.5.sp, color = BuzzSecondary)
                                             }
                                             TextButton(
                                                 onClick = onAddNote,
                                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                                             ) {
                                                 Text(
-                                                    if (validNote != null) "Edit note" else "Add note",
+                                                    if (validNote != null) tr(R.string.msg_edit_note, "Edit note") else tr(R.string.msg_add_note, "Add note"),
                                                     fontSize = 12.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Maroon,

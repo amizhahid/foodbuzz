@@ -41,7 +41,7 @@ val CreamBg = Color(0xFFFFF9F2)
 val BuzzInk = Color(0xFF24152A)
 val BuzzSecondary = Color(0xFF77717A)
 val MaroonGradient = Brush.horizontalGradient(listOf(Maroon, MaroonDark))
-const val BrandSlogan = "GOOD FOOD, GOOD MOOD"
+val BrandSlogan get() = tr(R.string.msg_brand_slogan, "GOOD FOOD, GOOD MOOD")
 
 object Buzz {
     val tight = 4.dp
@@ -157,7 +157,7 @@ internal fun BuzzNotice(message: String, success: Boolean = false) {
 @Composable
 internal fun BuzzOption(value: String, title: String, subtitle: String, selected: String, onSelect: (String) -> Unit) {
     val active = selected == value
-    val fill by animateColorAsState(if (active) Buzz.warm else Color.White, label = "Payment selection")
+    val fill by animateColorAsState(if (active) Buzz.warm else Color.White, label = tr(R.string.msg_payment_selection, "Payment selection"))
     Surface(
         modifier = Modifier.fillMaxWidth().padding(vertical = Buzz.tight),
         shape = Buzz.field, color = fill, border = BorderStroke(1.dp, if (active) Maroon else Buzz.outline),
@@ -290,7 +290,7 @@ internal fun BuzzBadge(label: String, status: String = "") {
         else -> MaroonDark
     }
     val background by animateColorAsState(
-        if (color == MaroonDark) Buzz.warm else color.copy(alpha = .10f), label = "Status update",
+        if (color == MaroonDark) Buzz.warm else color.copy(alpha = .10f), label = tr(R.string.msg_status_update, "Status update"),
     )
     Row(Modifier.background(background, Buzz.pill).padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.tight)) {

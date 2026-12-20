@@ -29,7 +29,7 @@ internal const val ROUTING = "/v1/admin/order-routing"
 private const val OPS = "/v1/admin/operations"
 internal val ticketStates = listOf("submitted","under_review","waiting_customer","approved","rejected","resolved","closed")
 internal val priorities = listOf("low","normal","high","urgent")
-internal fun String.pretty() = replace('_',' ').replaceFirstChar { it.uppercase() }
+
 internal fun JSONObject.text(key: String, fallback: String = "—") =
     if (isNull(key)) fallback else optString(key).ifBlank { fallback }
 internal fun JSONObject.rows(key: String = "items"): List<JSONObject> {
@@ -47,7 +47,7 @@ internal data class AdminQuery(
             AdminTab.Routing -> "$OPS/routing"
             AdminTab.Intervention -> return ROUTING
             AdminTab.Riders, AdminTab.Customers -> "$OPS/accounts"
-            else -> error("Unsupported admin module")
+            else -> error(tr(R.string.msg_unsupported_admin_module, "Unsupported admin module"))
         }
         if (selected != null) return "$base/${URLEncoder.encode(selected, "UTF-8")}?page=$detailPage"
         val prefix = "$base?page=$page&q=${URLEncoder.encode(search.trim(), "UTF-8")}"
@@ -107,7 +107,7 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                     scope.launch {
                         try {
                             action.run()
-                            notice = "Saved · ${action.label}"
+                            notice = tr(R.string.msg_saved_1, "Saved · %1\$s", action.label)
                             reload++
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { error = failure(e) }
@@ -119,7 +119,7 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
     }
     Column(Modifier.fillMaxSize().background(CreamBg)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (detail) TextButton(enabled = !busy, onClick = back) { Text("← List", color = Maroon) }
+            if (detail) TextButton(enabled = !busy, onClick = back) { Text(stringResource(R.string.msg_list), color = Maroon) }
             Text(tab.displayName(), Modifier.weight(1f), color = Maroon, style = MaterialTheme.typography.titleMedium)
             TextButton(enabled = !busy, onClick = { reload++; notice = null }) {
                 Text(stringResource(if (error != null) R.string.retry else R.string.refresh), color = Maroon)
@@ -145,14 +145,14 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                         item { TicketEditor(result, request) }
                         item { Heading(stringResource(R.string.conversation)) }
                         items(result.rows("messages")) { MessageRecord(it) }
-                        if (result.rows("messages").isEmpty()) item { Text("No replies yet.") }
+                        if (result.rows("messages").isEmpty()) item { Text(stringResource(R.string.msg_no_replies_yet)) }
                         item { ReplyEditor(result.getJSONObject("ticket"), request) }
                         item { AuditTrail(result.rows("audit")) }
                     }
                     detail && tab == AdminTab.Routing -> {
                         item { RouteEditor(result.getJSONObject("order"), request, onOrders) }
-                        item { Heading("Assignment & escalation history") }
-                        if (result.rows().isEmpty()) item { Text("No assignment events recorded.") }
+                        item { Heading(tr(R.string.msg_assignment_escalation_history, "Assignment & escalation history")) }
+                        if (result.rows().isEmpty()) item { Text(stringResource(R.string.msg_no_assignment_events_recorded)) }
                         items(result.rows()) { event ->
                             Panel {
                                 Heading(event.text("event_type").pretty())
@@ -163,7 +163,7 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                     }
                     detail -> {
                         item { AccountEditor(result.getJSONObject("account"), request) }
-                        item { Heading("Order history") }
+                        item { Heading(tr(R.string.msg_order_history, "Order history")) }
                         if (result.rows().isEmpty()) item { Text(stringResource(R.string.no_orders)) }
                         items(result.rows()) { order ->
                             Panel {
@@ -179,7 +179,7 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                             item { AssignmentRules(result.getJSONObject("assignment")) }
                         }
                         val rows = result.rows(if (tab == AdminTab.Support) "tickets" else "items")
-                        if (rows.isEmpty()) item { Text("No matching records.") }
+                        if (rows.isEmpty()) item { Text(stringResource(R.string.msg_no_matching_records)) }
                         items(rows, key = { it.getString("id") }) { row ->
                             RecordCard(tab, row) { query = query.copy(selected = row.getString("id")) }
                         }
@@ -190,7 +190,7 @@ internal fun AdminOperations(tab: AdminTab, active: Boolean, onOrders: () -> Uni
                     fun go(n: Int) { query = if (detail) query.copy(detailPage = n) else query.copy(page = n) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         TextButton(enabled = page > 0 && !busy, onClick = { go(page - 1) }) { Text(stringResource(R.string.previous)) }
-                        Text("Page ${page + 1}")
+                        Text(stringResource(R.string.msg_page_1, page + 1))
                         TextButton(enabled = result.optBoolean("more") && !busy, onClick = { go(page + 1) }) { Text(stringResource(R.string.next)) }
                     }
                 }
@@ -208,17 +208,17 @@ private fun AdminFilters(tab: AdminTab, query: AdminQuery, update: (AdminQuery) 
     }
     Column {
         Field(when (tab) {
-            AdminTab.Support -> "Ticket, customer, phone or order"
-            AdminTab.Routing -> "Order ID, code or restaurant"
-            else -> "Name, email, ID or phone"
+            AdminTab.Support -> tr(R.string.msg_ticket_customer_phone_or_order, "Ticket, customer, phone or order")
+            AdminTab.Routing -> tr(R.string.msg_order_id_code_or_restaurant, "Order ID, code or restaurant")
+            else -> tr(R.string.msg_name_email_id_or_phone, "Name, email, ID or phone")
         }, query.search) { update(query.copy(search = it.take(100))) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.weight(1f)) { Choice(query.filter, listOf("") + options, "All statuses") { update(query.copy(filter = it)) } }
+            Box(Modifier.weight(1f)) { Choice(query.filter, listOf("") + options, tr(R.string.msg_all_statuses, "All statuses")) { update(query.copy(filter = it)) } }
             if (tab == AdminTab.Support) Box(Modifier.weight(1f)) {
-                Choice(query.priority, listOf("") + priorities, "All priorities") { update(query.copy(priority = it)) }
+                Choice(query.priority, listOf("") + priorities, tr(R.string.msg_all_priorities, "All priorities")) { update(query.copy(priority = it)) }
             }
         }
-        if (tab == AdminTab.Support) Toggle("Refund requests only", query.refunds) { update(query.copy(refunds = it)) }
+        if (tab == AdminTab.Support) Toggle(tr(R.string.msg_refund_requests_only, "Refund requests only"), query.refunds) { update(query.copy(refunds = it)) }
     }
 }
 
@@ -232,18 +232,18 @@ private fun RecordCard(tab: AdminTab, row: JSONObject, open: () -> Unit) {
                     Text(row.text("subject"), fontWeight = FontWeight.SemiBold)
                     Text(row.text("display_name",row.text("email")))
                     BuzzBadge(row.text("status").pretty(), row.text("status"))
-                    if (!row.isNull("requested_refund_poisha")) Text("Refund: ${formatTaka(row.optInt("requested_refund_poisha"))} · ${row.text("refund_status").pretty()}")
+                    if (!row.isNull("requested_refund_poisha")) Text(stringResource(R.string.msg_refund_1_2, formatTaka(row.optInt("requested_refund_poisha")), row.text("refund_status").pretty()))
                 }
                 AdminTab.Routing -> {
                     Heading("${row.text("order_code")} · ${row.text("restaurant")}")
-                    Text("${row.text("status").pretty()} · ${row.text("strategy","Standard dispatch").pretty()}")
-                    Status("Rider: ${row.text("rider_id","Unassigned")}")
-                    if (!row.isNull("intervention_at") && row.isNull("resolved_at")) Text("Intervention required", color = Maroon)
+                    Text("${row.text("status").pretty()} · ${row.text("strategy",tr(R.string.msg_standard_dispatch, "Standard dispatch")).pretty()}")
+                    Status(tr(R.string.msg_rider_1, "Rider: %1\$s", row.text("rider_id",tr(R.string.msg_unassigned, "Unassigned"))))
+                    if (!row.isNull("intervention_at") && row.isNull("resolved_at")) Text(stringResource(R.string.msg_intervention_required), color = Maroon)
                 }
                 else -> {
                     Heading(row.text("display_name",row.text("email",row.text("id"))))
                     if (!row.isNull("email")) Text(row.text("email"))
-                    Status(row.text("state").pretty() + if (row.optInt("active_orders") == 1) " · Active orders" else "")
+                    Status(row.text("state").pretty() + if (row.optInt("active_orders") == 1) tr(R.string.msg_active_orders, " · Active orders") else "")
                     if (tab == AdminTab.Riders) Text(riderSummary(row))
                 }
             }
@@ -251,10 +251,10 @@ private fun RecordCard(tab: AdminTab, row: JSONObject, open: () -> Unit) {
     }
 }
 
-internal fun riderSummary(row: JSONObject) = listOf(row.text("vehicle_type","Rider"),
-    if (row.optInt("is_online")==1) "Online" else "Offline",
-    if (row.optInt("is_verified")==1) "Verified" else "Unverified",
-    if (row.optInt("rider_active")==1) "Dispatch enabled" else "Dispatch disabled").joinToString(" · ")
+internal fun riderSummary(row: JSONObject) = listOf(row.text("vehicle_type",tr(R.string.msg_rider, "Rider")),
+    if (row.optInt("is_online")==1) tr(R.string.msg_online, "Online") else tr(R.string.msg_offline, "Offline"),
+    if (row.optInt("is_verified")==1) tr(R.string.msg_verified_346, "Verified") else tr(R.string.msg_unverified, "Unverified"),
+    if (row.optInt("rider_active")==1) tr(R.string.msg_dispatch_enabled, "Dispatch enabled") else tr(R.string.msg_dispatch_disabled, "Dispatch disabled")).joinToString(" · ")
 
 @Composable internal fun Panel(content: @Composable ColumnScope.() -> Unit) {
     BuzzCard(Modifier.fillMaxWidth()) {

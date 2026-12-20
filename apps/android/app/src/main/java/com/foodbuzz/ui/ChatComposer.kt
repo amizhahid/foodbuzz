@@ -51,7 +51,7 @@ internal fun ChatComposer(
                 TextButton(
                     enabled = runCatching { java.net.URI(link.trim()).let { it.scheme == "https" && !it.host.isNullOrBlank() } }.getOrDefault(false),
                     onClick = { insert(" ${link.trim()} "); attach = false },
-                ) { Text("Insert") }
+                ) { Text(stringResource(R.string.msg_insert)) }
             },
             dismissButton = { TextButton(onClick = { attach = false }) { Text(stringResource(R.string.cancel)) } },
         )
@@ -59,14 +59,14 @@ internal fun ChatComposer(
     val style = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, color = BuzzInk)
     val tooLong = input.trim().length > limit
     Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 10.dp, vertical = 9.dp)) {
-        if (tooLong) Text("Message exceeds $limit characters", color = Maroon, fontSize = 12.sp)
+        if (tooLong) Text(stringResource(R.string.msg_message_exceeds_1_characters, limit), color = Maroon, fontSize = 12.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
             Row(
                 Modifier.weight(1f).border(1.dp, Color(0xFFEADFE2), RoundedCornerShape(25.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { attach = true }, enabled = !sending) {
-                    Icon(painterResource(R.drawable.ic_chat_attach), "Attach a link", tint = Maroon)
+                    Icon(painterResource(R.drawable.ic_chat_attach), tr(R.string.msg_attach_a_link, "Attach a link"), tint = Maroon)
                 }
                 BasicTextField(
                     value = value, onValueChange = ::change, readOnly = sending,
@@ -82,7 +82,7 @@ internal fun ChatComposer(
                 )
                 Box {
                     IconButton(onClick = { emoji = true }, enabled = !sending) {
-                        Icon(painterResource(R.drawable.ic_chat_smile), "Insert emoji", tint = Maroon)
+                        Icon(painterResource(R.drawable.ic_chat_smile), tr(R.string.msg_insert_emoji, "Insert emoji"), tint = Maroon)
                     }
                     DropdownMenu(expanded = emoji, onDismissRequest = { emoji = false }) {
                         listOf("👍", "😊", "❤️", "🙏", "😔", "🎉").chunked(3).forEach { group ->

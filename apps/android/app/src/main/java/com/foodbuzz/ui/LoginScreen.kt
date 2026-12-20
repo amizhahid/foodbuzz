@@ -80,9 +80,9 @@ import kotlinx.coroutines.launch
 private enum class AuthMode { Login, Register, Forgot }
 
 internal enum class RegisterRole(val apiValue: String, val label: String) {
-    Customer("customer", "Customer"),
-    Restaurant("restaurant", "Restaurant / Grocery"),
-    Rider("rider", "Rider"),
+    Customer("customer", tr(R.string.msg_customer, "Customer")),
+    Restaurant("restaurant", tr(R.string.msg_restaurant_grocery, "Restaurant / Grocery")),
+    Rider("rider", tr(R.string.msg_rider, "Rider")),
 }
 
 /**
@@ -123,7 +123,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var confirmPassword by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
-    var vehicleType by remember { mutableStateOf("Motorbike") }
+    var vehicleType by remember { mutableStateOf(tr(R.string.msg_motorbike, "Motorbike")) }
     var vehicleNumber by remember { mutableStateOf("") }
     // Required business-kind choice for Restaurant / Grocery registration
     // ("restaurant" | "grocery"); null = not chosen yet (submit is blocked).
@@ -160,11 +160,11 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             deviceLastLocation(context)?.let { (lat, lng) ->
-                restLat = "%.6f".format(lat)
-                restLng = "%.6f".format(lng)
+                restLat = "%.6f".format(java.util.Locale.ROOT, lat)
+                restLng = "%.6f".format(java.util.Locale.ROOT, lng)
             }
         } else {
-            error = "Location permission denied — you can type coordinates manually."
+            error = tr(R.string.msg_location_permission_denied_you_can_type_coordinates, "Location permission denied — you can type coordinates manually.")
         }
     }
 
@@ -174,7 +174,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     }
 
     fun failWith(e: Exception) {
-        error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Something went wrong"
+        error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message ?: tr(R.string.msg_something_went_wrong, "Something went wrong")
     }
 
     if (showIconCatalog) {
@@ -197,7 +197,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 ) {
                     Image(
                         painter = painterResource(R.drawable.logo_mark),
-                        contentDescription = "FoodBuzz logo",
+                        contentDescription = tr(R.string.msg_foodbuzz_logo, "FoodBuzz logo"),
                         modifier = Modifier
                             .size(54.dp)
                             .clip(RoundedCornerShape(16.dp))
@@ -207,7 +207,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     Column {
                         Text(
                             text = androidx.compose.ui.text.buildAnnotatedString {
-                                withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Food") }
+                                withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(tr(R.string.msg_food, "Food")) }
                                 withStyle(androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Buzz") }
                             },
                             fontSize = 24.sp,
@@ -243,7 +243,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             text = when (mode) {
                                 AuthMode.Login -> stringResource(R.string.login_help)
                                 AuthMode.Register -> stringResource(R.string.signup_help)
-                                AuthMode.Forgot -> "Enter your account email and we'll send a 6-digit reset code."
+                                AuthMode.Forgot -> tr(R.string.msg_enter_your_account_email_and_we_ll_send_a_6_digit_re, "Enter your account email and we'll send a 6-digit reset code.")
                             },
                             fontSize = 13.5.sp,
                             color = Color.White.copy(alpha = 0.78f),
@@ -419,7 +419,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         modifier = Modifier.weight(1f).height(1.dp)
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                     )
-                    Text("  or  ", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.msg_or), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(
                         modifier = Modifier.weight(1f).height(1.dp)
                             .background(MaterialTheme.colorScheme.surfaceVariant),
@@ -443,17 +443,17 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     if (otpSent) {
                         AuthTextField(
                             value = otpCode,
-                            onValueChange = { otpCode = it.filter(Char::isDigit).take(6) },
+                            onValueChange = { otpCode = it.asciiDigits().filter(Char::isDigit).take(6) },
                             label = stringResource(R.string.code),
                             keyboardType = KeyboardType.NumberPassword,
                         )
                         devCodeHint?.let {
                             Spacer(Modifier.height(6.dp))
-                            Text("Dev mode code: $it", fontSize = 13.sp)
+                            Text(stringResource(R.string.msg_dev_mode_code_1, it), fontSize = 13.sp)
                         }
                         Spacer(Modifier.height(12.dp))
                         FoodBuzzPrimaryButton(
-                                text = "Verify & Sign In",
+                                text = tr(R.string.msg_verify_sign_in, "Verify & Sign In"),
                                 onClick = {
                                 busy = true
                                 error = null
@@ -474,7 +474,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             )
                     } else {
                         FoodBuzzPrimaryButton(
-                                text = "Send Code",
+                                text = tr(R.string.msg_send_code, "Send Code"),
                                 onClick = {
                                 busy = true
                                 error = null
@@ -517,15 +517,15 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        TrioItem(FoodBuzzIcons.Burger, "Order Food") { switchMode(AuthMode.Register); role = RegisterRole.Customer }
+                        TrioItem(FoodBuzzIcons.Burger, tr(R.string.msg_order_food, "Order Food")) { switchMode(AuthMode.Register); role = RegisterRole.Customer }
                     }
                     Box(modifier = Modifier.width(1.dp).height(44.dp).background(Color(0xFFEFDFC8)))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        TrioItem(FoodBuzzIcons.Scooter, "Deliver Orders") { switchMode(AuthMode.Register); role = RegisterRole.Rider }
+                        TrioItem(FoodBuzzIcons.Scooter, tr(R.string.msg_deliver_orders, "Deliver Orders")) { switchMode(AuthMode.Register); role = RegisterRole.Rider }
                     }
                     Box(modifier = Modifier.width(1.dp).height(44.dp).background(Color(0xFFEFDFC8)))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        TrioItem(FoodBuzzIcons.Store, "Restaurant / Grocery") { switchMode(AuthMode.Register); role = RegisterRole.Restaurant }
+                        TrioItem(FoodBuzzIcons.Store, tr(R.string.msg_restaurant_grocery, "Restaurant / Grocery")) { switchMode(AuthMode.Register); role = RegisterRole.Restaurant }
                     }
                 }
             }
@@ -539,7 +539,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 AuthTextField(value = email, onValueChange = { email = it }, label = stringResource(R.string.email), keyboardType = KeyboardType.Email, iconRes = FoodBuzzIcons.Email)
                 Spacer(Modifier.height(12.dp))
-                AuthTextField(value = phone, onValueChange = { phone = it }, label = stringResource(R.string.phone), keyboardType = KeyboardType.Phone, iconRes = FoodBuzzIcons.Phone)
+                AuthTextField(value = phone, onValueChange = { phone = it.asciiDigits() }, label = stringResource(R.string.phone), keyboardType = KeyboardType.Phone, iconRes = FoodBuzzIcons.Phone)
                 Spacer(Modifier.height(12.dp))
                 PasswordField(label = stringResource(R.string.password), value = password, onChange = { password = it })
                 Spacer(Modifier.height(6.dp))
@@ -552,7 +552,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "At least 8 characters",
+                        stringResource(R.string.msg_at_least_8_characters),
                         fontSize = 12.5.sp,
                         color = if (password.length >= 8) Color(0xFF15803D) else Color(0xFF9A909D),
                     )
@@ -590,14 +590,14 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         if (businessKind == null) {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Required — please select Restaurant or Grocery Shop.",
+                                stringResource(R.string.msg_required_please_select_restaurant_or_grocery_shop),
                                 fontSize = 12.5.sp,
                                 color = Buzz.error,
                             )
                         }
                         Spacer(Modifier.height(16.dp))
                         Text(
-                            if (isGrocery) "Grocery shop details" else "Restaurant details",
+                            if (isGrocery) tr(R.string.msg_grocery_shop_details, "Grocery shop details") else tr(R.string.msg_restaurant_details, "Restaurant details"),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -605,20 +605,20 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         AuthTextField(
                             value = restaurantName,
                             onValueChange = { restaurantName = it },
-                            label = if (isGrocery) "Grocery shop name" else "Restaurant name",
+                            label = if (isGrocery) tr(R.string.msg_grocery_shop_name, "Grocery shop name") else tr(R.string.msg_restaurant_name, "Restaurant name"),
                         )
                         Spacer(Modifier.height(12.dp))
                         AuthTextField(
                             value = restaurantAddress,
                             onValueChange = { restaurantAddress = it },
-                            label = if (isGrocery) "Shop address" else "Restaurant address",
+                            label = if (isGrocery) tr(R.string.msg_shop_address, "Shop address") else tr(R.string.msg_restaurant_address, "Restaurant address"),
                         )
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                             OutlinedTextField(
                                 value = restLat,
                                 onValueChange = { restLat = it },
-                                placeholder = { Text("Latitude", color = Color(0xFF9A909D)) },
+                                placeholder = { Text(stringResource(R.string.msg_latitude), color = Color(0xFF9A909D)) },
                                 leadingIcon = { Text("◎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon) },
                                 singleLine = true,
                                 shape = Buzz.card,
@@ -639,7 +639,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             OutlinedTextField(
                                 value = restLng,
                                 onValueChange = { restLng = it },
-                                placeholder = { Text("Longitude", color = Color(0xFF9A909D)) },
+                                placeholder = { Text(stringResource(R.string.msg_longitude), color = Color(0xFF9A909D)) },
                                 leadingIcon = { Text("◎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Maroon) },
                                 singleLine = true,
                                 shape = Buzz.card,
@@ -661,13 +661,13 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         TextButton(onClick = {
                             if (hasLocationPermission(context)) {
                                 deviceLastLocation(context)?.let { (lat, lng) ->
-                                    restLat = "%.6f".format(lat)
-                                    restLng = "%.6f".format(lng)
-                                } ?: run { error = "Couldn't get your location. Turn on GPS or enter coordinates." }
+                                    restLat = "%.6f".format(java.util.Locale.ROOT, lat)
+                                    restLng = "%.6f".format(java.util.Locale.ROOT, lng)
+                                } ?: run { error = tr(R.string.msg_couldn_t_get_your_location_turn_on_gps_or_enter_coor, "Couldn't get your location. Turn on GPS or enter coordinates.") }
                             } else {
                                 locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                             }
-                        }) { Text("Use my current location for the business") }
+                        }) { Text(stringResource(R.string.msg_use_my_current_location_for_the_business)) }
                     }
                     RegisterRole.Rider -> {
                         Spacer(Modifier.height(20.dp))
@@ -677,7 +677,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         Spacer(Modifier.height(12.dp))
                         AuthTextField(value = vehicleNumber, onValueChange = { vehicleNumber = it }, label = stringResource(R.string.vehicle_id), iconRes = FoodBuzzIcons.Tag)
                         Spacer(Modifier.height(6.dp))
-                        Text("An admin verifies riders before they can be dispatched.", fontSize = 12.5.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_an_admin_verifies_riders_before_they_can_be_dispatch), fontSize = 12.5.sp, color = BuzzSecondary)
                     }
                 }
 
@@ -695,13 +695,13 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             },
                             onClick = {
                             when {
-                                name.isBlank() -> error = "Please enter your name."
-                                !email.contains("@") -> error = "Please enter a valid email."
-                                password.length < 8 -> error = "Password must be at least 8 characters."
-                                password != confirmPassword -> error = "Passwords don't match."
-                                role == RegisterRole.Restaurant && businessKind == null -> error = "Please choose Restaurant or Grocery Shop."
-                                role == RegisterRole.Restaurant && restaurantName.isBlank() -> error = if (businessKind == "grocery") "Please enter your grocery shop name." else "Please enter your restaurant name."
-                                role == RegisterRole.Rider && vehicleNumber.isBlank() -> error = "Please enter your vehicle number."
+                                name.isBlank() -> error = tr(R.string.msg_please_enter_your_name, "Please enter your name.")
+                                !email.contains("@") -> error = tr(R.string.msg_please_enter_a_valid_email, "Please enter a valid email.")
+                                password.length < 8 -> error = tr(R.string.msg_password_must_be_at_least_8_characters, "Password must be at least 8 characters.")
+                                password != confirmPassword -> error = tr(R.string.msg_passwords_don_t_match, "Passwords don't match.")
+                                role == RegisterRole.Restaurant && businessKind == null -> error = tr(R.string.msg_please_choose_restaurant_or_grocery_shop, "Please choose Restaurant or Grocery Shop.")
+                                role == RegisterRole.Restaurant && restaurantName.isBlank() -> error = if (businessKind == "grocery") tr(R.string.msg_please_enter_your_grocery_shop_name, "Please enter your grocery shop name.") else tr(R.string.msg_please_enter_your_restaurant_name, "Please enter your restaurant name.")
+                                role == RegisterRole.Rider && vehicleNumber.isBlank() -> error = tr(R.string.msg_please_enter_your_vehicle_number, "Please enter your vehicle number.")
                                 else -> {
                                     busy = true
                                     error = null
@@ -715,8 +715,8 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                                 accountType = role.apiValue,
                                                 restaurantName = restaurantName.ifBlank { null },
                                                 restaurantAddress = restaurantAddress.ifBlank { null },
-                                                restaurantLat = restLat.trim().toDoubleOrNull(),
-                                                restaurantLng = restLng.trim().toDoubleOrNull(),
+                                                restaurantLat = restLat.asciiDigits().trim().toDoubleOrNull(),
+                                                restaurantLng = restLng.asciiDigits().trim().toDoubleOrNull(),
                                                 // FoodBuzz-managed delivery only:
                                                 // no delivery choice at registration.
                                                 deliveryMode = "platform",
@@ -741,12 +741,12 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 Spacer(Modifier.height(14.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     Text(
-                        "By creating an account you agree to our ",
+                        stringResource(R.string.msg_by_creating_an_account_you_agree_to_our),
                         fontSize = 12.5.sp,
                         color = BuzzSecondary,
                     )
                     Text(
-                        "Terms & Privacy Policy.",
+                        stringResource(R.string.msg_terms_privacy_policy),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Maroon,
@@ -756,7 +756,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Email verification is optional — you can verify later from your account settings.",
+                    stringResource(R.string.msg_email_verification_is_optional_you_can_verify_later),
                     fontSize = 12.sp,
                     color = Color(0xFF9A909D),
                     textAlign = TextAlign.Center,
@@ -789,12 +789,12 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         )
                 } else {
                     devCodeHint?.let {
-                        Text("Dev mode code: $it", fontSize = 13.sp)
+                        Text(stringResource(R.string.msg_dev_mode_code_1, it), fontSize = 13.sp)
                         Spacer(Modifier.height(10.dp))
                     }
                     AuthTextField(
                         value = resetCode,
-                        onValueChange = { resetCode = it.filter(Char::isDigit).take(6) },
+                        onValueChange = { resetCode = it.asciiDigits().filter(Char::isDigit).take(6) },
                         label = stringResource(R.string.reset_code),
                         keyboardType = KeyboardType.NumberPassword,
                     )
@@ -804,19 +804,19 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     PasswordField(label = stringResource(R.string.repeat_new), value = confirmNewPassword, onChange = { confirmNewPassword = it })
                     Spacer(Modifier.height(16.dp))
                     FoodBuzzPrimaryButton(
-                            text = "Reset Password",
+                            text = tr(R.string.msg_reset_password, "Reset Password"),
                             onClick = {
                             when {
-                                resetCode.length != 6 -> error = "Enter the 6-digit code from your email."
-                                newPassword.length < 8 -> error = "Password must be at least 8 characters."
-                                newPassword != confirmNewPassword -> error = "Passwords don't match."
+                                resetCode.length != 6 -> error = tr(R.string.msg_enter_the_6_digit_code_from_your_email, "Enter the 6-digit code from your email.")
+                                newPassword.length < 8 -> error = tr(R.string.msg_password_must_be_at_least_8_characters, "Password must be at least 8 characters.")
+                                newPassword != confirmNewPassword -> error = tr(R.string.msg_passwords_don_t_match, "Passwords don't match.")
                                 else -> {
                                     busy = true
                                     error = null
                                     scope.launch {
                                         try {
                                             ApiClient.confirmPasswordReset(email.trim(), resetCode.trim(), newPassword)
-                                            info = "Password updated — sign in with your new password."
+                                            info = tr(R.string.msg_password_updated_sign_in_with_your_new_password, "Password updated — sign in with your new password.")
                                             resetSent = false
                                             resetCode = ""
                                             newPassword = ""
@@ -837,7 +837,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         )
                 }
                 Spacer(Modifier.height(10.dp))
-                TextButton(onClick = { switchMode(AuthMode.Login) }) { Text("← Back to sign in", color = Maroon, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { switchMode(AuthMode.Login) }) { Text(stringResource(R.string.msg_back_to_sign_in), color = Maroon, fontWeight = FontWeight.Bold) }
             }
         }
         Spacer(Modifier.height(28.dp))
@@ -847,12 +847,12 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     if (showTerms) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showTerms = false },
-            title = { Text("Terms & Privacy Policy") },
+            title = { Text(stringResource(R.string.msg_terms_privacy_policy_669)) },
             text = {
-                Text("Demo terms: prices include all charges shown at checkout. bKash/Nagad payments are confirmed by TrxID verification before preparation; COD is collected on delivery. Scheduled orders are prepared at their scheduled time where possible. Your email is optional to verify — it only enables password resets by email code. We never sell your personal data.")
+                Text(stringResource(R.string.msg_demo_terms_prices_include_all_charges_shown_at_check))
             },
             confirmButton = {
-                TextButton(onClick = { showTerms = false }) { Text("Got it", color = Maroon, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { showTerms = false }) { Text(stringResource(R.string.msg_got_it), color = Maroon, fontWeight = FontWeight.Bold) }
             },
         )
     }
@@ -910,9 +910,9 @@ internal fun RegisterRoleCards(role: RegisterRole, onRole: (RegisterRole) -> Uni
                             RegisterRole.Rider -> FoodBuzzIcons.Scooter
                         }
                         val subtitle = when (option) {
-                            RegisterRole.Customer -> "Order food &\nshop easily"
-                            RegisterRole.Restaurant -> "Manage your restaurant or grocery shop."
-                            RegisterRole.Rider -> "Deliver orders\n& earn"
+                            RegisterRole.Customer -> tr(R.string.msg_order_food_nshop_easily, "Order food &\nshop easily")
+                            RegisterRole.Restaurant -> tr(R.string.msg_manage_your_restaurant_or_grocery_shop, "Manage your restaurant or grocery shop.")
+                            RegisterRole.Rider -> tr(R.string.msg_deliver_orders_n_earn, "Deliver orders\n& earn")
                         }
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             Column(

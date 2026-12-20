@@ -34,10 +34,18 @@ class FirebaseNoticeService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val title = message.notification?.title ?: message.data["title"] ?: "FoodBuzz"
         val body = message.notification?.body ?: message.data["body"] ?: ""
-        showNotification(title, body)
+        val language = if (Build.VERSION.SDK_INT < 33)
+            getSharedPreferences("foodbuzz_display", MODE_PRIVATE).getString("language", null) else null
+        val localized = language?.let {
+            val config = android.content.res.Configuration(resources.configuration)
+            config.setLocale(java.util.Locale.forLanguageTag(it))
+            createConfigurationContext(config).resources
+        } ?: resources
+        val text = noticeText(localized, message.data["type"].orEmpty(), title, body)
+        showNotification(text.first, text.second, message.data["noticeId"])
     }
 
-    private fun showNotification(title: String, body: String) {
+    private fun showNotification(title: String, body: String, noticeId: String?) {
         try {
             val manager = getSystemService(NotificationManager::class.java) ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -46,11 +54,12 @@ class FirebaseNoticeService : FirebaseMessagingService() {
                 )
             }
             val intent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("noticeId", noticeId)
             }
             val pendingIntent = PendingIntent.getActivity(
                 this,
-                0,
+                noticeId.hashCode(),
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

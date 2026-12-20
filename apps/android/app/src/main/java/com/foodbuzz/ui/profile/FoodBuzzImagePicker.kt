@@ -1,5 +1,7 @@
 package com.foodbuzz.ui.profile
 
+import com.foodbuzz.ui.tr
+import com.foodbuzz.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -40,8 +42,8 @@ import java.io.ByteArrayOutputStream
 fun FoodBuzzImagePicker(
     onImage: (bytes: ByteArray, mime: String) -> Unit,
     modifier: Modifier = Modifier,
-    galleryLabel: String = "Gallery",
-    cameraLabel: String = "Camera",
+    galleryLabel: String = tr(R.string.msg_gallery, "Gallery"),
+    cameraLabel: String = tr(R.string.msg_camera, "Camera"),
     squareCrop: Boolean = false,
 ) {
     val context = LocalContext.current

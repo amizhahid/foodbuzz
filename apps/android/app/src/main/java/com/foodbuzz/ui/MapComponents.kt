@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.R
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -166,11 +167,11 @@ fun TrackingMapView(
             .zoom(13.5)
             .build()
         riderMarker = readyMap.addMarker(
-            MarkerOptions().position(LatLng(riderLat, riderLng)).title("Rider"),
+            MarkerOptions().position(LatLng(riderLat, riderLng)).title(tr(R.string.msg_rider, "Rider")),
         )
         if (customerLat != null && customerLng != null) {
             customerMarker = readyMap.addMarker(
-                MarkerOptions().position(LatLng(customerLat, customerLng)).title("You"),
+                MarkerOptions().position(LatLng(customerLat, customerLng)).title(tr(R.string.msg_you, "You")),
             )
         }
     }
@@ -180,7 +181,7 @@ fun TrackingMapView(
         val existing = riderMarker
         if (existing == null) {
             riderMarker = activeMap.addMarker(
-                MarkerOptions().position(LatLng(riderLat, riderLng)).title("Rider"),
+                MarkerOptions().position(LatLng(riderLat, riderLng)).title(tr(R.string.msg_rider, "Rider")),
             )
             return@LaunchedEffect
         }

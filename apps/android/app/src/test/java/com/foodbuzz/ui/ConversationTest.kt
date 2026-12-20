@@ -13,6 +13,21 @@ class ConversationTest {
         ChatMessage(id, "sender", if (mine) "customer" else "admin", "hello", time, mine)
     private fun page(vararg rows: ChatMessage) = ChatFetchResult(rows.toList(), emptyList())
 
+    @Test fun reopeningChatRestoresDraftAndOriginalRetryKey() = runBlocking {
+        val drafts = Conversation.Drafts()
+        val keys = mutableListOf<String>()
+        fun reopen() = Conversation(false, false, page(), { _, _ -> page() }, { _, key, _ ->
+            keys.add(key)
+            throw IOException()
+        }, drafts = drafts)
+        reopen().apply { draft = "At the gate" }.send()
+        val next = reopen()
+        assertEquals("At the gate", next.draft)
+        next.send()
+        assertEquals(2, keys.size)
+        assertEquals(keys.first(), keys.last())
+    }
+
     @Test fun pendingMessagesUseTheSendingWorkspaceBeforeTheReceiptArrives() = runBlocking {
         for (workspace in ChatWorkspace.entries) {
             val chat = Conversation(false, false, page(), { _, _ -> page() },

@@ -90,7 +90,7 @@ fun PixabayImagePickerDialog(
         if (loadingMore) return
         val q = query.trim()
         if (q.length < 2) {
-            error = "Enter at least 2 characters to search."
+            error = tr(R.string.msg_enter_at_least_2_characters_to_search, "Enter at least 2 characters to search.")
             return
         }
         searchJob?.cancel()
@@ -207,7 +207,7 @@ internal fun PixabayPickerContent(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Find Images",
+                stringResource(R.string.msg_find_images),
                 fontSize = 19.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = BuzzInk,
@@ -224,7 +224,7 @@ internal fun PixabayPickerContent(
             }
         }
         Text(
-            "Photos from Pixabay — tap a photo to preview, then confirm. The photo is saved to your shop and credited to its photographer.",
+            stringResource(R.string.msg_photos_from_pixabay_tap_a_photo_to_preview_then_conf),
             fontSize = 12.5.sp,
             color = BuzzSecondary,
             lineHeight = 17.sp,
@@ -233,7 +233,7 @@ internal fun PixabayPickerContent(
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("Search food photos…", color = Color(0xFF9A909D)) },
+                placeholder = { Text(stringResource(R.string.msg_search_food_photos), color = Color(0xFF9A909D)) },
                 leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = Maroon, size = 18.dp) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -268,7 +268,7 @@ internal fun PixabayPickerContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "No photos found. Try another search.",
+                    stringResource(R.string.msg_no_photos_found_try_another_search),
                     fontSize = 13.5.sp,
                     color = BuzzSecondary,
                 )
@@ -336,9 +336,9 @@ internal fun PixabayPickerContent(
                             if (loadingMore) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Maroon, strokeWidth = 2.5.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Loading…", color = Maroon, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.msg_loading), color = Maroon, fontWeight = FontWeight.Bold)
                             } else {
-                                Text("Load more photos", color = Maroon, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.msg_load_more_photos), color = Maroon, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -352,9 +352,9 @@ internal fun PixabayPickerContent(
 
         Text(
             if (selected != null) {
-                "Photo by @${selected.contributor} via Pixabay · tap “Use this photo” to save it to your product."
+                tr(R.string.msg_photo_by_1_via_pixabay_tap_use_this_photo_to_save_it, "Photo by @%1\$s via Pixabay · tap “Use this photo” to save it to your product.", selected.contributor)
             } else {
-                "Photos via Pixabay · pixabay.com — credited on selection."
+                tr(R.string.msg_photos_via_pixabay_pixabay_com_credited_on_selection, "Photos via Pixabay · pixabay.com — credited on selection.")
             },
             fontSize = 11.5.sp,
             color = Color(0xFF9A909D),
@@ -388,11 +388,11 @@ internal fun PixabayPickerContent(
                 if (confirming) {
                     CircularProgressIndicator(modifier = Modifier.size(17.dp), color = Color.White, strokeWidth = 2.5.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Saving photo…", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.msg_saving_photo), fontWeight = FontWeight.Bold)
                 } else {
                     FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 17.dp)
                     Spacer(Modifier.width(7.dp))
-                    Text("Use this photo", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.msg_use_this_photo), fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -1,5 +1,6 @@
 package com.foodbuzz
 
+import com.foodbuzz.ui.tr
 import androidx.compose.ui.res.stringResource
 import com.foodbuzz.R
 import com.foodbuzz.ui.Maroon
@@ -189,6 +190,11 @@ internal enum class Workspace { Picker, Customer, Rider, Partner, Admin }
 private fun formatTakaPublic(poisha: Int): String = com.foodbuzz.ui.formatTaka(poisha)
 
 class MainActivity : ComponentActivity() {
+    private var pushId by mutableStateOf<String?>(null)
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        pushId = intent.getStringExtra("noticeId")
+    }
     override fun attachBaseContext(newBase: Context) {
         // Android 13+ manages the app locale, including changes from Settings.
         val language = if (android.os.Build.VERSION.SDK_INT < 33)
@@ -204,6 +210,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.foodbuzz.ui.displayResources = resources
+        if (savedInstanceState == null) pushId = intent.getStringExtra("noticeId")
         // Edge-to-edge, globally: burgundy status-bar scrim with white icons
         // (all screens start with burgundy/plum headers) and a transparent
         // navigation bar with light gesture icons. Content avoids the bars
@@ -248,7 +256,7 @@ class MainActivity : ComponentActivity() {
                                 email = refreshed.email.ifBlank { previous?.email.orEmpty() },
                                 role = refreshed.role.ifBlank { previous?.role.orEmpty() },
                             )
-                            sessionStore.save(merged)
+                            if (previous != null) sessionStore.save(merged)
                         }
                         true
                     }
@@ -256,6 +264,9 @@ class MainActivity : ComponentActivity() {
                     val scope = rememberCoroutineScope()
                     fun logout() {
                         scope.launch {
+                            PushRegistrar.storedToken(applicationContext)?.let {
+                                runCatching { ApiClient.unregisterDevice(it) }
+                            }
                             runCatching { ApiClient.logout() }
                             sessionStore.clear()
                             com.foodbuzz.data.DeliveryLocationStore.resetForAccountChange()
@@ -284,8 +295,13 @@ class MainActivity : ComponentActivity() {
                     }
 
                     // Register the FCM token once signed in (no-op unless Firebase is configured).
+                    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
                     LaunchedEffect(session) {
-                        if (session != null) {
+                        if (session != null && PushRegistrar.initIfEnabled(applicationContext)) {
+                            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
                             PushRegistrar.registerCurrentToken(this@MainActivity.applicationContext)
                         }
                     }
@@ -298,10 +314,14 @@ class MainActivity : ComponentActivity() {
                             session = loggedIn
                         }
                     } else {
-                        UnifiedShell(
-                            session = currentSession,
-                            onLogout = { logout() },
-                        )
+                        val requests = remember(currentSession.email) {
+                            com.foodbuzz.ui.PendingRequests(applicationContext, currentSession.email)
+                        }
+                        androidx.compose.runtime.CompositionLocalProvider(com.foodbuzz.ui.LocalRequests provides requests) {
+                            com.foodbuzz.ui.InboxHost(pushId, { pushId = null }) { notice, consumed ->
+                                UnifiedShell(currentSession, notice, consumed) { logout() }
+                            }
+                        }
                     }
                 }
             }
@@ -324,7 +344,7 @@ private val Modifier.hiddenPreserved: Modifier
     }.alpha(0f).semantics { invisibleToUser() }
 
 @Composable
-private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
+private fun UnifiedShell(session: Session, notice: org.json.JSONObject?, consumed: () -> Unit, onLogout: () -> Unit) {
     // Pure customer sessions (role known synchronously from login) land in
     // Customer immediately — capability probes still run in the background
     // and light up workspace switching when they resolve. Other roles keep
@@ -336,6 +356,32 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
     var hasPartner by remember { mutableStateOf(false) }
     var isAdmin by remember { mutableStateOf(session.role == "admin") }
     var probing by remember { mutableStateOf(session.role != "customer") }
+    var destination by remember { mutableStateOf<CustomerScreen?>(null) }
+    var chatNotice by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    LaunchedEffect(notice, probing) {
+        if (notice == null || probing) return@LaunchedEffect
+        val id = notice.optString("orderId").takeUnless { it.isBlank() || it == "null" }
+        when (notice.optString("kind")) {
+            "chat_message" -> if (id != null) chatNotice = notice
+            "funding_approved", "funding_rejected" -> {
+                workspace = Workspace.Customer
+                destination = CustomerScreen.Wallet
+            }
+            "order_status", "rider_assigned", "payment_verified", "payment_rejected", "refund_completed", "order_cancelled" -> if (id != null) {
+                workspace = Workspace.Customer
+                destination = CustomerScreen.OrderDetail(id)
+            }
+            "assignment_offer", "assignment_cancelled", "rider_reassigned", "delivery_assigned" -> if (hasRider) workspace = Workspace.Rider
+            "order_placed", "partner_cancelled", "order_reminder", "order_manual_reminder" -> if (hasPartner) workspace = Workspace.Partner
+            else -> if (isAdmin) workspace = Workspace.Admin
+        }
+        consumed()
+    }
+    chatNotice?.let { row ->
+        val sender = com.foodbuzz.ui.ChatWorkspace.entries.firstOrNull { it.role == row.optString("workspace") }
+        if (sender != null) com.foodbuzz.ui.OrderChatDialog(sender, row.getString("orderId"),
+            row.getString("orderCode"), { chatNotice = null })
+    }
 
     LaunchedEffect(session.email) {
         // Background role refresh for the picker (admin flag) — never gates
@@ -379,6 +425,8 @@ private fun UnifiedShell(session: Session, onLogout: () -> Unit) {
     fun WorkspaceContent(ws: Workspace, active: Boolean) {
         when (ws) {
             Workspace.Customer -> CustomerShell(
+                destination = destination,
+                consumed = { destination = null },
                 email = session.email,
                 accountRole = session.role,
                 onLogout = onLogout,
@@ -496,7 +544,7 @@ internal fun WorkspacePicker(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
                         painter = painterResource(R.drawable.logo_cloche),
-                        contentDescription = "FoodBuzz logo",
+                        contentDescription = tr(R.string.msg_foodbuzz_logo, "FoodBuzz logo"),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                         modifier = Modifier.height(50.dp).width(74.dp),
                     )
@@ -504,14 +552,14 @@ internal fun WorkspacePicker(
                     Column {
                         Text(
                             text = androidx.compose.ui.text.buildAnnotatedString {
-                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append("Food") }
+                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append(tr(R.string.msg_food, "Food")) }
                                 withStyle(SpanStyle(color = Color(0xFFF97316), fontStyle = FontStyle.Italic)) { append("Buzz") }
                             },
                             fontSize = 26.sp,
                             fontWeight = FontWeight.ExtraBold,
                         )
                         Text(
-                            "Your Food Delivery Platform",
+                            tr(R.string.msg_your_food_delivery_platform, "Your Food Delivery Platform"),
                             fontSize = 13.5.sp,
                             color = Color.White.copy(alpha = 0.82f),
                         )
@@ -538,7 +586,7 @@ internal fun WorkspacePicker(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text("Signed in", fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f))
+                        Text(tr(R.string.msg_signed_in, "Signed in"), fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f))
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -558,7 +606,7 @@ internal fun WorkspacePicker(
             ) {
                 Text(
                     text = androidx.compose.ui.text.buildAnnotatedString {
-                        append("Choose your ")
+                        append(tr(R.string.msg_choose_your, "Choose your "))
                         withStyle(SpanStyle(color = Color(0xFFF97316))) { append("workspace") }
                     },
                     fontSize = 25.sp,
@@ -567,7 +615,7 @@ internal fun WorkspacePicker(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "Select how you want to use FoodBuzz",
+                    tr(R.string.msg_select_how_you_want_to_use_foodbuzz, "Select how you want to use FoodBuzz"),
                     fontSize = 14.sp,
                     color = Color(0xFF756B78),
                 )
@@ -590,7 +638,7 @@ internal fun WorkspacePicker(
                             BrandLoader()
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                "Checking your services…",
+                                tr(R.string.msg_checking_your_services, "Checking your services…"),
                                 fontSize = 13.5.sp,
                                 color = Color(0xFF756B78),
                             )
@@ -604,8 +652,8 @@ internal fun WorkspacePicker(
                         accent = Color(0xFFFFE0B8),
                         illustrationRes = FoodBuzzIcons.Bag,
                         badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
-                        title = "Order Food",
-                        subtitle = "Browse restaurants, add to cart and track your order live.",
+                        title = tr(R.string.msg_order_food, "Order Food"),
+                        subtitle = tr(R.string.msg_browse_restaurants_add_to_cart_and_track_your_order, "Browse restaurants, add to cart and track your order live."),
                         onClick = { onOpen(Workspace.Customer) },
                     )
                     // Rider Panel: registered riders only (backend probe).
@@ -620,8 +668,8 @@ internal fun WorkspacePicker(
                             accent = Color(0xFFDDD2F7),
                             illustrationRes = FoodBuzzIcons.Scooter,
                             badgeRes = FoodBuzzIcons.Pin, badgeTint = Maroon,
-                            title = "Rider Panel",
-                            subtitle = "Assigned deliveries, navigation and track your earnings.",
+                            title = tr(R.string.msg_rider_panel, "Rider Panel"),
+                            subtitle = tr(R.string.msg_assigned_deliveries_navigation_and_track_your_earnin, "Assigned deliveries, navigation and track your earnings."),
                             onClick = { onOpen(Workspace.Rider) },
                         )
                     }
@@ -637,9 +685,9 @@ internal fun WorkspacePicker(
                             accent = Color(0xFFFFECBB),
                             illustrationRes = FoodBuzzIcons.Store,
                             badgeRes = FoodBuzzIcons.Star, badgeTint = BrandGold,
-                            title = "Business Partner",
-                            subtitle = "Restaurant / Grocery Shop",
-                            description = "Manage your restaurant or grocery shop, products, orders and earnings.",
+                            title = tr(R.string.msg_business_partner, "Business Partner"),
+                            subtitle = tr(R.string.msg_restaurant_grocery_shop, "Restaurant / Grocery Shop"),
+                            description = tr(R.string.msg_manage_your_restaurant_or_grocery_shop_products_orde, "Manage your restaurant or grocery shop, products, orders and earnings."),
                             onClick = { onOpen(Workspace.Partner) },
                         )
                     }
@@ -652,8 +700,8 @@ internal fun WorkspacePicker(
                             accent = Color(0xFFCBE2FC),
                             illustrationRes = FoodBuzzIcons.Chart,
                             badgeRes = FoodBuzzIcons.Gear, badgeTint = Maroon,
-                            title = "Admin",
-                            subtitle = "Payment verification, dispatch, riders and restaurants.",
+                            title = tr(R.string.msg_admin, "Admin"),
+                            subtitle = tr(R.string.msg_payment_verification_dispatch_riders_and_restaurants, "Payment verification, dispatch, riders and restaurants."),
                             onClick = { onOpen(Workspace.Admin) },
                         )
                     }
@@ -754,6 +802,8 @@ private fun WorkspaceChoiceCard(
 
 @Composable
 private fun CustomerShell(
+    destination: CustomerScreen?,
+    consumed: () -> Unit,
     email: String,
     accountRole: String,
     onLogout: () -> Unit,
@@ -761,6 +811,12 @@ private fun CustomerShell(
     isActive: Boolean = true,
 ) {
     var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
+    LaunchedEffect(destination) {
+        if (destination != null) {
+            screen = destination
+            consumed()
+        }
+    }
     // Back stack derived from forward `screen` changes (see
     // customerBackStackAfter). System Back pops it; in-app back arrows keep
     // their existing callbacks (they assign `screen`, which re-derives).
@@ -798,16 +854,16 @@ private fun CustomerShell(
             addQty = { menuItemId, delta, key -> ApiClient.addToCart(menuItemId, delta, null, emptyList(), key) },
             onConfirmed = { server -> confirmedCart = server },
             onError = { e ->
-                cartOpError = if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart"
+                cartOpError = if (e is ApiException) friendlyError(e.code) else e.message ?: tr(R.string.msg_couldn_t_update_cart, "Couldn't update cart")
                 reconcileNow()
             },
             onAddError = { _, _, e ->
                 cartOpError = if (e is ApiException && e.code == "cart_has_other_restaurant") {
-                    "Your cart has items from another restaurant. Start a new cart to add this item."
+                    tr(R.string.msg_your_cart_has_items_from_another_restaurant_start_a, "Your cart has items from another restaurant. Start a new cart to add this item.")
                 } else if (e is ApiException) {
                     friendlyError(e.code)
                 } else {
-                    e.message ?: "Couldn't add item"
+                    e.message ?: tr(R.string.msg_couldn_t_add_item, "Couldn't add item")
                 }
                 reconcileNow()
             },
@@ -1059,6 +1115,7 @@ private fun CustomerShell(
             isActive = active,
         )
         is CustomerScreen.Wallet -> com.foodbuzz.ui.WalletScreen(
+            canFund = accountRole == "customer",
             onBack = { screen = CustomerScreen.Account },
             onOpenLoyalty = { screen = CustomerScreen.Rewards },
             onOpenPro = { screen = CustomerScreen.Pro },
@@ -1137,24 +1194,24 @@ private fun CustomerShell(
         }
         val coupon = activePromo
         val savingsText = when (coupon.type) {
-            "free_delivery" -> "Free Delivery"
-            "percent" -> coupon.maxDiscountPoisha?.let { "Tk. ${it / 100}" } ?: "${coupon.value}% OFF"
-            else -> if (coupon.value % 100 == 0) "Tk. ${coupon.value / 100}" else formatTakaPublic(coupon.value)
+            "free_delivery" -> tr(R.string.msg_free_delivery, "Free Delivery")
+            "percent" -> coupon.maxDiscountPoisha?.let { tr(R.string.msg_tk_1, "Tk. %1\$s", it / 100) } ?: tr(R.string.msg_1_off, "%1\$s%% OFF", coupon.value)
+            else -> if (coupon.value % 100 == 0) tr(R.string.msg_tk_1, "Tk. %1\$s", coupon.value / 100) else formatTakaPublic(coupon.value)
         }
         val ticketRightTop = when (coupon.type) {
-            "percent" -> "${coupon.value}% OFF"
-            "free_delivery" -> "FREE"
-            else -> "${formatTakaPublic(coupon.value)} OFF"
+            "percent" -> tr(R.string.msg_1_off, "%1\$s%% OFF", coupon.value)
+            "free_delivery" -> tr(R.string.msg_free, "FREE")
+            else -> tr(R.string.msg_1_off_42, "%1\$s OFF", formatTakaPublic(coupon.value))
         }
         val ticketRightBottom = when (coupon.type) {
-            "percent" -> coupon.maxDiscountPoisha?.let { "up to ${formatTakaPublic(it)}" }
-            "free_delivery" -> "DELIVERY"
+            "percent" -> coupon.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1, "up to %1\$s", formatTakaPublic(it)) }
+            "free_delivery" -> tr(R.string.msg_delivery, "DELIVERY")
             else -> null
         }
         val saveFact = when (coupon.type) {
-            "free_delivery" -> "Free delivery included"
-            "percent" -> coupon.maxDiscountPoisha?.let { "Save up to ${formatTakaPublic(it)}" } ?: "Save ${coupon.value}%"
-            else -> "Save ${formatTakaPublic(coupon.value)}"
+            "free_delivery" -> tr(R.string.msg_free_delivery_included, "Free delivery included")
+            "percent" -> coupon.maxDiscountPoisha?.let { tr(R.string.msg_save_up_to_1, "Save up to %1\$s", formatTakaPublic(it)) } ?: tr(R.string.msg_save_1, "Save %1\$s%%", coupon.value)
+            else -> tr(R.string.msg_save_1_295, "Save %1\$s", formatTakaPublic(coupon.value))
         }
         Dialog(
             onDismissRequest = { showPromo = false },
@@ -1184,7 +1241,7 @@ private fun CustomerShell(
                             FoodBuzzIcon(FoodBuzzIcons.Biryani, tint = BrandGold, size = 84.dp, modifier = Modifier.align(Alignment.Center))
                             AsyncImage(
                                 model = "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/38/Dum_Biryani_Plate.jpg/960px-Dum_Biryani_Plate.jpg",
-                                contentDescription = "Special offer food",
+                                contentDescription = tr(R.string.msg_special_offer_food, "Special offer food"),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -1204,7 +1261,7 @@ private fun CustomerShell(
                                 .clip(CircleShape)
                                 .background(Color.White)
                                 .clickable { showPromo = false }
-                                .semantics { contentDescription = "Close offer" },
+                                .semantics { contentDescription = tr(R.string.msg_close_offer, "Close offer") },
                             contentAlignment = Alignment.Center,
                         ) {
                             FoodBuzzIcon(FoodBuzzIcons.Close, tint = Maroon, size = 17.dp)
@@ -1235,7 +1292,7 @@ private fun CustomerShell(
                             FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Color(0xFF390014), size = 20.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Special Offer for You!",
+                                tr(R.string.msg_special_offer_for_you, "Special Offer for You!"),
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
@@ -1249,7 +1306,7 @@ private fun CustomerShell(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            "Hurry! Save up to",
+                            tr(R.string.msg_hurry_save_up_to, "Hurry! Save up to"),
                             fontSize = 26.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
@@ -1271,7 +1328,7 @@ private fun CustomerShell(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Order and enjoy your perks now. Use code ${coupon.code} in your cart:",
+                            tr(R.string.msg_order_and_enjoy_your_perks_now_use_code_1_in_your_ca, "Order and enjoy your perks now. Use code %1\$s in your cart:", coupon.code),
                             fontSize = 14.5.sp,
                             color = Color(0xFF4A4450),
                             textAlign = TextAlign.Center,
@@ -1290,14 +1347,14 @@ private fun CustomerShell(
                                         clipboard.setText(AnnotatedString(coupon.code))
                                         copied = true
                                     }
-                                    .semantics { contentDescription = "Copy coupon code ${coupon.code}" },
+                                    .semantics { contentDescription = tr(R.string.msg_copy_coupon_code_1, "Copy coupon code %1\$s", coupon.code) },
                             ) {
                                 Box(
                                     modifier = Modifier.weight(1.15f).fillMaxHeight().background(MaroonGradient),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        if (copied) "✓ Copied!" else coupon.code,
+                                        if (copied) tr(R.string.msg_copied, "✓ Copied!") else coupon.code,
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color.White,
@@ -1341,7 +1398,7 @@ private fun CustomerShell(
                             )
                         }
                         Text(
-                            if (copied) "✓ Code copied — paste it in your cart" else "⧉ Tap the ticket to copy the code",
+                            if (copied) tr(R.string.msg_code_copied_paste_it_in_your_cart, "✓ Code copied — paste it in your cart") else tr(R.string.msg_tap_the_ticket_to_copy_the_code, "⧉ Tap the ticket to copy the code"),
                             fontSize = 12.5.sp,
                             fontWeight = if (copied) FontWeight.Bold else FontWeight.Normal,
                             color = if (copied) Color(0xFF15803D) else Color(0xFF9A909D),
@@ -1356,7 +1413,7 @@ private fun CustomerShell(
                             FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Maroon, size = 17.dp)
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (coupon.minOrderPoisha > 0) "On orders over ${formatTakaPublic(coupon.minOrderPoisha)}" else "On all orders",
+                                if (coupon.minOrderPoisha > 0) tr(R.string.msg_on_orders_over_1, "On orders over %1\$s", formatTakaPublic(coupon.minOrderPoisha)) else tr(R.string.msg_on_all_orders, "On all orders"),
                                 fontSize = 13.5.sp,
                                 color = Color(0xFF4A4450),
                             )
@@ -1379,7 +1436,7 @@ private fun CustomerShell(
                                     .clickable { showPromo = false },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text("Maybe later", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF780020))
+                                Text(tr(R.string.msg_maybe_later, "Maybe later"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF780020))
                             }
                             Box(
                                 modifier = Modifier
@@ -1396,7 +1453,7 @@ private fun CustomerShell(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color(0xFF390014), size = 20.dp)
                                     Spacer(Modifier.width(7.dp))
-                                    Text("Order now", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
+                                    Text(tr(R.string.msg_order_now, "Order now"), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF390014))
                                 }
                             }
                         }

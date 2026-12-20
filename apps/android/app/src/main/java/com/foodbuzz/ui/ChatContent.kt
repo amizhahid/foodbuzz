@@ -37,8 +37,10 @@ import kotlinx.coroutines.launch
 private val cream = CreamBg
 private val ink = BuzzInk
 private val muted = BuzzSecondary
-private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
-private val clockFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+private val dayFormat get() = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", displayLocale).withDecimalStyle(java.time.format.DecimalStyle.of(displayLocale))
+private val clockFormat get() = DateTimeFormatter.ofPattern(
+    if (displayLocale.language == "bn") "HH:mm" else "h:mm a", displayLocale
+).withDecimalStyle(java.time.format.DecimalStyle.of(displayLocale))
 private fun ChatMessage.localTime() = Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault())
 
 @Composable
@@ -83,8 +85,8 @@ internal fun OrderChatContent(
     var details by remember { mutableStateOf(false) }
     if (details) BuzzDialog(
         onDismissRequest = { details = false },
-        title = { Text("Chat · $orderCode") },
-        text = { Text(note ?: "Messages are visible to the participants in this conversation.") },
+        title = { Text(stringResource(R.string.msg_chat_1, orderCode)) },
+        text = { Text(note ?: tr(R.string.msg_messages_are_visible_to_the_participants_in_this_con, "Messages are visible to the participants in this conversation.")) },
         confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(R.string.close)) } },
     )
     // Reserve the bottom bar FIRST, even with a multiline draft or a small
@@ -100,8 +102,8 @@ internal fun OrderChatContent(
             } else {
                 Column(Modifier.background(Color.White)) {
                     if (vendors.isNotEmpty()) Text(
-                        if (target == null) "To: Delivery · Customer, rider & support"
-                        else "To: ${target.restaurantName ?: "Shop"} · Customer, rider & support can see this",
+                        if (target == null) tr(R.string.msg_to_delivery_customer_rider_support, "To: Delivery · Customer, rider & support")
+                        else tr(R.string.msg_to_1_customer_rider_support_can_see_this, "To: %1\$s · Customer, rider & support can see this", target.restaurantName ?: tr(R.string.msg_shop, "Shop")),
                         Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp),
                         fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = Maroon,
                     )
@@ -114,10 +116,10 @@ internal fun OrderChatContent(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             FoodBuzzAppHeader(
-                title = "Chat", titleIcon = FoodBuzzIcons.Chat, subtitle = orderCode, onBack = onBack,
+                title = tr(R.string.msg_chat, "Chat"), titleIcon = FoodBuzzIcons.Chat, subtitle = orderCode, onBack = onBack,
                 titleAction = {
                     IconButton(onClick = { details = true }) {
-                        FoodBuzzIcon(FoodBuzzIcons.Info, "Conversation details", tint = Color.White, size = 21.dp)
+                        FoodBuzzIcon(FoodBuzzIcons.Info, tr(R.string.msg_conversation_details, "Conversation details"), tint = Color.White, size = 21.dp)
                     }
                 },
             )
@@ -131,17 +133,17 @@ internal fun OrderChatContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     item {
-                        Recipient(tabLabel(null, "Delivery updates"), selectedVendorOrderId == null, !sending) { onSelectVendor(null) }
+                        Recipient(tabLabel(null, tr(R.string.msg_delivery_updates, "Delivery updates")), selectedVendorOrderId == null, !sending) { onSelectVendor(null) }
                     }
                     items(vendors, key = { it.vendorOrderId }) { vendor ->
-                        Recipient(tabLabel(vendor.vendorOrderId, vendor.restaurantName ?: "Shop ${vendor.vendorOrderId.takeLast(4)}"),
+                        Recipient(tabLabel(vendor.vendorOrderId, vendor.restaurantName ?: tr(R.string.msg_shop_1, "Shop %1\$s", vendor.vendorOrderId.takeLast(4))),
                             selectedVendorOrderId == vendor.vendorOrderId, !sending) { onSelectVendor(vendor.vendorOrderId) }
                     }
                 }
             }
             if (error != null && messages.isNotEmpty()) {
                 Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Couldn't refresh messages", Modifier.weight(1f), color = Maroon, fontSize = 13.sp)
+                    Text(stringResource(R.string.msg_couldn_t_refresh_messages), Modifier.weight(1f), color = Maroon, fontSize = 13.sp)
                     TextButton(onClick = onRetry) { Text(stringResource(R.string.retry), color = Maroon) }
                 }
             }
@@ -157,7 +159,7 @@ internal fun OrderChatContent(
                         verticalArrangement = Arrangement.spacedBy(Buzz.gap),
                     ) {
                         BrandIllustration(FoodBuzzIcons.Chat)
-                        Text(if (error == null) stringResource(R.string.chat_empty) else "Couldn't load this conversation",
+                        Text(if (error == null) stringResource(R.string.chat_empty) else tr(R.string.msg_couldn_t_load_this_conversation, "Couldn't load this conversation"),
                             fontWeight = FontWeight.Bold, color = ink)
                         Text(error ?: stringResource(R.string.chat_hint), color = muted, fontSize = 14.sp)
                         if (error != null) TextButton(onClick = onRetry) { Text(stringResource(R.string.retry), color = Maroon) }
@@ -242,7 +244,7 @@ private fun MessageList(
                     }
                     val pending = message == optimistic
                     Bubble(message, workspace, if (pending) {
-                        if (sending) "Sending…" else "Unconfirmed · Retry with Send"
+                        if (sending) tr(R.string.msg_sending, "Sending…") else tr(R.string.msg_unconfirmed_retry_with_send, "Unconfirmed · Retry with Send")
                     } else clockFormat.format(time), !pending)
                     if (pending && sendError != null) {
                         Text(sendError, Modifier.align(if (message.customerSide) Alignment.End else Alignment.Start), color = Maroon, fontSize = 12.sp)
@@ -255,7 +257,7 @@ private fun MessageList(
             FilledIconButton(
                 onClick = { scope.launch { list.scrollToItem(0) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                    .semantics { contentDescription = "Jump to newest message" },
+                    .semantics { contentDescription = tr(R.string.msg_jump_to_newest_message, "Jump to newest message") },
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = Maroon),
             ) { Text("↓", color = Color.White, fontSize = 22.sp) }
         }
@@ -274,7 +276,7 @@ private fun Bubble(message: ChatMessage, workspace: ChatWorkspace, caption: Stri
     val name = when (message.senderRole) {
         "customer" -> stringResource(R.string.chat_customer)
         "rider" -> stringResource(R.string.chat_rider)
-        "admin" -> "FoodBuzz Support"
+        "admin" -> tr(R.string.msg_foodbuzz_support, "FoodBuzz Support")
         "restaurant", "grocery" -> message.vendorName?.takeIf { it.isNotBlank() }
             ?: stringResource(if (message.senderRole == "grocery") R.string.shop else R.string.chat_store)
         else -> stringResource(R.string.chat_participant)
@@ -309,7 +311,7 @@ private fun Bubble(message: ChatMessage, workspace: ChatWorkspace, caption: Stri
                     Text(caption, color = tint, fontSize = 11.sp, lineHeight = 15.sp)
                     if (mine && confirmed) {
                         Spacer(Modifier.width(4.dp))
-                        FoodBuzzIcon(FoodBuzzIcons.Check, "Sent", tint = tint, size = 14.dp)
+                        FoodBuzzIcon(FoodBuzzIcons.Check, tr(R.string.msg_sent, "Sent"), tint = tint, size = 14.dp)
                     }
                 }
             }

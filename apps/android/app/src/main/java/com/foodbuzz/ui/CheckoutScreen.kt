@@ -158,6 +158,7 @@ fun CheckoutScreen(
     // One submission guard per checkout composition: synchronous
     // re-entry protection + one idempotency key retained across retries
     // (see CheckoutSubmissionGuard). New composition = fresh checkout.
+    val requests = LocalRequests.current
     val checkoutGuard = remember { CheckoutSubmissionGuard() }
     var showAmbiguousCartEmpty by remember { mutableStateOf(false) }
     // While a checkout is actively processing, swallow back navigation
@@ -179,8 +180,8 @@ fun CheckoutScreen(
         val created = ApiClient.createAddress(
             text,
             area.ifBlank { null },
-            latText.trim().toDoubleOrNull(),
-            lngText.trim().toDoubleOrNull(),
+            latText.asciiDigits().trim().toDoubleOrNull(),
+            lngText.asciiDigits().trim().toDoubleOrNull(),
         )
         addresses = ApiClient.fetchAddresses()
         selectedAddressId = created.id
@@ -189,11 +190,11 @@ fun CheckoutScreen(
     }
 
     fun refreshQuote() {
-        val lat = if (useNewAddress) latText.trim().toDoubleOrNull() else null
-        val lng = if (useNewAddress) lngText.trim().toDoubleOrNull() else null
+        val lat = if (useNewAddress) latText.asciiDigits().trim().toDoubleOrNull() else null
+        val lng = if (useNewAddress) lngText.asciiDigits().trim().toDoubleOrNull() else null
         if (!useNewAddress && selectedAddressId == null) return
         if (useNewAddress && (lat == null || lng == null)) {
-            quoteError = "Enter coordinates (or use my location) to see the delivery fee."
+            quoteError = tr(R.string.msg_enter_coordinates_or_use_my_location_to_see_the_deli, "Enter coordinates (or use my location) to see the delivery fee.")
             quote = null
             return
         }
@@ -213,7 +214,7 @@ fun CheckoutScreen(
                 quoteError = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 quote = null
-                quoteError = e.message ?: "Couldn't calculate delivery"
+                quoteError = e.message ?: tr(R.string.msg_couldn_t_calculate_delivery, "Couldn't calculate delivery")
             }
         }
     }
@@ -228,10 +229,10 @@ fun CheckoutScreen(
             runCatching { manager?.getLastKnownLocation(provider) }.getOrNull()
         }.maxByOrNull { it.time }
         if (best == null) {
-            error = "Couldn't get your location. Turn on GPS, or type coordinates (e.g. Chandpur: 23.2392, 90.6807)."
+            error = tr(R.string.msg_couldn_t_get_your_location_turn_on_gps_or_type_coord, "Couldn't get your location. Turn on GPS, or type coordinates (e.g. Chandpur: 23.2392, 90.6807).")
         } else {
-            latText = "%.6f".format(best.latitude)
-            lngText = "%.6f".format(best.longitude)
+            latText = "%.6f".format(java.util.Locale.ROOT, best.latitude)
+            lngText = "%.6f".format(java.util.Locale.ROOT, best.longitude)
             error = null
         }
     }
@@ -242,7 +243,7 @@ fun CheckoutScreen(
         if (granted) {
             fillFromDeviceLocation()
         } else {
-            error = "Location permission denied. Enter coordinates manually."
+            error = tr(R.string.msg_location_permission_denied_enter_coordinates_manuall_367, "Location permission denied. Enter coordinates manually.")
         }
     }
 
@@ -291,15 +292,15 @@ fun CheckoutScreen(
     }
 
     fun placeOrder() {
-        val lat = latText.trim().toDoubleOrNull()
-        val lng = lngText.trim().toDoubleOrNull()
+        val lat = latText.asciiDigits().trim().toDoubleOrNull()
+        val lng = lngText.asciiDigits().trim().toDoubleOrNull()
         when {
-            phone.isBlank() -> error = "Enter your phone number — the rider needs to call you."
-            useNewAddress && newAddressText.isBlank() -> error = "Enter your delivery address."
-            useNewAddress && (lat == null || lng == null) -> error = "Set the location pin (coordinates) for this address."
-            !useNewAddress && selectedAddressId == null -> error = "Choose a saved address or add a new one."
+            phone.isBlank() -> error = tr(R.string.msg_enter_your_phone_number_the_rider_needs_to_call_you, "Enter your phone number — the rider needs to call you.")
+            useNewAddress && newAddressText.isBlank() -> error = tr(R.string.msg_enter_your_delivery_address, "Enter your delivery address.")
+            useNewAddress && (lat == null || lng == null) -> error = tr(R.string.msg_set_the_location_pin_coordinates_for_this_address, "Set the location pin (coordinates) for this address.")
+            !useNewAddress && selectedAddressId == null -> error = tr(R.string.msg_choose_a_saved_address_or_add_a_new_one, "Choose a saved address or add a new one.")
             paymentMethod == "wallet" && (walletAvailable == null || walletAvailable!! < (quote?.totalPoisha ?: Int.MAX_VALUE)) ->
-                error = "Insufficient wallet balance for this order. Choose another payment method."
+                error = tr(R.string.msg_insufficient_wallet_balance_for_this_order_choose_an, "Insufficient wallet balance for this order. Choose another payment method.")
             else -> {
                 // Synchronous guard: set before any coroutine launches, so
                 // rapid repeated taps (even within one frame, before the
@@ -310,9 +311,13 @@ fun CheckoutScreen(
                 busy = true
                 error = null
                 showAmbiguousCartEmpty = false
+                // Cart row ids distinguish an intentional reorder from a lost response.
+                val intent = "checkout:${cart?.items?.sortedBy { it.id }?.map { it.id to it.qty }}"
                 scope.launch {
+                    var retryKey = ""
                     try {
                         val addressId = saveNewAddressIfNeeded() ?: selectedAddressId
+                        retryKey = requests.begin(intent, checkoutGuard.idempotencyKey)
                         val order = ApiClient.placeOrderWithKey(
                             paymentMethod = paymentMethod,
                             customerPhone = phone.trim(),
@@ -321,10 +326,11 @@ fun CheckoutScreen(
                             lat = null,
                             lng = null,
                             instructions = instructions.ifBlank { null },
-                            idempotencyKey = checkoutGuard.idempotencyKey,
+                            idempotencyKey = retryKey,
                             scheduledAt = scheduledAtMs,
                             membershipVoucherCode = appliedVoucherCode,
                         )
+                        requests.finish(intent, retryKey)
                         checkoutGuard.onSuccess()
                         onOrderPlaced(order.id)
                     } catch (e: ApiException) {
@@ -334,6 +340,7 @@ fun CheckoutScreen(
                         // attempt likely consumed the cart — surface the
                         // ambiguous-order guidance instead of a plain error.
                         if (e.code == "wallet_reservation_expired") {
+                            requests.finish(intent, retryKey)
                             checkoutGuard.onWalletReservationExpired()
                         } else {
                             checkoutGuard.onDefinitiveFailure()
@@ -349,7 +356,7 @@ fun CheckoutScreen(
                         // may already exist server-side. Keep the same key
                         // for the retry; mark ambiguity for cart_empty.
                         checkoutGuard.onAmbiguousFailure()
-                        error = e.message ?: "Couldn't place order. Check your connection and try again."
+                        error = e.message ?: tr(R.string.msg_couldn_t_place_order_check_your_connection_and_try_a, "Couldn't place order. Check your connection and try again.")
                     } finally {
                         busy = false
                         // Cancellation mid-flight (scope torn down) leaves
@@ -391,14 +398,14 @@ fun CheckoutScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        "Your order may already have been placed",
+                        stringResource(R.string.msg_your_order_may_already_have_been_placed),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaroonDark,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "We lost contact while placing your order, and your cart is now empty — that usually means the order went through. Please check your orders before trying again so you don't order twice.",
+                        stringResource(R.string.msg_we_lost_contact_while_placing_your_order_and_your_ca),
                         fontSize = 13.sp,
                         color = Color(0xFF6B6159),
                     )
@@ -465,14 +472,14 @@ fun CheckoutScreen(
                 OutlinedTextField(
                     value = latText,
                     onValueChange = { latText = it },
-                    label = { Text("Latitude") },
+                    label = { Text(stringResource(R.string.msg_latitude)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f).bringFocusedIntoView(),
                 )
                 OutlinedTextField(
                     value = lngText,
                     onValueChange = { lngText = it },
-                    label = { Text("Longitude") },
+                    label = { Text(stringResource(R.string.msg_longitude)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f).bringFocusedIntoView(),
                 )
@@ -482,11 +489,11 @@ fun CheckoutScreen(
             Spacer(Modifier.height(8.dp))
             Text(stringResource(R.string.pin), fontWeight = FontWeight.Bold)
             MapPinPicker(
-                initialLat = latText.trim().toDoubleOrNull() ?: 23.239157,
-                initialLng = lngText.trim().toDoubleOrNull() ?: 90.680671,
+                initialLat = latText.asciiDigits().trim().toDoubleOrNull() ?: 23.239157,
+                initialLng = lngText.asciiDigits().trim().toDoubleOrNull() ?: 90.680671,
                 onPinSelected = { lat, lng ->
-                    latText = "%.6f".format(lat)
-                    lngText = "%.6f".format(lng)
+                    latText = "%.6f".format(java.util.Locale.ROOT, lat)
+                    lngText = "%.6f".format(java.util.Locale.ROOT, lng)
                     error = null
                 },
             )
@@ -497,7 +504,7 @@ fun CheckoutScreen(
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = phone,
-            onValueChange = { phone = it },
+            onValueChange = { phone = it.asciiDigits() },
             label = { Text(stringResource(R.string.rider_phone)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
@@ -521,10 +528,10 @@ fun CheckoutScreen(
             if (timeInMillis <= nowMs) add(java.util.Calendar.DAY_OF_YEAR, 1)
         }.timeInMillis
         val scheduleOptions: List<Pair<String, Long?>> = listOf(
-            "Now" to null,
-            "In 1 hour" to (nowMs + 3_600_000L),
-            "In 2 hours" to (nowMs + 7_200_000L),
-            "Tonight 8 PM" to tonightMs,
+            tr(R.string.msg_now, "Now") to null,
+            tr(R.string.msg_in_1_hour, "In 1 hour") to (nowMs + 3_600_000L),
+            tr(R.string.msg_in_2_hours, "In 2 hours") to (nowMs + 7_200_000L),
+            tr(R.string.msg_tonight_8_pm, "Tonight 8 PM") to tonightMs,
         )
         androidx.compose.foundation.lazy.LazyRow(
             horizontalArrangement = Arrangement.spacedBy(Buzz.gap),
@@ -537,21 +544,21 @@ fun CheckoutScreen(
                 ) { Text(label, fontSize = 13.sp, maxLines = 1) }
             }
         }
-        scheduledAtMs?.let { Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp) }
+        scheduledAtMs?.let { Text(stringResource(R.string.msg_scheduled_for_1, formatTime(it)), fontSize = 13.sp) }
 
         Spacer(Modifier.height(16.dp))
         Text(stringResource(R.string.payment), fontWeight = FontWeight.Bold)
         BuzzOption("cod", stringResource(R.string.cash), stringResource(R.string.cash_info), paymentMethod) { paymentMethod = it }
         BuzzOption("bkash", "bKash", config?.bkashNumber?.let { stringResource(R.string.pay_mobile, it) } ?: stringResource(R.string.pay_mobile_fallback, "bKash"), paymentMethod) { paymentMethod = it }
-        BuzzOption("nagad", "Nagad", config?.nagadNumber?.let { stringResource(R.string.pay_mobile, it) } ?: stringResource(R.string.pay_mobile_fallback, "Nagad"), paymentMethod) { paymentMethod = it }
+        BuzzOption("nagad", tr(R.string.msg_nagad, "Nagad"), config?.nagadNumber?.let { stringResource(R.string.pay_mobile, it) } ?: stringResource(R.string.pay_mobile_fallback, tr(R.string.msg_nagad, "Nagad")), paymentMethod) { paymentMethod = it }
         BuzzOption(
             "wallet",
-            "FoodBuzz Wallet",
+            tr(R.string.msg_foodbuzz_wallet, "FoodBuzz Wallet"),
             when {
-                walletAvailable == null -> "Loading balance\u2026"
+                walletAvailable == null -> tr(R.string.msg_loading_balance_u2026, "Loading balance\u2026")
                 quote != null && walletAvailable!! < quote!!.totalPoisha ->
-                    "Insufficient balance (${formatTaka(walletAvailable!!)} available) \u2014 choose another method"
-                else -> "${formatTaka(walletAvailable!!)} available \u2014 pays in full from wallet"
+                    tr(R.string.msg_insufficient_balance_1_available_u2014_choose_anothe, "Insufficient balance (%1\$s available) \u2014 choose another method", formatTaka(walletAvailable!!))
+                else -> tr(R.string.msg_1_available_u2014_pays_in_full_from_wallet, "%1\$s available \u2014 pays in full from wallet", formatTaka(walletAvailable!!))
             },
             paymentMethod,
         ) { paymentMethod = it }
@@ -561,14 +568,14 @@ fun CheckoutScreen(
         // summary shows the exact voucher discount before confirmation.
         // A voucher replaces any promo code on the order (server-enforced).
         Column {
-            Text("Membership voucher code (optional)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.msg_membership_voucher_code_optional), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = voucherCodeText,
                     onValueChange = { voucherCodeText = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("e.g. FBPLUS-XXXXXXXXXX") },
+                    placeholder = { Text(stringResource(R.string.msg_e_g_fbplus_xxxxxxxxxx)) },
                     singleLine = true,
                 )
                 Spacer(Modifier.width(8.dp))
@@ -580,7 +587,7 @@ fun CheckoutScreen(
                 }
             }
             appliedVoucherCode?.let { code ->
-                Text("Voucher applied: $code", fontSize = 12.5.sp, color = Color(0xFF15803D))
+                Text(stringResource(R.string.msg_voucher_applied_1, code), fontSize = 12.5.sp, color = Color(0xFF15803D))
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -590,7 +597,7 @@ fun CheckoutScreen(
                 val c = cart
                 if (c != null) {
                     SummaryRow(stringResource(R.string.subtotal), formatTaka(c.subtotalPoisha))
-                    if (c.discountPoisha > 0) SummaryRow("Discount", "-${formatTaka(c.discountPoisha)}")
+                    if (c.discountPoisha > 0) SummaryRow(tr(R.string.msg_discount, "Discount"), "-${formatTaka(c.discountPoisha)}")
                 }
                 val q = quote
                 if (q != null) {
@@ -601,39 +608,39 @@ fun CheckoutScreen(
                             preview.restaurantDiscountPoisha + preview.groceryDiscountPoisha + preview.voucherDiscountPoisha
                         val promoPart = q.discountPoisha - membershipItemTotal - preview.deliveryDiscountPoisha
                         if (promoPart > c?.discountPoisha.toIntOrZero()) {
-                            SummaryRow("Promo (incl. free delivery)", "-${formatTaka(promoPart)}")
+                            SummaryRow(tr(R.string.msg_promo_incl_free_delivery, "Promo (incl. free delivery)"), "-${formatTaka(promoPart)}")
                         }
                         val membershipItemDiscount = preview.restaurantDiscountPoisha + preview.groceryDiscountPoisha
                         if (membershipItemDiscount > 0) {
-                            SummaryRow("${preview.planName} discount", "-${formatTaka(membershipItemDiscount)}")
+                            SummaryRow(tr(R.string.msg_1_discount, "%1\$s discount", preview.planName), "-${formatTaka(membershipItemDiscount)}")
                         }
                         if (preview.voucherDiscountPoisha > 0) {
-                            SummaryRow("Member voucher", "-${formatTaka(preview.voucherDiscountPoisha)}")
+                            SummaryRow(tr(R.string.msg_member_voucher, "Member voucher"), "-${formatTaka(preview.voucherDiscountPoisha)}")
                         }
                         if (preview.deliveryDiscountPoisha > 0) {
-                            SummaryRow("Membership delivery discount", "-${formatTaka(preview.deliveryDiscountPoisha)}")
+                            SummaryRow(tr(R.string.msg_membership_delivery_discount, "Membership delivery discount"), "-${formatTaka(preview.deliveryDiscountPoisha)}")
                         }
                     } else if (q.discountPoisha > c?.discountPoisha.toIntOrZero()) {
-                        SummaryRow("Promo (incl. free delivery)", "-${formatTaka(q.discountPoisha)}")
+                        SummaryRow(tr(R.string.msg_promo_incl_free_delivery, "Promo (incl. free delivery)"), "-${formatTaka(q.discountPoisha)}")
                     }
-                    SummaryRow("Distance", "${q.distanceKm} km")
+                    SummaryRow(tr(R.string.msg_distance, "Distance"), tr(R.string.msg_1_km_127, "%1\$s km", q.distanceKm))
                     SummaryRow(stringResource(R.string.total), formatTaka(q.totalPoisha))
                     if (q.isMultiVendor) {
                         Spacer(Modifier.height(8.dp))
-                        Text("Store subtotals", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                        Text(stringResource(R.string.msg_store_subtotals), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                         q.businesses.forEach { biz ->
                             SummaryRow(biz.name, formatTaka(biz.subtotalPoisha))
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "One rider will collect from all stores and deliver your complete order.",
+                            stringResource(R.string.msg_one_rider_will_collect_from_all_stores_and_deliver_y),
                             fontSize = 12.5.sp,
                             color = BuzzSecondary,
                             lineHeight = 17.sp,
                         )
                     }
                 } else {
-                    Text("Check the delivery fee to see your total.", fontSize = 13.sp)
+                    Text(stringResource(R.string.msg_check_the_delivery_fee_to_see_your_total), fontSize = 13.sp)
                 }
             }
         }

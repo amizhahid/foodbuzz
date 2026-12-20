@@ -66,9 +66,9 @@ import kotlinx.coroutines.launch
 
 /** Display-only headline for an offer/promo (pricing itself is always server-side). */
 internal fun offerHeadline(type: String, value: Int, maxDiscountPoisha: Int?): String = when (type) {
-    "percent" -> "${value}% OFF" + (maxDiscountPoisha?.let { " up to ${formatTaka(it)}" } ?: "")
-    "free_delivery" -> "FREE DELIVERY"
-    else -> "${formatTaka(value)} OFF"
+    "percent" -> tr(R.string.msg_1_off, "%1\$s%% OFF", value) + (maxDiscountPoisha?.let { tr(R.string.msg_up_to_1_29, " up to %1\$s", formatTaka(it)) } ?: "")
+    "free_delivery" -> tr(R.string.msg_free_delivery_485, "FREE DELIVERY")
+    else -> tr(R.string.msg_1_off_42, "%1\$s OFF", formatTaka(value))
 }
 
 internal fun offerHeadline(offer: DiscoveryOffer): String =
@@ -115,10 +115,10 @@ fun DiscoverySectionBlock(
             addQty = { menuItemId, delta, key -> ApiClient.addToCart(menuItemId, delta, null, emptyList(), key) },
             onConfirmed = onCartStateChange,
             onError = { e ->
-                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't update cart", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: tr(R.string.msg_couldn_t_update_cart, "Couldn't update cart"), Toast.LENGTH_LONG).show()
             },
             onAddError = { _, _, e ->
-                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: "Couldn't add item", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, if (e is ApiException) friendlyError(e.code) else e.message ?: tr(R.string.msg_couldn_t_add_item, "Couldn't add item"), Toast.LENGTH_LONG).show()
             },
         )
     }
@@ -162,16 +162,16 @@ fun DiscoverySectionBlock(
             try {
                 val cart = ApiClient.addToCart(product.id, qty, note, optionIds)
                 onCartStateChange(cart)
-                Toast.makeText(context, "Added to cart", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, tr(R.string.msg_added_to_cart, "Added to cart"), Toast.LENGTH_SHORT).show()
             } catch (e: ApiException) {
                 if (e.code == "cart_has_other_restaurant") {
-                    Toast.makeText(context, "Your cart has items from another restaurant", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, tr(R.string.msg_your_cart_has_items_from_another_restaurant, "Your cart has items from another restaurant"), Toast.LENGTH_LONG).show()
                     onOpenRestaurant(summaryFor(product))
                 } else {
                     Toast.makeText(context, friendlyError(e.code), Toast.LENGTH_LONG).show()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                Toast.makeText(context, e.message ?: "Couldn't add item", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, e.message ?: tr(R.string.msg_couldn_t_add_item, "Couldn't add item"), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -256,7 +256,7 @@ fun DiscoverySectionBlock(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         FoodBuzzIcon(FoodBuzzIcons.Food, tint = Maroon, size = 26.dp)
                         Spacer(Modifier.height(6.dp))
-                        Text("Nothing here right now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_nothing_here_right_now), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                     }
                 }
             }
@@ -385,8 +385,8 @@ fun DiscoverySectionBlock(
                             },
                             onCopy = {
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FoodBuzz promo code", promo.code))
-                                Toast.makeText(context, "Code ${promo.code} copied — paste it in your cart", Toast.LENGTH_LONG).show()
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(tr(R.string.msg_foodbuzz_promo_code, "FoodBuzz promo code"), promo.code))
+                                Toast.makeText(context, tr(R.string.msg_code_1_copied_paste_it_in_your_cart, "Code %1\$s copied — paste it in your cart", promo.code), Toast.LENGTH_LONG).show()
                             },
                         )
                         }
@@ -415,8 +415,8 @@ fun DiscoverySectionBlock(
                                                 },
                                                 onCopy = {
                                                     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FoodBuzz promo code", promo.code))
-                                                    Toast.makeText(context, "Code ${promo.code} copied — paste it in your cart", Toast.LENGTH_LONG).show()
+                                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText(tr(R.string.msg_foodbuzz_promo_code, "FoodBuzz promo code"), promo.code))
+                                                    Toast.makeText(context, tr(R.string.msg_code_1_copied_paste_it_in_your_cart, "Code %1\$s copied — paste it in your cart", promo.code), Toast.LENGTH_LONG).show()
                                                 },
                                             )
                                         }
@@ -518,7 +518,7 @@ internal fun DiscoveryRestaurantCard(
                         FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 12.dp)
                         Spacer(Modifier.width(3.dp))
                         Text(
-                            if (dist < 1.0) "${(dist * 1000).toInt()} m" else "${"%.1f".format(dist)} km",
+                            if (dist < 1.0) "${(dist * 1000).toInt()} m" else tr(R.string.msg_1_km_127, "%1\$s km", "%.1f".format(dist)),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Maroon,
@@ -528,12 +528,12 @@ internal fun DiscoveryRestaurantCard(
                     if (card?.showDeliveryTime != false) restaurant.etaMinutes?.let { eta ->
                         FoodBuzzIcon(FoodBuzzIcons.Clock, tint = BuzzSecondary, size = 12.dp)
                         Spacer(Modifier.width(3.dp))
-                        Text("~$eta min", fontSize = 12.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_1_min, eta), fontSize = 12.sp, color = BuzzSecondary)
                         Spacer(Modifier.width(8.dp))
                     }
                     if (card?.showMinOrder != false) {
                         Text(
-                            "Min ${formatTaka(restaurant.minOrderPoisha)}",
+                            stringResource(R.string.msg_min_1_53, formatTaka(restaurant.minOrderPoisha)),
                             fontSize = 12.sp,
                             color = BuzzSecondary,
                         )
@@ -557,7 +557,7 @@ internal fun DiscoveryProductCard(
 ) {
     val favorites = LocalProductFavorites.current
     val saved = product.id in favorites.ids
-    val heartScale by animateFloatAsState(if (saved) 1.1f else 1f, label = "Product favourite")
+    val heartScale by animateFloatAsState(if (saved) 1.1f else 1f, label = tr(R.string.msg_product_favourite, "Product favourite"))
     BuzzCard(
         modifier = modifier.width(168.dp).clickable { onClick() },
         shape = Buzz.card,
@@ -588,7 +588,7 @@ internal fun DiscoveryProductCard(
                     Box(Modifier.size(32.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
                         FoodBuzzIcon(
                             if (saved) com.foodbuzz.R.drawable.ic_fb_heart_filled else FoodBuzzIcons.Heart,
-                            contentDescription = if (saved) "Remove ${product.name} from favourites" else "Save ${product.name} to favourites",
+                            contentDescription = if (saved) tr(R.string.msg_remove_1_from_favourites, "Remove %1\$s from favourites", product.name) else tr(R.string.msg_save_1_to_favourites, "Save %1\$s to favourites", product.name),
                             modifier = Modifier.scale(heartScale),
                             tint = Maroon,
                             size = 23.dp,
@@ -680,7 +680,7 @@ internal fun DiscoveryPromoCard(
             Text(
                 listOfNotNull(
                     promo.restaurantName,
-                    if (promo.minOrderPoisha > 0) "Min ${formatTaka(promo.minOrderPoisha)}" else null,
+                    if (promo.minOrderPoisha > 0) tr(R.string.msg_min_1_53, "Min %1\$s", formatTaka(promo.minOrderPoisha)) else null,
                 ).joinToString(" • "),
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = 12.sp,
@@ -689,7 +689,7 @@ internal fun DiscoveryPromoCard(
             )
             promo.endsAt?.let { ends ->
                 Text(
-                    "Ends ${formatTime(ends)}",
+                    stringResource(R.string.msg_ends_1, formatTime(ends)),
                     color = Color.White.copy(alpha = 0.8f),
                     fontSize = 11.5.sp,
                     maxLines = 1,
@@ -738,9 +738,9 @@ internal fun LateNightBanner(
             FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 30.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Late Night", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic)
+                Text(stringResource(R.string.msg_late_night_491), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic)
                 Text(
-                    "$count open now near you",
+                    stringResource(R.string.msg_1_open_now_near_you, count),
                     color = Color.White.copy(alpha = 0.8f),
                     fontSize = 12.5.sp,
                 )
@@ -757,7 +757,7 @@ internal fun CollectionBanner(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val subtitle = section.description ?: "Available now"
+    val subtitle = section.description ?: tr(R.string.msg_available_now, "Available now")
     // Priority: admin-uploaded banner > bundled collection artwork
     // (shared main resources; lookup returns 0 if absent) > first pinned
     // product photo > branded gradient. All text stays dynamic (backend).
@@ -888,7 +888,7 @@ internal fun formatHm(hhmm: String?): String? {
     if (parts.size != 2) return null
     val h = parts[0].toIntOrNull() ?: return null
     val m = parts[1].toIntOrNull() ?: return null
-    val suffix = if (h < 12) "AM" else "PM"
+    val suffix = if (h < 12) tr(R.string.msg_am, "AM") else tr(R.string.msg_pm, "PM")
     val hour12 = when (val rem = h % 12) {
         0 -> 12
         else -> rem
