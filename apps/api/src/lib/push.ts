@@ -16,15 +16,21 @@ interface ServiceAccount {
 
 let cachedToken: { token: string; expiresAtMs: number; cacheKey: string } | null = null;
 
-function pemToDer(pem: string): Uint8Array {
-  const b64 = pem.replace(/----BEGIN PRIVATE KEY-----/, "").replace(/----END PRIVATE KEY-----/, "").replace(/\s+/g, "");
+export function pemToDer(pem: string): Uint8Array {
+  // Service-account PEMs use five-dash headers. Also tolerate literal "\n"
+  // sequences left behind by double-escaped secret values.
+  const b64 = pem
+    .replace(/-----BEGIN (?:RSA )?PRIVATE KEY-----/g, "")
+    .replace(/-----END (?:RSA )?PRIVATE KEY-----/g, "")
+    .replace(/\\r\\n|\\n|\\r/g, "")
+    .replace(/\s+/g, "");
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
 }
 
-async function getAccessToken(sa: ServiceAccount): Promise<string> {
+export async function getAccessToken(sa: ServiceAccount): Promise<string> {
   const cacheKey = `${sa.project_id}:${sa.client_email}`;
   const now = Date.now();
   if (cachedToken && cachedToken.cacheKey === cacheKey && cachedToken.expiresAtMs > now + 60_000) {
@@ -98,8 +104,12 @@ export async function sendPushToUser(
   let sa: ServiceAccount;
   try {
     sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON) as ServiceAccount;
-    if (!sa.project_id || !sa.client_email || !sa.private_key) return { sent: 0, skipped: true };
+    if (!sa.project_id || !sa.client_email || !sa.private_key) {
+      console.warn("FCM skipped: service account missing project_id/client_email/private_key");
+      return { sent: 0, skipped: true };
+    }
   } catch {
+    console.warn("FCM skipped: FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON");
     return { sent: 0, skipped: true };
   }
 
@@ -110,7 +120,10 @@ export async function sendPushToUser(
     .bind(userId)
     .all<{ id: string; token: string }>();
   const rows = devices.results ?? [];
-  if (rows.length === 0) return { sent: 0, skipped: true };
+  if (rows.length === 0) {
+    console.warn("FCM skipped: no registered devices for user");
+    return { sent: 0, skipped: true };
+  }
 
   let accessToken: string;
   try {
