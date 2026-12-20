@@ -62,8 +62,23 @@ internal fun OrderChatContent(
     closed: Boolean = false,
     sendError: String? = null,
     limit: Int = 1000,
-    listState: LazyListState = rememberLazyListState(),
+    listState: LazyListState = key(selectedVendorOrderId) { rememberLazyListState() },
 ) {
+    // Restaurant sub-order and legacy/support responses have no selector and
+    // already contain only the caller's authorized thread.
+    val visible = remember(messages, vendors, selectedVendorOrderId) {
+        if (vendors.isEmpty()) messages else messages.filter { it.vendorOrderId == selectedVendorOrderId }
+    }
+    val seen = remember { mutableStateMapOf<String?, Long>() }
+    LaunchedEffect(selectedVendorOrderId, visible) {
+        seen[selectedVendorOrderId] = visible.lastOrNull()?.createdAt ?: 0L
+    }
+    fun tabLabel(id: String?, title: String): String {
+        if (id == selectedVendorOrderId) return title
+        val latest = messages.lastOrNull { it.vendorOrderId == id } ?: return title
+        return if (!latest.isMine && latest.createdAt > (seen[id] ?: 0L)) "● $title" else title
+    }
+    val target = vendors.find { it.vendorOrderId == selectedVendorOrderId }
     var details by remember { mutableStateOf(false) }
     if (details) BuzzDialog(
         onDismissRequest = { details = false },
@@ -82,7 +97,17 @@ internal fun OrderChatContent(
             if (closed) {
                 Text(stringResource(R.string.chat_closed), Modifier.fillMaxWidth().background(Color.White).padding(18.dp), color = muted)
             } else {
-                ChatComposer(input, onInputChange, onSend, sending, limit, enabled = !loading && (messages.isNotEmpty() || error == null))
+                Column(Modifier.background(Color.White)) {
+                    if (vendors.isNotEmpty()) Text(
+                        if (target == null) "To: Delivery · Customer, rider & support"
+                        else "To: ${target.restaurantName ?: "Shop"} · Customer, rider & support can see this",
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                        fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = Maroon,
+                    )
+                    key(selectedVendorOrderId) {
+                        ChatComposer(input, onInputChange, onSend, sending, limit, enabled = !loading && (messages.isNotEmpty() || error == null))
+                    }
+                }
             }
         },
     ) { padding ->
@@ -96,20 +121,19 @@ internal fun OrderChatContent(
                 },
             )
             if (vendors.isNotEmpty()) {
-                val recipients = rememberLazyListState()
-                LaunchedEffect(selectedVendorOrderId, vendors) {
-                    recipients.scrollToItem(vendors.indexOfFirst { it.vendorOrderId == selectedVendorOrderId } + 1)
-                }
+                val selectedIndex = vendors.indexOfFirst { it.vendorOrderId == selectedVendorOrderId } + 1
+                val recipients = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex)
+                LaunchedEffect(selectedIndex) { recipients.scrollToItem(selectedIndex) }
                 LazyRow(
                     state = recipients,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     item {
-                        Recipient("Delivery updates", selectedVendorOrderId == null, !sending) { onSelectVendor(null) }
+                        Recipient(tabLabel(null, "Delivery updates"), selectedVendorOrderId == null, !sending) { onSelectVendor(null) }
                     }
                     items(vendors, key = { it.vendorOrderId }) { vendor ->
-                        Recipient("Private · ${vendor.restaurantName ?: "Restaurant"}",
+                        Recipient(tabLabel(vendor.vendorOrderId, vendor.restaurantName ?: "Shop ${vendor.vendorOrderId.takeLast(4)}"),
                             selectedVendorOrderId == vendor.vendorOrderId, !sending) { onSelectVendor(vendor.vendorOrderId) }
                     }
                 }
@@ -122,8 +146,8 @@ internal fun OrderChatContent(
             }
             Box(Modifier.weight(1f).fillMaxWidth().foodPattern(), contentAlignment = Alignment.Center) {
                 when {
-                    messages.isNotEmpty() || optimistic != null -> MessageList(
-                        messages, optimistic, sending, sendError, selectedVendorOrderId, onSelectVendor, listState,
+                    visible.isNotEmpty() || optimistic != null -> MessageList(
+                        visible, optimistic, sending, sendError, listState,
                     )
                     loading -> BrandLoader()
                     else -> Column(
@@ -174,7 +198,7 @@ private fun Modifier.foodPattern(): Modifier {
 @Composable
 private fun MessageList(
     messages: List<ChatMessage>, optimistic: ChatMessage?, sending: Boolean, sendError: String?,
-    selected: String?, onSelect: (String?) -> Unit, list: LazyListState,
+    list: LazyListState,
 ) {
     val scope = rememberCoroutineScope()
     val rows = remember(messages, optimistic) { (messages + listOfNotNull(optimistic)).asReversed() }
@@ -222,12 +246,7 @@ private fun MessageList(
                     if (pending && sendError != null) {
                         Text(sendError, Modifier.align(Alignment.End), color = Maroon, fontSize = 12.sp)
                     }
-                    val vendor = message.vendorOrderId
-                    if (!pending && vendor != null && selected != vendor) {
-                        TextButton(onClick = { onSelect(vendor) }, enabled = !sending) {
-                            Text("Reply privately to ${message.vendorName ?: "restaurant"}", color = Maroon, fontSize = 12.sp)
-                        }
-                    }
+
                 }
             }
         }
@@ -273,8 +292,8 @@ private fun Bubble(message: ChatMessage, caption: String, confirmed: Boolean) {
         ) {
             Column(Modifier.width(IntrinsicSize.Max).padding(horizontal = 13.dp, vertical = 8.dp)) {
                 if (!mine) Text(name, color = Maroon, fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 18.sp)
-                if (message.vendorOrderId != null) Text(if (!mine && message.senderRole == "restaurant") "Private" else "Private · ${message.vendorName ?: "Restaurant"}",
-                    color = if (mine) BrandGold else Maroon, fontSize = 12.sp, lineHeight = 16.sp)
+                if (mine && message.vendorOrderId != null) Text(if (message.senderRole == "restaurant") "You · Shop chat" else "You → ${message.vendorName ?: "Shop chat"}",
+                    color = BrandGold, fontSize = 12.sp, lineHeight = 16.sp)
                 Text(message.body, color = if (mine) Color.White else ink, fontSize = 15.sp, lineHeight = 21.sp)
                 Row(Modifier.align(Alignment.End).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     val tint = if (mine) Color.White.copy(alpha = .83f) else muted

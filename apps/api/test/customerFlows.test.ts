@@ -1,3 +1,6 @@
+import wallet from '../src/routes/wallet';
+import { loyaltyPointsForDelivery } from '../src/lib/loyalty';
+
 import { describe, expect, it } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
@@ -196,7 +199,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(5);
+    expect(applied.size).toBe(6);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -502,5 +505,70 @@ describe("restaurant response routing", () => {
     expect(await cancelActiveOffer(db,env,{},"o2",false)).toBe(true);
     expect(raw.prepare("SELECT COUNT(*) n FROM order_routing_events WHERE event_type='admin_intervention_resolved'").get()).toEqual({n:1});
     expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
+describe('wallet funding and delivery rates', () => {
+  async function setup() {
+    const { raw, db } = openSqlite(39);
+    seed(raw);
+    const env = { ...envFor(db), BKASH_BUSINESS_NUMBER:'01700000000', NAGAD_BUSINESS_NUMBER:'01800000000' };
+    const customer = await authHeaders();
+    const staff = await authHeaders('admin-1','admin');
+    const post = (path:string, data:object, headers=staff) => admin.request('/funding/'+path, {method:'POST',headers,body:JSON.stringify(data)},env);
+    const submit = (data:object) => wallet.request('/funding',{method:'POST',headers:customer,body:JSON.stringify(data)},env);
+    const balance = () => (raw.prepare('SELECT coalesce(sum(amount_poisha),0) AS amount FROM wallet_ledger').get() as {amount: number}).amount;
+    return {raw,db,env,post,submit,customer,staff,balance};
+  }
+  it('applies only admin versions, including pause, at delivery time',async () => {
+    const {db,post,customer,env} = await setup();
+    const points = () => loyaltyPointsForDelivery(db,{userId:'cust-1',totalPoisha:25599});
+    expect(await points()).toBe(255);
+    const rate = {version:0,pointsPer100:25};
+    expect((await post('rate',rate,customer)).status).toBe(403);
+    expect((await post('rate',{...rate,pointsPer100:1.2})).status).toBe(400);
+    expect((await post('rate',rate)).status).toBe(200);
+    expect((await post('rate',rate)).status).toBe(409);
+    expect(await points()).toBe(63);
+    expect((await admin.request('/funding',{headers:customer},env)).status).toBe(403);
+    expect((await post('rate',{version:1,pointsPer100:0})).status).toBe(200);
+    expect(await points()).toBe(0);
+  });
+  it.each(['bkash','nagad','office'])('requires review, deduplicates %s and credits once',async method => {
+    const {submit,customer,staff,env,post,balance,raw} = await setup();
+    const body = {method,amountPoisha:12345,sender:'01700000001',trxId:'trans123',idempotencyKey:'funding-key'};
+    expect((await submit({...body,amountPoisha:-1})).status).toBe(400);
+    const res = await submit(body);
+    expect(res.status).toBe(201);
+    const {id} = await res.json() as {id:string};
+    expect(await (await submit(body)).json()).toMatchObject({id});
+    expect((await submit({...body,amountPoisha:200})).status).toBe(409);
+    expect(await (await admin.request('/funding',{headers:staff},env)).json()).toMatchObject({requests:[{id}]});
+    expect(await (await wallet.request('/funding',{headers:customer},env)).json()).toMatchObject({requests:[{id,status:'pending'}]});
+    const decision = {status:'approved',receipt:'CASH-001'};
+    const path = id+'/review';
+    expect((await post(path,decision,customer)).status).toBe(403);
+    if(method==='office') expect((await post(path,{status:'approved'})).status).toBe(400);
+    expect(balance()).toBe(0);
+    expect((await post(path,decision)).status).toBe(200);
+    expect((await post(path,decision)).status).toBe(409);
+    const duplicate = await submit({...body,idempotencyKey:'funding-key2'});
+    if(method==='office') {
+      const second = await duplicate.json() as {id:string};
+      expect((await post(second.id+'/review',decision)).status).toBe(409);
+      expect((await post(second.id+'/review',{status:'rejected'})).status).toBe(200);
+    } else {
+      expect(duplicate.status).toBe(409);
+      expect(() => raw.prepare(`INSERT INTO payment_claims(id,order_id,method,trx_id,sender_number,amount_poisha,status,created_at) VALUES('test','o1',?,'TRANS123','01700000001',12345,'pending',?)`).run(method,NOW)).toThrow(/UNIQUE/);
+    }
+    expect(balance()).toBe(12345);
+  });
+  it('blocks an order claim submitted between funding request and approval',async () => {
+    const {raw,submit,post,balance} = await setup();
+    const request = await submit({method:'bkash',sender:'01700000001',trxId:'trans123',amountPoisha:200,idempotencyKey:'funding-key'});
+    const {id} = await request.json() as {id:string};
+    raw.prepare(`INSERT INTO payment_claims(id,order_id,method,trx_id,sender_number,amount_poisha,status,created_at) VALUES('test','o1','bkash','TRANS123','01700000001',200,'pending',?)`).run(NOW);
+    expect((await post(id+'/review',{status:'approved'})).status).toBe(409);
+    expect(balance()).toBe(0);
   });
 });

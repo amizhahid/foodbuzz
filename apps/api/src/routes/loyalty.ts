@@ -4,6 +4,7 @@ import { requireUser } from "../lib/auth";
 import { randomId } from "../lib/crypto";
 import {
   DAY_MS,
+  deliveryRate,
   MIN_REDEEM_POINTS,
   isValidIdempotencyKey,
   redeemValuePoisha,
@@ -187,6 +188,7 @@ app.get("/me", async (c) => {
   }
   return c.json({
     pointsBalance,
+    pointsPer100: (await deliveryRate(db)).pointsPer100,
     redeemablePoints: redeemablePoints(pointsBalance),
     redeemValuePoisha: redeemValuePoisha(pointsBalance),
     subscription: sub ? serializeSubscription(sub) : null,

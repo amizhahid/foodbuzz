@@ -301,7 +301,8 @@ internal fun RewardsContent(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "• Earn points when your orders are delivered.",
+                        if (me.pointsPer100 == 0) "• Delivery points are currently paused."
+                        else "• Earn ${me.pointsPer100} points per ৳100 of the delivered order total. We use whole taka, apply your membership multiplier, then round down to whole points.",
                         fontSize = 13.5.sp,
                         color = BuzzSecondary,
                     )
@@ -313,11 +314,11 @@ internal fun RewardsContent(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "• FoodBuzz Plus & Pro members earn points faster on every delivery — see FoodBuzz Pro in your Account for membership plans.",
+                        "• See FoodBuzz Pro in your Account for membership benefits.",
                         fontSize = 13.5.sp,
                         color = BuzzSecondary,
                     )
-                    me.subscription?.let { sub ->
+                    if (me.pointsPer100 > 0) me.subscription?.let { sub ->
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "• Your ${sub.planName} membership is earning ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points on every delivery.",
@@ -371,13 +372,13 @@ internal fun RewardsContent(
                     Row(modifier = Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                loyaltyHistoryLabel(entry.kind),
+                                if (entry.reason == "Birthday reward") "Birthday reward" else loyaltyHistoryLabel(entry.kind),
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = BuzzInk,
                             )
                             val detail = listOfNotNull(
-                                entry.reason?.takeIf { it.isNotBlank() },
+                                entry.reason?.takeIf { it.isNotBlank() && it != "Birthday reward" },
                                 formatTime(entry.createdAt),
                             ).joinToString(" · ")
                             if (detail.isNotBlank()) {

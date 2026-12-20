@@ -127,6 +127,17 @@ class ChatScreenshotTest {
         }
     }
 
+    @Test fun selectedShopOnly() {
+        val state = LazyListState()
+        paparazzi.snapshot {
+            FoodBuzzTheme {
+                OrderChatContent("FB-SHOPS", {}, null, messages + messages[1].copy(id = "other", vendorOrderId = "sub-1"),
+                    null, vendors, "sub-2", {}, "", {}, {}, false, false, null, {}, listState = state)
+            }
+        }
+        assertEquals(listOf("m3"), state.layoutInfo.visibleItemsInfo.map { it.key })
+    }
+
     @Test
     fun chatKeyboardAndNavigationOverlap() {
         paparazzi.snapshot {

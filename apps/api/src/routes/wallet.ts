@@ -1,3 +1,4 @@
+import { funding } from "./funding";
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { requireUser } from "../lib/auth";
@@ -14,6 +15,7 @@ import {
  * are spendable only inside FoodBuzz (no withdrawals in this release).
  */
 const app = new Hono<{ Bindings: Env }>();
+app.route("/funding", funding);
 
 export type WalletTxnRow = {
   id: string;

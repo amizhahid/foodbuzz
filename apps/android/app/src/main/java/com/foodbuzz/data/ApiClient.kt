@@ -972,6 +972,7 @@ data class LoyaltyMe(
     val membership: MembershipInfo? = null,
     /** Recent ledger entries (newest first); empty when the server sent none. */
     val history: List<LoyaltyHistoryEntry> = emptyList(),
+    val pointsPer100: Int = 100,
 )
 
 data class LoyaltyRedeemResult(
@@ -1155,7 +1156,7 @@ object ApiClient {
 
     private fun cacheTtlMs(path: String): Long {
         val clean = path.substringBefore("?")
-        if (clean.startsWith("/v1/admin/operations/") || clean == "/v1/admin/order-routing") return 0
+        if (clean == "/v1/admin/funding" || clean.startsWith("/v1/admin/operations/") || clean == "/v1/admin/order-routing") return 0
         // Always-live operational data: never cache.
         if (clean.contains("/orders") || clean.startsWith("/v1/cart") || clean.contains("payment-claims") || clean.contains("tracking")) return 0
         return when {
@@ -2270,6 +2271,19 @@ object ApiClient {
         ReorderResult(added, skipped, json.optJSONObject("cart")?.let { parseCart(it) }, json.optBoolean("replayed"))
     }
 
+    suspend fun funding(admin: Boolean = false) =
+        request(if (admin) "/v1/admin/funding" else "/v1/wallet/funding", auth = true)
+
+    suspend fun requestFunds(method: String, amount: Int, sender: String, trx: String, key: String) =
+        request("/v1/wallet/funding", "POST", JSONObject().put("method", method).put("amountPoisha", amount)
+            .put("sender", sender).put("trxId", trx).put("idempotencyKey", key), auth = true)
+
+    suspend fun reviewFunds(id: String, status: String, receipt: String) =
+        request("/v1/admin/funding/$id/review", "POST", JSONObject().put("status", status).put("receipt", receipt), auth = true)
+
+    suspend fun saveDeliveryRate(version: Int, points: Int) =
+        request("/v1/admin/funding/rate", "POST", JSONObject().put("version", version).put("pointsPer100", points), auth = true)
+
     suspend fun fetchWallet(): WalletSummary {
         val json = request("/v1/wallet", auth = true)
         return WalletSummary(
@@ -2467,6 +2481,7 @@ object ApiClient {
             )
         }
         return LoyaltyMe(
+            pointsPer100 = json.optInt("pointsPer100", 100),
             pointsBalance = json.optInt("pointsBalance"),
             redeemablePoints = json.optInt("redeemablePoints"),
             redeemValuePoisha = json.optInt("redeemValuePoisha"),

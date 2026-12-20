@@ -93,18 +93,35 @@ internal class Conversation(
 ) {
     var history by mutableStateOf(cached)
         private set
-    var draft by mutableStateOf("")
     var vendor by mutableStateOf<String?>(null)
-    var closed by mutableStateOf(closedInitially)
-        private set
-    var pending by mutableStateOf<ChatMessage?>(null)
-        private set
+    // Draft, retry key and closed state belong to a recipient, not the order.
+    private class ThreadState {
+        var text by mutableStateOf("")
+        var pending by mutableStateOf<ChatMessage?>(null)
+        var error by mutableStateOf<String?>(null)
+        var closed by mutableStateOf(false)
+    }
+    private val threads = mutableMapOf<String?, ThreadState>()
+    private val current get() = threads.getOrPut(vendor) { ThreadState() }
+    private val initiallyClosed = closedInitially
+    var draft: String
+        get() = current.text
+        set(value) { current.text = value }
+    var closed: Boolean
+        get() = initiallyClosed || current.closed || history?.vendors?.any {
+            it.vendorOrderId == vendor && it.status in listOf("cancelled", "rejected")
+        } == true
+        private set(value) { current.closed = value }
+    var pending: ChatMessage?
+        get() = current.pending
+        private set(value) { current.pending = value }
     var sending by mutableStateOf(false)
         private set
     var loadError by mutableStateOf<String?>(null)
         private set
-    var sendError by mutableStateOf<String?>(null)
-        private set
+    var sendError: String?
+        get() = current.error
+        private set(value) { current.error = value }
     // Cached rows can include POST acknowledgements ahead of the poll cursor.
     private var cursor = cached?.cursor
     private var sendGeneration = 0
@@ -223,8 +240,8 @@ private fun OrderChatScreen(
     }
     OrderChatContent(
         orderCode, onBack, note, history?.messages.orEmpty(), chat.pending,
-        history?.vendors.orEmpty(), chat.vendor, { chat.vendor = it },
-        chat.draft, { chat.draft = it }, { scope.launch { chat.send() } }, chat.sending,
+        history?.vendors.orEmpty(), chat.vendor, { if (!chat.sending) chat.vendor = it },
+        chat.draft, { chat.draft = it }, { scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { chat.send() } }, chat.sending,
         loading = history == null && chat.loadError == null,
         error = chat.loadError, onRetry = { reload++ }, closed = chat.closed,
         sendError = chat.sendError, limit = if (support) 4000 else 1000,

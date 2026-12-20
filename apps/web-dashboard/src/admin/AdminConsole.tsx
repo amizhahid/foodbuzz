@@ -1,3 +1,4 @@
+import WalletFunding from "./WalletFunding";
 import { useCallback, useEffect, useState } from "react";
 import { api, API_BASE, fetchAdminSettlements, formatTaka, formatTime, friendlyError, type AdminSettlements } from "../api";
 import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
@@ -720,6 +721,8 @@ export default function AdminConsole() {
         </div>
         {users.length === 0 && <p className="muted">No customers found.</p>}
       </div>
+
+      <WalletFunding />
 
       <div className="card">
         <h3>Customer Wallets</h3>

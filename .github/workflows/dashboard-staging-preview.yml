@@ -27,11 +27,9 @@ jobs:
           cache-dependency-path: apps/web-dashboard/package-lock.json
       - run: npm ci
       - name: Build (staging API)
-        run: |
-          export VITE_API_BASE_URL="${VITE_API_BASE_URL:-https://foodbuzz-api-staging.amiz.workers.dev}"
-          npm run build
+        run: npm run build
         env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_API_BASE_URL: https://foodbuzz-api-staging.amiz.workers.dev
       - name: Deploy preview to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
         with:

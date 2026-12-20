@@ -13,6 +13,33 @@ class ConversationTest {
         ChatMessage(id, "sender", if (mine) "customer" else "admin", "hello", time, mine)
     private fun page(vararg rows: ChatMessage) = ChatFetchResult(rows.toList(), emptyList())
 
+    @Test fun draftsAndRetriesStayWithTheirOwnShop() = runBlocking {
+        val sent = mutableListOf<Pair<String?, String>>()
+        val chat = Conversation(false, false, page(), { _, _ -> page() }, { body, key, target ->
+            sent.add(target to key)
+            if (target == "shop-a" && sent.size == 1) throw IOException()
+            row(key, 42, true).copy(body = body, vendorOrderId = target)
+        })
+        chat.vendor = "shop-a"
+        chat.draft = "No onions"
+        chat.send()
+        chat.vendor = "shop-b"
+        assertEquals("", chat.draft)
+        assertNull(chat.pending)
+        chat.draft = "Green bananas"
+        chat.vendor = null
+        assertEquals("", chat.draft)
+        chat.draft = "At the gate"
+        chat.send()
+        chat.vendor = "shop-a"
+        assertEquals("No onions", chat.draft)
+        chat.send()
+        assertEquals(sent.first(), sent.last())
+        assertEquals(listOf("shop-a", null, "shop-a"), sent.map { it.first })
+        chat.vendor = "shop-b"
+        assertEquals("Green bananas", chat.draft)
+    }
+
     @Test fun pollCatchesUpWithoutSkippingRowsBeforeSendReceipt() = runBlocking {
         val cursors = mutableListOf<Pair<Long, String>>()
         val chat = Conversation(false, false, null, { time, id ->

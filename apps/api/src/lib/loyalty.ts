@@ -1,6 +1,6 @@
 // Loyalty points + subscription helpers (pure math + earn-credit statements).
 //
-// Earn: 1 point per taka of delivered order total (total_poisha / 100),
+// Default earn: 1 point per taka of delivered order total (total_poisha / 100),
 // scaled by the active subscription multiplier (x100 basis: 150 = 1.5x).
 // Redeem: 100 points = ৳1 (100 poisha) credited to the FoodBuzz Wallet —
 // converting to wallet balance keeps checkout money math untouched.
@@ -13,10 +13,16 @@ export const REDEEM_POINTS_PER_TAKA = 100;
 export const MIN_REDEEM_POINTS = 100;
 export const DAY_MS = 86_400_000;
 
-export function earnPointsFor(totalPoisha: number, multiplierX100: number): number {
+export async function deliveryRate(db: D1Database) {
+  const row = await db.prepare("SELECT version, points_per_100 AS pointsPer100 FROM delivery_reward_rates ORDER BY version DESC LIMIT 1")
+    .first<{ version: number; pointsPer100: number }>();
+  return row ?? { version: 0, pointsPer100: POINTS_PER_TAKA * 100 };
+}
+
+export function earnPointsFor(totalPoisha: number, multiplierX100: number, pointsPer100 = POINTS_PER_TAKA * 100): number {
   const taka = Math.floor(Math.max(0, totalPoisha) / 100);
   const mult = Number.isInteger(multiplierX100) && multiplierX100 >= 100 && multiplierX100 <= 1000 ? multiplierX100 : 100;
-  return Math.floor((taka * POINTS_PER_TAKA * mult) / 100);
+  return Math.floor((taka * pointsPer100 * mult) / 10000);
 }
 
 export function redeemValuePoisha(points: number): number {
@@ -79,7 +85,7 @@ export async function loyaltyPointsForDelivery(
 ): Promise<number> {
   const now = input.now ?? Date.now();
   const mult = await activeSubscriptionMultiplierX100(db, input.userId, now);
-  return earnPointsFor(input.totalPoisha, mult);
+  return earnPointsFor(input.totalPoisha, mult, (await deliveryRate(db)).pointsPer100);
 }
 
 /**
@@ -109,7 +115,7 @@ export async function loyaltyEarnStatementForDelivery(
 ): Promise<D1PreparedStatement | null> {
   const now = input.now ?? Date.now();
   const { mult, subscriptionId } = await activeSubscriptionForEarn(db, input.userId, now);
-  const points = earnPointsFor(input.totalPoisha, mult);
+  const points = earnPointsFor(input.totalPoisha, mult, (await deliveryRate(db)).pointsPer100);
   return loyaltyEarnStatement(db, { ...input, points, subscriptionId, now });
 }
 
