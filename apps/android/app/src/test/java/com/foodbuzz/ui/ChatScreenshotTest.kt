@@ -4,9 +4,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.graphics.Color
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.foodbuzz.data.ChatMessage
@@ -61,7 +58,7 @@ class ChatScreenshotTest {
         val state = LazyListState(start)
         fun render(arrived: Boolean) {
             paparazzi.snapshot(if (arrived) "after" else "before") {
-                MaterialTheme {
+                FoodBuzzTheme {
                     OrderChatContent(
                         "FB-ARRIVAL", {}, null, if (arrived) history else history.dropLast(1),
                         null, emptyList(), null, {}, "", {}, {}, false, false, null, {},
@@ -81,7 +78,7 @@ class ChatScreenshotTest {
     @Test
     fun supportAcrossDates() {
         paparazzi.snapshot {
-            MaterialTheme {
+            FoodBuzzTheme {
                 OrderChatContent(
                     "FB-SUP-1042", {}, "Order assistance",
                     listOf(
@@ -99,7 +96,7 @@ class ChatScreenshotTest {
     @Test
     fun longHistoryAndMultilineKeyboard() {
         paparazzi.snapshot {
-            MaterialTheme {
+            FoodBuzzTheme {
                 OrderChatContent(
                     "FB-SUP-1042", {}, null,
                     List(30) { messages[it % 2].copy(id = "m$it", createdAt = 1797000000000L + it * 60000L,
@@ -115,7 +112,7 @@ class ChatScreenshotTest {
     @Test
     fun chatKeyboardAndNavigationOverlap() {
         paparazzi.snapshot {
-            MaterialTheme {
+            FoodBuzzTheme {
                 OrderChatContent(
                     orderCode = "FB-KEYBOARD", onBack = {}, note = null, messages = messages,
                     optimistic = null, vendors = vendors, selectedVendorOrderId = null, onSelectVendor = {},
@@ -130,7 +127,7 @@ class ChatScreenshotTest {
     @Test
     fun chatWithVendorsAndMessages() {
         paparazzi.snapshot {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF780020))) {
+            FoodBuzzTheme {
                 OrderChatContent(
                     orderCode = "FB-YK34DF",
                     onBack = {},
@@ -155,7 +152,7 @@ class ChatScreenshotTest {
     @Test
     fun chatEmptyState() {
         paparazzi.snapshot {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF780020))) {
+            FoodBuzzTheme {
                 OrderChatContent(
                     orderCode = "FB-YK34DF",
                     onBack = {},
@@ -180,7 +177,7 @@ class ChatScreenshotTest {
     @Test
     fun chatLoadErrorWithRetry() {
         paparazzi.snapshot {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF780020))) {
+            FoodBuzzTheme {
                 OrderChatContent(
                     orderCode = "FB-YK34DF",
                     onBack = {},
