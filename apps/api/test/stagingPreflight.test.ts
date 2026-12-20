@@ -35,7 +35,7 @@ def verify(count):
 for n, f in enumerate(files, 1):
     db.executescript(f.read_text())
     if n == 39:
-        assert verify(39) == REVIEWED
+        assert verify(39) == ["0040_wallet_notices.sql", "0041_delivery_otp.sql"]
     if n == 40:
         assert verify(40) == ["0041_delivery_otp.sql"]
         try:
