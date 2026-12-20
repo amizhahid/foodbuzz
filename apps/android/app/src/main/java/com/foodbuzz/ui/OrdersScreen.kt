@@ -1074,7 +1074,7 @@ fun OrderDetailScreen(
                             orderCode = current.orderCode,
                             onDismiss = { showChat = false },
                             note = if (reorderTargetId(current) != current.id) {
-                                "Shared delivery updates appear here. Each restaurant replies in its own private thread."
+                                "Delivery includes the customer, assigned rider and support. A shop chat also includes that shop. Other shops cannot see it."
                             } else null,
                             isActive = isActive,
                         )

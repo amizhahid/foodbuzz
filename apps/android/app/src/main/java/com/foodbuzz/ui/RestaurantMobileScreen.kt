@@ -2664,7 +2664,7 @@ internal fun PartnerOrderCard(
                     targetId = if (showChat) order.id else null,
                     orderCode = order.orderCode,
                     onDismiss = { showChat = false },
-                    note = "Private thread with the customer for this order.",
+                    note = "This shop chat includes the customer, assigned rider and support. Other shops cannot see it.",
                     isActive = isActive,
                 )
             }
