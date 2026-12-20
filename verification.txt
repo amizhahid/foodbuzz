@@ -1,0 +1,15 @@
+Source main: 59cca9bf25ee215e097aad88160cfc1b5a881ea3
+/data/workspace/FoodBuzz-Test-29/FoodBuzz-Current-Test29-Staging.apk
+59629648 bytes
+package: name='com.foodbuzz' versionCode='18' versionName='0.9.0' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+Debuggable; signature verified, matching Test 28: 4e7f33a06f2d78857d0ae3e728dce8656574131dc4aa31eacf5c0be0a77476e0
+DEX BuildConfig API_BASE_URL: https://foodbuzz-api-staging.amiz.workers.dev/
+ZIP integrity and alignment: passed
+133b8ebd58429b3e82e034a77582a6753417ec2ab14c6b6f3f45f881e1958e7c
+/data/workspace/FoodBuzz-Test-29/FoodBuzz-Next-Test29-Staging.apk
+59629660 bytes
+package: name='com.foodbuzz.next' versionCode='24' versionName='0.24.0-next' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+Debuggable; signature verified, matching Test 28: 4e7f33a06f2d78857d0ae3e728dce8656574131dc4aa31eacf5c0be0a77476e0
+DEX BuildConfig API_BASE_URL: https://foodbuzz-api-staging.amiz.workers.dev/
+ZIP integrity and alignment: passed
+a7afe8e00b2283c978dd15774e0cc5eb28778e047642221d5d0bc861d359d1e6
