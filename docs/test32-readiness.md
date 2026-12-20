@@ -1,5 +1,12 @@
 # Test 32 — Android, Worker and dashboard changes
 
+## Phase 4 local verification
+
+- API: 179 tests and TypeScript checks passed. Dashboard: production build passed. Both npm production dependency audits reported zero known vulnerabilities.
+- Android: `:app:verifyPaparazziStandardDebug :app:verifyPaparazziNextDebug` passed with 158 tests per variant and 49 shared reference images. Coverage includes simultaneous refresh, late refresh after logout or account change, chat scroll restoration, English branding in Bangla and narrow restaurant cards.
+- Local Worker, D1 (all 40 migrations) and Chromium: four simultaneous refresh attempts produced one rotation; logout removed only the matching device. The dashboard recovered an expired session. Office approval, bKash rejection, private notices and concurrent Nagad reviews produced the expected balances and read receipts. Pagination returned 38 unique funding requests, 56 wallet records and 24 points entries across tied timestamps.
+- Release checks still needed: device upgrade from Test 31, offline logout and reconnect, interrupted financial requests, Firebase delivery, language/layout and policy review. Offline logout clears the local session immediately; server revocation and device removal require connectivity.
+
 ## Rollout order
 
 1. Check that the staging ledger and schema match migration 0039 and record a recovery bookmark. Review the staging workflow source pin before applying `0040_wallet_notices.sql`. This migration adds a nullable funding rejection reason, an account-scoped inbox and its index. It does not change wallet balances or reclassify earlier chat messages.

@@ -264,14 +264,12 @@ class MainActivity : ComponentActivity() {
                     val scope = rememberCoroutineScope()
                     fun logout() {
                         scope.launch {
-                            PushRegistrar.storedToken(applicationContext)?.let {
-                                runCatching { ApiClient.unregisterDevice(it) }
+                            ApiClient.logout(PushRegistrar.storedToken(applicationContext)) {
+                                sessionStore.clear()
+                                com.foodbuzz.data.DeliveryLocationStore.resetForAccountChange()
+                                ProfileRepository.clear()
+                                session = null
                             }
-                            runCatching { ApiClient.logout() }
-                            sessionStore.clear()
-                            com.foodbuzz.data.DeliveryLocationStore.resetForAccountChange()
-                            ProfileRepository.clear()
-                            session = null
                         }
                     }
 

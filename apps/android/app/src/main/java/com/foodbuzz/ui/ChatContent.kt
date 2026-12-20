@@ -253,7 +253,14 @@ private fun MessageList(
                 }
             }
         }
-        if (list.canScrollBackward) {
+        // canScrollBackward is false until the first measure, even when
+        // restoring a position partway through the conversation.
+        val awayFromNewest = remember(list) {
+            androidx.compose.runtime.derivedStateOf {
+                list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
+            }
+        }
+        if (awayFromNewest.value) {
             FilledIconButton(
                 onClick = { scope.launch { list.scrollToItem(0) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
