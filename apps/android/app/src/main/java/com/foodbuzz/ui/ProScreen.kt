@@ -473,7 +473,7 @@ internal fun ProContent(
                         Spacer(Modifier.height(4.dp))
                     }
                     Text(
-                        "Subscriptions are paid from your FoodBuzz wallet balance. If your balance is too low, top up via a refund or adjustment and try again — no charge is made on a failed purchase.",
+                        "Subscriptions are paid from your FoodBuzz wallet balance. If your balance is too low, use Add funds in Wallet and try again — no charge is made on a failed purchase.",
                         fontSize = 13.sp,
                         color = BuzzSecondary,
                     )

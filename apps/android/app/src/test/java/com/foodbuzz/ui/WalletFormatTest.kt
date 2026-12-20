@@ -11,6 +11,16 @@ import org.junit.Test
  * always server-derived; these only pin wording/sign conventions.
  */
 class WalletFormatTest {
+    @Test fun fundingUsesExactPoishaAndRejectsInvalidAmounts() {
+        assertEquals(100, fundingPoisha("1"))
+        assertEquals(105, fundingPoisha("1.05"))
+        assertEquals(12340, fundingPoisha("123.4"))
+        assertEquals(5000000, fundingPoisha("50000"))
+        for (invalid in listOf("", "0.99", "1.005", "-1", "1e2", "50000.01", "999999999999")) {
+            assertEquals(null, fundingPoisha(invalid))
+        }
+    }
+
 
     private fun txn(kind: String, amount: Int = 10000, status: String = "credited") = WalletTransaction(
         id = "t1",

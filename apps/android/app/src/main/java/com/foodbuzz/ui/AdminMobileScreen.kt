@@ -673,6 +673,7 @@ fun AdminMobileScreen(
             }
             when (tab) {
                 AdminTab.Payments -> {
+                    item(key = "funding-admin") { FundingAdmin() }
                     if (claims.isEmpty()) {
                         item { Text("No payments waiting for verification.") }
                     }

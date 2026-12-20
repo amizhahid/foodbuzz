@@ -165,241 +165,14 @@ fun WalletScreen(
 
     LaunchedEffect(Unit) { load() }
 
-    val reserved = summary?.reservedPoisha ?: 0
-    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        FoodBuzzAppHeader(title = "Wallet", onBack = onBack)
-        Column(modifier = Modifier.weight(1f).fillMaxSize().padding(16.dp)) {
-            // ── Balance summary ──────────────────────────────────────────
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(MaroonGradient)
-                    .padding(18.dp),
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Color.White, size = 22.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Available balance", fontSize = 14.sp, color = Color.White.copy(alpha = 0.92f))
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        summary?.let { formatTaka(it.availablePoisha) } ?: "—",
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                    )
-                    if (reserved > 0) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Pending: ${formatTaka(reserved)}",
-                            fontSize = 13.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Wallet funds can be spent inside FoodBuzz only.",
-                        fontSize = 12.5.sp,
-                        color = Color.White.copy(alpha = 0.8f),
-                    )
-                }
+    WalletContent(summary, transactions, loyalty, loading, error, loyaltyBusy, loyaltyMsg,
+        onBack, onOpenLoyalty, onOpenPro, ::load, ::redeemPoints, onTransaction = { id ->
+            scope.launch {
+                try { detail = ApiClient.fetchWalletTransaction(id) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { error = friendlyNetworkError(e) }
             }
-            Spacer(Modifier.height(16.dp))
-            // ── Loyalty points & subscription plans (Item 8) ────────────
-            loyalty?.let { me ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            FoodBuzzIcon(FoodBuzzIcons.Star, tint = Maroon, size = 20.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Loyalty points", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "${me.pointsBalance} points (${formatTaka(me.redeemValuePoisha)} in wallet)",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Maroon,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        me.subscription?.let { sub ->
-                            Text(
-                                "Active: ${sub.planName} until ${formatTime(sub.endsAt)} · earns ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points",
-                                fontSize = 13.sp,
-                                color = BuzzSecondary,
-                            )
-                        } ?: Text(
-                            "No active plan — subscribe to earn points faster on every delivery.",
-                            fontSize = 13.sp,
-                            color = BuzzSecondary,
-                        )
-                        loyaltyMsg?.let { msg ->
-                            Spacer(Modifier.height(6.dp))
-                            Text(msg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
-                        }
-                        if (me.redeemablePoints > 0) {
-                            TextButton(enabled = !loyaltyBusy, onClick = { redeemPoints() }) {
-                                Text("Redeem ${formatTaka(me.redeemValuePoisha)} to wallet", fontWeight = FontWeight.Bold, color = Maroon)
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        // Subscription purchase lives only on FoodBuzz Pro
-                        // (Test 24 separation) — Wallet links there instead
-                        // of running a second purchase mechanism.
-                        if (onOpenPro != null) {
-                            TextButton(onClick = onOpenPro) {
-                                Text("FoodBuzz Pro plans →", fontWeight = FontWeight.Bold, color = Maroon)
-                            }
-                        }
-                        // Recent ledger activity (server history) + route to
-                        // the full rewards screen (Test 23).
-                        if (me.history.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "Recent points activity",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BuzzInk,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            me.history.take(3).forEach { entry ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        loyaltyHistoryLabel(entry.kind),
-                                        fontSize = 12.5.sp,
-                                        color = BuzzSecondary,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        loyaltyHistoryPointsText(entry.points),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (entry.points >= 0) Color(0xFF15803D) else Maroon,
-                                    )
-                                }
-                            }
-                        }
-                        if (onOpenLoyalty != null) {
-                            TextButton(onClick = onOpenLoyalty) {
-                                Text("View all rewards & history →", fontWeight = FontWeight.Bold, color = Maroon)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-            }
-            ErrorText(error)
-            when {
-                loading && summary == null -> Box(
-                    modifier = Modifier.fillMaxWidth().height(240.dp),
-                    contentAlignment = Alignment.Center,
-                ) { BrandLoader() }
-
-                error != null && summary == null -> Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("Couldn't load your wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = { load() }) { Text(stringResource(R.string.retry), fontWeight = FontWeight.Bold, color = Maroon) }
-                }
-
-                transactions.isEmpty() -> Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        modifier = Modifier.size(104.dp).clip(RoundedCornerShape(30.dp)).background(Color(0xFFF8EFD9)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 52.dp)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Text("No wallet activity yet", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        "Refunds and wallet payments will appear here.",
-                        fontSize = 13.sp,
-                        color = BuzzSecondary,
-                    )
-                }
-
-                else -> LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(Buzz.gap),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    item {
-                        Text("Transactions", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    items(transactions, key = { it.id }) { txn ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                scope.launch {
-                                    runCatching { detail = ApiClient.fetchWalletTransaction(txn.id) }
-                                        .onFailure { e -> if (e is ApiException) error = friendlyError(e.code) }
-                                }
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        ) {
-                            Row(modifier = Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(Buzz.warm),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    FoodBuzzIcon(
-                                        if (walletIsCredit(txn)) FoodBuzzIcons.Wallet else FoodBuzzIcons.Receipt,
-                                        tint = Maroon,
-                                        size = 24.dp,
-                                    )
-                                }
-                                Spacer(Modifier.width(11.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        walletKindLabel(txn.kind),
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = BuzzInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        listOfNotNull(
-                                            txn.orderCode?.let { "#$it" },
-                                            walletStatusLabel(txn.status),
-                                            formatTime(txn.createdAt),
-                                        ).joinToString(" • "),
-                                        fontSize = 12.sp,
-                                        color = BuzzSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Text(
-                                    walletAmountText(txn),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (walletIsCredit(txn)) Color(0xFF15803D) else BuzzInk,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+        })
 
     detail?.let { d ->
         AlertDialog(
@@ -450,5 +223,252 @@ private fun WalletDetailRow(label: String, value: String) {
     ) {
         Text(label, fontSize = 13.5.sp, color = BuzzSecondary)
         Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
+    }
+}
+
+@Composable
+internal fun WalletContent(
+    summary: WalletSummary?, transactions: List<WalletTransaction>, loyalty: LoyaltyMe?,
+    loading: Boolean, error: String?, loyaltyBusy: Boolean, loyaltyMsg: String?,
+    onBack: () -> Unit, onOpenLoyalty: (() -> Unit)?, onOpenPro: (() -> Unit)?,
+    load: () -> Unit, redeemPoints: () -> Unit, onTransaction: (String) -> Unit,
+    state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+) {
+    val reserved = summary?.reservedPoisha ?: 0
+    Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
+        FoodBuzzAppHeader(title = "Wallet", onBack = onBack)
+        LazyColumn(state = state, modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
+            item(key = "wallet-header") {
+                Column {
+                    // ── Balance summary ──────────────────────────────────────────
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(MaroonGradient)
+                            .padding(18.dp),
+                    ) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Color.White, size = 22.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Available balance", fontSize = 14.sp, color = Color.White.copy(alpha = 0.92f))
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                summary?.let { formatTaka(it.availablePoisha) } ?: "—",
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            )
+                            if (reserved > 0) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Pending: ${formatTaka(reserved)}",
+                                    fontSize = 13.sp,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Wallet funds can be spent inside FoodBuzz only.",
+                                fontSize = 12.5.sp,
+                                color = Color.White.copy(alpha = 0.8f),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    WalletFunding(onRefresh = { load() })
+                    // ── Loyalty points & subscription plans (Item 8) ────────────
+                    loyalty?.let { me ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Star, tint = Maroon, size = 20.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Loyalty points", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "${me.pointsBalance} points (${formatTaka(me.redeemValuePoisha)} in wallet)",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Maroon,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                me.subscription?.let { sub ->
+                                    Text(
+                                        "Active: ${sub.planName} until ${formatTime(sub.endsAt)} · earns ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points",
+                                        fontSize = 13.sp,
+                                        color = BuzzSecondary,
+                                    )
+                                } ?: Text(
+                                    "No active plan — subscribe to earn points faster on every delivery.",
+                                    fontSize = 13.sp,
+                                    color = BuzzSecondary,
+                                )
+                                loyaltyMsg?.let { msg ->
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(msg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
+                                }
+                                if (me.redeemablePoints > 0) {
+                                    TextButton(enabled = !loyaltyBusy, onClick = { redeemPoints() }) {
+                                        Text("Redeem ${formatTaka(me.redeemValuePoisha)} to wallet", fontWeight = FontWeight.Bold, color = Maroon)
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                // Subscription purchase lives only on FoodBuzz Pro
+                                // (Test 24 separation) — Wallet links there instead
+                                // of running a second purchase mechanism.
+                                if (onOpenPro != null) {
+                                    TextButton(onClick = onOpenPro) {
+                                        Text("FoodBuzz Pro plans →", fontWeight = FontWeight.Bold, color = Maroon)
+                                    }
+                                }
+                                // Recent ledger activity (server history) + route to
+                                // the full rewards screen (Test 23).
+                                if (me.history.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        "Recent points activity",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BuzzInk,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    me.history.take(3).forEach { entry ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                if (entry.reason == "Birthday reward") "Birthday reward" else loyaltyHistoryLabel(entry.kind),
+                                                fontSize = 12.5.sp,
+                                                color = BuzzSecondary,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                loyaltyHistoryPointsText(entry.points),
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (entry.points >= 0) Color(0xFF15803D) else Maroon,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (onOpenLoyalty != null) {
+                                    TextButton(onClick = onOpenLoyalty) {
+                                        Text("View all rewards & history →", fontWeight = FontWeight.Bold, color = Maroon)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    ErrorText(error)
+                    when {
+                        loading && summary == null -> Box(
+                            modifier = Modifier.fillMaxWidth().height(240.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { BrandLoader() }
+
+                        error != null && summary == null -> Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("Couldn't load your wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { load() }) { Text(stringResource(R.string.retry), fontWeight = FontWeight.Bold, color = Maroon) }
+                        }
+
+                        transactions.isEmpty() -> Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier.size(104.dp).clip(RoundedCornerShape(30.dp)).background(Color(0xFFF8EFD9)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 52.dp)
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text("No wallet activity yet", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "Refunds and wallet payments will appear here.",
+                                fontSize = 13.sp,
+                                color = BuzzSecondary,
+                            )
+                        }
+
+                        else -> Unit
+                    }
+                }
+            }
+            if (transactions.isNotEmpty()) {
+                item {
+                    Text("Transactions", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                    Spacer(Modifier.height(4.dp))
+                }
+                items(transactions, key = { it.id }) { txn ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            onTransaction(txn.id)
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    ) {
+                        Row(modifier = Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(Buzz.warm),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FoodBuzzIcon(
+                                    if (walletIsCredit(txn)) FoodBuzzIcons.Wallet else FoodBuzzIcons.Receipt,
+                                    tint = Maroon,
+                                    size = 24.dp,
+                                )
+                            }
+                            Spacer(Modifier.width(11.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (txn.reason?.startsWith("Add funds: ") == true) txn.reason.substringBefore(" ·") else walletKindLabel(txn.kind),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BuzzInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    listOfNotNull(
+                                        txn.orderCode?.let { "#$it" },
+                                        walletStatusLabel(txn.status),
+                                        formatTime(txn.createdAt),
+                                    ).joinToString(" • "),
+                                    fontSize = 12.sp,
+                                    color = BuzzSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                walletAmountText(txn),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (walletIsCredit(txn)) Color(0xFF15803D) else BuzzInk,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
