@@ -41,7 +41,7 @@ val CreamBg = Color(0xFFFFF9F2)
 val BuzzInk = Color(0xFF24152A)
 val BuzzSecondary = Color(0xFF77717A)
 val MaroonGradient = Brush.horizontalGradient(listOf(Maroon, MaroonDark))
-val BrandSlogan get() = tr(R.string.msg_brand_slogan, "GOOD FOOD, GOOD MOOD")
+const val BrandSlogan = "GOOD FOOD, GOOD MOOD"
 
 object Buzz {
     val tight = 4.dp

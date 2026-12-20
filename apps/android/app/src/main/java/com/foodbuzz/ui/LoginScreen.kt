@@ -207,7 +207,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     Column {
                         Text(
                             text = androidx.compose.ui.text.buildAnnotatedString {
-                                withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(tr(R.string.msg_food, "Food")) }
+                                withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Food") }
                                 withStyle(androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append("Buzz") }
                             },
                             fontSize = 24.sp,

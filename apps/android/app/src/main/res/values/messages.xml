@@ -208,7 +208,6 @@
     <string name="msg_blocked_active_orders_must_complete_or_be_cancelled">"Blocked: active orders must complete or be cancelled first."</string>
     <string name="msg_both_delivery">"Both delivery"</string>
     <string name="msg_both_delivery_takeaway">"Both (Delivery &amp; Takeaway)"</string>
-    <string name="msg_brand_slogan">"GOOD FOOD, GOOD MOOD"</string>
     <string name="msg_branding_saved">"Branding saved"</string>
     <string name="msg_browse_restaurants_add_to_cart_and_track_your_order">"Browse restaurants, add to cart and track your order live."</string>
     <string name="msg_burgers">"Burgers"</string>
@@ -557,20 +556,20 @@
     <string name="msg_food_name">"Food name *"</string>
     <string name="msg_food_name_is_required">"Food name is required"</string>
     <string name="msg_food_photo">"Food photo"</string>
-    <string name="msg_foodbuzz_delivery">"FoodBuzz delivery"</string>
-    <string name="msg_foodbuzz_delivery_904">"FoodBuzz Delivery"</string>
+    <string name="msg_foodbuzz_delivery" translatable="false">FoodBuzz delivery</string>
+    <string name="msg_foodbuzz_delivery_904" translatable="false">FoodBuzz Delivery</string>
     <string name="msg_foodbuzz_logo">"FoodBuzz logo"</string>
     <string name="msg_foodbuzz_needs_your_device_location_only_while_you_a">"FoodBuzz needs your device location only while you are delivering, so the customer can follow your order live. Your location is never shared outside an active delivery."</string>
     <string name="msg_foodbuzz_pro_plans">"FoodBuzz Pro plans →"</string>
     <string name="msg_foodbuzz_promo_code">"FoodBuzz promo code"</string>
-    <string name="msg_foodbuzz_rewards">"FoodBuzz Rewards"</string>
-    <string name="msg_foodbuzz_rewards_534">"FoodBuzz rewards"</string>
+    <string name="msg_foodbuzz_rewards" translatable="false">FoodBuzz Rewards</string>
+    <string name="msg_foodbuzz_rewards_534" translatable="false">FoodBuzz rewards</string>
     <string name="msg_foodbuzz_rider_assigned_they_ll_pick_up_from_you">"FoodBuzz rider assigned — they\'ll pick up from you."</string>
     <string name="msg_foodbuzz_rider_pick_up">"FoodBuzz rider pick-up"</string>
     <string name="msg_foodbuzz_riders_delivery">"FoodBuzz riders (Delivery)"</string>
-    <string name="msg_foodbuzz_support">"FoodBuzz Support"</string>
+    <string name="msg_foodbuzz_support" translatable="false">FoodBuzz Support</string>
     <string name="msg_foodbuzz_version_1">"FoodBuzz • Version %1$s"</string>
-    <string name="msg_foodbuzz_wallet">"FoodBuzz Wallet"</string>
+    <string name="msg_foodbuzz_wallet" translatable="false">FoodBuzz Wallet</string>
     <string name="msg_for_cancellations_payment_disputes_or_refunds_open_h">"For cancellations, payment disputes or refunds, open Help and select the order. Staff review requests and update your ticket. Check your wallet or payment record before paying again."</string>
     <string name="msg_free">"FREE"</string>
     <string name="msg_free_delivery">"Free Delivery"</string>
@@ -1483,7 +1482,7 @@
     <string name="msg_your_categories">"Your categories"</string>
     <string name="msg_your_device_location_is_currently_turned_off_please">"Your device location is currently turned off. Please enable location to share your live delivery position with the customer."</string>
     <string name="msg_your_email_is_verified_thanks">"Your email is verified. Thanks!"</string>
-    <string name="msg_your_food_delivery_platform">"Your Food Delivery Platform"</string>
+    <string name="msg_your_food_delivery_platform" translatable="false">Your Food Delivery Platform</string>
     <string name="msg_your_location_will_be_shared_with_the_customer_once">"Your location will be shared with the customer once you confirm On The Way."</string>
     <string name="msg_your_member_vouchers">"Your member vouchers"</string>
     <string name="msg_your_order_may_already_have_been_placed">"Your order may already have been placed"</string>

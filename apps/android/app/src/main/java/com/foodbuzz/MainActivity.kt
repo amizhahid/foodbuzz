@@ -552,7 +552,7 @@ internal fun WorkspacePicker(
                     Column {
                         Text(
                             text = androidx.compose.ui.text.buildAnnotatedString {
-                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append(tr(R.string.msg_food, "Food")) }
+                                withStyle(SpanStyle(color = Color.White, fontStyle = FontStyle.Italic)) { append("Food") }
                                 withStyle(SpanStyle(color = Color(0xFFF97316), fontStyle = FontStyle.Italic)) { append("Buzz") }
                             },
                             fontSize = 26.sp,
