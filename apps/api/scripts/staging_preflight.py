@@ -100,7 +100,8 @@ def identity():
                 and b.get("script_name") in (None, WORKER) for b in bindings),
             "Live tracking binding mismatch")
     names = {item["name"] for item in json.loads(wrangler("secret", "list", "--name", WORKER, "--format", "json"))}
-    require("JWT_SECRET" in names and "ALLOW_DEV_OTP" not in names, "Invalid staging secret configuration")
+    require("JWT_SECRET" in names and "FIREBASE_SERVICE_ACCOUNT_JSON" in names
+            and "ALLOW_DEV_OTP" not in names, "Invalid staging secret configuration")
     deployments = cf(f"/workers/scripts/{WORKER}/deployments")["deployments"]
     versions = deployments[0]["versions"]
     require(len(versions) == 1 and versions[0]["percentage"] == 100, "Unexpected staging traffic split")
