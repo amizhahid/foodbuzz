@@ -1561,4 +1561,13 @@
     <string name="state_free_delivery">বিনামূল্যে ডেলিভারি</string>
     <string name="state_grocery">বাজার</string>
     <string name="state_food">খাবার</string>
+    <string name="msg_delivery_code">"ডেলিভারি কোড"</string>
+    <string name="msg_delivery_code_hint">"আপনার রাইডার পৌঁছালে তাকে এই কোডটি দিন। অর্ডার ডেলিভারি হিসেবে চিহ্নিত করতে তার এই কোড লাগবে।"</string>
+    <string name="msg_delivery_code_copied">"ডেলিভারি কোড কপি করা হয়েছে"</string>
+    <string name="msg_enter_delivery_code">"ডেলিভারি কোড লিখুন"</string>
+    <string name="msg_delivery_code_rider_hint">"কাস্টমারের অর্ডারের বিবরণে দেখানো ৬ সংখ্যার কোডটি জিজ্ঞেস করুন।"</string>
+    <string name="msg_confirm_delivery">"ডেলিভারি নিশ্চিত করুন"</string>
+    <string name="msg_invalid_delivery_code">"ভুল ডেলিভারি কোড। কাস্টমারকে তার অর্ডারের বিবরণে দেখানো কোডটি আবার মিলিয়ে দেখতে বলুন।"</string>
+    <string name="msg_enter_the_delivery_code">"কাস্টমারের দেখানো ডেলিভারি কোডটি লিখুন।"</string>
+    <string name="msg_delivery_code_locked">"অনেকবার ভুল চেষ্টা করা হয়েছে। এই কোডটি লক হয়ে গেছে — FoodBuzz সাপোর্টে যোগাযোগ করুন।"</string>
 </resources>

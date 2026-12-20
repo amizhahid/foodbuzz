@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
-import { randomId } from "../lib/crypto";
+import { generateOtpCode, randomId } from "../lib/crypto";
 import {
   computePromo,
   computeTotals,
@@ -95,6 +95,8 @@ interface OrderRow {
   placed_at: number;
   updated_at: number;
   business_type?: string | null;
+  delivery_otp?: string | null;
+  delivery_otp_attempts?: number | null;
 }
 
 const ORDER_SELECT = `
@@ -141,6 +143,7 @@ function composeOrder(
     riderAvatarUrl,
     assignmentStatus,
     parentOrderId: (order as { parent_order_id?: string | null }).parent_order_id ?? null,
+    deliveryOtpRequired: !!order.delivery_otp,
     restaurantRiderName: order.restaurant_rider_name,
     restaurantRiderPhone: order.restaurant_rider_phone,
     scheduledAt: order.scheduled_at,
@@ -758,6 +761,7 @@ async function handleMultiVendorCheckout(
   const now = Date.now();
   const parentId = randomId();
   const parentCode = genOrderCode();
+  const deliveryOtp = generateOtpCode();
   const paymentStatus = paymentMethod === "cod" ? "cod_due" : paymentMethod === "wallet" ? "paid" : "unpaid";
   const legacyPaymentMethod = paymentMethod === "wallet" ? "cod" : paymentMethod;
   const statements: D1PreparedStatement[] = [
@@ -765,13 +769,13 @@ async function handleMultiVendorCheckout(
       `INSERT INTO parent_orders (id, order_code, user_id, customer_name, customer_phone, address_id, address_text, lat, lng,
          delivery_instructions, subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
          promo_id, promo_code, payment_method, tender_type, payment_status, status, rider_id, route_distance_km,
-         scheduled_at, placed_at, updated_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', NULL, ?, ?, ?, ?, ?)`,
+         scheduled_at, placed_at, updated_at, created_at, delivery_otp)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', NULL, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       parentId, parentCode, user.id, customerName, customerPhone, addressId, addressText, lat, lng,
       instructions, grandSubtotal, discountPoisha, deliveryFeePoisha, totalPoisha,
       promo?.id ?? null, promo?.code ?? null, legacyPaymentMethod, paymentMethod, paymentStatus,
-      Math.round(routeKm * 100) / 100, scheduledAt, now, now, now,
+      Math.round(routeKm * 100) / 100, scheduledAt, now, now, now, deliveryOtp,
     ),
   ];
 
@@ -1173,6 +1177,7 @@ app.post("/", async (c) => {
   const now = Date.now();
   const orderId = randomId();
   const orderCode = genOrderCode();
+  const deliveryOtp = generateOtpCode();
   const paymentStatus = paymentMethod === "cod" ? "cod_due" : paymentMethod === "wallet" ? "paid" : "unpaid";
   const legacyPaymentMethod = paymentMethod === "wallet" ? "cod" : paymentMethod;
 
@@ -1183,8 +1188,8 @@ app.post("/", async (c) => {
          customer_name, customer_phone, delivery_instructions,
          subtotal_poisha, discount_poisha, delivery_fee_poisha, total_poisha,
          promo_id, promo_code, distance_km,
-         payment_method, tender_type, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?)`,
+         payment_method, tender_type, payment_status, status, delivery_type, scheduled_at, placed_at, updated_at, delivery_otp)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?, ?)`,
     ).bind(
       orderId, orderCode, user.id, restaurant.id,
       (restaurant as { business_type?: string | null }).business_type === "grocery" ? "grocery" : "restaurant",
@@ -1192,7 +1197,7 @@ app.post("/", async (c) => {
       customerName, customerPhone, instructions,
       state.subtotalPoisha, finalDiscountPoisha, checkoutFeePoisha, finalTotalPoisha,
       promo?.id ?? null, promo?.code ?? null, Math.round(checkoutDistanceKm * 100) / 100,
-      legacyPaymentMethod, paymentMethod, paymentStatus, deliveryType, scheduledAt, now, now,
+      legacyPaymentMethod, paymentMethod, paymentStatus, deliveryType, scheduledAt, now, now, deliveryOtp,
     ),
     c.env.DB.prepare(
       "INSERT INTO order_events (id, order_id, status, note, actor_type, actor_id, created_at) VALUES (?, ?, 'placed', ?, 'customer', ?, ?)",
@@ -1388,7 +1393,14 @@ app.get("/:id", async (c) => {
     if (parentRow.user_id !== user.id && user.role !== "admin") {
       return c.json({ error: "order_not_found" }, 404);
     }
-    return c.json(await serializeParentBundle(c.env.DB, parentRow));
+    const bundle = await serializeParentBundle(c.env.DB, parentRow);
+    // The delivery code is exposed only to the owning customer here (never
+    // in list/rider/partner serializers).
+    if (parentRow.user_id === user.id) {
+      bundle.order.deliveryOtp = parentRow.delivery_otp ?? null;
+      (bundle.parent as Record<string, unknown>).deliveryOtp = parentRow.delivery_otp ?? null;
+    }
+    return c.json(bundle);
   }
   const row = await c.env.DB.prepare("SELECT user_id FROM orders WHERE id = ?")
     .bind(c.req.param("id"))
@@ -1396,7 +1408,14 @@ app.get("/:id", async (c) => {
   if (!row || (row.user_id !== user.id && user.role !== "admin")) {
     return c.json({ error: "order_not_found" }, 404);
   }
-  return c.json({ order: await serializeOrder(c.env.DB, c.req.param("id")) });
+  const order = await serializeOrder(c.env.DB, c.req.param("id"));
+  if (order && row.user_id === user.id) {
+    const otpRow = await c.env.DB.prepare("SELECT delivery_otp FROM orders WHERE id = ?")
+      .bind(c.req.param("id"))
+      .first<{ delivery_otp: string | null }>();
+    (order as Record<string, unknown>).deliveryOtp = otpRow?.delivery_otp ?? null;
+  }
+  return c.json({ order });
 });
 
 // POST /v1/orders/:id/reorder — "Buy again": re-adds a delivered order's
@@ -1991,6 +2010,8 @@ export interface ParentOrderRow {
   loyalty_points_earned?: number | null;
   delivered_actor_type?: string | null;
   delivered_actor_id?: string | null;
+  delivery_otp?: string | null;
+  delivery_otp_attempts?: number | null;
 }
 
 export async function loadParentOrder(db: D1Database, parentId: string): Promise<ParentOrderRow | null> {
@@ -2315,6 +2336,7 @@ export async function serializeParentAsOrder(
     riderAvatarUrl,
     assignmentStatus,
     parentOrderId: parent.id,
+    deliveryOtpRequired: !!parent.delivery_otp,
     restaurantRiderName: null,
     restaurantRiderPhone: null,
     scheduledAt: parent.scheduled_at,

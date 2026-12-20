@@ -15,6 +15,7 @@ import {
   type PixabayResultImage,
 } from "../lib/pixabay";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import { deliveryOtpFailure, verifyDeliveryOtp } from "../lib/deliveryOtp";
 import { purgePublicCaches } from "../lib/cache";
 import { busyBoostMinutes, busyRemainingMinutes, effectiveEtaMinutes, isBusy, parseBusyModeBody, prepTimeWithBusyBoost } from "../lib/busy";
 import {
@@ -820,6 +821,15 @@ app.post("/orders/:id/transition", async (c) => {
   }
   if (!canTransition(fromStatus, toStatus)) {
     return c.json({ error: "invalid_status_transition", from: fromStatus, to: toStatus }, 409);
+  }
+  if (action === "delivered") {
+    const otpFail = deliveryOtpFailure(await verifyDeliveryOtp(
+      c.env.DB,
+      order.parent_order_id ? "parent_orders" : "orders",
+      order.parent_order_id ? String(order.parent_order_id) : orderId,
+      b.deliveryOtp ?? b.otp,
+    ));
+    if (otpFail) return c.json(otpFail.body, otpFail.status);
   }
   // Persist the delivery-time points snapshot with the delivered claim. A
   // later repair must not recalculate with a subscription changed since then.

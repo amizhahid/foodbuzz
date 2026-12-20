@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import android.content.Intent
@@ -723,6 +724,59 @@ fun OrderDetailScreen(
                                 }
                             }
                             OrderBadge(current.status)
+                        }
+                    }
+
+                    // ── Delivery code card (owner only; from order detail) ──
+                    current.deliveryOtp?.takeIf {
+                        it.isNotBlank() && !isCancelled && current.status != "delivered"
+                    }?.let { code ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    tr(R.string.msg_delivery_code, "Delivery code"),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BuzzSecondary,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    code.chunked(3).joinToString(" "),
+                                    fontSize = 30.sp,
+                                    lineHeight = 36.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = BuzzInk,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    tr(
+                                        R.string.msg_delivery_code_hint,
+                                        "Share this code with your rider when they arrive. They need it to mark your order delivered.",
+                                    ),
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp,
+                                    color = BuzzSecondary,
+                                    textAlign = TextAlign.Center,
+                                )
+                                TextButton(onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(code))
+                                    android.widget.Toast.makeText(context, tr(R.string.msg_delivery_code_copied, "Delivery code copied"), android.widget.Toast.LENGTH_SHORT).show()
+                                }) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Copy, tint = BrandOrange, size = 15.dp)
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(tr(R.string.msg_copy, "Copy"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                    }
+                                }
+                            }
                         }
                     }
 
