@@ -15,6 +15,8 @@ build/
 
 # Android
 local.properties
+firebase-staging.json
+google-services.json
 *.apk
 *.aab
 captures/

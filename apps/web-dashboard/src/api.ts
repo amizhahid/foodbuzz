@@ -8,6 +8,7 @@ export interface SessionUser {
 const ACCESS_KEY = "fb_access";
 const REFRESH_KEY = "fb_refresh";
 const USER_KEY = "fb_user";
+const LOGIN_KEY = "fb_login";
 
 export function getStoredUser(): SessionUser | null {
   try {
@@ -18,13 +19,15 @@ export function getStoredUser(): SessionUser | null {
   }
 }
 
-function storeSession(accessToken: string, refreshToken: string, user: SessionUser) {
+function storeSession(accessToken: string, refreshToken: string, user: SessionUser, rotating = false) {
+  if (!rotating) localStorage.setItem(LOGIN_KEY, crypto.randomUUID());
   localStorage.setItem(ACCESS_KEY, accessToken);
   localStorage.setItem(REFRESH_KEY, refreshToken);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
 
 export function clearSession() {
+  localStorage.removeItem(LOGIN_KEY);
   localStorage.removeItem(ACCESS_KEY);
   localStorage.removeItem(REFRESH_KEY);
   localStorage.removeItem(USER_KEY);
@@ -132,22 +135,37 @@ async function rawFetch(path: string, init: RequestInit): Promise<Json> {
   return json;
 }
 
-async function tryRefresh(): Promise<boolean> {
-  const refreshToken = localStorage.getItem(REFRESH_KEY);
-  if (!refreshToken) return false;
+async function rotate(refreshToken: string, login: string | null): Promise<boolean> {
   try {
     const json = await rawFetch("/v1/auth/refresh", {
       method: "POST",
       body: JSON.stringify({ refreshToken }),
     });
+    if (login !== localStorage.getItem(LOGIN_KEY) || localStorage.getItem(REFRESH_KEY) !== refreshToken) return false;
     const previous = getStoredUser();
     storeSession(json.accessToken as string, json.refreshToken as string, {
       email: json.user?.email ?? previous?.email ?? "",
       role: json.user?.role ?? previous?.role ?? "customer",
-    });
+    }, true);
     return true;
   } catch {
     return false;
+  }
+}
+
+let pendingRotation: { token: string; result: Promise<boolean> } | undefined;
+
+async function tryRefresh(login: string | null, token: string | null): Promise<boolean> {
+  if (!token || localStorage.getItem(LOGIN_KEY) !== login) return false;
+  // A parallel request has already rotated this login's credentials.
+  if (localStorage.getItem(REFRESH_KEY) !== token) return login !== null;
+  if (pendingRotation?.token === token) return pendingRotation.result;
+  const pending = { token, result: rotate(token, login) };
+  pendingRotation = pending;
+  try {
+    return await pending.result;
+  } finally {
+    if (pendingRotation === pending) pendingRotation = undefined;
   }
 }
 
@@ -155,6 +173,8 @@ export async function apiFetch<T = Json>(
   path: string,
   options: { method?: string; body?: unknown } = {},
 ): Promise<T> {
+  const login = localStorage.getItem(LOGIN_KEY);
+  const refreshToken = localStorage.getItem(REFRESH_KEY);
   const send = () => {
     const accessToken = localStorage.getItem(ACCESS_KEY);
     return fetch(`${API_BASE}${path}`, {
@@ -173,7 +193,7 @@ export async function apiFetch<T = Json>(
   } catch {
     throw new Error("network_error");
   }
-  if (res.status === 401 && (await tryRefresh())) {
+  if (res.status === 401 && (await tryRefresh(login, refreshToken)) && login === localStorage.getItem(LOGIN_KEY)) {
     try {
       res = await send();
     } catch {
@@ -181,6 +201,7 @@ export async function apiFetch<T = Json>(
     }
   }
   const json = (await res.json().catch(() => ({}))) as Json;
+  if (localStorage.getItem(LOGIN_KEY) !== login) throw new Error("unauthorized");
   if (!res.ok) {
     throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
   }

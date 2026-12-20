@@ -82,7 +82,7 @@ fun FavouritesHubScreen(
         try { onCartChanged(ApiClient.fetchCart()) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: ApiException) { error = friendlyError(e.code) }
-        catch (e: Exception) { error = "Couldn't load cart" }
+        catch (e: Exception) { error = tr(R.string.msg_couldn_t_load_cart, "Couldn't load cart") }
     }
 
     val count=when(tab){FavoriteTab.Restaurants->data.restaurants.size;FavoriteTab.Food->data.food.size;FavoriteTab.Grocery->data.grocery.size}
@@ -106,26 +106,26 @@ fun FavouritesHubScreen(
             singleLine=true,shape=RoundedCornerShape(14.dp),placeholder={Text(stringResource(R.string.search_saved))},
             leadingIcon={Text("⌕",fontSize=22.sp,color=Maroon)})
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text("$count saved",fontSize=13.sp,color=BuzzSecondary,modifier=Modifier.weight(1f))
+            Text(stringResource(R.string.msg_1_saved, count),fontSize=13.sp,color=BuzzSecondary,modifier=Modifier.weight(1f))
             var expanded by remember { mutableStateOf(false) }
             Box {
                 TextButton(onClick={expanded=true}) { Text(stringResource(R.string.sort),color=Maroon) }
                 DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
-                    val sorts = if (tab == FavoriteTab.Restaurants) listOf("rating" to "Highest rated")
-                        else listOf("price_asc" to "Price: low to high", "price_desc" to "Price: high to low")
-                    (listOf("recent" to "Recently added") + sorts).forEach { (key,label) ->
+                    val sorts = if (tab == FavoriteTab.Restaurants) listOf("rating" to tr(R.string.msg_highest_rated, "Highest rated"))
+                        else listOf("price_asc" to tr(R.string.msg_price_low_to_high, "Price: low to high"), "price_desc" to tr(R.string.msg_price_high_to_low, "Price: high to low"))
+                    (listOf("recent" to tr(R.string.msg_recently_added, "Recently added")) + sorts).forEach { (key,label) ->
                         DropdownMenuItem(text={Text(label)},onClick={sort=key;expanded=false})
                     }
                 }
             }
         }
-        (error ?: if (favorites.loadFailed) "Couldn't load favourites" else null)?.let { message ->
-            TextButton(onClick = { favorites.refresh(); reload++ }) { Text("$message · Retry", color = Color(0xFFB3261E)) }
+        (error ?: if (favorites.loadFailed) tr(R.string.msg_couldn_t_load_favourites, "Couldn't load favourites") else null)?.let { message ->
+            TextButton(onClick = { favorites.refresh(); reload++ }) { Text(stringResource(R.string.msg_1_retry, message), color = Color(0xFFB3261E)) }
         }
         notice?.let { product ->
             val line = lines[product.id]
             if (line != null && sync.displayedQty(line) > 0) {
-                TextButton(onClick = onOpenCart) { Text("${product.name} added. View cart", color = Color(0xFF15803D)) }
+                TextButton(onClick = onOpenCart) { Text(stringResource(R.string.msg_1_added_view_cart, product.name), color = Color(0xFF15803D)) }
             }
         }
         when {
@@ -173,13 +173,13 @@ private fun FavoriteRestaurantCard(restaurant:RestaurantSummary,onOpen:()->Unit,
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(restaurant.name,fontWeight=FontWeight.Bold,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(restaurant.description ?: "Restaurant",fontSize=12.sp,color=BuzzSecondary,maxLines=2,overflow=TextOverflow.Ellipsis)
-                Text(if(restaurant.ratingCount>0)"★ ${"%.1f".format(restaurant.ratingAvg)} · ${restaurant.ratingCount} reviews" else "Discover the menu",fontSize=12.sp,color=BuzzSecondary)
-                Text(if(restaurant.businessType=="grocery")"Grocery shop" else if(restaurant.deliveryMode=="restaurant")"Restaurant delivery" else "FoodBuzz delivery",
+                Text(restaurant.description ?: tr(R.string.msg_restaurant, "Restaurant"),fontSize=12.sp,color=BuzzSecondary,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(if(restaurant.ratingCount>0)tr(R.string.msg_1_2_reviews, "★ %1\$s · %2\$s reviews", "%.1f".format(restaurant.ratingAvg), restaurant.ratingCount) else tr(R.string.msg_discover_the_menu, "Discover the menu"),fontSize=12.sp,color=BuzzSecondary)
+                Text(if(restaurant.businessType=="grocery")tr(R.string.msg_grocery_shop_1597, "Grocery shop") else if(restaurant.deliveryMode=="restaurant")tr(R.string.msg_restaurant_delivery, "Restaurant delivery") else tr(R.string.msg_foodbuzz_delivery, "FoodBuzz delivery"),
                     fontSize=11.sp,color=Maroon,fontWeight=FontWeight.SemiBold)
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    TextButton(onClick=onOpen){Text("View store",color=Maroon)}
-                    TextButton(onClick=onRemove){Text("♥ Saved",color=Color(0xFFB32650))}
+                    TextButton(onClick=onOpen){Text(stringResource(R.string.msg_view_store),color=Maroon)}
+                    TextButton(onClick=onRemove){Text(stringResource(R.string.msg_saved),color=Color(0xFFB32650))}
                 }
             }
         }

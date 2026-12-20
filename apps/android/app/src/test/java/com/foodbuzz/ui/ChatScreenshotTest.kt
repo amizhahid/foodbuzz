@@ -51,6 +51,25 @@ class ChatScreenshotTest {
     )
 
     @Test
+    fun sameAccountDifferentWorkspaces() {
+        val thread = listOf(
+            messages[1].copy(id = "hello", body = "Hello, have you arrived?"),
+            messages[0].copy(id = "reply", body = "I'm at the gate."),
+            messages[1].copy(id = "thanks", body = "Thanks, coming down now."),
+        ).mapIndexed { i, row ->
+            row.copy(senderUserId = "shared", isMine = true, createdAt = 1797000000000L + i * 60000L)
+        }
+        for (workspace in listOf(ChatWorkspace.Rider, ChatWorkspace.Customer)) {
+            paparazzi.snapshot(workspace.role) {
+                FoodBuzzTheme {
+                    OrderChatContent("FB-DELIVERY", {}, null, thread, null, emptyList(), null, {},
+                        "", {}, {}, false, false, null, {}, workspace = workspace)
+                }
+            }
+        }
+    }
+
+    @Test
     fun readerKeepsPositionOnArrival() = arrivalWhileReading(8)
 
     @Test

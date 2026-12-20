@@ -83,8 +83,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 internal enum class AdminTab(val label: String? = null) {
-    Payments, Orders, Support("Support & Refunds"), Routing("Smart Order Routing"),
-    Intervention("Admin Intervention Settings"), Riders, Restaurants, Customers, Banners, Coupons,
+    Payments, Orders, Support(tr(R.string.msg_support_refunds, "Support & Refunds")), Routing(tr(R.string.msg_smart_order_routing_682, "Smart Order Routing")),
+    Intervention(tr(R.string.msg_admin_intervention_settings, "Admin Intervention Settings")), Riders, Restaurants, Customers, Banners, Coupons,
     Merchandising, Categories, Reviews, Announcement
 }
 
@@ -107,8 +107,8 @@ internal fun AdminTab.displayName() = when (this) {
  */
 @Composable
 private fun collDaysText(days: List<Int>): String {
-    if (days.isEmpty()) return "Every day"
-    val names = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    if (days.isEmpty()) return tr(R.string.msg_every_day, "Every day")
+    val names = listOf(tr(R.string.msg_sun, "Sun"), tr(R.string.msg_mon, "Mon"), tr(R.string.msg_tue, "Tue"), tr(R.string.msg_wed, "Wed"), tr(R.string.msg_thu, "Thu"), tr(R.string.msg_fri, "Fri"), tr(R.string.msg_sat, "Sat"))
     val ordered = listOf(1, 2, 3, 4, 5, 6, 0)
     return ordered.filter { it in days }.joinToString(", ") { names[it] }
 }
@@ -266,13 +266,13 @@ fun AdminMobileScreen(
         annError = null
         val base = annConfigJson
         if (base == null) {
-            annError = "Configuration not loaded yet — tap Refresh."
+            annError = tr(R.string.msg_configuration_not_loaded_yet_tap_refresh, "Configuration not loaded yet — tap Refresh.")
             return null
         }
         val hexRe = Regex("^#[0-9A-Fa-f]{6}$")
         fun hexOk(v: String) = v.isBlank() || hexRe.matches(v.trim())
         if (!hexOk(annBgColor) || !hexOk(annTextColor) || !hexOk(annIconBgColor)) {
-            annError = "Colors must look like #780020 (or be left blank)."
+            annError = tr(R.string.msg_colors_must_look_like_780020_or_be_left_blank, "Colors must look like #780020 (or be left blank).")
             return null
         }
         fun parseDhaka(text: String, label: String): Long? {
@@ -283,16 +283,16 @@ fun AdminMobileScreen(
                     java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
                 ).atZone(java.time.ZoneId.of("Asia/Dhaka")).toInstant().toEpochMilli()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                annError = "$label must look like 2027-01-10 23:59 (Asia/Dhaka)."
+                annError = tr(R.string.msg_1_must_look_like_2027_01_10_23_59_asia_dhaka, "%1\$s must look like 2027-01-10 23:59 (Asia/Dhaka).", label)
                 -1L
             }
         }
-        val startMs = parseDhaka(annStartText, "Start")
+        val startMs = parseDhaka(annStartText, tr(R.string.msg_start, "Start"))
         if (annError != null) return null
-        val endMs = parseDhaka(annEndText, "Expiry")
+        val endMs = parseDhaka(annEndText, tr(R.string.msg_expiry, "Expiry"))
         if (annError != null) return null
         if (startMs != null && endMs != null && endMs <= startMs) {
-            annError = "Expiry must be after Start."
+            annError = tr(R.string.msg_expiry_must_be_after_start, "Expiry must be after Start.")
             return null
         }
         val copy = org.json.JSONObject(base.toString())
@@ -353,12 +353,12 @@ fun AdminMobileScreen(
             }
         } catch (e: ApiException) {
             error = if (e.code == "admin_only") {
-                "This account is not an admin. Sign in with an admin email (role=admin)."
+                tr(R.string.msg_this_account_is_not_an_admin_sign_in_with_an_admin_e, "This account is not an admin. Sign in with an admin email (role=admin).")
             } else {
                 friendlyError(e.code)
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            error = e.message ?: "Couldn't load admin data"
+            error = e.message ?: tr(R.string.msg_couldn_t_load_admin_data, "Couldn't load admin data")
         } finally {
             loading = false
         }
@@ -367,10 +367,10 @@ fun AdminMobileScreen(
     LaunchedEffect(Unit) { loadAll() }
 
     fun assignmentStatusLabel(status: String): String = when (status) {
-        "assigned" -> "Rider assigned"
-        "offered" -> "Offer pending"
-        "waiting" -> "Waiting for rider"
-        else -> "No rider yet"
+        "assigned" -> tr(R.string.msg_rider_assigned, "Rider assigned")
+        "offered" -> tr(R.string.msg_offer_pending, "Offer pending")
+        "waiting" -> tr(R.string.msg_waiting_for_rider, "Waiting for rider")
+        else -> tr(R.string.msg_no_rider_yet, "No rider yet")
     }
 
     fun loadAssignmentPanel(orderId: String) {
@@ -382,7 +382,7 @@ fun AdminMobileScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't load rider assignment"
+                error = e.message ?: tr(R.string.msg_couldn_t_load_rider_assignment, "Couldn't load rider assignment")
             } finally {
                 assignmentLoading = false
             }
@@ -399,7 +399,7 @@ fun AdminMobileScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Action failed"
+                error = e.message ?: tr(R.string.msg_action_failed, "Action failed")
             } finally {
                 busyId = null
             }
@@ -469,7 +469,7 @@ fun AdminMobileScreen(
             email,
         )
         Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-            FoodBuzzAppHeader(title = "Admin Profile", titleIcon = FoodBuzzIcons.Shield, onBack = { showAdminProfile = false }, onBellClick = null, onAvatarClick = null)
+            FoodBuzzAppHeader(title = tr(R.string.msg_admin_profile, "Admin Profile"), titleIcon = FoodBuzzIcons.Shield, onBack = { showAdminProfile = false }, onBellClick = null, onAvatarClick = null)
             Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 FoodBuzzProfileSettings(
                     profile = currentProfile,
@@ -488,7 +488,7 @@ fun AdminMobileScreen(
         else MaroonHeader(subtitle = stringResource(R.string.admin), collapseProgress = headerCollapse)
         if (!operations) AccountHeaderCard(
             email = email,
-            roleLabel = "Admin",
+            roleLabel = tr(R.string.msg_admin, "Admin"),
             avatarIconRes = FoodBuzzIcons.Person,
             avatarUrl = unifiedProfile?.avatarUrl,
             avatarName = unifiedProfile?.displayName,
@@ -560,7 +560,7 @@ fun AdminMobileScreen(
                 .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("↻ Refresh", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+            Text(stringResource(R.string.msg_refresh), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
         }
 
         if (tab == AdminTab.Restaurants) {
@@ -569,7 +569,7 @@ fun AdminMobileScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search name or email") },
+                    placeholder = { Text(stringResource(R.string.msg_search_name_or_email)) },
                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = BuzzSecondary, size = 19.dp) },
                     singleLine = true,
                     shape = Buzz.pill,
@@ -675,20 +675,20 @@ fun AdminMobileScreen(
                 AdminTab.Payments -> {
                     item(key = "funding-admin") { FundingAdmin() }
                     if (claims.isEmpty()) {
-                        item { Text("No payments waiting for verification.") }
+                        item { Text(stringResource(R.string.msg_no_payments_waiting_for_verification)) }
                     }
                     items(claims, key = { it.id }) { claim ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text("${claim.orderCode} • ${claim.method.uppercase()} • ${formatTaka(claim.amountPoisha)}", fontWeight = FontWeight.Bold)
-                                Text("TrxID: ${claim.trxId} • From: ${claim.senderNumber ?: "—"}", fontSize = 13.sp)
+                                Text(stringResource(R.string.msg_trxid_1_from_2, claim.trxId, claim.senderNumber ?: "—"), fontSize = 13.sp)
                                 Text("${claim.customerEmail ?: ""} • ${claim.restaurantName}", fontSize = 13.sp)
                                 Text(formatTime(claim.createdAt), fontSize = 12.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Button(
                                         enabled = busyId != claim.id,
                                         onClick = { act(claim.id) { ApiClient.verifyPaymentClaim(claim.id) } },
-                                    ) { Text("Verify") }
+                                    ) { Text(stringResource(R.string.msg_verify)) }
                                     Button(
                                         enabled = busyId != claim.id,
                                         onClick = { act(claim.id) { ApiClient.rejectPaymentClaim(claim.id) } },
@@ -700,7 +700,7 @@ fun AdminMobileScreen(
                 }
                 AdminTab.Orders -> {
                     if (orders.isEmpty()) {
-                        item { Text("No orders loaded.") }
+                        item { Text(stringResource(R.string.msg_no_orders_loaded)) }
                     }
                     items(orders, key = { it.id }) { order ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -713,7 +713,7 @@ fun AdminMobileScreen(
                                 OrderBadge(order.status)
                                 Text(
                                     "${order.deliveryType} • ${order.paymentMethod.uppercase()}/${order.paymentStatus}" +
-                                        (if (order.riderId != null) " • rider: ${order.riderName ?: "assigned"}" else "") +
+                                        (if (order.riderId != null) tr(R.string.msg_rider_1_703, " • rider: %1\$s", order.riderName ?: "assigned") else "") +
                                         (if (order.deliveryType == "platform") " • " + assignmentStatusLabel(order.assignmentStatus) else ""),
                                     fontSize = 13.sp,
                                 )
@@ -725,7 +725,7 @@ fun AdminMobileScreen(
                                         Button(
                                             enabled = busyId != order.id,
                                             onClick = { act(order.id) { ApiClient.autoDispatch(order.id) } },
-                                        ) { Text("Auto-dispatch") }
+                                        ) { Text(stringResource(R.string.msg_auto_dispatch)) }
                                     }
                                     if (order.deliveryType == "platform" &&
                                         order.status in listOf("accepted", "preparing", "ready")
@@ -741,7 +741,7 @@ fun AdminMobileScreen(
                                                     loadAssignmentPanel(order.id)
                                                 }
                                             },
-                                        ) { Text(if (assignmentPanelId == order.id) "Hide rider assignment" else "Rider assignment") }
+                                        ) { Text(if (assignmentPanelId == order.id) tr(R.string.msg_hide_rider_assignment, "Hide rider assignment") else tr(R.string.msg_rider_assignment, "Rider assignment")) }
                                     }
                                     if (order.status !in listOf("delivered", "cancelled", "rejected")) {
                                         TextButton(
@@ -755,7 +755,7 @@ fun AdminMobileScreen(
                                                 }
                                             },
                                         ) {
-                                            Text(if (confirmCancelId == order.id) "Tap again to cancel" else "Cancel")
+                                            Text(if (confirmCancelId == order.id) tr(R.string.msg_tap_again_to_cancel, "Tap again to cancel") else tr(R.string.msg_cancel, "Cancel"))
                                         }
                                     }
                                 }
@@ -765,17 +765,17 @@ fun AdminMobileScreen(
                                     Spacer(Modifier.height(8.dp))
                                     val view = assignmentView
                                     if (assignmentLoading) {
-                                        Text("Loading rider assignment…", fontSize = 13.sp)
+                                        Text(stringResource(R.string.msg_loading_rider_assignment), fontSize = 13.sp)
                                     } else if (view != null) {
                                         Text(
-                                            "Rider assignment: ${assignmentStatusLabel(view.status)}",
+                                            stringResource(R.string.msg_rider_assignment_1, assignmentStatusLabel(view.status)),
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.5.sp,
                                         )
-                                        view.assignedRiderName?.let { Text("Assigned rider: $it", fontSize = 13.sp) }
+                                        view.assignedRiderName?.let { Text(stringResource(R.string.msg_assigned_rider_1, it), fontSize = 13.sp) }
                                         view.currentOffer?.let { off ->
                                             Text(
-                                                "Offered to ${off.riderName ?: "a rider"} • expires ${formatTime(off.expiresAt)}",
+                                                stringResource(R.string.msg_offered_to_1_expires_2, off.riderName ?: tr(R.string.msg_a_rider, "a rider"), formatTime(off.expiresAt)),
                                                 fontSize = 13.sp,
                                             )
                                             TextButton(
@@ -787,7 +787,7 @@ fun AdminMobileScreen(
                                                         availableRiders = ApiClient.fetchAvailableRidersForOrder(order.id)
                                                     }
                                                 },
-                                            ) { Text("Cancel pending offer") }
+                                            ) { Text(stringResource(R.string.msg_cancel_pending_offer)) }
                                         }
                                         if (view.status == "waiting") {
                                             TextButton(
@@ -799,12 +799,12 @@ fun AdminMobileScreen(
                                                         availableRiders = ApiClient.fetchAvailableRidersForOrder(order.id)
                                                     }
                                                 },
-                                            ) { Text("Retry auto-assignment") }
+                                            ) { Text(stringResource(R.string.msg_retry_auto_assignment)) }
                                         }
                                         Spacer(Modifier.height(4.dp))
-                                        Text("Available riders", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                        Text(stringResource(R.string.msg_available_riders), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                         if (availableRiders.isEmpty()) {
-                                            Text("No riders registered yet.", fontSize = 13.sp)
+                                            Text(stringResource(R.string.msg_no_riders_registered_yet), fontSize = 13.sp)
                                         }
                                         availableRiders.forEach { rider ->
                                             Row(
@@ -815,10 +815,10 @@ fun AdminMobileScreen(
                                                     Text(rider.name ?: rider.id, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                                     Text(
                                                         listOfNotNull(
-                                                            rider.distanceKm?.let { "~${"%.1f".format(it)} km" },
-                                                            "workload ${rider.workload}",
+                                                            rider.distanceKm?.let { tr(R.string.msg_1_km, "~%1\$s km", "%.1f".format(it)) },
+                                                            tr(R.string.msg_workload_1, "workload %1\$s", rider.workload),
                                                             if (rider.isOnline) "online" else "offline",
-                                                            if (rider.hasFreshGps) "GPS fresh" else "GPS stale",
+                                                            if (rider.hasFreshGps) tr(R.string.msg_gps_fresh, "GPS fresh") else tr(R.string.msg_gps_stale, "GPS stale"),
                                                         ).joinToString(" • "),
                                                         fontSize = 12.sp,
                                                         color = BuzzSecondary,
@@ -826,7 +826,7 @@ fun AdminMobileScreen(
                                                 }
                                                 when {
                                                     view.assignedRiderId == rider.id -> Text(
-                                                        "Current rider",
+                                                        stringResource(R.string.msg_current_rider),
                                                         fontSize = 12.5.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = Color(0xFF15803D),
@@ -839,11 +839,11 @@ fun AdminMobileScreen(
                                                                 assignmentView = ApiClient.fetchOrderAssignment(order.id)
                                                             }
                                                         },
-                                                    ) { Text("Assign") }
+                                                    ) { Text(stringResource(R.string.msg_assign)) }
                                                     reassignTargetId != rider.id -> TextButton(
                                                         enabled = busyId != order.id,
                                                         onClick = { reassignTargetId = rider.id; reassignReason = "" },
-                                                    ) { Text("Reassign") }
+                                                    ) { Text(stringResource(R.string.msg_reassign)) }
                                                     else -> TextButton(
                                                         enabled = busyId != order.id,
                                                         onClick = { reassignTargetId = null },
@@ -854,7 +854,7 @@ fun AdminMobileScreen(
                                                 OutlinedTextField(
                                                     value = reassignReason,
                                                     onValueChange = { reassignReason = it },
-                                                    label = { Text("Reason (recorded)") },
+                                                    label = { Text(stringResource(R.string.msg_reason_recorded)) },
                                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                                     singleLine = true,
                                                 )
@@ -870,12 +870,12 @@ fun AdminMobileScreen(
                                                             reassignTargetId = null
                                                         }
                                                     },
-                                                ) { Text("Confirm reassign") }
+                                                ) { Text(stringResource(R.string.msg_confirm_reassign)) }
                                             }
                                         }
                                         if (view.history.isNotEmpty()) {
                                             Spacer(Modifier.height(4.dp))
-                                            Text("Assignment history", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                            Text(stringResource(R.string.msg_assignment_history), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                             view.history.forEach { h ->
                                                 Text(
                                                     "${h.riderName ?: h.riderId} — ${h.status} • ${formatTime(h.offeredAt)}",
@@ -896,34 +896,34 @@ fun AdminMobileScreen(
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                 Text(
-                                    if (editingBannerId == null) "New slider banner" else "Editing banner",
+                                    if (editingBannerId == null) tr(R.string.msg_new_slider_banner, "New slider banner") else tr(R.string.msg_editing_banner, "Editing banner"),
                                     fontWeight = FontWeight.Bold,
                                 )
-                                OutlinedTextField(value = bTitle, onValueChange = { bTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                OutlinedTextField(value = bSubtitle, onValueChange = { bSubtitle = it }, label = { Text("Subtitle") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                OutlinedTextField(value = bImageUrl, onValueChange = { bImageUrl = it }, label = { Text("Photo URL (https://…)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                OutlinedTextField(value = bCta, onValueChange = { bCta = it }, label = { Text("Button text (e.g. Order now)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = bTitle, onValueChange = { bTitle = it }, label = { Text(stringResource(R.string.msg_title)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = bSubtitle, onValueChange = { bSubtitle = it }, label = { Text(stringResource(R.string.msg_subtitle)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = bImageUrl, onValueChange = { bImageUrl = it }, label = { Text(stringResource(R.string.msg_photo_url_https)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = bCta, onValueChange = { bCta = it }, label = { Text(stringResource(R.string.msg_button_text_e_g_order_now)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                    Text("Tap opens:", fontSize = 13.sp)
+                                    Text(stringResource(R.string.msg_tap_opens), fontSize = 13.sp)
                                     TextButton(onClick = {
                                         val types = listOf("none", "category", "restaurant", "promo")
                                         bTargetType = types[(types.indexOf(bTargetType) + 1).mod(types.size)]
                                     }) { Text(bTargetType.uppercase(), fontWeight = FontWeight.Bold) }
-                                    Text("Active:", fontSize = 13.sp)
+                                    Text(stringResource(R.string.msg_active), fontSize = 13.sp)
                                     TextButton(onClick = { bActive = !bActive }) {
-                                        Text(if (bActive) "Yes" else "No", fontWeight = FontWeight.Bold, color = if (bActive) Maroon else Color.Gray)
+                                        Text(if (bActive) tr(R.string.msg_yes, "Yes") else tr(R.string.msg_no, "No"), fontWeight = FontWeight.Bold, color = if (bActive) Maroon else Color.Gray)
                                     }
                                 }
                                 if (bTargetType != "none") {
                                     OutlinedTextField(
                                         value = bTargetValue,
                                         onValueChange = { bTargetValue = it },
-                                        label = { Text(when (bTargetType) { "category" -> "Category keyword (e.g. biryani, kebab)"; "restaurant" -> "Restaurant ID"; else -> "Promo code" }) },
+                                        label = { Text(when (bTargetType) { "category" -> tr(R.string.msg_category_keyword_e_g_biryani_kebab, "Category keyword (e.g. biryani, kebab)"); "restaurant" -> tr(R.string.msg_restaurant_id, "Restaurant ID"); else -> tr(R.string.msg_promo_code, "Promo code") }) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                 }
-                                OutlinedTextField(value = bSort, onValueChange = { bSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Order (lower = first)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = bSort, onValueChange = { bSort = it.filter { ch -> ch.isDigit() } }, label = { Text(stringResource(R.string.msg_order_lower_first)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Button(
                                         enabled = bTitle.isNotBlank() && busyId != "save-banner",
@@ -940,20 +940,20 @@ fun AdminMobileScreen(
                                                 bTitle = ""; bSubtitle = ""; bImageUrl = ""; bCta = ""; bTargetType = "none"; bTargetValue = ""; bSort = "1"; bActive = true
                                             }
                                         },
-                                    ) { Text(if (editingBannerId == null) "Add banner" else "Save changes") }
+                                    ) { Text(if (editingBannerId == null) tr(R.string.msg_add_banner, "Add banner") else tr(R.string.msg_save_changes, "Save changes")) }
                                     if (editingBannerId != null) {
                                         TextButton(onClick = {
                                             editingBannerId = null
                                             bTitle = ""; bSubtitle = ""; bImageUrl = ""; bCta = ""; bTargetType = "none"; bTargetValue = ""; bSort = "1"; bActive = true
-                                        }) { Text("Cancel edit") }
+                                        }) { Text(stringResource(R.string.msg_cancel_edit)) }
                                     }
                                 }
-                                Text("Tip: active banners appear in the app homepage slider, lowest order first.", fontSize = 11.5.sp, color = BuzzSecondary)
+                                Text(stringResource(R.string.msg_tip_active_banners_appear_in_the_app_homepage_slider), fontSize = 11.5.sp, color = BuzzSecondary)
                             }
                         }
                     }
                     if (banners.isEmpty()) {
-                        item { Text("No banners yet — add your first one above.") }
+                        item { Text(stringResource(R.string.msg_no_banners_yet_add_your_first_one_above)) }
                     }
                     items(banners, key = { it.id }) { banner ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -961,7 +961,7 @@ fun AdminMobileScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(banner.title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     Text(
-                                        if (banner.isActive) "● Live" else "○ Off",
+                                        if (banner.isActive) tr(R.string.msg_live, "● Live") else tr(R.string.msg_off_194, "○ Off"),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (banner.isActive) Color(0xFF23845D) else Color.Gray,
@@ -969,9 +969,9 @@ fun AdminMobileScreen(
                                 }
                                 banner.subtitle?.let { Text(it, fontSize = 13.sp) }
                                 Text(
-                                    "Order ${banner.sortOrder} • tap: ${banner.targetType}" +
+                                    stringResource(R.string.msg_order_1_tap_2, banner.sortOrder, banner.targetType) +
                                         (banner.targetValue?.let { " ($it)" } ?: "") +
-                                        (banner.ctaLabel?.let { " • button \"$it\"" } ?: ""),
+                                        (banner.ctaLabel?.let { tr(R.string.msg_button_1, " • button \"%1\$s\"", it) } ?: ""),
                                     fontSize = 12.5.sp,
                                     color = BuzzSecondary,
                                 )
@@ -986,11 +986,11 @@ fun AdminMobileScreen(
                                         bTargetValue = banner.targetValue.orEmpty()
                                         bSort = banner.sortOrder.toString()
                                         bActive = banner.isActive
-                                    }) { Text("Edit") }
+                                    }) { Text(stringResource(R.string.msg_edit)) }
                                     TextButton(
                                         enabled = busyId != banner.id,
                                         onClick = { act(banner.id) { ApiClient.patchAdminBanner(banner.id, isActive = !banner.isActive) } },
-                                    ) { Text(if (banner.isActive) "Hide" else "Show") }
+                                    ) { Text(if (banner.isActive) tr(R.string.msg_hide, "Hide") else tr(R.string.msg_show, "Show")) }
                                     TextButton(
                                         enabled = busyId != banner.id,
                                         onClick = {
@@ -999,7 +999,7 @@ fun AdminMobileScreen(
                                                 act(banner.id) { ApiClient.deleteAdminBanner(banner.id) }
                                             } else confirmDeleteBannerId = banner.id
                                         },
-                                    ) { Text(if (confirmDeleteBannerId == banner.id) "Tap again to delete" else "Delete", color = Color(0xFFB91C1C)) }
+                                    ) { Text(if (confirmDeleteBannerId == banner.id) tr(R.string.msg_tap_again_to_delete, "Tap again to delete") else tr(R.string.msg_delete, "Delete"), color = Color(0xFFB91C1C)) }
                                 }
                             }
                         }
@@ -1010,35 +1010,35 @@ fun AdminMobileScreen(
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                 Text(
-                                    if (editingPromoId == null) "New coupon code" else "Editing coupon",
+                                    if (editingPromoId == null) tr(R.string.msg_new_coupon_code, "New coupon code") else tr(R.string.msg_editing_coupon, "Editing coupon"),
                                     fontWeight = FontWeight.Bold,
                                 )
-                                OutlinedTextField(value = cCode, onValueChange = { cCode = it.uppercase() }, label = { Text("Code * (e.g. EID50)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                OutlinedTextField(value = cDesc, onValueChange = { cDesc = it }, label = { Text("Description shown on homepage") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = cCode, onValueChange = { cCode = it.uppercase() }, label = { Text(stringResource(R.string.msg_code_e_g_eid50)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = cDesc, onValueChange = { cDesc = it }, label = { Text(stringResource(R.string.msg_description_shown_on_homepage)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                    Text("Type:", fontSize = 13.sp)
+                                    Text(stringResource(R.string.msg_type), fontSize = 13.sp)
                                     TextButton(onClick = {
                                         val types = listOf("percent", "flat", "free_delivery")
                                         cType = types[(types.indexOf(cType) + 1).mod(types.size)]
-                                    }) { Text(cType.replace("_", " ").uppercase(), fontWeight = FontWeight.Bold) }
-                                    Text("Active:", fontSize = 13.sp)
+                                    }) { Text(cType.pretty().uppercase(), fontWeight = FontWeight.Bold) }
+                                    Text(stringResource(R.string.msg_active), fontSize = 13.sp)
                                     TextButton(onClick = { cActive = !cActive }) {
-                                        Text(if (cActive) "Yes" else "No", fontWeight = FontWeight.Bold, color = if (cActive) Maroon else Color.Gray)
+                                        Text(if (cActive) tr(R.string.msg_yes, "Yes") else tr(R.string.msg_no, "No"), fontWeight = FontWeight.Bold, color = if (cActive) Maroon else Color.Gray)
                                     }
                                 }
                                 if (cType != "free_delivery") {
                                     OutlinedTextField(
                                         value = cValue,
                                         onValueChange = { cValue = it.filter { ch -> ch.isDigit() } },
-                                        label = { Text(if (cType == "percent") "Discount % * (e.g. 10)" else "Discount ৳ * (e.g. 100)") },
+                                        label = { Text(if (cType == "percent") tr(R.string.msg_discount_e_g_10, "Discount % * (e.g. 10)") else tr(R.string.msg_discount_e_g_100, "Discount ৳ * (e.g. 100)")) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                 }
                                 if (cType == "percent") {
-                                    OutlinedTextField(value = cMaxDisc, onValueChange = { cMaxDisc = it.filter { ch -> ch.isDigit() } }, label = { Text("Max discount ৳ (blank = no cap)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                    OutlinedTextField(value = cMaxDisc, onValueChange = { cMaxDisc = it.filter { ch -> ch.isDigit() } }, label = { Text(stringResource(R.string.msg_max_discount_blank_no_cap)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 }
-                                OutlinedTextField(value = cMinOrder, onValueChange = { cMinOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Minimum order ৳ (blank = 0)") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = cMinOrder, onValueChange = { cMinOrder = it.filter { ch -> ch.isDigit() } }, label = { Text(stringResource(R.string.msg_minimum_order_blank_0)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Button(
                                         enabled = cCode.isNotBlank() && (cType == "free_delivery" || cValue.isNotBlank()) && busyId != "save-coupon",
@@ -1058,26 +1058,26 @@ fun AdminMobileScreen(
                                                 cCode = ""; cDesc = ""; cType = "percent"; cValue = ""; cMaxDisc = ""; cMinOrder = ""; cActive = true
                                             }
                                         },
-                                    ) { Text(if (editingPromoId == null) "Create coupon" else "Save changes") }
+                                    ) { Text(if (editingPromoId == null) tr(R.string.msg_create_coupon, "Create coupon") else tr(R.string.msg_save_changes, "Save changes")) }
                                     if (editingPromoId != null) {
                                         TextButton(onClick = {
                                             editingPromoId = null
                                             cCode = ""; cDesc = ""; cType = "percent"; cValue = ""; cMaxDisc = ""; cMinOrder = ""; cActive = true
-                                        }) { Text("Cancel edit") }
+                                        }) { Text(stringResource(R.string.msg_cancel_edit)) }
                                     }
                                 }
-                                Text("Active coupons appear under “Deals for you” on the app homepage. Customers apply the code in their cart.", fontSize = 11.5.sp, color = BuzzSecondary)
+                                Text(stringResource(R.string.msg_active_coupons_appear_under_deals_for_you_on_the_app), fontSize = 11.5.sp, color = BuzzSecondary)
                             }
                         }
                     }
                     if (promos.isEmpty()) {
-                        item { Text("No coupons yet — create your first one above.") }
+                        item { Text(stringResource(R.string.msg_no_coupons_yet_create_your_first_one_above)) }
                     }
                     items(promos, key = { it.id }) { promo ->
                         val valueText = when (promo.type) {
-                            "percent" -> "${promo.value}% off" + (promo.maxDiscountPoisha?.let { " up to ${formatTaka(it)}" } ?: "")
-                            "free_delivery" -> "Free delivery"
-                            else -> "${formatTaka(promo.value)} off"
+                            "percent" -> tr(R.string.msg_1_off_197, "%1\$s%% off", promo.value) + (promo.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1_29, " up to %1\$s", formatTaka(it)) } ?: "")
+                            "free_delivery" -> tr(R.string.msg_free_delivery_168, "Free delivery")
+                            else -> tr(R.string.msg_1_off_754, "%1\$s off", formatTaka(promo.value))
                         }
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -1088,13 +1088,13 @@ fun AdminMobileScreen(
                                         Text(promo.code, fontWeight = FontWeight.Bold)
                                     }
                                     Text(
-                                        if (promo.isActive) "● Live" else "○ Off",
+                                        if (promo.isActive) tr(R.string.msg_live, "● Live") else tr(R.string.msg_off_194, "○ Off"),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (promo.isActive) Color(0xFF23845D) else Color.Gray,
                                     )
                                 }
-                                Text("$valueText • min order ${formatTaka(promo.minOrderPoisha)} • used ${promo.usedCount}x", fontSize = 13.sp)
+                                Text(stringResource(R.string.msg_1_min_order_2_used_3x, valueText, formatTaka(promo.minOrderPoisha), promo.usedCount), fontSize = 13.sp)
                                 promo.description?.let { Text(it, fontSize = 12.5.sp, color = BuzzSecondary) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     TextButton(onClick = {
@@ -1106,11 +1106,11 @@ fun AdminMobileScreen(
                                         cMaxDisc = promo.maxDiscountPoisha?.let { (it / 100).toString() } ?: ""
                                         cMinOrder = if (promo.minOrderPoisha > 0) (promo.minOrderPoisha / 100).toString() else ""
                                         cActive = promo.isActive
-                                    }) { Text("Edit") }
+                                    }) { Text(stringResource(R.string.msg_edit)) }
                                     TextButton(
                                         enabled = busyId != promo.id,
                                         onClick = { act(promo.id) { ApiClient.patchAdminPromo(promo.id, isActive = !promo.isActive) } },
-                                    ) { Text(if (promo.isActive) "Disable" else "Enable") }
+                                    ) { Text(if (promo.isActive) tr(R.string.msg_disable, "Disable") else tr(R.string.msg_enable, "Enable")) }
                                     TextButton(
                                         enabled = busyId != promo.id,
                                         onClick = {
@@ -1119,7 +1119,7 @@ fun AdminMobileScreen(
                                                 act(promo.id) { ApiClient.deleteAdminPromo(promo.id) }
                                             } else confirmDeletePromoId = promo.id
                                         },
-                                    ) { Text(if (confirmDeletePromoId == promo.id) "Tap again to delete" else "Delete", color = Color(0xFFB91C1C)) }
+                                    ) { Text(if (confirmDeletePromoId == promo.id) tr(R.string.msg_tap_again_to_delete, "Tap again to delete") else tr(R.string.msg_delete, "Delete"), color = Color(0xFFB91C1C)) }
                                 }
                             }
                         }
@@ -1129,16 +1129,16 @@ fun AdminMobileScreen(
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                Text("New homepage placement", fontWeight = FontWeight.Bold)
-                                Text("Platform-wide curation for the customer homepage. Restaurant owners keep control of their own menu items' Recommended flags.", fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
+                                Text(stringResource(R.string.msg_new_homepage_placement), fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.msg_platform_wide_curation_for_the_customer_homepage_res), fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     items(
                                         listOf(
-                                            "featured_products" to "Featured products",
-                                            "popular_restaurants" to "Popular",
-                                            "try_something_new" to "Try new",
-                                            "fast_delivery" to "Fast delivery",
-                                            "late_night" to "Late night",
+                                            "featured_products" to tr(R.string.msg_featured_products, "Featured products"),
+                                            "popular_restaurants" to tr(R.string.msg_popular, "Popular"),
+                                            "try_something_new" to tr(R.string.msg_try_new, "Try new"),
+                                            "fast_delivery" to tr(R.string.msg_fast_delivery, "Fast delivery"),
+                                            "late_night" to tr(R.string.msg_late_night, "Late night"),
                                         ),
                                         key = { it.first },
                                     ) { (key, label) ->
@@ -1162,7 +1162,7 @@ fun AdminMobileScreen(
                                 OutlinedTextField(
                                     value = merchRestaurantQuery,
                                     onValueChange = { merchRestaurantQuery = it },
-                                    label = { Text("Search restaurant") },
+                                    label = { Text(stringResource(R.string.msg_search_restaurant)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
@@ -1201,7 +1201,7 @@ fun AdminMobileScreen(
                                     OutlinedTextField(
                                         value = merchItemQuery,
                                         onValueChange = { merchItemQuery = it },
-                                        label = { Text("Search menu item in selected restaurant") },
+                                        label = { Text(stringResource(R.string.msg_search_menu_item_in_selected_restaurant)) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
@@ -1237,12 +1237,12 @@ fun AdminMobileScreen(
                                 OutlinedTextField(
                                     value = merchSort,
                                     onValueChange = { merchSort = it.filter { ch -> ch.isDigit() } },
-                                    label = { Text("Display order") },
+                                    label = { Text(stringResource(R.string.msg_display_order)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 FoodBuzzPrimaryButton(
-                                    text = "Add placement",
+                                    text = tr(R.string.msg_add_placement, "Add placement"),
                                     enabled = busyId == null && merchSelectedRestaurantId != null &&
                                         (merchSection != "featured_products" || merchSelectedItemId != null),
                                     onClick = {
@@ -1260,7 +1260,7 @@ fun AdminMobileScreen(
                         }
                     }
                     if (merchPlacements.isEmpty()) {
-                        item { Text("No placements yet. Add one above — homepage sections also auto-fill from ratings and valid promos.", color = BuzzSecondary) }
+                        item { Text(stringResource(R.string.msg_no_placements_yet_add_one_above_homepage_sections_al), color = BuzzSecondary) }
                     }
                     items(merchPlacements, key = { it.id }) { placement ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -1299,7 +1299,7 @@ fun AdminMobileScreen(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                 )
-                                Text("Display order ${placement.sortOrder}", fontSize = 12.5.sp, color = BuzzSecondary)
+                                Text(stringResource(R.string.msg_display_order_1, placement.sortOrder), fontSize = 12.5.sp, color = BuzzSecondary)
                                 TextButton(
                                     enabled = busyId == null,
                                     onClick = { act(placement.id) { ApiClient.deleteMerchPlacement(placement.id) } },
@@ -1310,17 +1310,17 @@ fun AdminMobileScreen(
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                Text("New time-based collection", fontWeight = FontWeight.Bold)
-                                Text("Asia/Dhaka schedule. Empty days = every day. Overnight windows (e.g. 22:00–06:00) wrap midnight.", fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
-                                OutlinedTextField(value = collTitle, onValueChange = { collTitle = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                OutlinedTextField(value = collDesc, onValueChange = { collDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                Text(stringResource(R.string.msg_new_time_based_collection), fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.msg_asia_dhaka_schedule_empty_days_every_day_overnight_w), fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
+                                OutlinedTextField(value = collTitle, onValueChange = { collTitle = it }, label = { Text(stringResource(R.string.msg_title)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = collDesc, onValueChange = { collDesc = it }, label = { Text(stringResource(R.string.msg_description)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                    OutlinedTextField(value = collStart, onValueChange = { collStart = it }, label = { Text("Start HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
-                                    OutlinedTextField(value = collEnd, onValueChange = { collEnd = it }, label = { Text("End HH:MM *") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                                    OutlinedTextField(value = collStart, onValueChange = { collStart = it }, label = { Text(stringResource(R.string.msg_start_hh_mm)) }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                                    OutlinedTextField(value = collEnd, onValueChange = { collEnd = it }, label = { Text(stringResource(R.string.msg_end_hh_mm)) }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
                                 }
-                                Text("Days of week", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                                Text(stringResource(R.string.msg_days_of_week), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    for ((day, label) in listOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri", 6 to "Sat", 0 to "Sun")) {
+                                    for ((day, label) in listOf(1 to tr(R.string.msg_mon, "Mon"), 2 to tr(R.string.msg_tue, "Tue"), 3 to tr(R.string.msg_wed, "Wed"), 4 to tr(R.string.msg_thu, "Thu"), 5 to tr(R.string.msg_fri, "Fri"), 6 to tr(R.string.msg_sat, "Sat"), 0 to tr(R.string.msg_sun, "Sun"))) {
                                         val selected = day in collDays
                                         Box(
                                             modifier = Modifier
@@ -1334,7 +1334,7 @@ fun AdminMobileScreen(
                                         }
                                     }
                                 }
-                                Text("Cuisines (global categories)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                                Text(stringResource(R.string.msg_cuisines_global_categories), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     items(adminCategories.filter { it.isActive }, key = { it.id }) { gcat ->
                                         val selected = gcat.id in collCuisineIds
@@ -1354,7 +1354,7 @@ fun AdminMobileScreen(
                                     if (collBannerId != null) {
                                         AsyncImage(
                                             model = ApiClient.absoluteImageUrl("/v1/partner/images/$collBannerId"),
-                                            contentDescription = "Collection banner",
+                                            contentDescription = tr(R.string.msg_collection_banner, "Collection banner"),
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.size(88.dp, 52.dp).clip(RoundedCornerShape(12.dp)),
                                         )
@@ -1364,22 +1364,22 @@ fun AdminMobileScreen(
                                         onImage = { bytes, mime ->
                                             scope.launch { runCatching { collBannerId = ApiClient.uploadAdminImageId(bytes, mime) } }
                                         },
-                                        galleryLabel = "Banner",
-                                        cameraLabel = "Camera",
+                                        galleryLabel = tr(R.string.msg_banner, "Banner"),
+                                        cameraLabel = tr(R.string.msg_camera, "Camera"),
                                     )
                                 }
                                 if (collBannerId != null) {
                                     Text(
-                                        "Remove banner",
+                                        stringResource(R.string.msg_remove_banner),
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFB91C1C),
                                         modifier = Modifier.clickable { collBannerId = null },
                                     )
                                 }
-                                OutlinedTextField(value = collOrder, onValueChange = { collOrder = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = collOrder, onValueChange = { collOrder = it.filter { ch -> ch.isDigit() } }, label = { Text(stringResource(R.string.msg_display_order)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 FoodBuzzPrimaryButton(
-                                    text = "Create collection",
+                                    text = tr(R.string.msg_create_collection, "Create collection"),
                                     enabled = busyId == null && collTitle.isNotBlank() && collStart.length == 5 && collEnd.length == 5,
                                     onClick = {
                                         act("new-collection") {
@@ -1413,7 +1413,7 @@ fun AdminMobileScreen(
                                     if (!coll.bannerUrl.isNullOrBlank()) {
                                         AsyncImage(
                                             model = ApiClient.absoluteImageUrl(coll.bannerUrl),
-                                            contentDescription = "Banner preview",
+                                            contentDescription = tr(R.string.msg_banner_preview, "Banner preview"),
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.size(64.dp, 40.dp).clip(RoundedCornerShape(10.dp)),
                                         )
@@ -1422,7 +1422,7 @@ fun AdminMobileScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(coll.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = if (isPinTarget) Maroon else BuzzInk)
                                         Text(
-                                            "${coll.startTime}–${coll.endTime} • ${collDaysText(coll.daysOfWeek)} • ${coll.itemCount} pins",
+                                            stringResource(R.string.msg_1_2_3_4_pins, coll.startTime, coll.endTime, collDaysText(coll.daysOfWeek), coll.itemCount),
                                             fontSize = 12.5.sp,
                                             color = BuzzSecondary,
                                         )
@@ -1441,7 +1441,7 @@ fun AdminMobileScreen(
                                 }
                                 coll.description?.let { Text(it, fontSize = 12.5.sp, color = BuzzSecondary) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                    Text(if (isPinTarget) "Selected for pinning" else "Tap to pin items", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                    Text(if (isPinTarget) tr(R.string.msg_selected_for_pinning, "Selected for pinning") else tr(R.string.msg_tap_to_pin_items, "Tap to pin items"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon)
                                     Spacer(Modifier.weight(1f))
                                     TextButton(
                                         enabled = busyId == null,
@@ -1454,7 +1454,7 @@ fun AdminMobileScreen(
                                                 confirmDeleteCollectionId = coll.id
                                             }
                                         },
-                                    ) { Text(if (confirmDeleteCollectionId == coll.id) "Tap again to delete" else "Delete", color = Color(0xFFB91C1C)) }
+                                    ) { Text(if (confirmDeleteCollectionId == coll.id) tr(R.string.msg_tap_again_to_delete, "Tap again to delete") else tr(R.string.msg_delete, "Delete"), color = Color(0xFFB91C1C)) }
                                 }
                             }
                         }
@@ -1463,9 +1463,9 @@ fun AdminMobileScreen(
                         item {
                             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                    Text("Pins for ${merchCollections.firstOrNull { it.id == pinCollectionId }?.title ?: "collection"}", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.msg_pins_for_1, merchCollections.firstOrNull { it.id == pinCollectionId }?.title ?: "collection"), fontWeight = FontWeight.Bold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                        for ((value, label) in listOf("restaurant" to "Restaurant", "product" to "Product")) {
+                                        for ((value, label) in listOf("restaurant" to tr(R.string.msg_restaurant, "Restaurant"), "product" to tr(R.string.msg_product, "Product"))) {
                                             val selected = pinType == value
                                             Box(
                                                 modifier = Modifier
@@ -1479,7 +1479,7 @@ fun AdminMobileScreen(
                                             }
                                         }
                                     }
-                                    OutlinedTextField(value = pinRestaurantQuery, onValueChange = { pinRestaurantQuery = it }, label = { Text("Search restaurant") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                    OutlinedTextField(value = pinRestaurantQuery, onValueChange = { pinRestaurantQuery = it }, label = { Text(stringResource(R.string.msg_search_restaurant)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                     restaurants
                                         .filter { pinRestaurantQuery.isBlank() || it.name.contains(pinRestaurantQuery, ignoreCase = true) }
                                         .take(6)
@@ -1505,7 +1505,7 @@ fun AdminMobileScreen(
                                             }
                                         }
                                     if (pinType == "product") {
-                                        OutlinedTextField(value = pinItemQuery, onValueChange = { pinItemQuery = it }, label = { Text("Search menu item") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                        OutlinedTextField(value = pinItemQuery, onValueChange = { pinItemQuery = it }, label = { Text(stringResource(R.string.msg_search_menu_item)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                         pinItems.take(6).forEach { opt ->
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1526,9 +1526,9 @@ fun AdminMobileScreen(
                                             }
                                         }
                                     }
-                                    OutlinedTextField(value = pinSort, onValueChange = { pinSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                    OutlinedTextField(value = pinSort, onValueChange = { pinSort = it.filter { ch -> ch.isDigit() } }, label = { Text(stringResource(R.string.msg_display_order)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                     FoodBuzzPrimaryButton(
-                                        text = "Add pin",
+                                        text = tr(R.string.msg_add_pin, "Add pin"),
                                         enabled = busyId == null && pinCollectionId != null && pinRestaurantId != null &&
                                             (pinType != "product" || pinItemId != null),
                                         onClick = {
@@ -1562,7 +1562,7 @@ fun AdminMobileScreen(
                                             fontSize = 13.5.sp,
                                         )
                                         Text(
-                                            if (pin.menuItemId != null) "Product • ${pin.restaurantName ?: ""}" else "Restaurant",
+                                            if (pin.menuItemId != null) tr(R.string.msg_product_1, "Product • %1\$s", pin.restaurantName ?: "") else tr(R.string.msg_restaurant, "Restaurant"),
                                             fontSize = 12.sp,
                                             color = BuzzSecondary,
                                         )
@@ -1586,16 +1586,16 @@ fun AdminMobileScreen(
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                Text(if (editCategoryId == null) "New global category" else "Edit global category", fontWeight = FontWeight.Bold)
-                                Text("One shared definition for every restaurant. Renaming updates it everywhere; deactivating hides it from new selections but preserves existing menu items.", fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
-                                OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                OutlinedTextField(value = catDesc, onValueChange = { catDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
-                                OutlinedTextField(value = catSort, onValueChange = { catSort = it.filter { ch -> ch.isDigit() } }, label = { Text("Display order") }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                Text(if (editCategoryId == null) tr(R.string.msg_new_global_category, "New global category") else tr(R.string.msg_edit_global_category, "Edit global category"), fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.msg_one_shared_definition_for_every_restaurant_renaming), fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
+                                OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text(stringResource(R.string.msg_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = catDesc, onValueChange = { catDesc = it }, label = { Text(stringResource(R.string.msg_description)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                OutlinedTextField(value = catSort, onValueChange = { catSort = it.filter { ch -> ch.isDigit() } }, label = { Text(stringResource(R.string.msg_display_order)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (catImageId != null) {
                                         AsyncImage(
                                             model = ApiClient.absoluteImageUrl("/v1/partner/images/$catImageId"),
-                                            contentDescription = "Category image",
+                                            contentDescription = tr(R.string.msg_category_image, "Category image"),
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.size(64.dp, 48.dp).clip(RoundedCornerShape(12.dp)),
                                         )
@@ -1605,13 +1605,13 @@ fun AdminMobileScreen(
                                         onImage = { bytes, mime ->
                                             scope.launch { runCatching { catImageId = ApiClient.uploadAdminImageId(bytes, mime) } }
                                         },
-                                        galleryLabel = "Image",
-                                        cameraLabel = "Camera",
+                                        galleryLabel = tr(R.string.msg_image, "Image"),
+                                        cameraLabel = tr(R.string.msg_camera, "Camera"),
                                     )
                                 }
                                 if (catImageId != null) {
                                     Text(
-                                        "Remove image",
+                                        stringResource(R.string.msg_remove_image),
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFB91C1C),
@@ -1619,7 +1619,7 @@ fun AdminMobileScreen(
                                     )
                                 }
                                 FoodBuzzPrimaryButton(
-                                    text = if (editCategoryId == null) "Create category" else "Save changes",
+                                    text = if (editCategoryId == null) tr(R.string.msg_create_category, "Create category") else tr(R.string.msg_save_changes, "Save changes"),
                                     enabled = busyId == null && catName.isNotBlank(),
                                     onClick = {
                                         val editingId = editCategoryId
@@ -1661,13 +1661,13 @@ fun AdminMobileScreen(
                                         catDesc = ""
                                         catImageId = null
                                         catImageCleared = false
-                                    }) { Text("Cancel edit", color = BuzzSecondary) }
+                                    }) { Text(stringResource(R.string.msg_cancel_edit), color = BuzzSecondary) }
                                 }
                             }
                         }
                     }
                     if (adminCategories.isEmpty()) {
-                        item { Text("No global categories yet.", color = BuzzSecondary) }
+                        item { Text(stringResource(R.string.msg_no_global_categories_yet), color = BuzzSecondary) }
                     }
                     items(adminCategories, key = { it.id }) { gcat ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -1693,7 +1693,7 @@ fun AdminMobileScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(gcat.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (editCategoryId == gcat.id) Maroon else BuzzInk)
-                                    Text("Order ${gcat.sortOrder} • ${if (gcat.isActive) "Active" else "Inactive"} • Tap to edit", fontSize = 12.5.sp, color = BuzzSecondary)
+                                    Text(stringResource(R.string.msg_order_1_2_tap_to_edit, gcat.sortOrder, if (gcat.isActive) tr(R.string.msg_active_70, "Active") else tr(R.string.msg_inactive, "Inactive")), fontSize = 12.5.sp, color = BuzzSecondary)
                                 }
                                 Switch(
                                     checked = gcat.isActive,
@@ -1717,15 +1717,15 @@ fun AdminMobileScreen(
                             shape = RoundedCornerShape(20.dp),
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Home Announcement", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                                Text(stringResource(R.string.msg_home_announcement), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                                 Text(
-                                    "Homepage banner in the installed app. Message, background color, icon image and schedule publish immediately (no APK). Text color, icon background and icon names apply with the next approved app release.",
+                                    stringResource(R.string.msg_homepage_banner_in_the_installed_app_message_backgro),
                                     fontSize = 12.sp,
                                     color = BuzzSecondary,
                                     lineHeight = 16.sp,
                                 )
                                 if (annPublishedVersion > 0) {
-                                    Text("Published config v$annPublishedVersion", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
+                                    Text(stringResource(R.string.msg_published_config_v_1, annPublishedVersion), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
                                 }
                                 annError?.let { err ->
                                     Text(err, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Buzz.error)
@@ -1740,13 +1740,13 @@ fun AdminMobileScreen(
                                         ),
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Visible on homepage", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
+                                    Text(stringResource(R.string.msg_visible_on_homepage), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
                                 }
                                 OutlinedTextField(
                                     value = annMessage,
                                     onValueChange = { if (it.length <= 200) annMessage = it },
-                                    label = { Text("Message (${annMessage.length}/200)") },
-                                    placeholder = { Text("Welcome to FoodBuzz") },
+                                    label = { Text(stringResource(R.string.msg_message_1_200, annMessage.length)) },
+                                    placeholder = { Text(stringResource(R.string.msg_welcome_to_foodbuzz)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
@@ -1761,7 +1761,7 @@ fun AdminMobileScreen(
                                     OutlinedTextField(
                                         value = annBgColor,
                                         onValueChange = { annBgColor = it },
-                                        label = { Text("Background #RRGGBB") },
+                                        label = { Text(stringResource(R.string.msg_background_rrggbb)) },
                                         singleLine = true,
                                         modifier = Modifier.weight(1f).bringFocusedIntoView(),
                                     )
@@ -1769,18 +1769,18 @@ fun AdminMobileScreen(
                                 OutlinedTextField(
                                     value = annTextColor,
                                     onValueChange = { annTextColor = it },
-                                    label = { Text("Text color #RRGGBB (next app release)") },
+                                    label = { Text(stringResource(R.string.msg_text_color_rrggbb_next_app_release)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 OutlinedTextField(
                                     value = annIconBgColor,
                                     onValueChange = { annIconBgColor = it },
-                                    label = { Text("Icon background #RRGGBB (next app release)") },
+                                    label = { Text(stringResource(R.string.msg_icon_background_rrggbb_next_app_release)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
-                                Text("Icon (next app release; installed app shows uploaded image or bell):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
+                                Text(stringResource(R.string.msg_icon_next_app_release_installed_app_shows_uploaded_i), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf("bell", "star", "tag", "gift", "clock", "percent").forEach { iconName ->
                                         val selectedIcon = annIcon == iconName
@@ -1801,7 +1801,7 @@ fun AdminMobileScreen(
                                         }
                                     }
                                 }
-                                Text("Icon image (optional — replaces bell in installed app):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
+                                Text(stringResource(R.string.msg_icon_image_optional_replaces_bell_in_installed_app), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                                 if (annImageUrl.isNotBlank()) {
                                     AsyncImage(
                                         model = ApiClient.absoluteImageUrl(annImageUrl),
@@ -1817,35 +1817,35 @@ fun AdminMobileScreen(
                                             annImageUrl = "/v1/partner/images/$id"
                                         }
                                     },
-                                    galleryLabel = "Upload icon image",
-                                    cameraLabel = "Camera",
+                                    galleryLabel = tr(R.string.msg_upload_icon_image, "Upload icon image"),
+                                    cameraLabel = tr(R.string.msg_camera, "Camera"),
                                 )
                                 OutlinedTextField(
                                     value = annImageUrl,
                                     onValueChange = { annImageUrl = it },
-                                    label = { Text("Icon image URL (blank = bell)") },
+                                    label = { Text(stringResource(R.string.msg_icon_image_url_blank_bell)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 OutlinedTextField(
                                     value = annStartText,
                                     onValueChange = { annStartText = it },
-                                    label = { Text("Start (yyyy-MM-dd HH:mm, Asia/Dhaka, optional)") },
+                                    label = { Text(stringResource(R.string.msg_start_yyyy_mm_dd_hh_mm_asia_dhaka_optional)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
                                 OutlinedTextField(
                                     value = annEndText,
                                     onValueChange = { annEndText = it },
-                                    label = { Text("Expiry (yyyy-MM-dd HH:mm, Asia/Dhaka, optional)") },
+                                    label = { Text(stringResource(R.string.msg_expiry_yyyy_mm_dd_hh_mm_asia_dhaka_optional)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                 )
-                                Text("Preview (exact customer component):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
+                                Text(stringResource(R.string.msg_preview_exact_customer_component), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                                 AnnouncementBanner(
                                     announcement = com.foodbuzz.data.RemoteAnnouncement(
                                         visible = annEnabled,
-                                        message = annMessage.ifBlank { "Announcement preview" },
+                                        message = annMessage.ifBlank { tr(R.string.msg_announcement_preview, "Announcement preview") },
                                         imageUrl = annImageUrl.ifBlank { null },
                                     ),
                                     colorHex = annBgColor.ifBlank { "#780020" },
@@ -1859,26 +1859,26 @@ fun AdminMobileScreen(
                                                     annPublishedVersion = rc.optJSONObject("current")?.optInt("version") ?: 0
                                                     applyAnnConfig(rc.optJSONObject("current")?.optJSONObject("config"))
                                                     annError = null
-                                                }.onFailure { annError = it.message ?: "Couldn't restore published announcement" }
+                                                }.onFailure { annError = it.message ?: tr(R.string.msg_couldn_t_restore_published_announcement, "Couldn't restore published announcement") }
                                             }
                                         },
-                                    ) { Text("Restore published", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon) }
+                                    ) { Text(stringResource(R.string.msg_restore_published), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon) }
                                     TextButton(
                                         enabled = busyId == null,
                                         onClick = {
                                             act("ann-save") {
-                                                val cfg = buildAnnConfig() ?: throw IllegalStateException(annError ?: "Invalid announcement")
+                                                val cfg = buildAnnConfig() ?: throw IllegalStateException(annError ?: tr(R.string.msg_invalid_announcement, "Invalid announcement"))
                                                 ApiClient.saveAdminConfigDraft(cfg, "home announcement (android admin)")
                                             }
                                         },
-                                    ) { Text("Save draft", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon) }
+                                    ) { Text(stringResource(R.string.msg_save_draft), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon) }
                                     TextButton(
                                         enabled = busyId == null,
                                         onClick = { showAnnPublishConfirm = true },
-                                    ) { Text("Publish", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Maroon) }
+                                    ) { Text(stringResource(R.string.msg_publish), fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Maroon) }
                                 }
                                 Text(
-                                    "Publishing applies the whole configuration draft. Unpublished changes are never visible to customers.",
+                                    stringResource(R.string.msg_publishing_applies_the_whole_configuration_draft_unp),
                                     fontSize = 11.5.sp,
                                     color = Color(0xFF9A909D),
                                 )
@@ -1887,17 +1887,17 @@ fun AdminMobileScreen(
                     if (showAnnPublishConfirm) {
                         AlertDialog(
                             onDismissRequest = { showAnnPublishConfirm = false },
-                            title = { Text("Publish announcement?") },
-                            text = { Text("The current draft (including this announcement) goes live for installed apps on their next refresh. Rollback stays available in Remote Configuration history.") },
+                            title = { Text(stringResource(R.string.msg_publish_announcement)) },
+                            text = { Text(stringResource(R.string.msg_the_current_draft_including_this_announcement_goes_l)) },
                             confirmButton = {
                                 TextButton(onClick = {
                                     showAnnPublishConfirm = false
                                     act("ann-publish") {
-                                        val cfg = buildAnnConfig() ?: throw IllegalStateException(annError ?: "Invalid announcement")
+                                        val cfg = buildAnnConfig() ?: throw IllegalStateException(annError ?: tr(R.string.msg_invalid_announcement, "Invalid announcement"))
                                         ApiClient.saveAdminConfigDraft(cfg, "home announcement (android admin)")
                                         ApiClient.publishAdminConfig()
                                     }
-                                }) { Text("Publish", fontWeight = FontWeight.ExtraBold, color = Maroon) }
+                                }) { Text(stringResource(R.string.msg_publish), fontWeight = FontWeight.ExtraBold, color = Maroon) }
                             },
                             dismissButton = {
                                 TextButton(onClick = { showAnnPublishConfirm = false }) { Text(stringResource(R.string.cancel)) }
@@ -1909,7 +1909,7 @@ fun AdminMobileScreen(
                 }
                 AdminTab.Reviews -> {
                     if (adminReviews.isEmpty()) {
-                        item { Text("No reviews to moderate.", color = BuzzSecondary) }
+                        item { Text(stringResource(R.string.msg_no_reviews_to_moderate), color = BuzzSecondary) }
                     }
                     items(adminReviews, key = { it.id }) { review ->
                         BuzzCard(
@@ -1926,7 +1926,7 @@ fun AdminMobileScreen(
                                                 .background(Buzz.rose)
                                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                                         ) {
-                                            Text("Hidden", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
+                                            Text(stringResource(R.string.msg_hidden), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
                                         }
                                     }
                                 }
@@ -1939,13 +1939,13 @@ fun AdminMobileScreen(
                                     Text(it, fontSize = 13.sp, color = BuzzInk, lineHeight = 18.sp)
                                 }
                                 review.moderationReason?.takeIf { it.isNotBlank() }?.let {
-                                    Text("Reason: $it", fontSize = 12.sp, color = Buzz.error)
+                                    Text(stringResource(R.string.msg_reason_1, it), fontSize = 12.sp, color = Buzz.error)
                                 }
                                 if (moderationForId == review.id) {
                                     OutlinedTextField(
                                         value = moderationReason,
                                         onValueChange = { moderationReason = it },
-                                        label = { Text("Moderation reason *") },
+                                        label = { Text(stringResource(R.string.msg_moderation_reason)) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
@@ -1962,7 +1962,7 @@ fun AdminMobileScreen(
                                                 moderationReason = ""
                                                 act(rid) { ApiClient.patchAdminReview(rid, isHidden = true, reason = reason) }
                                             },
-                                        ) { Text("Confirm hide", fontWeight = FontWeight.Bold, color = Buzz.error) }
+                                        ) { Text(stringResource(R.string.msg_confirm_hide), fontWeight = FontWeight.Bold, color = Buzz.error) }
                                     }
                                 } else {
                                     Row(horizontalArrangement = Arrangement.spacedBy(Buzz.tight)) {
@@ -1970,12 +1970,12 @@ fun AdminMobileScreen(
                                             TextButton(
                                                 enabled = busyId == null,
                                                 onClick = { act(review.id) { ApiClient.patchAdminReview(review.id, isHidden = false, reason = null) } },
-                                            ) { Text("Restore", fontWeight = FontWeight.Bold, color = Color(0xFF15803D)) }
+                                            ) { Text(stringResource(R.string.msg_restore), fontWeight = FontWeight.Bold, color = Color(0xFF15803D)) }
                                         } else {
                                             TextButton(
                                                 enabled = busyId == null,
                                                 onClick = { moderationForId = review.id; moderationReason = "" },
-                                            ) { Text("Hide", fontWeight = FontWeight.Bold, color = Buzz.error) }
+                                            ) { Text(stringResource(R.string.msg_hide), fontWeight = FontWeight.Bold, color = Buzz.error) }
                                         }
                                     }
                                 }
@@ -1986,7 +1986,7 @@ fun AdminMobileScreen(
                 AdminTab.Restaurants -> {
                     item {
                             Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                listOf("all" to "All", "restaurant" to "Restaurants", "grocery" to "Grocery").forEach { (value, label) ->
+                                listOf("all" to tr(R.string.msg_all, "All"), "restaurant" to tr(R.string.msg_restaurants, "Restaurants"), "grocery" to tr(R.string.msg_grocery, "Grocery")).forEach { (value, label) ->
                                     val selectedFilter = bizTypeFilter == value
                                     Box(
                                         modifier = Modifier
@@ -2007,7 +2007,7 @@ fun AdminMobileScreen(
                             }
                         }
                     if (restaurants.isEmpty()) {
-                        item { Text("No restaurants loaded.") }
+                        item { Text(stringResource(R.string.msg_no_restaurants_loaded)) }
                     }
                     items(visibleRestaurants, key = { it.id }) { restaurant ->
                         val isOpen = restaurant.isOpen && restaurant.isActive
@@ -2035,7 +2035,7 @@ fun AdminMobileScreen(
                                                 modifier = Modifier.padding(end = 6.dp).clip(Buzz.pill).background(Color(0xFFFFF1DE)).padding(horizontal = 8.dp, vertical = 3.dp),
                                             ) {
                                                 Text(
-                                                    if (restaurant.businessType == "grocery") "Grocery" else "Restaurant",
+                                                    if (restaurant.businessType == "grocery") tr(R.string.msg_grocery, "Grocery") else tr(R.string.msg_restaurant, "Restaurant"),
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color(0xFFB45309),
@@ -2045,7 +2045,7 @@ fun AdminMobileScreen(
                                             modifier = Modifier.clip(Buzz.pill).background(if (isOpen) Color(0xFFD9F5E3) else Color(0xFFFDE3E5)).padding(horizontal = 9.dp, vertical = 3.dp),
                                         ) {
                                             Text(
-                                                if (isOpen) "Open" else "Closed",
+                                                if (isOpen) tr(R.string.msg_open, "Open") else tr(R.string.msg_closed, "Closed"),
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isOpen) Color(0xFF15803D) else Buzz.error,
@@ -2053,12 +2053,12 @@ fun AdminMobileScreen(
                                         }
                                     }
                                     Text(
-                                        "${restaurant.deliveryMode} • commission ${restaurant.commissionPercent}%",
+                                        stringResource(R.string.msg_1_commission_2, restaurant.deliveryMode, restaurant.commissionPercent),
                                         fontSize = 12.5.sp,
                                         color = BuzzSecondary,
                                     )
                                     Text(
-                                        "Owner: ${restaurant.ownerEmail ?: "—"}",
+                                        stringResource(R.string.msg_owner_1, restaurant.ownerEmail ?: "—"),
                                         fontSize = 12.5.sp,
                                         color = BuzzSecondary,
                                     )
@@ -2068,7 +2068,7 @@ fun AdminMobileScreen(
                                         OutlinedTextField(
                                             value = nameDraft,
                                             onValueChange = { nameDraft = it },
-                                            label = { Text("Restaurant name") },
+                                            label = { Text(stringResource(R.string.msg_restaurant_name)) },
                                             singleLine = true,
                                             modifier = Modifier.weight(1f).bringFocusedIntoView(),
                                         )
@@ -2076,7 +2076,7 @@ fun AdminMobileScreen(
                                         TextButton(
                                             enabled = busyId == null && nameDraft.isNotBlank() && nameDraft.trim() != restaurant.name,
                                             onClick = { act(restaurant.id) { ApiClient.patchAdminRestaurantName(restaurant.id, nameDraft.trim()) } },
-                                        ) { Text("Save name", fontWeight = FontWeight.Bold, color = Maroon) }
+                                        ) { Text(stringResource(R.string.msg_save_name), fontWeight = FontWeight.Bold, color = Maroon) }
                                     }
                                     Spacer(Modifier.height(6.dp))
                                     Row(
@@ -2090,7 +2090,7 @@ fun AdminMobileScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            if (restaurant.isOpen) "⏻ Close restaurant" else "○ Open restaurant",
+                                            if (restaurant.isOpen) tr(R.string.msg_close_restaurant, "⏻ Close restaurant") else tr(R.string.msg_open_restaurant, "○ Open restaurant"),
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (restaurant.isOpen) Color(0xFFDC2626) else Color(0xFF15803D),
@@ -2106,7 +2106,7 @@ fun AdminMobileScreen(
                                                 },
                                             ) {
                                                 Text(
-                                                    if (restaurant.businessType == "grocery") "Change to Restaurant" else "Change to Grocery",
+                                                    if (restaurant.businessType == "grocery") tr(R.string.msg_change_to_restaurant, "Change to Restaurant") else tr(R.string.msg_change_to_grocery, "Change to Grocery"),
                                                     fontSize = 12.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Maroon,
@@ -2121,11 +2121,11 @@ fun AdminMobileScreen(
                                                             bizDeleteCounts = d.optJSONObject("counts")
                                                             bizDeleteFor = restaurant
                                                             bizConfirmName = ""
-                                                        }.onFailure { error = it.message ?: "Couldn't load deletion details" }
+                                                        }.onFailure { error = it.message ?: tr(R.string.msg_couldn_t_load_deletion_details, "Couldn't load deletion details") }
                                                     }
                                                 },
                                             ) {
-                                                Text("Delete…", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
+                                                Text(stringResource(R.string.msg_delete_833), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
                                             }
                                         }
                                 }
@@ -2140,27 +2140,27 @@ fun AdminMobileScreen(
         bizDeleteFor?.let { biz ->
             AlertDialog(
                 onDismissRequest = { bizDeleteFor = null },
-                title = { Text("Delete business?") },
+                title = { Text(stringResource(R.string.msg_delete_business)) },
                 text = {
                     Column {
                         Text(
-                            "${biz.name} (${if (biz.businessType == "grocery") "Grocery Shop" else "Restaurant"})",
+                            "${biz.name} (${if (biz.businessType == "grocery") tr(R.string.msg_grocery_shop, "Grocery Shop") else tr(R.string.msg_restaurant, "Restaurant")})",
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Products: ${bizDeleteCounts?.optInt("products") ?: 0} (${bizDeleteCounts?.optInt("deletableProducts") ?: 0} deleted, ${bizDeleteCounts?.optInt("referencedProducts") ?: 0} hidden + preserved) • Active orders: ${bizDeleteCounts?.optInt("activeOrders") ?: 0}",
+                            stringResource(R.string.msg_products_1_2_deleted_3_hidden_preserved_active_order, bizDeleteCounts?.optInt("products") ?: 0, bizDeleteCounts?.optInt("deletableProducts") ?: 0, bizDeleteCounts?.optInt("referencedProducts") ?: 0, bizDeleteCounts?.optInt("activeOrders") ?: 0),
                             fontSize = 12.5.sp,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Active menu/products and merchandising are removed; the business is soft-deleted. Historical orders, payments and financial records are preserved.",
+                            stringResource(R.string.msg_active_menu_products_and_merchandising_are_removed_t),
                             fontSize = 12.5.sp,
                         )
                         if ((bizDeleteCounts?.optInt("activeOrders") ?: 0) > 0) {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Blocked: active orders must complete or be cancelled first.",
+                                stringResource(R.string.msg_blocked_active_orders_must_complete_or_be_cancelled),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Buzz.error,
@@ -2170,7 +2170,7 @@ fun AdminMobileScreen(
                         OutlinedTextField(
                             value = bizConfirmName,
                             onValueChange = { bizConfirmName = it },
-                            label = { Text("Type company name exactly") },
+                            label = { Text(stringResource(R.string.msg_type_company_name_exactly)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                         )
@@ -2187,7 +2187,7 @@ fun AdminMobileScreen(
                                 bizConfirmName = ""
                             }
                         },
-                    ) { Text("Delete business", fontWeight = FontWeight.ExtraBold, color = Buzz.error) }
+                    ) { Text(stringResource(R.string.msg_delete_business_841), fontWeight = FontWeight.ExtraBold, color = Buzz.error) }
                 },
                 dismissButton = {
                     TextButton(onClick = { bizDeleteFor = null }) { Text(stringResource(R.string.cancel)) }
@@ -2270,9 +2270,9 @@ internal fun DeliveryPricingCard() {
             try {
                 ApiClient.rollbackAdminConfig(version)
                 loadFrom(ApiClient.fetchAdminRemoteConfig())
-                dpStatus = "Rolled back to v$version — published as a new version."
+                dpStatus = tr(R.string.msg_rolled_back_to_v_1_published_as_a_new_version, "Rolled back to v%1\$s — published as a new version.", version)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                dpStatus = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Couldn't roll back"
+                dpStatus = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message ?: tr(R.string.msg_couldn_t_roll_back, "Couldn't roll back")
             } finally {
                 dpBusy = false
             }
@@ -2281,7 +2281,7 @@ internal fun DeliveryPricingCard() {
 
     LaunchedEffect(Unit) {
         runCatching { loadFrom(ApiClient.fetchAdminRemoteConfig()) }
-            .onFailure { dpStatus = it.message ?: "Couldn't load pricing config" }
+            .onFailure { dpStatus = it.message ?: tr(R.string.msg_couldn_t_load_pricing_config, "Couldn't load pricing config") }
     }
 
     fun parsePoisha(text: String): Int? {
@@ -2332,7 +2332,7 @@ internal fun DeliveryPricingCard() {
     fun saveDraftAndMaybePublish(publish: Boolean) {
         val pricing = pricingJson()
         if (pricing == null) {
-            dpStatus = "Check the amounts: all fees must be 0 or more and Maximum ≥ Minimum."
+            dpStatus = tr(R.string.msg_check_the_amounts_all_fees_must_be_0_or_more_and_max, "Check the amounts: all fees must be 0 or more and Maximum ≥ Minimum.")
             return
         }
         dpBusy = true
@@ -2354,12 +2354,12 @@ internal fun DeliveryPricingCard() {
                 if (publish) {
                     ApiClient.publishAdminConfig()
                     loadFrom(ApiClient.fetchAdminRemoteConfig())
-                    dpStatus = "Published — Android and Web Admin now use these prices."
+                    dpStatus = tr(R.string.msg_published_android_and_web_admin_now_use_these_prices, "Published — Android and Web Admin now use these prices.")
                 } else {
-                    dpStatus = "Draft saved — not live until you Publish."
+                    dpStatus = tr(R.string.msg_draft_saved_not_live_until_you_publish, "Draft saved — not live until you Publish.")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                dpStatus = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message ?: "Couldn't save pricing"
+                dpStatus = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message ?: tr(R.string.msg_couldn_t_save_pricing, "Couldn't save pricing")
             } finally {
                 dpBusy = false
             }
@@ -2371,46 +2371,46 @@ internal fun DeliveryPricingCard() {
         shape = RoundedCornerShape(20.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeading(FoodBuzzIcons.Coins, "Delivery Pricing")
+            SectionHeading(FoodBuzzIcons.Coins, tr(R.string.msg_delivery_pricing, "Delivery Pricing"))
             Text(
-                "One shared backend pricing engine for Android + Web Admin. Amounts in BDT. Publishing applies to the whole configuration draft.",
+                stringResource(R.string.msg_one_shared_backend_pricing_engine_for_android_web_ad),
                 fontSize = 12.5.sp,
                 color = BuzzSecondary,
                 lineHeight = 17.sp,
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("Pricing engine enabled", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.msg_pricing_engine_enabled), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk, modifier = Modifier.weight(1f))
                 Switch(checked = dpEnabled, onCheckedChange = { dpEnabled = it },
                     colors = SwitchDefaults.colors(checkedTrackColor = Maroon, checkedThumbColor = Color.White))
             }
             Text(
-                "When OFF, single-vendor orders keep zone fees; multi-vendor orders still use the formula below with these values.",
+                stringResource(R.string.msg_when_off_single_vendor_orders_keep_zone_fees_multi_v),
                 fontSize = 12.sp, color = Color(0xFF9A909D), lineHeight = 16.sp,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = dpBase, onValueChange = { dpBase = it }, label = { Text("Base fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
-                OutlinedTextField(value = dpPerKm, onValueChange = { dpPerKm = it }, label = { Text("Per km (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpBase, onValueChange = { dpBase = it }, label = { Text(stringResource(R.string.msg_base_fee)) }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpPerKm, onValueChange = { dpPerKm = it }, label = { Text(stringResource(R.string.msg_per_km)) }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = dpRestFee, onValueChange = { dpRestFee = it }, label = { Text("Extra restaurant pickup (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
-                OutlinedTextField(value = dpGrocFee, onValueChange = { dpGrocFee = it }, label = { Text("Extra grocery pickup (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpRestFee, onValueChange = { dpRestFee = it }, label = { Text(stringResource(R.string.msg_extra_restaurant_pickup)) }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpGrocFee, onValueChange = { dpGrocFee = it }, label = { Text(stringResource(R.string.msg_extra_grocery_pickup)) }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = dpMixedFee, onValueChange = { dpMixedFee = it }, label = { Text("Mixed-order fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
-                OutlinedTextField(value = dpMin, onValueChange = { dpMin = it }, label = { Text("Minimum fee (৳)") }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpMixedFee, onValueChange = { dpMixedFee = it }, label = { Text(stringResource(R.string.msg_mixed_order_fee)) }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
+                OutlinedTextField(value = dpMin, onValueChange = { dpMin = it }, label = { Text(stringResource(R.string.msg_minimum_fee)) }, singleLine = true, modifier = Modifier.weight(1f).bringFocusedIntoView())
             }
             OutlinedTextField(
                 value = dpMax,
                 onValueChange = { dpMax = it },
-                label = { Text("Maximum fee (৳) — blank = no maximum") },
+                label = { Text(stringResource(R.string.msg_maximum_fee_blank_no_maximum)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
             )
             listOf(
-                Triple("Multi-vendor checkout", dpMulti, { v: Boolean -> dpMulti = v }),
-                Triple("Multiple restaurant pickups", dpRestMulti, { v: Boolean -> dpRestMulti = v }),
-                Triple("Multiple grocery pickups", dpGrocMulti, { v: Boolean -> dpGrocMulti = v }),
-                Triple("Mixed restaurant + grocery orders", dpMixed, { v: Boolean -> dpMixed = v }),
+                Triple(tr(R.string.msg_multi_vendor_checkout, "Multi-vendor checkout"), dpMulti, { v: Boolean -> dpMulti = v }),
+                Triple(tr(R.string.msg_multiple_restaurant_pickups, "Multiple restaurant pickups"), dpRestMulti, { v: Boolean -> dpRestMulti = v }),
+                Triple(tr(R.string.msg_multiple_grocery_pickups, "Multiple grocery pickups"), dpGrocMulti, { v: Boolean -> dpGrocMulti = v }),
+                Triple(tr(R.string.msg_mixed_restaurant_grocery_orders, "Mixed restaurant + grocery orders"), dpMixed, { v: Boolean -> dpMixed = v }),
             ).forEach { (label, checked, onChange) ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(label, fontSize = 13.5.sp, color = BuzzInk, modifier = Modifier.weight(1f))
@@ -2420,7 +2420,7 @@ internal fun DeliveryPricingCard() {
             }
             previewFee()?.let { fee ->
                 Text(
-                    "Preview example (2 restaurants + 1 grocery, 5.4 km route): ${formatTaka(fee)} — backend calculates the real fee at checkout.",
+                    stringResource(R.string.msg_preview_example_2_restaurants_1_grocery_5_4_km_route, formatTaka(fee)),
                     fontSize = 12.5.sp,
                     color = BuzzSecondary,
                     lineHeight = 17.sp,
@@ -2429,15 +2429,15 @@ internal fun DeliveryPricingCard() {
             dpStatus?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Maroon) }
             Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                 TextButton(enabled = !dpBusy, onClick = { saveDraftAndMaybePublish(false) }) {
-                    Text("Save draft", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                    Text(stringResource(R.string.msg_save_draft), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Maroon)
                 }
                 TextButton(enabled = !dpBusy, onClick = { saveDraftAndMaybePublish(true) }) {
-                    Text("Publish pricing", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                    Text(stringResource(R.string.msg_publish_pricing), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
                 }
             }
             if (dpHistory.isNotEmpty()) {
                 Text(
-                    "Version history & rollback (published v$dpCurrentVersion)",
+                    stringResource(R.string.msg_version_history_rollback_published_v_1, dpCurrentVersion),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = BuzzInk,
@@ -2463,18 +2463,18 @@ internal fun DeliveryPricingCard() {
                                 TextButton(
                                     enabled = !dpBusy,
                                     onClick = { rollbackTo(version) },
-                                ) { Text("Confirm rollback", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Buzz.error) }
+                                ) { Text(stringResource(R.string.msg_confirm_rollback), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Buzz.error) }
                             } else {
                                 TextButton(
                                     enabled = !dpBusy,
                                     onClick = { dpPendingRollback = version },
-                                ) { Text("Roll back", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Maroon) }
+                                ) { Text(stringResource(R.string.msg_roll_back), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Maroon) }
                             }
                         }
                     }
                 }
                 Text(
-                    "Rollback publishes the chosen version as a new version (same as Web Admin).",
+                    stringResource(R.string.msg_rollback_publishes_the_chosen_version_as_a_new_versi),
                     fontSize = 11.5.sp,
                     color = Color(0xFF9A909D),
                 )

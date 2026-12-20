@@ -1,5 +1,7 @@
 package com.foodbuzz.ui.profile
 
+import com.foodbuzz.ui.tr
+import com.foodbuzz.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,7 +56,7 @@ fun FoodBuzzAvatar(
         } else {
             FoodBuzzIcon(
                 fallbackIcon ?: FoodBuzzIcons.Person,
-                contentDescription = "Profile avatar",
+                contentDescription = tr(R.string.msg_profile_avatar, "Profile avatar"),
                 tint = foreground,
                 size = size * 0.55f,
             )
@@ -62,7 +64,7 @@ fun FoodBuzzAvatar(
         if (!avatarUrl.isNullOrBlank()) {
             AsyncImage(
                 model = ApiClient.absoluteImageUrl(avatarUrl),
-                contentDescription = "Profile photo",
+                contentDescription = tr(R.string.msg_profile_photo, "Profile photo"),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )

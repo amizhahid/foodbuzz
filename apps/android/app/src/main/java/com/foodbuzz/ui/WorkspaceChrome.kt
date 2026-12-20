@@ -118,7 +118,7 @@ fun SwitchWorkspacePill(onClick: () -> Unit) {
     ) {
         FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = Buzz.error, size = 15.dp)
         Spacer(Modifier.width(5.dp))
-        Text("Switch Workspace", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
+        Text(stringResource(R.string.msg_switch_workspace_480), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
         Spacer(Modifier.width(3.dp))
         Text("⌄", fontSize = 13.sp, color = Buzz.error)
     }
@@ -158,8 +158,8 @@ fun WorkspaceBottomNav(items: List<BottomNavItem>, selected: Int, onSelect: (Int
         Row(modifier = Modifier.fillMaxWidth()) {
             items.forEachIndexed { index, item ->
                 val isSelected = index == selected
-                val tint by animateColorAsState(if (isSelected) BrandGold else Color.White.copy(alpha = .86f), label = "Workspace tab")
-                val zoom by animateFloatAsState(if (isSelected) 1.08f else 1f, label = "Workspace icon")
+                val tint by animateColorAsState(if (isSelected) BrandGold else Color.White.copy(alpha = .86f), label = tr(R.string.msg_workspace_tab, "Workspace tab"))
+                val zoom by animateFloatAsState(if (isSelected) 1.08f else 1f, label = tr(R.string.msg_workspace_icon, "Workspace icon"))
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -380,6 +380,9 @@ fun FoodBuzzAppHeader(
     // Photo sync: fall back to the shared repository cache (loaded once by
     // the shell / workspace screens) so every page's header avatar shows
     // the uploaded photo without per-screen network requests.
+    val inbox = LocalInbox.current
+    val showInbox = inbox?.open ?: onBellClick
+    val unread = inbox?.unread ?: bellBadgeCount
     val shellProfile = ProfileRepository.cached
     Box(
         modifier = Modifier
@@ -396,7 +399,7 @@ fun FoodBuzzAppHeader(
             ) {
                 Image(
                     painter = painterResource(R.drawable.logo_cloche),
-                    contentDescription = "FoodBuzz logo",
+                    contentDescription = tr(R.string.msg_foodbuzz_logo, "FoodBuzz logo"),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .height(headerLerp(if (compact) 34f else 40f, 29f, p).dp)
@@ -447,12 +450,12 @@ fun FoodBuzzAppHeader(
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier.clickable { onBellClick?.invoke() },
+                if (showInbox != null) Box(
+                    modifier = Modifier.clickable(onClick = showInbox),
                     contentAlignment = Alignment.TopEnd,
                 ) {
                     FoodBuzzIcon(FoodBuzzIcons.Bell, tint = BrandGold, size = 24.dp)
-                    if (bellBadgeCount > 0) {
+                    if (unread > 0) {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -461,19 +464,12 @@ fun FoodBuzzAppHeader(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                if (bellBadgeCount > 9) "9+" else "$bellBadgeCount",
+                                if (unread > 9) "9+" else "$unread",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
                             )
                         }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(BrandOrange),
-                        )
                     }
                 }
                 if (showAvatar) {
@@ -486,7 +482,7 @@ fun FoodBuzzAppHeader(
                         foreground = Color.White,
                         modifier = Modifier
                             .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                            .clickable { onAvatarClick?.invoke() },
+                            .then(if (onAvatarClick == null) Modifier else Modifier.clickable(onClick = onAvatarClick)),
                     )
                 }
             }
@@ -526,7 +522,7 @@ fun FoodBuzzAppHeader(
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                             ) {
                                 Text(
-                                    "Workspaces",
+                                    stringResource(R.string.msg_workspaces),
                                     color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -696,7 +692,7 @@ fun FoodBuzzBottomNavigation(
         ) {
             items.forEachIndexed { index, item ->
                 val selected = index == selectedIndex
-                val indicator by animateColorAsState(if (selected) Maroon else Color.Transparent, label = "Customer tab")
+                val indicator by animateColorAsState(if (selected) Maroon else Color.Transparent, label = tr(R.string.msg_customer_tab, "Customer tab"))
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier

@@ -42,7 +42,7 @@ fun LogoMark(size: Dp = 48.dp) {
     ) {
         androidx.compose.foundation.Image(
             painter = androidx.compose.ui.res.painterResource(R.drawable.logo_mark),
-            contentDescription = "FoodBuzz logo",
+            contentDescription = tr(R.string.msg_foodbuzz_logo, "FoodBuzz logo"),
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = Modifier.size(size),
         )

@@ -1,5 +1,7 @@
 package com.foodbuzz.ui.profile
 
+import com.foodbuzz.ui.tr
+import com.foodbuzz.ui.asciiDigits
 import androidx.compose.ui.res.stringResource
 import com.foodbuzz.R
 import androidx.compose.foundation.background
@@ -100,7 +102,7 @@ fun FoodBuzzProfileSettings(
                 status = success
                 onProfileChanged()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Something went wrong"
+                error = e.message ?: tr(R.string.msg_something_went_wrong, "Something went wrong")
             } finally {
                 busy = false
             }
@@ -119,7 +121,7 @@ fun FoodBuzzProfileSettings(
 
     fun persistBranding(newLogo: String?, newCover: String?, newGallery: List<String>) {
         val t = target ?: return
-        run("Branding saved") {
+        run(tr(R.string.msg_branding_saved, "Branding saved")) {
             ProfileRepository.updateBranding(t.id, newLogo, newCover, newGallery, adminAuthorized)
         }
     }
@@ -151,26 +153,26 @@ fun FoodBuzzProfileSettings(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FoodBuzzAvatar(avatarUrl = profile.avatarUrl, name = profile.displayLabel, size = 64.dp)
                         Spacer(Modifier.width(14.dp))
-                        Text("Shown across FoodBuzz for your account.", fontSize = 12.5.sp, color = BuzzSecondary, modifier = Modifier.weight(1f), lineHeight = 17.sp)
+                        Text(stringResource(R.string.msg_shown_across_foodbuzz_for_your_account), fontSize = 12.5.sp, color = BuzzSecondary, modifier = Modifier.weight(1f), lineHeight = 17.sp)
                     }
                     Spacer(Modifier.height(10.dp))
                     FoodBuzzImagePicker(
                         onImage = { bytes, mime ->
-                            run("Photo updated") { ProfileRepository.uploadAvatar(bytes, mime) }
+                            run(tr(R.string.msg_photo_updated, "Photo updated")) { ProfileRepository.uploadAvatar(bytes, mime) }
                         },
-                        galleryLabel = "Change photo",
-                        cameraLabel = "Camera",
+                        galleryLabel = tr(R.string.msg_change_photo, "Change photo"),
+                        cameraLabel = tr(R.string.msg_camera, "Camera"),
                         squareCrop = true,
                     )
                         if (!profile.avatarUrl.isNullOrBlank()) {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Remove photo",
+                                stringResource(R.string.msg_remove_photo),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFB4232E),
                                 modifier = Modifier.clickable(enabled = !busy) {
-                                    run("Photo removed") { ProfileRepository.deleteAvatar() }
+                                    run(tr(R.string.msg_photo_removed, "Photo removed")) { ProfileRepository.deleteAvatar() }
                                 },
                             )
                         }
@@ -189,17 +191,17 @@ fun FoodBuzzProfileSettings(
             )
             FoodBuzzTextField(
                 value = phone,
-                onValueChange = { phone = it },
-                placeholder = "Phone (optional)",
+                onValueChange = { phone = it.asciiDigits() },
+                placeholder = tr(R.string.msg_phone_optional, "Phone (optional)"),
                 iconRes = FoodBuzzIcons.Phone,
                 keyboardType = KeyboardType.Phone,
             )
             FoodBuzzPrimaryButton(
-                text = if (busy) "Saving…" else stringResource(R.string.save_details),
+                text = if (busy) tr(R.string.msg_saving, "Saving…") else stringResource(R.string.save_details),
                 enabled = !busy,
                 onClick = {
                     val trimmedPhone = phone.trim().ifBlank { null }
-                    run("Details saved") { ProfileRepository.saveDetails(name.trim(), trimmedPhone) }
+                    run(tr(R.string.msg_details_saved, "Details saved")) { ProfileRepository.saveDetails(name.trim(), trimmedPhone) }
                 },
             )
         }
@@ -209,12 +211,12 @@ fun FoodBuzzProfileSettings(
             SettingsCard {
                 SectionHeading(FoodBuzzIcons.Lock, stringResource(R.string.change_password))
                 FoodBuzzPasswordField(value = currentPassword, onValueChange = { currentPassword = it }, placeholder = stringResource(R.string.current_password))
-                FoodBuzzPasswordField(value = newPassword, onValueChange = { newPassword = it }, placeholder = "New password (8+ chars)")
+                FoodBuzzPasswordField(value = newPassword, onValueChange = { newPassword = it }, placeholder = tr(R.string.msg_new_password_8_chars, "New password (8+ chars)"))
                 FoodBuzzPrimaryButton(
-                    text = if (busy) "Updating…" else stringResource(R.string.change_password),
+                    text = if (busy) tr(R.string.msg_updating, "Updating…") else stringResource(R.string.change_password),
                     enabled = !busy && currentPassword.isNotEmpty() && newPassword.length >= 8,
                     onClick = {
-                        run("Password changed") {
+                        run(tr(R.string.msg_password_changed, "Password changed")) {
                             ProfileRepository.changePassword(currentPassword, newPassword)
                             currentPassword = ""
                             newPassword = ""
@@ -235,7 +237,7 @@ fun FoodBuzzProfileSettings(
                     enabled = !busy,
                     onCheckedChange = { value ->
                         notifications = value
-                        run("Notification settings saved") { ProfileRepository.saveSettings(value, offers) }
+                        run(tr(R.string.msg_notification_settings_saved, "Notification settings saved")) { ProfileRepository.saveSettings(value, offers) }
                     },
                 )
                 SettingsSwitchRow(
@@ -245,7 +247,7 @@ fun FoodBuzzProfileSettings(
                     enabled = !busy,
                     onCheckedChange = { value ->
                         offers = value
-                        run("Notification settings saved") { ProfileRepository.saveSettings(notifications, value) }
+                        run(tr(R.string.msg_notification_settings_saved, "Notification settings saved")) { ProfileRepository.saveSettings(notifications, value) }
                     },
                 )
             }
@@ -254,10 +256,10 @@ fun FoodBuzzProfileSettings(
         // ── Restaurant branding (owner-own / admin-any) ───────────────
         if (profile.brandingAccess != "none" && target != null) {
             SettingsCard {
-                SectionHeading(FoodBuzzIcons.Store, "Restaurant branding")
+                SectionHeading(FoodBuzzIcons.Store, tr(R.string.msg_restaurant_branding, "Restaurant branding"))
                 Text(
-                    if (adminAuthorized) "Authorized admin view — changes apply to the selected restaurant."
-                    else "Logo, cover and gallery for your restaurant. Your account photo above stays separate.",
+                    if (adminAuthorized) tr(R.string.msg_authorized_admin_view_changes_apply_to_the_selected, "Authorized admin view — changes apply to the selected restaurant.")
+                    else tr(R.string.msg_logo_cover_and_gallery_for_your_restaurant_your_acco, "Logo, cover and gallery for your restaurant. Your account photo above stays separate."),
                     fontSize = 12.5.sp,
                     color = BuzzSecondary,
                     lineHeight = 17.sp,
@@ -287,7 +289,7 @@ fun FoodBuzzProfileSettings(
                 }
 
                 BrandingImageRow(
-                    label = "Logo",
+                    label = tr(R.string.msg_logo, "Logo"),
                     onRemove = if (logoId != null) {
                         {
                             logoId = null
@@ -299,7 +301,7 @@ fun FoodBuzzProfileSettings(
                     url = if (logoId == target.logoImageId) target.logoUrl else logoId?.let { ApiClient.absoluteImageUrl("/v1/partner/images/$it") },
                     busy = busy,
                     onImage = { bytes, mime ->
-                        run("Logo updated") {
+                        run(tr(R.string.msg_logo_updated, "Logo updated")) {
                             val id = ProfileRepository.uploadBrandingImage(bytes, mime, adminAuthorized)
                             logoId = id
                             ProfileRepository.updateBranding(target.id, id, coverId, galleryIds, adminAuthorized)
@@ -307,7 +309,7 @@ fun FoodBuzzProfileSettings(
                     },
                 )
                 BrandingImageRow(
-                    label = "Cover",
+                    label = tr(R.string.msg_cover, "Cover"),
                     onRemove = if (coverId != null) {
                         {
                             coverId = null
@@ -319,7 +321,7 @@ fun FoodBuzzProfileSettings(
                     url = if (coverId == target.coverImageId) target.coverUrl else coverId?.let { ApiClient.absoluteImageUrl("/v1/partner/images/$it") },
                     busy = busy,
                     onImage = { bytes, mime ->
-                        run("Cover updated") {
+                        run(tr(R.string.msg_cover_updated, "Cover updated")) {
                             val id = ProfileRepository.uploadBrandingImage(bytes, mime, adminAuthorized)
                             coverId = id
                             ProfileRepository.updateBranding(target.id, logoId, id, galleryIds, adminAuthorized)
@@ -327,7 +329,7 @@ fun FoodBuzzProfileSettings(
                     },
                 )
 
-                Text("Gallery", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                Text(stringResource(R.string.msg_gallery), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(galleryIds, key = { _, id -> id }) { idx, id ->
                         val url = galleryUrls.getOrNull(idx) ?: ApiClient.absoluteImageUrl("/v1/partner/images/$id")
@@ -339,7 +341,7 @@ fun FoodBuzzProfileSettings(
                         ) {
                             AsyncImage(
                                 model = url,
-                                contentDescription = "Gallery photo",
+                                contentDescription = tr(R.string.msg_gallery_photo, "Gallery photo"),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(64.dp),
                             )
@@ -375,10 +377,10 @@ fun FoodBuzzProfileSettings(
                             FoodBuzzImagePicker(
                                 onImage = { bytes, mime ->
                                     if (galleryIds.size >= 12) {
-                                        error = "Gallery is limited to 12 photos"
+                                        error = tr(R.string.msg_gallery_is_limited_to_12_photos, "Gallery is limited to 12 photos")
                                         return@FoodBuzzImagePicker
                                     }
-                                    run("Gallery updated") {
+                                    run(tr(R.string.msg_gallery_updated, "Gallery updated")) {
                                         val id = ProfileRepository.uploadBrandingImage(bytes, mime, adminAuthorized)
                                         val newIds = galleryIds + id
                                         val newUrls = galleryUrls + (ApiClient.absoluteImageUrl("/v1/partner/images/$id") ?: "")
@@ -387,8 +389,8 @@ fun FoodBuzzProfileSettings(
                                         ProfileRepository.updateBranding(target.id, logoId, coverId, newIds, adminAuthorized)
                                     }
                                 },
-                                galleryLabel = "Add",
-                                cameraLabel = "Camera",
+                                galleryLabel = tr(R.string.msg_add, "Add"),
+                                cameraLabel = tr(R.string.msg_camera, "Camera"),
                             )
                         }
                     }
@@ -399,9 +401,9 @@ fun FoodBuzzProfileSettings(
         // ── Verification management (authorized admins) ───────────────
         if (showVerification && profile.canManageVerification) {
             SettingsCard {
-                SectionHeading(FoodBuzzIcons.Shield, "Verification")
+                SectionHeading(FoodBuzzIcons.Shield, tr(R.string.msg_verification, "Verification"))
                 Text(
-                    "Rider verification is managed from Admin → Riders. Payment claims are verified from Admin → Payments.",
+                    stringResource(R.string.msg_rider_verification_is_managed_from_admin_riders_paym),
                     fontSize = 13.sp,
                     color = BuzzSecondary,
                     lineHeight = 18.sp,
@@ -463,10 +465,10 @@ private fun BrandingImageRow(
         Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
         Text(
             when {
-                busy -> "Uploading…"
-                label == "Logo" -> "Shown on your restaurant page"
-                label == "Cover" -> "Wide banner on your restaurant page"
-                else -> "Shown in your restaurant gallery"
+                busy -> tr(R.string.msg_uploading, "Uploading…")
+                label == tr(R.string.msg_logo, "Logo") -> tr(R.string.msg_shown_on_your_restaurant_page, "Shown on your restaurant page")
+                label == tr(R.string.msg_cover, "Cover") -> tr(R.string.msg_wide_banner_on_your_restaurant_page, "Wide banner on your restaurant page")
+                else -> tr(R.string.msg_shown_in_your_restaurant_gallery, "Shown in your restaurant gallery")
             },
             fontSize = 12.sp,
             color = BuzzSecondary,
@@ -493,11 +495,11 @@ private fun BrandingImageRow(
             }
         }
         Spacer(Modifier.height(8.dp))
-        FoodBuzzImagePicker(onImage = onImage, galleryLabel = "Change", cameraLabel = "Camera")
+        FoodBuzzImagePicker(onImage = onImage, galleryLabel = tr(R.string.msg_change, "Change"), cameraLabel = tr(R.string.msg_camera, "Camera"))
         if (onRemove != null && !url.isNullOrBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(
-                "Remove $label",
+                stringResource(R.string.msg_remove_1, label),
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFFB4232E),

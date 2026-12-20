@@ -34,19 +34,19 @@ def verify(count):
 
 for n, f in enumerate(files, 1):
     db.executescript(f.read_text())
-    if n == 38:
-        assert verify(38) == REVIEWED
     if n == 39:
+        assert verify(39) == REVIEWED
+    if n == 40:
         try:
-            verify(38)
+            verify(39)
         except SystemExit as exc:
             assert "Pending schema already present" in str(exc)
         else:
             raise AssertionError("Accepted partial application")
-assert verify(39) == []
+assert verify(40) == []
 db.execute("ALTER TABLE support_tickets RENAME COLUMN ticket_code TO other_code")
 try:
-    verify(39)
+    verify(40)
 except SystemExit as exc:
     assert "ticket_code" in str(exc)
 else:

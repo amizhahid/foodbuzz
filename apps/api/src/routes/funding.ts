@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Env } from '../env';
 import { requireUser } from '../lib/auth';
+import { pushInBackground, sendPushToUser } from '../lib/push';
 import { randomId } from '../lib/crypto';
 import { deliveryRate } from '../lib/loyalty';
 import { isUniqueConstraintError, normalizeTrxId } from '../lib/paymentClaims';
@@ -18,10 +19,12 @@ for (const [router, role] of [[funding, 'customer'], [fundingAdmin, 'admin']] as
   });
 }
 
-const fields = `f.id, f.method, f.amount_poisha AS amountPoisha, f.status, f.reference, f.created_at AS createdAt`;
+const fields = `f.id, f.method, f.amount_poisha AS amountPoisha, f.status, f.reference, f.created_at AS createdAt, f.rejection_reason AS reason`;
 funding.get('/', async c => {
-  const rows = await c.env.DB.prepare(`SELECT ${fields} FROM wallet_funding f WHERE user_id=? ORDER BY created_at DESC LIMIT 30`)
-    .bind(c.get('actor')).all();
+  const offset = Number(c.req.query('offset') ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) return c.json({ error: 'invalid_offset' }, 400);
+  const rows = await c.env.DB.prepare(`SELECT ${fields} FROM wallet_funding f WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 30 OFFSET ?`)
+    .bind(c.get('actor'),offset).all();
   return c.json({ requests: rows.results, bkash: c.env.BKASH_BUSINESS_NUMBER || null, nagad: c.env.NAGAD_BUSINESS_NUMBER || null });
 });
 
@@ -74,6 +77,8 @@ fundingAdmin.post('/:id/review', async c => {
   const body = await c.req.json().catch(() => null);
   const status = body?.status;
   if (!['approved','rejected'].includes(status)) return c.json({ error: 'invalid_decision' }, 400);
+  const reason = status === 'rejected' && typeof body.reason === 'string' ? body.reason.trim() : null;
+  if (status === 'rejected' && (!reason || reason.length > 300)) return c.json({ error: 'reason_required' }, 400);
   const id = c.req.param('id');
   const db = c.env.DB;
   const row = await db.prepare('SELECT method,user_id FROM wallet_funding WHERE id=?').bind(id).first<{method:string;user_id:string}>();
@@ -81,11 +86,16 @@ fundingAdmin.post('/:id/review', async c => {
   const receipt = normalizeTrxId(body.receipt);
   if (status === 'approved' && row.method === 'office' && !/^[A-Z0-9-]{4,40}$/.test(receipt)) return c.json({ error: 'receipt_required' }, 400);
   try {
-    const result = await db.prepare(`UPDATE wallet_funding SET status=?,admin_id=?,reviewed_at=?,
+    const result = await db.prepare(`UPDATE wallet_funding SET status=?,admin_id=?,reviewed_at=?,rejection_reason=?,
       reference=CASE WHEN method='office' AND ?='approved' THEN ? ELSE reference END
       WHERE id=? AND status='pending' AND (?='rejected' OR EXISTS (SELECT 1 FROM users WHERE id=? AND is_active=1 AND role='customer'))`)
-      .bind(status,c.get('actor'),Date.now(),status,receipt,id,status,row.user_id).run();
-    if (result.meta.changes) return c.json({ id, status });
+      .bind(status,c.get('actor'),Date.now(),reason,status,receipt,id,status,row.user_id).run();
+    if (result.meta.changes) {
+      pushInBackground(c,sendPushToUser(db,c.env,row.user_id,"Wallet update",
+        status === 'approved' ? "Your wallet has been credited." : "Request rejected. Open your wallet for details.",
+        { type: `funding_${status}` }));
+      return c.json({ id, status });
+    }
   } catch (e) {
     if (!isUniqueConstraintError(e) && !String(e).includes('funding_conflict')) throw e;
   }

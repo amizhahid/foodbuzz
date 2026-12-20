@@ -176,7 +176,35 @@ describe("order chat (Item 7)", () => {
     expect(missing.status).toBe(404);
   });
 
-  it("customer, restaurant and rider can post and read a single-order conversation with roles + isMine", async () => {
+  it("keeps both sides of a shared-account conversation distinct and rejects impersonation", async () => {
+    const fx = baseFixture();
+    for (const workspace of ["rider", "restaurant", "admin"]) {
+      expect((await send(fx, "cust-1", "customer", "o1", { body: "hi", workspace })).status).toBe(403);
+    }
+    fx.riders[0].user_id = "cust-1";
+    fx.restaurants[0].owner_user_id = "cust-1";
+    for (const target of ["o1", "p1"]) {
+      for (const workspace of ["customer", "rider"]) {
+        const res = await send(fx, "cust-1", "customer", target, { body: "hi", workspace, clientMessageId: `msg-${workspace}` });
+        expect(res.status).toBe(201);
+        expect(await res.json()).toMatchObject({ message: { senderRole: workspace, isMine: true } });
+      }
+      const conflict = await send(fx, "cust-1", "customer", target, { body: "hi", workspace: "customer", clientMessageId: "msg-rider" });
+      expect(conflict.status).toBe(409);
+      const history = await (await list(fx, "cust-1", "customer", target)).json() as { messages: Row[] };
+      expect(history.messages.map(m => m.senderRole).sort()).toEqual(["customer", "rider"]);
+    }
+    const shop = { workspace: "restaurant", body: "ready" };
+    expect((await send(fx, "cust-1", "customer", "p1", shop)).status).toBe(403);
+    expect(await (await send(fx, "cust-1", "customer", "o1", shop)).json())
+      .toMatchObject({ message: { senderRole: "restaurant", vendorName: "Kitchen" } });
+  });
+
+  it("customer, restaurant and rider can post and read a single-order conversation with roles + isMine", async ({ onTestFinished }) => {
+    // Distinct timestamps: same-millisecond posts are sorted by random id.
+    let time = NOW;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => time++);
+    onTestFinished(() => { clock.mockRestore(); });
     const fx = baseFixture();
 
     const fromCustomer = await send(fx, "cust-1", "customer", "o1", { body: "  Please ring the bell twice  " });
@@ -203,7 +231,10 @@ describe("order chat (Item 7)", () => {
     ]);
   });
 
-  it("P5: vendor threads are sub-order scoped; parent id is the delivery thread (restaurants denied)", async () => {
+  it("P5: vendor threads are sub-order scoped; parent id is the delivery thread (restaurants denied)", async ({ onTestFinished }) => {
+    let time = NOW;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => time++);
+    onTestFinished(() => { clock.mockRestore(); });
     const fx = baseFixture();
     // Restaurant posts via ITS sub-order thread, not the parent id.
     expect((await send(fx, "partner-1", "restaurant", "sub-1", { body: "Sub order ready" })).status).toBe(201);

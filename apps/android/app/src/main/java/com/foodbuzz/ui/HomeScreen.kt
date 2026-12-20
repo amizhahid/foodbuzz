@@ -91,22 +91,22 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class CategoryChip(val iconRes: Int, val label: String, val keyword: String)
 
-internal val HOME_CATEGORIES = listOf(
-    CategoryChip(R.drawable.ic_cat_biryani, "Biryani", "biryani"),
-    CategoryChip(R.drawable.ic_cat_kebab, "Grill & Kebab", "kebab"),
-    CategoryChip(R.drawable.ic_cat_burger, "Burgers", "burger"),
-    CategoryChip(R.drawable.ic_cat_pizza, "Pizza", "pizza"),
-    CategoryChip(R.drawable.ic_cat_bengali, "Bengali", "bengali"),
-    CategoryChip(R.drawable.ic_cat_haleem, "Haleem", "haleem"),
-    CategoryChip(R.drawable.ic_cat_tea, "Tea & Coffee", "tea"),
-    CategoryChip(R.drawable.ic_cat_healthy, "Healthy", "salad"),
-    CategoryChip(R.drawable.ic_cat_drinks, "Drinks", "drink"),
-    CategoryChip(R.drawable.ic_cat_dessert, "Desserts", "dessert"),
-    CategoryChip(R.drawable.ic_cat_chicken, "Chicken", "chicken"),
-    CategoryChip(R.drawable.ic_cat_beef, "Beef", "beef"),
-    CategoryChip(R.drawable.ic_cat_fish, "Fish", "fish"),
-    CategoryChip(R.drawable.ic_cat_snacks, "Snacks", "snacks"),
-    CategoryChip(R.drawable.ic_cat_street, "Street Foods", "street"),
+internal val HOME_CATEGORIES get() = listOf(
+    CategoryChip(R.drawable.ic_cat_biryani, tr(R.string.msg_biryani, "Biryani"), "biryani"),
+    CategoryChip(R.drawable.ic_cat_kebab, tr(R.string.msg_grill_kebab, "Grill & Kebab"), "kebab"),
+    CategoryChip(R.drawable.ic_cat_burger, tr(R.string.msg_burgers, "Burgers"), "burger"),
+    CategoryChip(R.drawable.ic_cat_pizza, tr(R.string.msg_pizza, "Pizza"), "pizza"),
+    CategoryChip(R.drawable.ic_cat_bengali, tr(R.string.msg_bengali, "Bengali"), "bengali"),
+    CategoryChip(R.drawable.ic_cat_haleem, tr(R.string.msg_haleem, "Haleem"), "haleem"),
+    CategoryChip(R.drawable.ic_cat_tea, tr(R.string.msg_tea_coffee, "Tea & Coffee"), "tea"),
+    CategoryChip(R.drawable.ic_cat_healthy, tr(R.string.msg_healthy, "Healthy"), "salad"),
+    CategoryChip(R.drawable.ic_cat_drinks, tr(R.string.msg_drinks, "Drinks"), "drink"),
+    CategoryChip(R.drawable.ic_cat_dessert, tr(R.string.msg_desserts, "Desserts"), "dessert"),
+    CategoryChip(R.drawable.ic_cat_chicken, tr(R.string.msg_chicken, "Chicken"), "chicken"),
+    CategoryChip(R.drawable.ic_cat_beef, tr(R.string.msg_beef, "Beef"), "beef"),
+    CategoryChip(R.drawable.ic_cat_fish, tr(R.string.msg_fish, "Fish"), "fish"),
+    CategoryChip(R.drawable.ic_cat_snacks, tr(R.string.msg_snacks, "Snacks"), "snacks"),
+    CategoryChip(R.drawable.ic_cat_street, tr(R.string.msg_street_foods, "Street Foods"), "street"),
 )
 
 /** Maps free text (restaurant/dish name + description) to a custom category illustration. */
@@ -211,7 +211,7 @@ fun HomeScreen(
     val deliveryState by DeliveryLocationStore.state.collectAsState()
     val hasDeliveryAddress = deliveryState.selectedAddress != null
     val locationLabel = if (deliveryState.detecting && deliveryState.selectedAddress == null) {
-        "Detecting location…"
+        tr(R.string.msg_detecting_location, "Detecting location…")
     } else {
         deliveryState.label
     }
@@ -240,9 +240,9 @@ fun HomeScreen(
 
     fun copyCouponCode(code: String) {
         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FoodBuzz promo code", code))
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(tr(R.string.msg_foodbuzz_promo_code, "FoodBuzz promo code"), code))
         copiedCode = code
-        android.widget.Toast.makeText(context, "Code $code copied — apply it in your cart", android.widget.Toast.LENGTH_LONG).show()
+        android.widget.Toast.makeText(context, tr(R.string.msg_code_1_copied_apply_it_in_your_cart, "Code %1\$s copied — apply it in your cart", code), android.widget.Toast.LENGTH_LONG).show()
     }
 
     /**
@@ -309,7 +309,7 @@ fun HomeScreen(
             val ok = withTimeoutOrNull(30_000) { loadData(isRefresh = false) }
             if (ok == null) {
                 if (!restaurantsLoaded) {
-                    error = "Couldn't reach the server — check your connection and try again."
+                    error = tr(R.string.msg_couldn_t_reach_the_server_check_your_connection_and, "Couldn't reach the server — check your connection and try again.")
                 }
                 loading = false
             }
@@ -401,7 +401,7 @@ fun HomeScreen(
             } finally {
                 refreshing = false
                 if (failed && (restaurantsLoaded || discoverySections.isNotEmpty())) {
-                    refreshError = "Couldn't refresh — showing previous results"
+                    refreshError = tr(R.string.msg_couldn_t_refresh_showing_previous_results, "Couldn't refresh — showing previous results")
                 }
             }
         }
@@ -425,7 +425,7 @@ fun HomeScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't update favourite"
+                error = e.message ?: tr(R.string.msg_couldn_t_update_favourite, "Couldn't update favourite")
             }
         }
     }
@@ -612,7 +612,7 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            "Dismiss",
+                            stringResource(R.string.msg_dismiss),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Maroon,
@@ -645,13 +645,13 @@ fun HomeScreen(
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            "Code $code copied — paste it in your cart at checkout.",
+                            stringResource(R.string.msg_code_1_copied_paste_it_in_your_cart_at_checkout, code),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaroonDark,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = onOpenCart) { Text("Open cart", fontSize = 12.5.sp) }
+                        TextButton(onClick = onOpenCart) { Text(stringResource(R.string.msg_open_cart), fontSize = 12.5.sp) }
                     }
                 }
             }
@@ -742,12 +742,12 @@ fun HomeScreen(
                             }
                             if (onOpenGrocery != null) {
                                 Box(modifier = Modifier.weight(1f)) {
-                                    CategoryTile(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() }
+                                    CategoryTile(R.drawable.ic_cat_grocery, tr(R.string.msg_grocery, "Grocery")) { onOpenGrocery.invoke() }
                                 }
                             }
                             if (categoryCfg?.showMore != false) {
                                 Box(modifier = Modifier.weight(1f)) {
-                                    CategoryTile(R.drawable.ic_cat_more, "More") { expandedCategories = true }
+                                    CategoryTile(R.drawable.ic_cat_more, tr(R.string.msg_more, "More")) { expandedCategories = true }
                                 }
                             }
                         }
@@ -766,7 +766,7 @@ fun HomeScreen(
                                     }
                                 } + if (onOpenGrocery != null) {
                                     listOf(
-                                        Triple(R.drawable.ic_cat_grocery, "Grocery") { onOpenGrocery.invoke() },
+                                        Triple(R.drawable.ic_cat_grocery, tr(R.string.msg_grocery, "Grocery")) { onOpenGrocery.invoke() },
                                     )
                                 } else {
                                     emptyList()
@@ -796,8 +796,8 @@ fun HomeScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             FoodBuzzIcon(FoodBuzzIcons.Tag, tint = BrandOrange, size = 19.dp)
                             Spacer(Modifier.width(5.dp))
-                            Text("Deals for you", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                            Text("⧉ Tap a code to copy", fontSize = 12.sp, color = BuzzSecondary)
+                            Text(stringResource(R.string.msg_deals_for_you), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                            Text(stringResource(R.string.msg_tap_a_code_to_copy), fontSize = 12.sp, color = BuzzSecondary)
                         }
                         Spacer(Modifier.height(12.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
@@ -840,12 +840,12 @@ fun HomeScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    if (deliveryState.detecting) "Detecting your location…" else "Set your delivery location",
+                                    if (deliveryState.detecting) tr(R.string.msg_detecting_your_location, "Detecting your location…") else tr(R.string.msg_set_your_delivery_location, "Set your delivery location"),
                                     fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = BuzzInk,
                                 )
-                                Text("See restaurants that can deliver to you, with real distances.", fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
+                                Text(stringResource(R.string.msg_see_restaurants_that_can_deliver_to_you_with_real_di), fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
                             }
-                            Text("Add", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                            Text(stringResource(R.string.msg_add), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
                         }
                     }
                 }
@@ -895,14 +895,14 @@ fun HomeScreen(
                             FoodBuzzIcon(FoodBuzzIcons.Refresh, tint = Maroon, size = 26.dp)
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "Couldn't load featured sections",
+                                stringResource(R.string.msg_couldn_t_load_featured_sections),
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaroonDark,
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Check your connection and try again.",
+                                stringResource(R.string.msg_check_your_connection_and_try_again),
                                 fontSize = 12.5.sp,
                                 color = BuzzSecondary,
                             )
@@ -940,21 +940,21 @@ fun HomeScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                     item {
                         FilterPill(
-                            label = if (restaurantsLoaded) "All · ${restaurants.size}" else "All",
+                            label = if (restaurantsLoaded) tr(R.string.msg_all_1, "All · %1\$s", restaurants.size) else tr(R.string.msg_all, "All"),
                             selected = filterMode == "all",
                             onClick = { applyFilter("all") },
                         )
                     }
                     item {
                         FilterPill(
-                            label = if (restaurantsLoaded) "☆ Top rated · ${restaurants.count { it.ratingAvg >= 4.5 }}" else "☆ Top rated",
+                            label = if (restaurantsLoaded) tr(R.string.msg_top_rated_1, "☆ Top rated · %1\$s", restaurants.count { it.ratingAvg >= 4.5 }) else tr(R.string.msg_top_rated, "☆ Top rated"),
                             selected = filterMode == "top",
                             onClick = { applyFilter("top") },
                         )
                     }
                     item {
                         FilterPill(
-                            label = if (restaurantsLoaded) "％ Low minimum · ${restaurants.count { it.minOrderPoisha <= 20_000 }}" else "％ Low minimum",
+                            label = if (restaurantsLoaded) tr(R.string.msg_low_minimum_1, "％ Low minimum · %1\$s", restaurants.count { it.minOrderPoisha <= 20_000 }) else tr(R.string.msg_low_minimum, "％ Low minimum"),
                             selected = filterMode == "lowmin",
                             onClick = { applyFilter("lowmin") },
                         )
@@ -983,9 +983,9 @@ fun HomeScreen(
             // ── Restaurant list ──────────────────────────────────────
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("All Restaurants", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(stringResource(R.string.msg_all_restaurants), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.weight(1f))
-                    if (!loading && restaurantsLoaded) Text("${visibleRestaurants.size} places", fontSize = 13.sp, color = BuzzSecondary)
+                    if (!loading && restaurantsLoaded) Text(stringResource(R.string.msg_1_places, visibleRestaurants.size), fontSize = 13.sp, color = BuzzSecondary)
                 }
             }
 
@@ -1006,8 +1006,8 @@ fun HomeScreen(
                 }
                 visibleRestaurants.isEmpty() -> item {
                     Text(
-                        if (filterMode == "fav") "No favourites yet — tap ♡ on a restaurant to save it."
-                        else "No restaurants found. Try another search.",
+                        if (filterMode == "fav") tr(R.string.msg_no_favourites_yet_tap_on_a_restaurant_to_save_it, "No favourites yet — tap ♡ on a restaurant to save it.")
+                        else tr(R.string.msg_no_restaurants_found_try_another_search, "No restaurants found. Try another search."),
                         color = Color(0xFF6B6159),
                     )
                 }
@@ -1015,7 +1015,7 @@ fun HomeScreen(
                     RestaurantCard(
                         restaurant = restaurant,
                         isFavourite = restaurant.id in favIds,
-                        offerText = coupons.firstOrNull()?.let { "Use code ${it.code} at checkout" },
+                        offerText = coupons.firstOrNull()?.let { tr(R.string.msg_use_code_1_at_checkout, "Use code %1\$s at checkout", it.code) },
                         onClick = { onOpenRestaurant(restaurant) },
                         onToggleFavourite = { toggleFavourite(restaurant) },
                     )
@@ -1185,16 +1185,16 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
     val headlineBottom: String?
     when (coupon.type) {
         "percent" -> {
-            headlineTop = "${coupon.value}% OFF"
-            headlineBottom = coupon.maxDiscountPoisha?.let { "up to ${formatTaka(it)}" }
+            headlineTop = tr(R.string.msg_1_off, "%1\$s%% OFF", coupon.value)
+            headlineBottom = coupon.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1, "up to %1\$s", formatTaka(it)) }
         }
         "free_delivery" -> {
-            headlineTop = "FREE"
-            headlineBottom = "DELIVERY"
+            headlineTop = tr(R.string.msg_free, "FREE")
+            headlineBottom = tr(R.string.msg_delivery, "DELIVERY")
         }
         else -> {
             headlineTop = formatTaka(coupon.value)
-            headlineBottom = "OFF"
+            headlineBottom = tr(R.string.msg_off_1047, "OFF")
         }
     }
     val decorationRes = when (coupon.type) {
@@ -1203,9 +1203,9 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
         else -> FoodBuzzIcons.Cash
     }
     val description = coupon.description ?: when (coupon.type) {
-        "percent" -> "${coupon.value}% off" + (coupon.maxDiscountPoisha?.let { " up to ${formatTaka(it)}" } ?: "")
-        "free_delivery" -> "Free delivery on your order"
-        else -> "${formatTaka(coupon.value)} off your order"
+        "percent" -> tr(R.string.msg_1_off_197, "%1\$s%% off", coupon.value) + (coupon.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1_29, " up to %1\$s", formatTaka(it)) } ?: "")
+        "free_delivery" -> tr(R.string.msg_free_delivery_on_your_order, "Free delivery on your order")
+        else -> tr(R.string.msg_1_off_your_order, "%1\$s off your order", formatTaka(coupon.value))
     }
     Box(
         modifier = Modifier
@@ -1253,7 +1253,7 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
             )
             if (coupon.minOrderPoisha > 0) {
                 Spacer(Modifier.height(4.dp))
-                Text("◷ Min order: ${formatTaka(coupon.minOrderPoisha)}", color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp)
+                Text(stringResource(R.string.msg_min_order_1, formatTaka(coupon.minOrderPoisha)), color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp)
             }
             Spacer(Modifier.height(12.dp))
             Row(
@@ -1326,7 +1326,7 @@ private fun RestaurantCard(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                         FoodBuzzIcon(FoodBuzzIcons.Star, tint = BuzzInk, size = 11.dp)
                         Spacer(Modifier.width(3.dp))
-                        Text("Top Rated", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                        Text(stringResource(R.string.msg_top_rated_1051), fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                     }
                     }
                 }
@@ -1376,13 +1376,13 @@ private fun RestaurantCard(
                     FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Maroon, size = 15.dp)
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        "${deliveryModeLabel(restaurant.deliveryMode)} • Min ${formatTaka(restaurant.minOrderPoisha)}",
+                        stringResource(R.string.msg_1_min_2_1052, deliveryModeLabel(restaurant.deliveryMode), formatTaka(restaurant.minOrderPoisha)),
                         fontSize = 12.5.sp,
                         color = BuzzSecondary,
                     )
                 }
                 Text(
-                    offerText ?: "Check today's deals in the coupons above",
+                    offerText ?: tr(R.string.msg_check_today_s_deals_in_the_coupons_above, "Check today's deals in the coupons above"),
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaroonDark,

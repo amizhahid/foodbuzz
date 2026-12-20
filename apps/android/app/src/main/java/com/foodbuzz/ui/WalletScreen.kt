@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.material3.Button
+
 import androidx.compose.ui.res.stringResource
 import com.foodbuzz.R
 import androidx.compose.foundation.background
@@ -49,20 +51,20 @@ import com.foodbuzz.data.WalletTransactionDetail
 import kotlinx.coroutines.launch
 
 internal fun walletKindLabel(kind: String): String = when (kind) {
-    "refund_credit" -> "Refund credited"
-    "reversal" -> "Refund to wallet"
-    "manual_adjustment" -> "Wallet adjustment"
-    "reservation" -> "Payment reserved"
-    "debit" -> "Wallet payment"
-    "release" -> "Reservation released"
-    else -> "Wallet transaction"
+    "refund_credit" -> tr(R.string.msg_refund_credited, "Refund credited")
+    "reversal" -> tr(R.string.msg_refund_to_wallet, "Refund to wallet")
+    "manual_adjustment" -> tr(R.string.msg_wallet_adjustment, "Wallet adjustment")
+    "reservation" -> tr(R.string.msg_payment_reserved, "Payment reserved")
+    "debit" -> tr(R.string.msg_wallet_payment, "Wallet payment")
+    "release" -> tr(R.string.msg_reservation_released, "Reservation released")
+    else -> tr(R.string.msg_wallet_transaction, "Wallet transaction")
 }
 
 internal fun walletStatusLabel(status: String): String = when (status) {
-    "credited" -> "Credited"
-    "spent" -> "Spent"
-    "pending" -> "Pending"
-    "released" -> "Released"
+    "credited" -> tr(R.string.msg_credited, "Credited")
+    "spent" -> tr(R.string.msg_spent, "Spent")
+    "pending" -> tr(R.string.msg_pending, "Pending")
+    "released" -> tr(R.string.msg_released, "Released")
     else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
@@ -90,6 +92,7 @@ internal fun walletIsCredit(txn: WalletTransaction): Boolean = when (txn.kind) {
 
 @Composable
 fun WalletScreen(
+    canFund: Boolean = true,
     onBack: () -> Unit,
     onOpenLoyalty: (() -> Unit)? = null,
     onOpenPro: (() -> Unit)? = null,
@@ -107,8 +110,8 @@ fun WalletScreen(
     // retry is the SAME server intent instead of a fresh redemption. Keys
     // are only consumed server-side on success. (Subscription purchase
     // lives solely on the FoodBuzz Pro screen — Test 24 separation.)
-    var pendingRedeemKey by remember { mutableStateOf<String?>(null) }
-    var pendingRedeemPoints by remember { mutableStateOf(0) }
+    val requests = LocalRequests.current
+    var hasOlder by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -118,10 +121,11 @@ fun WalletScreen(
             try {
                 summary = ApiClient.fetchWallet()
                 transactions = ApiClient.fetchWalletTransactions()
+                hasOlder = transactions.size == 50
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't load your wallet"
+                error = e.message ?: tr(R.string.msg_couldn_t_load_your_wallet, "Couldn't load your wallet")
             } finally {
                 loading = false
             }
@@ -138,20 +142,13 @@ fun WalletScreen(
         loyaltyMsg = null
         // Reuse the pending key only for the same points amount (a changed
         // balance is a different intent and gets a fresh key).
-        val key = if (pendingRedeemKey != null && pendingRedeemPoints == me.redeemablePoints) {
-            pendingRedeemKey!!
-        } else {
-            java.util.UUID.randomUUID().toString().also {
-                pendingRedeemKey = it
-                pendingRedeemPoints = me.redeemablePoints
-            }
-        }
+        val intent = "redeem:${me.redeemablePoints}"
         scope.launch {
             try {
+                val key = requests.begin(intent)
                 val result = ApiClient.redeemLoyaltyPoints(me.redeemablePoints, key)
-                pendingRedeemKey = null
-                pendingRedeemPoints = 0
-                loyaltyMsg = "Redeemed ${result.redeemedPoints} points — ${formatTaka(result.creditedPoisha)} added to your wallet."
+                requests.finish(intent, key)
+                loyaltyMsg = tr(R.string.msg_redeemed_1_points_2_added_to_your_wallet, "Redeemed %1\$s points — %2\$s added to your wallet.", result.redeemedPoints, formatTaka(result.creditedPoisha))
                 load()
             } catch (e: ApiException) {
                 loyaltyMsg = friendlyError(e.code)
@@ -163,7 +160,7 @@ fun WalletScreen(
         }
     }
 
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(LocalInbox.current?.fundingRevision) { load() }
 
     WalletContent(summary, transactions, loyalty, loading, error, loyaltyBusy, loyaltyMsg,
         onBack, onOpenLoyalty, onOpenPro, ::load, ::redeemPoints, onTransaction = { id ->
@@ -172,7 +169,18 @@ fun WalletScreen(
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { error = friendlyNetworkError(e) }
             }
-        })
+        }, canFund = canFund, onOlder = if (!hasOlder) null else ({
+            loading = true
+            scope.launch {
+                try {
+                    val page = ApiClient.fetchWalletTransactions(offset = transactions.size)
+                    transactions = (transactions + page).distinctBy { it.id }
+                    hasOlder = page.size == 50
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { error = friendlyNetworkError(e) }
+                finally { loading = false }
+            }
+        }))
 
     detail?.let { d ->
         AlertDialog(
@@ -187,16 +195,16 @@ fun WalletScreen(
                         color = if (walletIsCredit(d.transaction)) Color(0xFF15803D) else BuzzInk,
                     )
                     Spacer(Modifier.height(8.dp))
-                    WalletDetailRow("Status", walletStatusLabel(d.transaction.status))
-                    WalletDetailRow("Date", formatTime(d.transaction.createdAt))
-                    d.transaction.orderCode?.let { WalletDetailRow("Order", "#$it") }
-                    d.refundMethod?.let { WalletDetailRow("Refund via", it.replaceFirstChar { c -> c.uppercase() }) }
-                    d.refundAmountPoisha?.let { WalletDetailRow("Refund amount", formatTaka(it)) }
-                    d.transaction.reason?.takeIf { it.isNotBlank() }?.let { WalletDetailRow("Note", it) }
-                    WalletDetailRow("Balance after", formatTaka(d.transaction.balanceAfterPoisha))
+                    WalletDetailRow(tr(R.string.msg_status, "Status"), walletStatusLabel(d.transaction.status))
+                    WalletDetailRow(tr(R.string.msg_date, "Date"), formatTime(d.transaction.createdAt))
+                    d.transaction.orderCode?.let { WalletDetailRow(tr(R.string.msg_order, "Order"), "#$it") }
+                    d.refundMethod?.let { WalletDetailRow(tr(R.string.msg_refund_via, "Refund via"), it.replaceFirstChar { c -> c.uppercase() }) }
+                    d.refundAmountPoisha?.let { WalletDetailRow(tr(R.string.msg_refund_amount, "Refund amount"), formatTaka(it)) }
+                    d.transaction.reason?.takeIf { it.isNotBlank() }?.let { WalletDetailRow(tr(R.string.msg_note, "Note"), it) }
+                    WalletDetailRow(tr(R.string.msg_balance_after, "Balance after"), formatTaka(d.transaction.balanceAfterPoisha))
                     if (d.chain.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
-                        Text("Related entries", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                        Text(stringResource(R.string.msg_related_entries), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                         d.chain.filter { it.id != d.transaction.id }.forEach { entry ->
                             Text(
                                 "• ${walletKindLabel(entry.kind)} — ${walletAmountText(entry)} (${walletStatusLabel(entry.status)})",
@@ -209,7 +217,7 @@ fun WalletScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { detail = null }) { Text("Done", fontWeight = FontWeight.Bold, color = Maroon) }
+                TextButton(onClick = { detail = null }) { Text(stringResource(R.string.msg_done), fontWeight = FontWeight.Bold, color = Maroon) }
             },
         )
     }
@@ -233,10 +241,11 @@ internal fun WalletContent(
     onBack: () -> Unit, onOpenLoyalty: (() -> Unit)?, onOpenPro: (() -> Unit)?,
     load: () -> Unit, redeemPoints: () -> Unit, onTransaction: (String) -> Unit,
     state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    canFund: Boolean = true, onOlder: (() -> Unit)? = null,
 ) {
     val reserved = summary?.reservedPoisha ?: 0
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        FoodBuzzAppHeader(title = "Wallet", onBack = onBack)
+        FoodBuzzAppHeader(title = tr(R.string.msg_wallet, "Wallet"), onBack = onBack)
         LazyColumn(state = state, modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
@@ -254,7 +263,7 @@ internal fun WalletContent(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Color.White, size = 22.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Available balance", fontSize = 14.sp, color = Color.White.copy(alpha = 0.92f))
+                                Text(stringResource(R.string.msg_available_balance), fontSize = 14.sp, color = Color.White.copy(alpha = 0.92f))
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -266,21 +275,21 @@ internal fun WalletContent(
                             if (reserved > 0) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Pending: ${formatTaka(reserved)}",
+                                    stringResource(R.string.msg_pending_1, formatTaka(reserved)),
                                     fontSize = 13.sp,
                                     color = Color.White.copy(alpha = 0.85f),
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Wallet funds can be spent inside FoodBuzz only.",
+                                stringResource(R.string.msg_wallet_funds_can_be_spent_inside_foodbuzz_only),
                                 fontSize = 12.5.sp,
                                 color = Color.White.copy(alpha = 0.8f),
                             )
                         }
                     }
                     Spacer(Modifier.height(16.dp))
-                    WalletFunding(onRefresh = { load() })
+                    if (canFund) WalletFunding(onRefresh = { load() })
                     // ── Loyalty points & subscription plans (Item 8) ────────────
                     loyalty?.let { me ->
                         Card(
@@ -293,11 +302,11 @@ internal fun WalletContent(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     FoodBuzzIcon(FoodBuzzIcons.Star, tint = Maroon, size = 20.dp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Loyalty points", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                                    Text(stringResource(R.string.msg_loyalty_points), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    "${me.pointsBalance} points (${formatTaka(me.redeemValuePoisha)} in wallet)",
+                                    stringResource(R.string.msg_1_points_2_in_wallet, me.pointsBalance, formatTaka(me.redeemValuePoisha)),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Maroon,
@@ -305,12 +314,12 @@ internal fun WalletContent(
                                 Spacer(Modifier.height(4.dp))
                                 me.subscription?.let { sub ->
                                     Text(
-                                        "Active: ${sub.planName} until ${formatTime(sub.endsAt)} · earns ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points",
+                                        stringResource(R.string.msg_active_1_until_2_earns_3_points, sub.planName, formatTime(sub.endsAt), loyaltyMultiplierLabel(sub.earnMultiplierX100)),
                                         fontSize = 13.sp,
                                         color = BuzzSecondary,
                                     )
                                 } ?: Text(
-                                    "No active plan — subscribe to earn points faster on every delivery.",
+                                    stringResource(R.string.msg_no_active_plan_subscribe_to_earn_points_faster_on_ev),
                                     fontSize = 13.sp,
                                     color = BuzzSecondary,
                                 )
@@ -320,7 +329,7 @@ internal fun WalletContent(
                                 }
                                 if (me.redeemablePoints > 0) {
                                     TextButton(enabled = !loyaltyBusy, onClick = { redeemPoints() }) {
-                                        Text("Redeem ${formatTaka(me.redeemValuePoisha)} to wallet", fontWeight = FontWeight.Bold, color = Maroon)
+                                        Text(stringResource(R.string.msg_redeem_1_to_wallet, formatTaka(me.redeemValuePoisha)), fontWeight = FontWeight.Bold, color = Maroon)
                                     }
                                 }
                                 Spacer(Modifier.height(4.dp))
@@ -329,7 +338,7 @@ internal fun WalletContent(
                                 // of running a second purchase mechanism.
                                 if (onOpenPro != null) {
                                     TextButton(onClick = onOpenPro) {
-                                        Text("FoodBuzz Pro plans →", fontWeight = FontWeight.Bold, color = Maroon)
+                                        Text(stringResource(R.string.msg_foodbuzz_pro_plans), fontWeight = FontWeight.Bold, color = Maroon)
                                     }
                                 }
                                 // Recent ledger activity (server history) + route to
@@ -337,7 +346,7 @@ internal fun WalletContent(
                                 if (me.history.isNotEmpty()) {
                                     Spacer(Modifier.height(8.dp))
                                     Text(
-                                        "Recent points activity",
+                                        stringResource(R.string.msg_recent_points_activity),
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = BuzzInk,
@@ -365,7 +374,7 @@ internal fun WalletContent(
                                 }
                                 if (onOpenLoyalty != null) {
                                     TextButton(onClick = onOpenLoyalty) {
-                                        Text("View all rewards & history →", fontWeight = FontWeight.Bold, color = Maroon)
+                                        Text(stringResource(R.string.msg_view_all_rewards_history), fontWeight = FontWeight.Bold, color = Maroon)
                                     }
                                 }
                             }
@@ -383,7 +392,7 @@ internal fun WalletContent(
                             modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text("Couldn't load your wallet", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
+                            Text(stringResource(R.string.msg_couldn_t_load_your_wallet), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaroonDark)
                             Spacer(Modifier.height(8.dp))
                             TextButton(onClick = { load() }) { Text(stringResource(R.string.retry), fontWeight = FontWeight.Bold, color = Maroon) }
                         }
@@ -399,10 +408,10 @@ internal fun WalletContent(
                                 FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 52.dp)
                             }
                             Spacer(Modifier.height(14.dp))
-                            Text("No wallet activity yet", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                            Text(stringResource(R.string.msg_no_wallet_activity_yet), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                             Spacer(Modifier.height(5.dp))
                             Text(
-                                "Refunds and wallet payments will appear here.",
+                                stringResource(R.string.msg_refunds_and_wallet_payments_will_appear_here),
                                 fontSize = 13.sp,
                                 color = BuzzSecondary,
                             )
@@ -414,7 +423,7 @@ internal fun WalletContent(
             }
             if (transactions.isNotEmpty()) {
                 item {
-                    Text("Transactions", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                    Text(stringResource(R.string.msg_transactions), fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                     Spacer(Modifier.height(4.dp))
                 }
                 items(transactions, key = { it.id }) { txn ->
@@ -468,6 +477,9 @@ internal fun WalletContent(
                         }
                     }
                 }
+            }
+            if (onOlder != null) item {
+                Button(onClick = onOlder, enabled = !loading) { Text(stringResource(R.string.msg_load_older_transactions)) }
             }
         }
     }

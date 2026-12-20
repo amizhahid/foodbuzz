@@ -49,9 +49,9 @@ import kotlinx.coroutines.launch
 
 /** Button label for a plan given the caller's active subscription, if any. */
 internal fun loyaltyPlanButtonLabel(planId: String, activePlanId: String?): String = when {
-    activePlanId == null -> "Subscribe"
-    activePlanId == planId -> "Current plan"
-    else -> "Plan already active"
+    activePlanId == null -> tr(R.string.msg_subscribe, "Subscribe")
+    activePlanId == planId -> tr(R.string.msg_current_plan, "Current plan")
+    else -> tr(R.string.msg_plan_already_active, "Plan already active")
 }
 
 /** Subscribe is only possible with no active subscription (server enforces
@@ -61,23 +61,23 @@ internal fun loyaltySubscribeEnabled(activePlanId: String?, busy: Boolean): Bool
 
 /** Human label for a server ledger kind (`earn` / `redeem`). */
 internal fun loyaltyHistoryLabel(kind: String): String = when (kind) {
-    "earn" -> "Earned on delivery"
-    "redeem" -> "Redeemed to wallet"
+    "earn" -> tr(R.string.msg_earned_on_delivery, "Earned on delivery")
+    "redeem" -> tr(R.string.msg_redeemed_to_wallet, "Redeemed to wallet")
     else -> kind.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
 /** Signed points text: "+120 pts" / "−80 pts" (minus is U+2212, wallet style). */
 internal fun loyaltyHistoryPointsText(points: Int): String =
-    if (points >= 0) "+$points pts" else "−${-points} pts"
+    if (points >= 0) tr(R.string.msg_1_pts, "+%1\$s pts", points) else tr(R.string.msg_1_pts_530, "−%1\$s pts", -points)
 
 /** Delivery-discount allowance text, e.g. "1 of 3 used this period". */
-internal fun membershipDeliveryUsesText(used: Int, total: Int): String = "$used of $total used this period"
+internal fun membershipDeliveryUsesText(used: Int, total: Int): String = tr(R.string.msg_1_of_2_used_this_period, "%1\$s of %2\$s used this period", used, total)
 
 /** Display label for a server-effective membership voucher status. */
 internal fun membershipVoucherStatusLabel(status: String): String = when (status) {
-    "available" -> "Available"
-    "used" -> "Used"
-    "expired" -> "Expired"
+    "available" -> tr(R.string.msg_available, "Available")
+    "used" -> tr(R.string.msg_used, "Used")
+    "expired" -> tr(R.string.msg_expired, "Expired")
     else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
@@ -85,7 +85,7 @@ internal fun membershipVoucherStatusLabel(status: String): String = when (status
  *  there is no alternate payment method for a plan purchase. */
 internal fun loyaltySubscribeError(code: String): String = when (code) {
     "insufficient_wallet_balance" ->
-        "Insufficient wallet balance for this plan. Wallet funds come from refunds and adjustments — check your Wallet balance."
+        tr(R.string.msg_insufficient_wallet_balance_for_this_plan_wallet_fun, "Insufficient wallet balance for this plan. Wallet funds come from refunds and adjustments — check your Wallet balance.")
     else -> friendlyError(code)
 }
 
@@ -110,8 +110,8 @@ fun RewardsScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
     // Retain the ambiguous redeem idempotency key until the server confirms
     // (same discipline as WalletScreen): a retry after a lost response
     // replays the SAME redemption instead of redeeming twice.
-    var pendingRedeemKey by remember { mutableStateOf<String?>(null) }
-    var pendingRedeemPoints by remember { mutableStateOf(0) }
+    val requests = LocalRequests.current
+    var hasOlder by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun load() {
@@ -120,6 +120,7 @@ fun RewardsScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
             loadError = null
             try {
                 me = ApiClient.fetchLoyaltyMe()
+                hasOlder = me!!.history.size == 20
             } catch (e: ApiException) {
                 loadError = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -139,20 +140,13 @@ fun RewardsScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
         if (busy || current.redeemablePoints <= 0) return
         busy = true
         message = null
-        val key = if (pendingRedeemKey != null && pendingRedeemPoints == current.redeemablePoints) {
-            pendingRedeemKey!!
-        } else {
-            java.util.UUID.randomUUID().toString().also {
-                pendingRedeemKey = it
-                pendingRedeemPoints = current.redeemablePoints
-            }
-        }
+        val intent = "redeem:${current.redeemablePoints}"
         scope.launch {
             try {
+                val key = requests.begin(intent)
                 val result = ApiClient.redeemLoyaltyPoints(current.redeemablePoints, key)
-                pendingRedeemKey = null
-                pendingRedeemPoints = 0
-                message = "Redeemed ${result.redeemedPoints} points — ${formatTaka(result.creditedPoisha)} added to your wallet."
+                requests.finish(intent, key)
+                message = tr(R.string.msg_redeemed_1_points_2_added_to_your_wallet, "Redeemed %1\$s points — %2\$s added to your wallet.", result.redeemedPoints, formatTaka(result.creditedPoisha))
                 load()
             } catch (e: ApiException) {
                 message = loyaltySubscribeError(e.code)
@@ -168,7 +162,7 @@ fun RewardsScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FoodBuzzAppHeader(
-            title = "FoodBuzz rewards",
+            title = tr(R.string.msg_foodbuzz_rewards_534, "FoodBuzz rewards"),
             titleIcon = FoodBuzzIcons.Star,
             onBack = onBack,
         )
@@ -184,7 +178,7 @@ fun RewardsScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    "Couldn't load your rewards",
+                    stringResource(R.string.msg_couldn_t_load_your_rewards),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaroonDark,
@@ -207,6 +201,18 @@ fun RewardsScreen(onBack: () -> Unit, onOpenWallet: () -> Unit = {}) {
                     message = message,
                     onRedeem = { redeemPoints() },
                     onOpenWallet = onOpenWallet,
+                    onOlder = if (!hasOlder) null else ({
+                        busy = true
+                        scope.launch {
+                            try {
+                                val page = ApiClient.fetchLoyaltyMe(current.history.size)
+                                me = page.copy(history = (current.history + page.history).distinctBy { it.id })
+                                hasOlder = page.history.size == 20
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) { message = friendlyNetworkError(e) }
+                            finally { busy = false }
+                        }
+                    }),
                 )
             }
         }
@@ -222,6 +228,7 @@ internal fun RewardsContent(
     message: String?,
     onRedeem: () -> Unit,
     onOpenWallet: () -> Unit,
+    onOlder: (() -> Unit)? = null,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -240,11 +247,11 @@ internal fun RewardsContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FoodBuzzIcon(FoodBuzzIcons.Star, tint = Color.White, size = 20.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("Your points", fontSize = 14.sp, color = Color.White.copy(alpha = 0.92f))
+                        Text(stringResource(R.string.msg_your_points), fontSize = 14.sp, color = Color.White.copy(alpha = 0.92f))
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "${me.pointsBalance} points",
+                        stringResource(R.string.msg_1_points, me.pointsBalance),
                         fontSize = 28.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -252,9 +259,9 @@ internal fun RewardsContent(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         if (me.redeemablePoints > 0) {
-                            "${formatTaka(me.redeemValuePoisha)} redeemable to your wallet"
+                            tr(R.string.msg_1_redeemable_to_your_wallet, "%1\$s redeemable to your wallet", formatTaka(me.redeemValuePoisha))
                         } else {
-                            "Earn 100 points to redeem ৳1 to your wallet"
+                            tr(R.string.msg_earn_100_points_to_redeem_1_to_your_wallet, "Earn 100 points to redeem ৳1 to your wallet")
                         },
                         fontSize = 13.sp,
                         color = Color.White.copy(alpha = 0.88f),
@@ -269,7 +276,7 @@ internal fun RewardsContent(
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
                         ) {
                             Text(
-                                if (busy) "Please wait…" else "Redeem ${formatTaka(me.redeemValuePoisha)} to wallet",
+                                if (busy) tr(R.string.msg_please_wait, "Please wait…") else tr(R.string.msg_redeem_1_to_wallet, "Redeem %1\$s to wallet", formatTaka(me.redeemValuePoisha)),
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Maroon,
@@ -294,34 +301,34 @@ internal fun RewardsContent(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        "How to earn & redeem",
+                        stringResource(R.string.msg_how_to_earn_redeem),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = BuzzInk,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        if (me.pointsPer100 == 0) "• Delivery points are currently paused."
-                        else "• Earn ${me.pointsPer100} points per ৳100 of the delivered order total. We use whole taka, apply your membership multiplier, then round down to whole points.",
+                        if (me.pointsPer100 == 0) tr(R.string.msg_delivery_points_are_currently_paused, "• Delivery points are currently paused.")
+                        else tr(R.string.msg_earn_1_points_per_100_of_the_delivered_order_total_w, "• Earn %1\$s points per ৳100 of the delivered order total. We use whole taka, apply your membership multiplier, then round down to whole points.", me.pointsPer100),
                         fontSize = 13.5.sp,
                         color = BuzzSecondary,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "• 100 points = ৳1. Redeem from 100 points and the money is added to your wallet balance.",
+                        stringResource(R.string.msg_100_points_1_redeem_from_100_points_and_the_money_is),
                         fontSize = 13.5.sp,
                         color = BuzzSecondary,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "• See FoodBuzz Pro in your Account for membership benefits.",
+                        stringResource(R.string.msg_see_foodbuzz_pro_in_your_account_for_membership_bene),
                         fontSize = 13.5.sp,
                         color = BuzzSecondary,
                     )
                     if (me.pointsPer100 > 0) me.subscription?.let { sub ->
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "• Your ${sub.planName} membership is earning ${loyaltyMultiplierLabel(sub.earnMultiplierX100)} points on every delivery.",
+                            stringResource(R.string.msg_your_1_membership_is_earning_2_points_on_every_deliv, sub.planName, loyaltyMultiplierLabel(sub.earnMultiplierX100)),
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Maroon,
@@ -331,14 +338,14 @@ internal fun RewardsContent(
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "Wallet balance: ${formatTaka(available)}",
+                                stringResource(R.string.msg_wallet_balance_1, formatTaka(available)),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Maroon,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(onClick = onOpenWallet) {
-                                Text("Open Wallet", fontWeight = FontWeight.Bold, color = Maroon)
+                                Text(stringResource(R.string.msg_open_wallet), fontWeight = FontWeight.Bold, color = Maroon)
                             }
                         }
                     }
@@ -347,7 +354,7 @@ internal fun RewardsContent(
         }
         item {
             Text(
-                "Points & redemption history",
+                stringResource(R.string.msg_points_redemption_history),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = BuzzInk,
@@ -356,7 +363,7 @@ internal fun RewardsContent(
         if (me.history.isEmpty()) {
             item {
                 Text(
-                    "No points activity yet. Points are earned when your orders are delivered, and redemptions will appear here too.",
+                    stringResource(R.string.msg_no_points_activity_yet_points_are_earned_when_your_o),
                     fontSize = 13.5.sp,
                     color = BuzzSecondary,
                 )
@@ -394,6 +401,9 @@ internal fun RewardsContent(
                     }
                 }
             }
+        }
+        if (onOlder != null) item {
+            Button(onClick = onOlder, enabled = !busy) { Text(stringResource(R.string.msg_load_older_points)) }
         }
         item { Spacer(Modifier.height(12.dp)) }
     }

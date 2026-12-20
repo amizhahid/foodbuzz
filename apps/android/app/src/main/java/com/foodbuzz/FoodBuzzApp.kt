@@ -14,6 +14,10 @@ import java.util.concurrent.TimeUnit
  * restaurant/food photo silently fail to load on-device.
  */
 class FoodBuzzApp : Application(), ImageLoaderFactory {
+    override fun onCreate() {
+        super.onCreate()
+        com.foodbuzz.data.PushRegistrar.initIfEnabled(this)
+    }
 
     override fun newImageLoader(): ImageLoader {
         val okHttpClient = OkHttpClient.Builder()

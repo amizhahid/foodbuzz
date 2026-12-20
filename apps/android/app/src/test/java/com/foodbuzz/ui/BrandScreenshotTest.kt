@@ -47,7 +47,14 @@ class BanglaBrandScreenshotTest {
         deviceConfig = DeviceConfig.PIXEL_6.copy(screenWidth = 840, screenHeight = 2240, locale = "bn", fontScale = 1.15f),
     )
 
+    @org.junit.After fun resetResources() { displayResources = null }
+
     @Test fun compactBanglaControls() = paparazzi.snapshot {
+        displayResources = androidx.compose.ui.platform.LocalContext.current.resources
+        check(stringResource(R.string.app_name) == "FoodBuzz")
+        check(stringResource(R.string.msg_your_food_delivery_platform) == "Your Food Delivery Platform")
+        check(BrandSlogan == "GOOD FOOD, GOOD MOOD")
+        check(formatTaka(35050) == "৳৩৫০.৫০")
         check(stringResource(R.string.payment) == "পেমেন্ট")
         BrandControls()
     }

@@ -25,6 +25,7 @@ import discoveryApp, { cuisinesByRestaurant, discoveryCacheMaxAgeSeconds, offers
 import categoriesApp from "./routes/categories";
 import groceryApp from "./routes/grocery";
 import walletApp from "./routes/wallet";
+import notices from "./routes/notices";
 import supportApp from "./routes/support";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
@@ -85,6 +86,7 @@ app.route("/v1/discovery", discoveryApp);
 app.route("/v1/categories", categoriesApp);
 app.route("/v1/grocery", groceryApp);
 app.route("/v1/wallet", walletApp);
+app.route("/v1/notices", notices);
 app.route("/v1/support", supportApp);
 app.route("/v1", remoteConfigApp);
 
@@ -218,18 +220,30 @@ app.post("/v1/auth/refresh", async (c) => {
   const user = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(row.user_id).first<UserRow>();
   if (!user || user.is_active !== 1) return c.json({ error: "account_disabled" }, 403);
 
-  // Rotate: revoke old token, issue a fresh pair.
-  await c.env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?").bind(now, row.id).run();
+  // Only one concurrent refresh may consume the old token. Logout wins if
+  // it revoked the token between the lookup and this conditional write.
+  const rotation = await c.env.DB.prepare(
+    "UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL AND expires_at > ?",
+  ).bind(now, row.id, nowMs()).run();
+  if (rotation.meta.changes !== 1) return c.json({ error: "invalid_refresh_token" }, 401);
   return c.json(await issueSession(c.env.DB, c.env, user));
 });
 
 app.post("/v1/auth/logout", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const raw = (body as Record<string, unknown>).refreshToken;
+  const device = (body as Record<string, unknown>).deviceToken;
   if (typeof raw === "string" && raw) {
+    const hash = await sha256Hex(raw);
     await c.env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ?")
-      .bind(nowMs(), await sha256Hex(raw))
+      .bind(nowMs(), hash)
       .run();
+    // A device may already have registered to another login. Only detach
+    // it from the account that owns this refresh token.
+    if (typeof device === "string" && device) {
+      await c.env.DB.prepare(`DELETE FROM devices WHERE token=? AND user_id IN
+        (SELECT user_id FROM refresh_tokens WHERE token_hash=?)`).bind(device,hash).run();
+    }
   }
   return c.json({ ok: true });
 });
@@ -530,19 +544,16 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
 
 // Public: a restaurant's currently-valid coupons (for its menu page). Platform coupons are excluded.
 app.get("/v1/restaurants/:id/coupons", async (c) => {
-  return edgeCached(c, async () => {
+    const caller = await requireUser(c);
+    c.header("Cache-Control", "private, no-store");
+    if (caller && caller.role !== "customer") return c.json({ items: [] });
     const id = c.req.param("id");
     const restaurant = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ? AND is_active = 1")
       .bind(id)
       .first<{ id: string }>();
     if (!restaurant) return c.json({ error: "restaurant_not_found" }, 404);
-    const { isPromoCurrentlyValid } = await import("./routes/cart");
-    const rows = await c.env.DB.prepare(
-      "SELECT * FROM promos WHERE restaurant_id = ? AND is_active = 1 ORDER BY created_at DESC LIMIT 20",
-    ).bind(id).all<import("./routes/cart").PromoRow & { description: string | null }>();
-    const now = Date.now();
-    const items = (rows.results ?? [])
-      .filter((rp) => isPromoCurrentlyValid(rp, now))
+    const { eligibleCoupons } = await import("./routes/cart");
+    const items = (await eligibleCoupons(c.env.DB, id, caller?.id ?? null))
       .map((rp) => ({
         code: rp.code,
         campaignName: rp.campaign_name ?? null,
@@ -554,7 +565,6 @@ app.get("/v1/restaurants/:id/coupons", async (c) => {
         endsAt: rp.ends_at,
       }));
     return c.json({ items });
-  });
 });
 
 app.notFound((c) => c.json({ error: "not_found" }, 404));

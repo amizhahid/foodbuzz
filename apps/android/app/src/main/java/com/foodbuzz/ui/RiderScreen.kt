@@ -144,7 +144,7 @@ fun RiderScreen(
     var notRegistered by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var vehicleType by remember { mutableStateOf("Motorbike") }
+    var vehicleType by remember { mutableStateOf(tr(R.string.msg_motorbike, "Motorbike")) }
     var vehicleNumber by remember { mutableStateOf("") }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var offers by remember { mutableStateOf<List<RiderOffer>>(emptyList()) }
@@ -202,7 +202,7 @@ fun RiderScreen(
                 error = friendlyError(e.code)
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            error = e.message ?: "Couldn't load rider profile"
+            error = e.message ?: tr(R.string.msg_couldn_t_load_rider_profile, "Couldn't load rider profile")
         } finally {
             loading = false
         }
@@ -219,7 +219,7 @@ fun RiderScreen(
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't update status"
+                error = e.message ?: tr(R.string.msg_couldn_t_update_status, "Couldn't update status")
             }
         }
     }
@@ -248,15 +248,15 @@ fun RiderScreen(
                 loadAll()
             } catch (e: ApiException) {
                 error = when (e.code) {
-                    "offer_expired" -> "That offer expired. A new assignment is being arranged."
-                    "offer_not_active" -> "That offer is no longer active."
-                    "order_already_assigned" -> "That order was just assigned to another rider."
-                    "rider_busy" -> "You already have an active delivery in progress."
+                    "offer_expired" -> tr(R.string.msg_that_offer_expired_a_new_assignment_is_being_arrange, "That offer expired. A new assignment is being arranged.")
+                    "offer_not_active" -> tr(R.string.msg_that_offer_is_no_longer_active, "That offer is no longer active.")
+                    "order_already_assigned" -> tr(R.string.msg_that_order_was_just_assigned_to_another_rider, "That order was just assigned to another rider.")
+                    "rider_busy" -> tr(R.string.msg_you_already_have_an_active_delivery_in_progress, "You already have an active delivery in progress.")
                     else -> friendlyError(e.code)
                 }
                 runCatching { offers = ApiClient.fetchRiderOffers() }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't respond to the offer"
+                error = e.message ?: tr(R.string.msg_couldn_t_respond_to_the_offer, "Couldn't respond to the offer")
             } finally {
                 respondingOfferId = null
             }
@@ -338,7 +338,7 @@ fun RiderScreen(
         MaroonHeader(subtitle = stringResource(R.string.rider_panel), collapseProgress = headerCollapse)
         AccountHeaderCard(
             email = email,
-            roleLabel = "Rider workspace",
+            roleLabel = tr(R.string.msg_rider_workspace, "Rider workspace"),
             avatarIconRes = FoodBuzzIcons.Scooter,
             avatarUrl = unifiedProfile?.avatarUrl,
             avatarName = unifiedProfile?.displayName,
@@ -370,8 +370,8 @@ fun RiderScreen(
                     colors = CardDefaults.cardColors(containerColor = Color.White),
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Register as a rider", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text("An admin verifies riders before they can be dispatched.")
+                        Text(stringResource(R.string.msg_register_as_a_rider), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text(stringResource(R.string.msg_an_admin_verifies_riders_before_they_can_be_dispatch))
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = vehicleType,
@@ -400,12 +400,12 @@ fun RiderScreen(
                                     } catch (e: ApiException) {
                                         error = friendlyError(e.code)
                                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                                        error = e.message ?: "Registration failed"
+                                        error = e.message ?: tr(R.string.msg_registration_failed, "Registration failed")
                                     }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Register") }
+                        ) { Text(stringResource(R.string.msg_register)) }
                     }
                 }
             }
@@ -429,7 +429,7 @@ fun RiderScreen(
                                 ) {
                                     FoodBuzzIcon(FoodBuzzIcons.Calendar, tint = Maroon, size = 15.dp)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Today ⌄", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450))
+                                    Text(stringResource(R.string.msg_today_321), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A4450))
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
@@ -448,7 +448,7 @@ fun RiderScreen(
                                         modifier = Modifier.weight(1f),
                                         iconRes = FoodBuzzIcons.Coins, iconTint = Color(0xFFD97706),
                                         value = formatTaka(earn?.deliveryFeePoisha ?: 0),
-                                        label = "Delivery fees\n(all time)",
+                                        label = tr(R.string.msg_delivery_fees_n_all_time, "Delivery fees\n(all time)"),
                                         background = Buzz.warm,
                                         iconBackground = Color(0xFFFCE3AC),
                                     )
@@ -458,15 +458,15 @@ fun RiderScreen(
                                         modifier = Modifier.weight(1f),
                                         iconRes = FoodBuzzIcons.Wallet,
                                         value = formatTaka(earn?.codCollectedPoisha ?: 0),
-                                        label = "COD collected\n(all time)",
+                                        label = tr(R.string.msg_cod_collected_n_all_time, "COD collected\n(all time)"),
                                         background = Color(0xFFE8F1FD),
                                         iconBackground = Color(0xFFC7DFFB),
                                     )
                                     StatTile(
                                         modifier = Modifier.weight(1f),
                                         iconRes = FoodBuzzIcons.Clock,
-                                        value = "$todayDelivered delivered",
-                                        label = "${formatTaka(todayCodPoisha)} COD collected today",
+                                        value = tr(R.string.msg_1_delivered, "%1\$s delivered", todayDelivered),
+                                        label = tr(R.string.msg_1_cod_collected_today, "%1\$s COD collected today", formatTaka(todayCodPoisha)),
                                         background = Color(0xFFE3F7EC),
                                         iconBackground = Color(0xFFBDEBCB),
                                     )
@@ -481,7 +481,7 @@ fun RiderScreen(
                     val liveOffers = offers.filter { it.expiresAt > offerNowMs }
                     if (liveOffers.isEmpty()) return
                     Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
-                        SectionHeading(FoodBuzzIcons.Scooter, "New delivery offer")
+                        SectionHeading(FoodBuzzIcons.Scooter, tr(R.string.msg_new_delivery_offer, "New delivery offer"))
                         liveOffers.forEach { offer ->
                             val secondsLeft = ((offer.expiresAt - offerNowMs) / 1000).coerceAtLeast(0)
                             Card(
@@ -508,7 +508,7 @@ fun RiderScreen(
                                     if (offer.parentOrderId != null && !offerPickups.isNullOrEmpty()) {
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            "Multi-store pickup · ${offerPickups.size} stores · one delivery",
+                                            stringResource(R.string.msg_multi_store_pickup_1_stores_one_delivery, offerPickups.size),
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Maroon,
@@ -527,21 +527,21 @@ fun RiderScreen(
                                         }
                                     } else {
                                         offer.pickupAddress?.takeIf { it.isNotBlank() }?.let {
-                                            Text("Pickup: $it", fontSize = 13.sp, color = BuzzSecondary)
+                                            Text(stringResource(R.string.msg_pickup_1, it), fontSize = 13.sp, color = BuzzSecondary)
                                         }
                                     }
                                     offer.deliveryAddress?.takeIf { it.isNotBlank() }?.let {
-                                        Text("Deliver to: $it", fontSize = 13.sp, color = BuzzSecondary)
+                                        Text(stringResource(R.string.msg_deliver_to_1, it), fontSize = 13.sp, color = BuzzSecondary)
                                     }
                                     val distText = listOfNotNull(
-                                        offer.distanceKm?.let { "Pickup ~${"%.1f".format(it)} km" },
-                                        offer.deliveryDistanceKm?.let { "Delivery ~${"%.1f".format(it)} km" },
+                                        offer.distanceKm?.let { tr(R.string.msg_pickup_1_km, "Pickup ~%1\$s km", "%.1f".format(it)) },
+                                        offer.deliveryDistanceKm?.let { tr(R.string.msg_delivery_1_km, "Delivery ~%1\$s km", "%.1f".format(it)) },
                                     ).joinToString(" • ")
                                     if (distText.isNotBlank()) {
                                         Text(distText, fontSize = 13.sp, color = BuzzSecondary)
                                     }
                                     Text(
-                                        "You earn ${formatTaka(offer.estimatedEarningsPoisha)} delivery fee",
+                                        stringResource(R.string.msg_you_earn_1_delivery_fee, formatTaka(offer.estimatedEarningsPoisha)),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color(0xFF15803D),
@@ -558,7 +558,7 @@ fun RiderScreen(
                                             colors = ButtonDefaults.buttonColors(containerColor = Maroon),
                                             onClick = { respondOffer(offer, accept = true) },
                                             modifier = Modifier.weight(1f),
-                                        ) { Text(if (respondingOfferId == offer.id) "Accepting…" else stringResource(R.string.accept)) }
+                                        ) { Text(if (respondingOfferId == offer.id) tr(R.string.msg_accepting, "Accepting…") else stringResource(R.string.accept)) }
                                     }
                                 }
                             }
@@ -570,16 +570,16 @@ fun RiderScreen(
                 fun OrdersSection() {
                     Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         SegmentedPills(
-                            labels = listOf("Active Orders", "Completed Orders"),
+                            labels = listOf(tr(R.string.msg_active_orders_43, "Active Orders"), tr(R.string.msg_completed_orders, "Completed Orders")),
                             selected = if (showHistory) 1 else 0,
                             onSelect = { showHistory = it == 1 },
                         )
                         if (orders.isEmpty()) {
                             EmptyState(
                                 iconRes = FoodBuzzIcons.Package,
-                                title = if (showHistory) "No delivered orders yet." else "No assigned orders yet.",
-                                subtitle = if (showHistory) "Delivered orders will appear here once you complete them."
-                                else "Your active orders will appear here once dispatch assigns them. Stay online!",
+                                title = if (showHistory) tr(R.string.msg_no_delivered_orders_yet, "No delivered orders yet.") else tr(R.string.msg_no_assigned_orders_yet, "No assigned orders yet."),
+                                subtitle = if (showHistory) tr(R.string.msg_delivered_orders_will_appear_here_once_you_complete, "Delivered orders will appear here once you complete them.")
+                                else tr(R.string.msg_your_active_orders_will_appear_here_once_dispatch_as, "Your active orders will appear here once dispatch assigns them. Stay online!"),
                             )
                         } else {
                             orders.forEach { order ->
@@ -604,7 +604,7 @@ fun RiderScreen(
                                         Text(order.restaurantName, fontSize = 13.sp)
                                         OrderBadge(order.status)
                                         if (order.paymentMethod == "cod" && !showHistory) {
-                                            Text("Collect ${formatTaka(order.totalPoisha)} cash on delivery", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
+                                            Text(stringResource(R.string.msg_collect_1_cash_on_delivery, formatTaka(order.totalPoisha)), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF15803D))
                                         }
                                     }
                                 }
@@ -639,7 +639,7 @@ fun RiderScreen(
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                             Text(
-                                                if (currentRider.isVerified) "Verified rider" else "Waiting for verification",
+                                                if (currentRider.isVerified) tr(R.string.msg_verified_rider, "Verified rider") else tr(R.string.msg_waiting_for_verification, "Waiting for verification"),
                                                 fontSize = 20.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color.White,
@@ -657,7 +657,7 @@ fun RiderScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
-                                                    if (currentRider.isOnline) "Online" else "Offline",
+                                                    if (currentRider.isOnline) tr(R.string.msg_online, "Online") else tr(R.string.msg_offline, "Offline"),
                                                     fontSize = 12.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color.White,
@@ -676,7 +676,7 @@ fun RiderScreen(
                                                     .background(Color(0xFFFBBF24))
                                                     .padding(horizontal = 8.dp, vertical = 2.dp),
                                             ) {
-                                                Text("✓ Verified", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                                                Text(stringResource(R.string.msg_verified_340), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                                             }
                                         }
                                         Spacer(Modifier.height(10.dp))
@@ -684,7 +684,7 @@ fun RiderScreen(
                                             FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = BrandGold, size = 16.dp)
                                             Spacer(Modifier.width(6.dp))
                                             Text(
-                                                "${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}",
+                                                "${currentRider.vehicleType ?: tr(R.string.msg_vehicle, "Vehicle")} • ${currentRider.vehicleNumber ?: ""}",
                                                 fontSize = 14.sp,
                                                 color = Color.White.copy(alpha = 0.95f),
                                             )
@@ -699,14 +699,14 @@ fun RiderScreen(
                                             )
                                             Spacer(Modifier.width(8.dp))
                                             Text(
-                                                if (currentRider.isOnline) "You are online — waiting for orders." else "You are offline. Go online to receive deliveries.",
+                                                if (currentRider.isOnline) tr(R.string.msg_you_are_online_waiting_for_orders, "You are online — waiting for orders.") else tr(R.string.msg_you_are_offline_go_online_to_receive_deliveries, "You are offline. Go online to receive deliveries."),
                                                 fontSize = 13.5.sp,
                                                 color = Color.White.copy(alpha = 0.95f),
                                             )
                                         }
                                         if (!hasPermission) {
                                             Spacer(Modifier.height(8.dp))
-                                            Text("Location permission is needed for live tracking during deliveries.", fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.8f))
+                                            Text(stringResource(R.string.msg_location_permission_is_needed_for_live_tracking_duri), fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.8f))
                                             TextButton(onClick = {
                                                 permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                                             }) { Text(stringResource(R.string.allow_location), color = BrandGold, fontWeight = FontWeight.Bold) }
@@ -726,18 +726,18 @@ fun RiderScreen(
                                 shape = RoundedCornerShape(20.dp),
                             ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    SectionHeading(FoodBuzzIcons.Person, "Profile")
+                                    SectionHeading(FoodBuzzIcons.Person, tr(R.string.msg_profile, "Profile"))
                                     unifiedProfile?.let { prof ->
                                         FoodBuzzProfileSettings(
                                             profile = prof,
                                             onProfileChanged = { scope.launch { runCatching { unifiedProfile = ProfileRepository.load(email, force = true) } } },
                                         )
                                     }
-                                    ProfileRow("Email", email)
-                                    ProfileRow("Vehicle", "${currentRider.vehicleType ?: "Vehicle"} • ${currentRider.vehicleNumber ?: ""}")
-                                    ProfileRow("Verified", if (currentRider.isVerified) "Yes ✓" else "Waiting for admin")
-                                    ProfileRow("Status", if (currentRider.isOnline) "Online" else "Offline")
-                                    ProfileRow("Location permission", if (hasPermission) "Granted" else "Not granted")
+                                    ProfileRow(tr(R.string.msg_email, "Email"), email)
+                                    ProfileRow(tr(R.string.msg_vehicle, "Vehicle"), "${currentRider.vehicleType ?: tr(R.string.msg_vehicle, "Vehicle")} • ${currentRider.vehicleNumber ?: ""}")
+                                    ProfileRow(tr(R.string.msg_verified_346, "Verified"), if (currentRider.isVerified) tr(R.string.msg_yes_347, "Yes ✓") else tr(R.string.msg_waiting_for_admin, "Waiting for admin"))
+                                    ProfileRow(tr(R.string.msg_status, "Status"), if (currentRider.isOnline) tr(R.string.msg_online, "Online") else tr(R.string.msg_offline, "Offline"))
+                                    ProfileRow(tr(R.string.msg_location_permission, "Location permission"), if (hasPermission) tr(R.string.msg_granted, "Granted") else tr(R.string.msg_not_granted, "Not granted"))
                                     if (!hasPermission) {
                                         Button(
                                             colors = ButtonDefaults.buttonColors(containerColor = Maroon),
@@ -760,7 +760,7 @@ fun RiderScreen(
                                             .padding(vertical = 14.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text("⇄ Switch Workspace", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        Text(stringResource(R.string.msg_switch_workspace), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                     }
                                 }
                                 Box(
@@ -772,7 +772,7 @@ fun RiderScreen(
                                         .padding(vertical = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("↻ Refresh", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                    Text(stringResource(R.string.msg_refresh), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
                                 }
                                 FoodBuzzPrimaryButton(stringResource(R.string.help), { support = true }, iconRes = FoodBuzzIcons.Chat)
                                 Box(
@@ -797,7 +797,7 @@ fun RiderScreen(
                                     FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFFD97706), size = 22.dp)
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        "While a delivery is active, your location is shared with the customer every 20 seconds so they can follow you live.",
+                                        stringResource(R.string.msg_while_a_delivery_is_active_your_location_is_shared_w),
                                         fontSize = 13.sp,
                                         color = BuzzSecondary,
                                         lineHeight = 18.sp,
@@ -927,7 +927,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't load order"
+                error = e.message ?: tr(R.string.msg_couldn_t_load_order, "Couldn't load order")
             } finally {
                 loading = false
             }
@@ -991,7 +991,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't update order"
+                error = e.message ?: tr(R.string.msg_couldn_t_update_order, "Couldn't update order")
             } finally {
                 busy = false
             }
@@ -1034,7 +1034,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
     ) {
         // Shared brand header (logo, wordmark, slogan, bell, avatar, circular
         // back + title, wave bottom edge) — same component as every other page.
-        FoodBuzzAppHeader(title = "Order Details", onBack = onBack)
+        FoodBuzzAppHeader(title = tr(R.string.msg_order_details, "Order Details"), onBack = onBack)
         val current = order
         Column(
             modifier = Modifier
@@ -1059,7 +1059,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             Column(modifier = Modifier.padding(16.dp)) {
                                 ErrorText(error)
                                 Text(
-                                    "Order not found.",
+                                    stringResource(R.string.msg_order_not_found),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = BuzzInk,
@@ -1125,13 +1125,13 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RiderDetailIconChip(FoodBuzzIcons.Person)
                                     Spacer(Modifier.width(10.dp))
-                                    Text("Customer", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                                    Text(stringResource(R.string.msg_customer), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            current.customerName ?: "Customer",
+                                            current.customerName ?: tr(R.string.msg_customer, "Customer"),
                                             fontSize = 18.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = BuzzInk,
@@ -1173,7 +1173,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                             current.customerPhone?.let { phone ->
                                                 RiderDetailActionButton(
                                                     iconRes = FoodBuzzIcons.Phone,
-                                                    label = "Call",
+                                                    label = tr(R.string.msg_call, "Call"),
                                                     containerColor = Buzz.rose,
                                                     contentColor = Maroon,
                                                     onClick = {
@@ -1186,7 +1186,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                             if (current.lat != null && current.lng != null) {
                                                 RiderDetailActionButton(
                                                     iconRes = FoodBuzzIcons.Pin,
-                                                    label = "Navigate",
+                                                    label = tr(R.string.msg_navigate, "Navigate"),
                                                     containerColor = Maroon,
                                                     contentColor = Color.White,
                                                     onClick = {
@@ -1220,7 +1220,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                             val gpsOffNow by RiderLocationService.gpsDisabled.collectAsState()
                                             when {
                                                 status == "on_the_way" && gpsOffNow -> Text(
-                                                    "Device location is turned off — the customer can't see you. Turn on location to resume sharing.",
+                                                    stringResource(R.string.msg_device_location_is_turned_off_the_customer_can_t_see),
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = Buzz.error,
@@ -1235,7 +1235,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                     )
                                                     Spacer(Modifier.width(7.dp))
                                                     Text(
-                                                        "Live location sharing with customer",
+                                                        stringResource(R.string.msg_live_location_sharing_with_customer),
                                                         fontSize = 13.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
                                                         color = Buzz.success,
@@ -1243,14 +1243,14 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                     )
                                                 }
                                                 status == "on_the_way" && hasPermission -> Text(
-                                                    "Starting live location…",
+                                                    stringResource(R.string.msg_starting_live_location),
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Medium,
                                                     color = BuzzInk,
                                                     lineHeight = 18.sp,
                                                 )
                                                 hasPermission -> Text(
-                                                    "Your location will be shared with the customer once you confirm On The Way.",
+                                                    stringResource(R.string.msg_your_location_will_be_shared_with_the_customer_once),
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Medium,
                                                     color = BuzzInk,
@@ -1258,7 +1258,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                 )
                                                 else -> {
                                                     Text(
-                                                        "Live tracking is off — location permission needed so the customer can follow you.",
+                                                        stringResource(R.string.msg_live_tracking_is_off_location_permission_needed_so_t),
                                                         fontSize = 13.5.sp,
                                                         fontWeight = FontWeight.Medium,
                                                         color = BuzzInk,
@@ -1266,7 +1266,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                     )
                                                     TextButton(onClick = {
                                                         permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                                                    }) { Text("Allow location sharing", fontWeight = FontWeight.Bold, color = Maroon) }
+                                                    }) { Text(stringResource(R.string.msg_allow_location_sharing), fontWeight = FontWeight.Bold, color = Maroon) }
                                                 }
                                             }
                                         }
@@ -1288,10 +1288,11 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Color.White, size = 18.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Chat with customer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(stringResource(R.string.msg_chat_with_customer), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         }
                         OrderChatDialog(
+                            workspace = ChatWorkspace.Rider,
                             targetId = if (showChat) orderId else null,
                             orderCode = current.orderCode,
                             onDismiss = { showChat = false },
@@ -1324,7 +1325,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                             FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Maroon, size = 16.dp)
                                             Spacer(Modifier.width(8.dp))
                                             Text(
-                                                "Customer location — tap Navigate for turn-by-turn directions.",
+                                                stringResource(R.string.msg_customer_location_tap_navigate_for_turn_by_turn_dire),
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 color = BuzzInk,
@@ -1345,7 +1346,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                     RiderDetailIconChip(FoodBuzzIcons.Bag)
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        "Items (${current.items.size})",
+                                        stringResource(R.string.msg_items_1, current.items.size),
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = BuzzInk,
@@ -1353,7 +1354,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 if (current.items.isEmpty()) {
-                                    Text("No items on this order.", fontSize = 14.sp, color = BuzzSecondary)
+                                    Text(stringResource(R.string.msg_no_items_on_this_order), fontSize = 14.sp, color = BuzzSecondary)
                                 }
                                 current.items.forEachIndexed { index, item ->
                                     if (index > 0) {
@@ -1391,7 +1392,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                                 lineHeight = 20.sp,
                                             )
                                             Spacer(Modifier.height(3.dp))
-                                            Text("Qty: ${item.qty}", fontSize = 13.5.sp, color = BuzzSecondary)
+                                            Text(stringResource(R.string.msg_qty_1, item.qty), fontSize = 13.5.sp, color = BuzzSecondary)
                                         }
                                         Spacer(Modifier.width(10.dp))
                                         Text(
@@ -1414,7 +1415,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RiderDetailIconChip(FoodBuzzIcons.Receipt)
                                     Spacer(Modifier.width(10.dp))
-                                    Text("Bill Summary", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                                    Text(stringResource(R.string.msg_bill_summary), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                                 }
                                 Spacer(Modifier.height(14.dp))
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1443,7 +1444,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 FoodBuzzIcon(FoodBuzzIcons.Wallet, tint = Maroon, size = 22.dp)
                                                 Spacer(Modifier.width(10.dp))
-                                                Text("Cash to Collect", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                                                Text(stringResource(R.string.msg_cash_to_collect), fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
                                             }
                                             Text(
                                                 formatTaka(current.totalPoisha),
@@ -1455,7 +1456,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                     }
                                 } else {
                                     Text(
-                                        "Paid online (${current.paymentMethod.uppercase()}) — no cash to collect.",
+                                        stringResource(R.string.msg_paid_online_1_no_cash_to_collect, current.paymentMethod.uppercase()),
                                         fontSize = 13.5.sp,
                                         color = BuzzSecondary,
                                     )
@@ -1465,7 +1466,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
 
                         when (current.status) {
                             "delivered" -> Text(
-                                "Delivered ✓",
+                                stringResource(R.string.msg_delivered_48),
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Maroon,
@@ -1474,7 +1475,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 // Primary action is pinned below the scroll content.
                             }
                             else -> Text(
-                                "Waiting for status: ${current.status}",
+                                stringResource(R.string.msg_waiting_for_status_1, current.status),
                                 fontSize = 14.sp,
                                 color = BuzzSecondary,
                             )
@@ -1489,15 +1490,15 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
         if (current != null && !loading && primaryAction != null) {
             val action = primaryAction
             val label = when (current.status) {
-                "placed" -> "Accept order"
-                "accepted" -> "Start preparing"
-                "preparing" -> "Mark ready"
-                "ready" -> "Picked up from restaurant"
-                "picked_up" -> "Start delivery (on the way)"
+                "placed" -> tr(R.string.msg_accept_order, "Accept order")
+                "accepted" -> tr(R.string.msg_start_preparing_108, "Start preparing")
+                "preparing" -> tr(R.string.msg_mark_ready_109, "Mark ready")
+                "ready" -> tr(R.string.msg_picked_up_from_restaurant, "Picked up from restaurant")
+                "picked_up" -> tr(R.string.msg_start_delivery_on_the_way, "Start delivery (on the way)")
                 else -> if (current.paymentMethod == "cod") {
-                    "Mark delivered — collected ${formatTaka(current.totalPoisha)}"
+                    tr(R.string.msg_mark_delivered_collected_1, "Mark delivered — collected %1\$s", formatTaka(current.totalPoisha))
                 } else {
-                    "Mark delivered"
+                    tr(R.string.msg_mark_delivered_112, "Mark delivered")
                 }
             }
             Box(
@@ -1523,7 +1524,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 strokeWidth = 2.5.dp,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text("Updating…", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text(stringResource(R.string.msg_updating), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1544,10 +1545,10 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                     pendingGoOnTheWay = false
                 },
                 containerColor = Color.White,
-                title = { Text("Turn On Your Location", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
+                title = { Text(stringResource(R.string.msg_turn_on_your_location), fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
                 text = {
                     Text(
-                        "Your device location is currently turned off. Please enable location to share your live delivery position with the customer.",
+                        stringResource(R.string.msg_your_device_location_is_currently_turned_off_please),
                         color = Color(0xFF4A4450),
                     )
                 },
@@ -1559,7 +1560,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                 .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
-                    ) { Text("Turn On Location", fontWeight = FontWeight.Bold) }
+                    ) { Text(stringResource(R.string.msg_turn_on_location), fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
                     TextButton(onClick = {
@@ -1576,10 +1577,10 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                     pendingGoOnTheWay = false
                 },
                 containerColor = Color.White,
-                title = { Text("Location Permission Needed", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
+                title = { Text(stringResource(R.string.msg_location_permission_needed), fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
                 text = {
                     Text(
-                        "FoodBuzz needs your device location only while you are delivering, so the customer can follow your order live. Your location is never shared outside an active delivery.",
+                        stringResource(R.string.msg_foodbuzz_needs_your_device_location_only_while_you_a),
                         color = Color(0xFF4A4450),
                     )
                 },
@@ -1590,7 +1591,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
-                    ) { Text("Try Again", fontWeight = FontWeight.Bold) }
+                    ) { Text(stringResource(R.string.msg_try_again), fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
                     Row {
@@ -1602,7 +1603,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                                     Uri.parse("package:${context.packageName}"),
                                 )
                                 runCatching { context.startActivity(intent) }
-                            }) { Text("Open App Settings", fontWeight = FontWeight.Bold, color = Maroon) }
+                            }) { Text(stringResource(R.string.msg_open_app_settings), fontWeight = FontWeight.Bold, color = Maroon) }
                         }
                         TextButton(onClick = {
                             showPermDeniedDialog = false

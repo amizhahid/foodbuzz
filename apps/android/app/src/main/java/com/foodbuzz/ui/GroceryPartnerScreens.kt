@@ -93,7 +93,7 @@ internal fun formatQty(q: Double): String =
     else q.toString().trimEnd('0').trimEnd('.')
 
 internal fun formatPriceWithUnit(pricePoisha: Int, unit: String?): String =
-    if (unit.isNullOrBlank()) formatTaka(pricePoisha) else "${formatTaka(pricePoisha)} / $unit"
+    if (unit.isNullOrBlank()) formatTaka(pricePoisha) else "${formatTaka(pricePoisha)} / ${unitLabel(unit)}"
 
 @Composable
 private fun GroceryWhiteCard(content: @Composable () -> Unit) {
@@ -116,10 +116,10 @@ private fun GroceryGoldChip(iconRes: Int) {
 @Composable
 private fun GroceryStatusPill(status: String) {
     val (bg, fg, label) = when (status) {
-        "available" -> Triple(Color(0xFFDCFCE7), Color(0xFF15803D), "Available")
-        "low_stock" -> Triple(Buzz.warm, Color(0xFF92400E), "Low Stock")
-        "out_of_stock" -> Triple(Buzz.rose, Buzz.error, "Out of Stock")
-        else -> Triple(Color(0xFFF1EDE8), Color(0xFF6B6159), "Hidden")
+        "available" -> Triple(Color(0xFFDCFCE7), Color(0xFF15803D), tr(R.string.msg_available, "Available"))
+        "low_stock" -> Triple(Buzz.warm, Color(0xFF92400E), tr(R.string.msg_low_stock, "Low Stock"))
+        "out_of_stock" -> Triple(Buzz.rose, Buzz.error, tr(R.string.msg_out_of_stock, "Out of Stock"))
+        else -> Triple(Color(0xFFF1EDE8), Color(0xFF6B6159), tr(R.string.msg_hidden, "Hidden"))
     }
     Box(
         modifier = Modifier.clip(Buzz.pill).background(bg).padding(horizontal = 10.dp, vertical = 5.dp),
@@ -286,7 +286,7 @@ fun GroceryDashboardScreen(
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "Grocery Shop · essentials & daily goods",
+                        stringResource(R.string.msg_grocery_shop_essentials_daily_goods),
                         fontSize = 12.5.sp,
                         color = Color.White.copy(alpha = 0.78f),
                     )
@@ -306,7 +306,7 @@ fun GroceryDashboardScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (isOpen) "Open" else "Closed",
+                                if (isOpen) tr(R.string.msg_open, "Open") else tr(R.string.msg_closed, "Closed"),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isOpen) Color(0xFF15803D) else Buzz.error,
@@ -316,20 +316,20 @@ fun GroceryDashboardScreen(
                     Spacer(Modifier.height(10.dp))
                     GroceryProfileRow(
                         FoodBuzzIcons.Scooter,
-                        if (deliveryMode == "restaurant") "Delivery: Off" else "Delivery: On",
+                        if (deliveryMode == "restaurant") tr(R.string.msg_delivery_off, "Delivery: Off") else tr(R.string.msg_delivery_on, "Delivery: On"),
                     )
                     Spacer(Modifier.height(5.dp))
                     GroceryProfileRow(
                         FoodBuzzIcons.Percent,
-                        "Commission: ${"%.1f".format(commissionPercent)}%",
+                        tr(R.string.msg_commission_1, "Commission: %1\$s%%", "%.1f".format(commissionPercent)),
                     )
                     Spacer(Modifier.height(5.dp))
                     GroceryProfileRow(
                         FoodBuzzIcons.Store,
                         when (deliveryMode) {
-                            "platform" -> "FoodBuzz Delivery"
-                            "restaurant" -> "Takeaway only"
-                            else -> "Both (Delivery & Takeaway)"
+                            "platform" -> tr(R.string.msg_foodbuzz_delivery_904, "FoodBuzz Delivery")
+                            "restaurant" -> tr(R.string.msg_takeaway_only, "Takeaway only")
+                            else -> tr(R.string.msg_both_delivery_takeaway, "Both (Delivery & Takeaway)")
                         },
                     )
                 }
@@ -340,24 +340,24 @@ fun GroceryDashboardScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.fillMaxWidth()) {
             GroceryRefStat(
                 Modifier.weight(1f), FoodBuzzIcons.Carts, Maroon,
-                "${activeOrders.size}", "Active Orders",
+                "${activeOrders.size}", tr(R.string.msg_active_orders_43, "Active Orders"),
                 Buzz.rose, Color(0xFFF8CDD2),
-                shortLabel = "Active",
+                shortLabel = tr(R.string.msg_active_70, "Active"),
             )
             GroceryRefStat(
                 Modifier.weight(1f), FoodBuzzIcons.Check, Color(0xFF15803D),
-                "$deliveredToday", "Delivered Today",
+                "$deliveredToday", tr(R.string.msg_delivered_today, "Delivered Today"),
                 Color(0xFFE3F7EC), Color(0xFFBDEBCB),
-                shortLabel = "Delivered",
+                shortLabel = tr(R.string.msg_delivered, "Delivered"),
             )
             GroceryRefStat(
                 Modifier.weight(1f), FoodBuzzIcons.Package, Color(0xFFD97706),
-                "$totalProducts", "Products",
+                "$totalProducts", tr(R.string.msg_products, "Products"),
                 Color(0xFFFFFBEB), Color(0xFFFDE8B0),
             )
             GroceryRefStat(
                 Modifier.weight(1f), FoodBuzzIcons.Star, Color(0xFF6D28D9),
-                if (ratingCount > 0) "%.1f".format(ratingAvg) else "—", "Rating",
+                if (ratingCount > 0) "%.1f".format(ratingAvg) else "—", tr(R.string.msg_rating, "Rating"),
                 Color(0xFFEDE9FE), Color(0xFFDDD6FE),
             )
         }
@@ -381,7 +381,7 @@ fun GroceryDashboardScreen(
                     FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = if (!showHistory) Color.White else Color(0xFF4A4450), size = 15.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (compactTabs) "Active (${activeOrders.size})" else "Active Orders (${activeOrders.size})",
+                        if (compactTabs) tr(R.string.msg_active_1, "Active (%1\$s)", activeOrders.size) else tr(R.string.msg_active_orders_1, "Active Orders (%1\$s)", activeOrders.size),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (!showHistory) Color.White else Color(0xFF4A4450),
@@ -431,8 +431,8 @@ fun GroceryDashboardScreen(
             GroceryWhiteCard {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        if (showHistory) "No past orders yet — completed and cancelled orders will show up here."
-                        else "No active orders right now — new grocery orders will appear here.",
+                        if (showHistory) tr(R.string.msg_no_past_orders_yet_completed_and_cancelled_orders_wi, "No past orders yet — completed and cancelled orders will show up here.")
+                        else tr(R.string.msg_no_active_orders_right_now_new_grocery_orders_will_a, "No active orders right now — new grocery orders will appear here."),
                         fontSize = 14.sp,
                         color = BuzzSecondary,
                     )
@@ -503,7 +503,7 @@ fun GroceryProductsScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search products…") },
+                placeholder = { Text(stringResource(R.string.msg_search_products)) },
                 leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = BuzzSecondary, size = 18.dp) },
                 singleLine = true,
                 shape = Buzz.pill,
@@ -519,7 +519,7 @@ fun GroceryProductsScreen(
                     .clickable(onClick = onOpenCategories)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                Text("Categories", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                Text(stringResource(R.string.msg_categories), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Maroon)
             }
             Spacer(Modifier.weight(1f))
             Box(
@@ -529,17 +529,17 @@ fun GroceryProductsScreen(
                     .clickable(onClick = onAddProduct)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                Text("+ Add Product", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(stringResource(R.string.msg_add_product), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
             items(
                 listOf(
-                    "all" to "All",
-                    "available" to "Available",
-                    "low_stock" to "Low Stock",
-                    "out_of_stock" to "Out of Stock",
-                    "hidden" to "Hidden",
+                    "all" to tr(R.string.msg_all, "All"),
+                    "available" to tr(R.string.msg_available, "Available"),
+                    "low_stock" to tr(R.string.msg_low_stock, "Low Stock"),
+                    "out_of_stock" to tr(R.string.msg_out_of_stock, "Out of Stock"),
+                    "hidden" to tr(R.string.msg_hidden, "Hidden"),
                 ),
             ) { (key, label) ->
                 val selected = filter == key
@@ -565,8 +565,8 @@ fun GroceryProductsScreen(
             GroceryWhiteCard {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        if (items.isEmpty()) "No products yet — add your first grocery product."
-                        else "No products match this filter.",
+                        if (items.isEmpty()) tr(R.string.msg_no_products_yet_add_your_first_grocery_product, "No products yet — add your first grocery product.")
+                        else tr(R.string.msg_no_products_match_this_filter, "No products match this filter."),
                         fontSize = 14.sp,
                         color = BuzzSecondary,
                     )
@@ -596,14 +596,14 @@ fun GroceryProductsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(item.name, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = BuzzInk, maxLines = 2, lineHeight = 19.sp)
                         Text(
-                            categories.firstOrNull { it.id == item.categoryId }?.name ?: "Uncategorized",
+                            categories.firstOrNull { it.id == item.categoryId }?.name ?: tr(R.string.msg_uncategorized, "Uncategorized"),
                             fontSize = 12.5.sp,
                             color = BuzzSecondary,
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
                             buildString {
-                                append("Stock: ")
+                                append(tr(R.string.msg_stock, "Stock: "))
                                 append(item.stockQuantity?.let { "${formatQty(it)}${item.unit?.let { u -> " $u" } ?: ""}" } ?: "—")
                             },
                             fontSize = 12.5.sp,
@@ -633,11 +633,11 @@ fun GroceryProductsScreen(
                         )
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("Edit product") },
+                                text = { Text(stringResource(R.string.msg_edit_product)) },
                                 onClick = { menuOpen = false; onEditItem(item) },
                             )
                             DropdownMenuItem(
-                                text = { Text("Update stock…") },
+                                text = { Text(stringResource(R.string.msg_update_stock)) },
                                 onClick = {
                                     menuOpen = false
                                     stockEditItem = item
@@ -646,11 +646,11 @@ fun GroceryProductsScreen(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text(if (item.isHidden) "Show product" else "Hide product") },
+                                text = { Text(if (item.isHidden) tr(R.string.msg_show_product, "Show product") else tr(R.string.msg_hide_product, "Hide product")) },
                                 onClick = { menuOpen = false; onToggleHidden(item) },
                             )
                             DropdownMenuItem(
-                                text = { Text("Delete product", color = Color(0xFFDC2626)) },
+                                text = { Text(stringResource(R.string.msg_delete_product), color = Color(0xFFDC2626)) },
                                 onClick = { menuOpen = false; confirmDelete = item },
                             )
                         }
@@ -664,8 +664,8 @@ fun GroceryProductsScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             containerColor = Color.White,
-            title = { Text("Delete product?", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
-            text = { Text("“${item.name}” will be permanently deleted from your shop. This cannot be undone.", color = Color(0xFF4A4450)) },
+            title = { Text(stringResource(R.string.msg_delete_product_922), fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
+            text = { Text(stringResource(R.string.msg_1_will_be_permanently_deleted_from_your_shop_this_ca, item.name), color = Color(0xFF4A4450)) },
             confirmButton = {
                 Button(
                     onClick = { confirmDelete = null; onDeleteItem(item) },
@@ -682,15 +682,15 @@ fun GroceryProductsScreen(
         AlertDialog(
             onDismissRequest = { stockEditItem = null },
             containerColor = Color.White,
-            title = { Text("Update stock", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
+            title = { Text(stringResource(R.string.msg_update_stock_924), fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
             text = {
                 Column {
-                    Text("${item.name} — available quantity${item.unit?.let { " (in $it)" } ?: ""}", color = Color(0xFF4A4450), fontSize = 13.sp)
+                    Text(stringResource(R.string.msg_1_available_quantity_2, item.name, item.unit?.let { tr(R.string.msg_in_1, " (in %1\$s)", it) } ?: ""), color = Color(0xFF4A4450), fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = stockDraft,
                         onValueChange = { stockDraft = it; stockError = null },
-                        label = { Text("Stock quantity") },
+                        label = { Text(stringResource(R.string.msg_stock_quantity)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
@@ -705,14 +705,14 @@ fun GroceryProductsScreen(
                     onClick = {
                         val parsed = stockDraft.trim().toDoubleOrNull()
                         if (parsed == null || parsed < 0) {
-                            stockError = "Enter a valid quantity (0 or more)."
+                            stockError = tr(R.string.msg_enter_a_valid_quantity_0_or_more, "Enter a valid quantity (0 or more).")
                         } else {
                             stockEditItem = null
                             onUpdateStock(item, parsed)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
-                ) { Text("Save stock", fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.msg_save_stock), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { stockEditItem = null }) { Text(stringResource(R.string.cancel), fontWeight = FontWeight.Bold, color = Maroon) }
@@ -784,8 +784,8 @@ fun GroceryProductFormScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         FormHeader(
-            title = if (isEditing) "Edit Product" else "Add New Product",
-            subtitle = "Photo, price, unit and stock",
+            title = if (isEditing) tr(R.string.msg_edit_product_939, "Edit Product") else tr(R.string.msg_add_new_product, "Add New Product"),
+            subtitle = tr(R.string.msg_photo_price_unit_and_stock, "Photo, price, unit and stock"),
             onBack = onBack,
         )
         LazyColumn(
@@ -810,27 +810,27 @@ fun GroceryProductFormScreen(
                     when {
                         showPicked -> AsyncImage(
                             model = pickedUri,
-                            contentDescription = "Product photo",
+                            contentDescription = tr(R.string.msg_product_photo, "Product photo"),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
                         showPixabay -> AsyncImage(
                             model = ApiClient.absoluteImageUrl(pixabayUrl!!),
-                            contentDescription = "Product photo",
+                            contentDescription = tr(R.string.msg_product_photo, "Product photo"),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
                         showExisting -> AsyncImage(
                             model = ApiClient.absoluteImageUrl(initial!!.imageUrl),
-                            contentDescription = "Product photo",
+                            contentDescription = tr(R.string.msg_product_photo, "Product photo"),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
                         else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             FoodBuzzIcon(FoodBuzzIcons.Camera, tint = Maroon, size = 34.dp)
                             Spacer(Modifier.height(6.dp))
-                            Text("Add Product Photo", fontWeight = FontWeight.Bold, color = BuzzInk)
-                            Text("(1 photo)", fontSize = 12.sp, color = BuzzSecondary)
+                            Text(stringResource(R.string.msg_add_product_photo), fontWeight = FontWeight.Bold, color = BuzzInk)
+                            Text(stringResource(R.string.msg_1_photo), fontSize = 12.sp, color = BuzzSecondary)
                         }
                     }
                 }
@@ -848,7 +848,7 @@ fun GroceryProductFormScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Search, tint = Color.White, size = 16.dp)
                             Spacer(Modifier.width(6.dp))
-                            Text("Find Images", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.msg_find_images), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false)
                         }
                     }
                     if (showPicked || showPixabay || showExisting) {
@@ -857,30 +857,30 @@ fun GroceryProductFormScreen(
                             pickedBytes = null
                             pixabayUrl = null
                             removeImage = true
-                        }) { Text("Remove photo", fontWeight = FontWeight.Bold, color = Color(0xFFDC2626)) }
+                        }) { Text(stringResource(R.string.msg_remove_photo), fontWeight = FontWeight.Bold, color = Color(0xFFDC2626)) }
                     }
                 }
             }
             item {
-                FormTextField(label = "Product Name *", value = name, onValue = { name = it; localError = null }, placeholder = "e.g. Fresh Apple")
+                FormTextField(label = tr(R.string.msg_product_name, "Product Name *"), value = name, onValue = { name = it; localError = null }, placeholder = tr(R.string.msg_e_g_fresh_apple, "e.g. Fresh Apple"))
             }
             item {
                 FormTextField(
-                    label = "Description (Optional)",
+                    label = tr(R.string.msg_description_optional, "Description (Optional)"),
                     value = description,
                     onValue = { description = it },
-                    placeholder = "e.g. Fresh and sweet apples",
+                    placeholder = tr(R.string.msg_e_g_fresh_and_sweet_apples, "e.g. Fresh and sweet apples"),
                     singleLine = false,
                     minLines = 2,
                 )
             }
             item {
                 Column {
-                    Text("Category", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                    Text(stringResource(R.string.msg_category), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                     Spacer(Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                         item {
-                            GrocerySelectChip("None", categoryId == null) { categoryId = null }
+                            GrocerySelectChip(tr(R.string.msg_none, "None"), categoryId == null) { categoryId = null }
                         }
                         items(categories) { cat ->
                             GrocerySelectChip(cat.name, categoryId == cat.id) { categoryId = cat.id }
@@ -891,7 +891,7 @@ fun GroceryProductFormScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.inset), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Price *", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                        Text(stringResource(R.string.msg_price), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(
                             value = price,
@@ -903,11 +903,11 @@ fun GroceryProductFormScreen(
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Unit *", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                        Text(stringResource(R.string.msg_unit), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                         Spacer(Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                             items(GROCERY_UNITS) { u ->
-                                GrocerySelectChip(u, unit.equals(u, ignoreCase = true)) { unit = u }
+                                GrocerySelectChip(unitLabel(u), unit.equals(u, ignoreCase = true)) { unit = u }
                             }
                         }
                     }
@@ -916,7 +916,7 @@ fun GroceryProductFormScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.inset), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Stock Quantity *", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                        Text(stringResource(R.string.msg_stock_quantity_951), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(
                             value = stock,
@@ -928,10 +928,10 @@ fun GroceryProductFormScreen(
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Availability", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                        Text(stringResource(R.string.msg_availability), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (available) "Available" else "Unavailable", fontSize = 14.sp, color = BuzzInk)
+                            Text(if (available) tr(R.string.msg_available, "Available") else tr(R.string.msg_unavailable, "Unavailable"), fontSize = 14.sp, color = BuzzInk)
                             Spacer(Modifier.width(10.dp))
                             Switch(
                                 checked = available,
@@ -943,7 +943,7 @@ fun GroceryProductFormScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Hidden from customers", fontSize = 14.sp, color = BuzzInk, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.msg_hidden_from_customers), fontSize = 14.sp, color = BuzzInk, modifier = Modifier.weight(1f))
                     Switch(
                         checked = hidden,
                         onCheckedChange = { hidden = it },
@@ -952,7 +952,7 @@ fun GroceryProductFormScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Vegetarian", fontSize = 14.sp, color = BuzzInk, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.msg_vegetarian), fontSize = 14.sp, color = BuzzInk, modifier = Modifier.weight(1f))
                     Switch(
                         checked = veg,
                         onCheckedChange = { veg = it },
@@ -971,10 +971,10 @@ fun GroceryProductFormScreen(
                         val priceTaka = price.trim().toDoubleOrNull()
                         val qty = stock.trim().toDoubleOrNull()
                         localError = when {
-                            name.isBlank() -> "Please enter the product name."
-                            priceTaka == null || priceTaka <= 0 -> "Please enter a valid price greater than 0."
-                            unit.isNullOrBlank() -> "Please select a unit of measurement."
-                            qty == null || qty < 0 -> "Please enter a valid stock quantity (0 or more)."
+                            name.isBlank() -> tr(R.string.msg_please_enter_the_product_name, "Please enter the product name.")
+                            priceTaka == null || priceTaka <= 0 -> tr(R.string.msg_please_enter_a_valid_price_greater_than_0, "Please enter a valid price greater than 0.")
+                            unit.isNullOrBlank() -> tr(R.string.msg_please_select_a_unit_of_measurement, "Please select a unit of measurement.")
+                            qty == null || qty < 0 -> tr(R.string.msg_please_enter_a_valid_stock_quantity_0_or_more, "Please enter a valid stock quantity (0 or more).")
                             else -> null
                         }
                         if (localError != null) return@Button
@@ -1003,9 +1003,9 @@ fun GroceryProductFormScreen(
                     if (saving) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text("Saving…", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.msg_saving), fontWeight = FontWeight.Bold)
                     } else {
-                        Text(if (isEditing) "Save Product" else "Save Product", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(if (isEditing) tr(R.string.msg_save_product, "Save Product") else tr(R.string.msg_save_product, "Save Product"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -1070,12 +1070,12 @@ fun GroceryCategoriesScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
-        FormHeader(title = "Categories", subtitle = "Organise your grocery products", onBack = onBack)
+        FormHeader(title = tr(R.string.msg_categories, "Categories"), subtitle = tr(R.string.msg_organise_your_grocery_products, "Organise your grocery products"), onBack = onBack)
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("${categories.size} categories", fontSize = 13.sp, color = BuzzSecondary, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.msg_1_categories, categories.size), fontSize = 13.sp, color = BuzzSecondary, modifier = Modifier.weight(1f))
             Box(
                 modifier = Modifier
                     .clip(Buzz.pill)
@@ -1085,12 +1085,12 @@ fun GroceryCategoriesScreen(
                     }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                Text("+ Add Category", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(stringResource(R.string.msg_add_category), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
         }
         if (categories.isEmpty()) {
             Text(
-                "No categories yet — add your first category.",
+                stringResource(R.string.msg_no_categories_yet_add_your_first_category),
                 fontSize = 14.sp,
                 color = BuzzSecondary,
                 modifier = Modifier.padding(16.dp),
@@ -1137,7 +1137,7 @@ fun GroceryCategoriesScreen(
                         Text("(${itemCounts[cat.id] ?: 0})", fontSize = 12.sp, color = BuzzSecondary)
                         if (cat.isHidden) {
                             Spacer(Modifier.height(4.dp))
-                            Text("Hidden", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
+                            Text(stringResource(R.string.msg_hidden), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Buzz.error)
                         }
                     }
                 }
@@ -1150,26 +1150,26 @@ fun GroceryCategoriesScreen(
         AlertDialog(
             onDismissRequest = { showAdd = false; editing = null },
             containerColor = Color.White,
-            title = { Text(if (isEdit) "Edit Category" else "Add Category", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
+            title = { Text(if (isEdit) tr(R.string.msg_edit_category, "Edit Category") else tr(R.string.msg_add_category_232, "Add Category"), fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
             text = {
                 Column {
                     OutlinedTextField(
                         value = dialogName,
                         onValueChange = { dialogName = it; dialogError = null },
-                        label = { Text("Category name") },
+                        label = { Text(stringResource(R.string.msg_category_name)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                     )
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = { galleryLauncher.launch("image/*") }) {
-                        Text(if (dialogBytes != null) "Photo selected — tap to change" else "Add photo (optional)", fontWeight = FontWeight.Bold, color = Maroon)
+                        Text(if (dialogBytes != null) tr(R.string.msg_photo_selected_tap_to_change, "Photo selected — tap to change") else tr(R.string.msg_add_photo_optional, "Add photo (optional)"), fontWeight = FontWeight.Bold, color = Maroon)
                     }
                     dialogError?.let {
                         Text(it, color = Buzz.error, fontSize = 12.5.sp)
                     }
                     if (isEdit) {
                         TextButton(onClick = { onToggleHidden(editing!!) }) {
-                            Text(if (editing!!.isHidden) "Show category" else "Hide category", fontWeight = FontWeight.Bold, color = Maroon)
+                            Text(if (editing!!.isHidden) tr(R.string.msg_show_category, "Show category") else tr(R.string.msg_hide_category, "Hide category"), fontWeight = FontWeight.Bold, color = Maroon)
                         }
                     }
                 }
@@ -1178,7 +1178,7 @@ fun GroceryCategoriesScreen(
                 Button(
                     onClick = {
                         if (dialogName.isBlank()) {
-                            dialogError = "Please enter a category name."
+                            dialogError = tr(R.string.msg_please_enter_a_category_name, "Please enter a category name.")
                             return@Button
                         }
                         val target = editing
@@ -1187,7 +1187,7 @@ fun GroceryCategoriesScreen(
                         showAdd = false; editing = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
-                ) { Text(if (isEdit) "Save" else "Add Category", fontWeight = FontWeight.Bold) }
+                ) { Text(if (isEdit) tr(R.string.msg_save, "Save") else tr(R.string.msg_add_category_232, "Add Category"), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 Row {
@@ -1209,8 +1209,8 @@ fun GroceryCategoriesScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             containerColor = Color.White,
-            title = { Text("Delete category?", fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
-            text = { Text("“${cat.name}” will be deleted. Categories with products can't be deleted — move or delete those products first.", color = Color(0xFF4A4450)) },
+            title = { Text(stringResource(R.string.msg_delete_category), fontWeight = FontWeight.ExtraBold, color = BuzzInk) },
+            text = { Text(stringResource(R.string.msg_1_will_be_deleted_categories_with_products_can_t_be, cat.name), color = Color(0xFF4A4450)) },
             confirmButton = {
                 Button(
                     onClick = { confirmDelete = null; onDeleteCategory(cat) },
@@ -1251,8 +1251,8 @@ fun GroceryOrdersScreen(
     }
     val chipKeys = listOf("all", "new", "preparing", "on_the_way", "completed", "cancelled")
     val chipLabels = mapOf(
-        "all" to "All", "new" to "New", "preparing" to "Preparing",
-        "on_the_way" to "On the Way", "completed" to "Completed", "cancelled" to "Cancelled",
+        "all" to tr(R.string.msg_all, "All"), "new" to tr(R.string.msg_new, "New"), "preparing" to tr(R.string.msg_preparing, "Preparing"),
+        "on_the_way" to tr(R.string.msg_on_the_way, "On the Way"), "completed" to tr(R.string.msg_completed, "Completed"), "cancelled" to tr(R.string.msg_cancelled, "Cancelled"),
     )
     val counts = chipKeys.associateWith { key ->
         if (key == "all") orders.size else orders.count { chipOf(it) == key }
@@ -1268,14 +1268,14 @@ fun GroceryOrdersScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search by order ID or customer…") },
+                placeholder = { Text(stringResource(R.string.msg_search_by_order_id_or_customer)) },
                 leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = BuzzSecondary, size = 18.dp) },
                 singleLine = true,
                 shape = Buzz.pill,
                 modifier = Modifier.weight(1f).bringFocusedIntoView(),
             )
             Spacer(Modifier.width(8.dp))
-            TextButton(onClick = onRefresh) { Text("↻ Refresh", fontWeight = FontWeight.Bold, color = Color(0xFFD97706)) }
+            TextButton(onClick = onRefresh) { Text(stringResource(R.string.msg_refresh), fontWeight = FontWeight.Bold, color = Color(0xFFD97706)) }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
             items(chipKeys) { key ->
@@ -1301,8 +1301,8 @@ fun GroceryOrdersScreen(
             GroceryWhiteCard {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        if (orders.isEmpty()) "No orders yet — new grocery orders will appear here."
-                        else "No orders match this filter.",
+                        if (orders.isEmpty()) tr(R.string.msg_no_orders_yet_new_grocery_orders_will_appear_here, "No orders yet — new grocery orders will appear here.")
+                        else tr(R.string.msg_no_orders_match_this_filter, "No orders match this filter."),
                         fontSize = 14.sp,
                         color = BuzzSecondary,
                     )
@@ -1342,7 +1342,7 @@ fun GroceryReportsScreen(
     onRangeChange: (Int) -> Unit,
     loading: Boolean,
 ) {
-    val ranges = listOf(1 to "Today", 7 to "7 Days", 30 to "30 Days")
+    val ranges = listOf(1 to tr(R.string.msg_today, "Today"), 7 to tr(R.string.msg_7_days, "7 Days"), 30 to tr(R.string.msg_30_days, "30 Days"))
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.fillMaxWidth()) {
             ranges.forEach { (days, label) ->
@@ -1372,7 +1372,7 @@ fun GroceryReportsScreen(
                     modifier = Modifier.weight(1f),
                     iconRes = FoodBuzzIcons.Bag,
                     value = formatTaka(r?.totalSalesPoisha ?: 0),
-                    label = "Total Sales",
+                    label = tr(R.string.msg_total_sales, "Total Sales"),
                     background = Buzz.rose,
                     iconBackground = Color(0xFFF8CDD2),
                 )
@@ -1380,7 +1380,7 @@ fun GroceryReportsScreen(
                     modifier = Modifier.weight(1f),
                     iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D),
                     value = "${r?.completedOrders ?: 0}",
-                    label = "Orders",
+                    label = tr(R.string.msg_orders, "Orders"),
                     background = Color(0xFFE3F7EC),
                     iconBackground = Color(0xFFBDEBCB),
                 )
@@ -1390,7 +1390,7 @@ fun GroceryReportsScreen(
                     modifier = Modifier.weight(1f),
                     iconRes = FoodBuzzIcons.Coins, iconTint = Color(0xFFD97706),
                     value = formatTaka(r?.earningsPoisha ?: 0),
-                    label = "Earnings",
+                    label = tr(R.string.msg_earnings, "Earnings"),
                     background = Color(0xFFFFFBEB),
                     iconBackground = Color(0xFFFDE8B0),
                 )
@@ -1398,7 +1398,7 @@ fun GroceryReportsScreen(
                     modifier = Modifier.weight(1f),
                     iconRes = FoodBuzzIcons.Package, iconTint = Color(0xFF6D28D9),
                     value = "${r?.totalProducts ?: 0}",
-                    label = "Products",
+                    label = tr(R.string.msg_products, "Products"),
                     background = Color(0xFFF0E9FD),
                     iconBackground = Color(0xFFDDD0FA),
                 )
@@ -1406,7 +1406,7 @@ fun GroceryReportsScreen(
 
             GroceryWhiteCard {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Sales Overview", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                    Text(stringResource(R.string.msg_sales_overview), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                     Spacer(Modifier.height(12.dp))
                     val daily = remember(r?.daily, selectedDays) {
                         val byDay = (r?.daily ?: emptyList()).associateBy { it.day }
@@ -1444,7 +1444,7 @@ fun GroceryReportsScreen(
                             } else if (selectedDays > 1) {
                                 if (offset % 2 == 0 || offset == selectedDays - 1) date.dayOfMonth.toString() else ""
                             } else {
-                                "Today"
+                                tr(R.string.msg_today, "Today")
                             }
                         }
                     }
@@ -1453,18 +1453,18 @@ fun GroceryReportsScreen(
                     }
                     if ((r?.completedOrders ?: 0) == 0) {
                         Spacer(Modifier.height(8.dp))
-                        Text("No completed sales in this period yet.", fontSize = 13.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_no_completed_sales_in_this_period_yet), fontSize = 13.sp, color = BuzzSecondary)
                     }
                 }
             }
 
             GroceryWhiteCard {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Top Selling Products", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                    Text(stringResource(R.string.msg_top_selling_products), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                     Spacer(Modifier.height(10.dp))
                     val tops = r?.topProducts ?: emptyList()
                     if (tops.isEmpty()) {
-                        Text("No sales yet in this period.", fontSize = 13.5.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_no_sales_yet_in_this_period), fontSize = 13.5.sp, color = BuzzSecondary)
                     }
                     tops.forEachIndexed { index, top ->
                         if (index > 0) {
@@ -1496,7 +1496,7 @@ fun GroceryReportsScreen(
                 }
             }
             Text(
-                "Earnings are your share after FoodBuzz commission (${r?.commissionPercent?.let { formatQty(it) } ?: "—"}%). Figures cover completed orders in the selected period.",
+                stringResource(R.string.msg_earnings_are_your_share_after_foodbuzz_commission_1, r?.commissionPercent?.let { formatQty(it) } ?: "—"),
                 fontSize = 12.sp,
                 color = Color(0xFF9A909D),
                 lineHeight = 16.sp,
@@ -1511,10 +1511,10 @@ fun GroceryReportsScreen(
 fun BusinessStoreSettingsCard(
     rest: PartnerRestaurant,
     onSaveFields: (JSONObject, (String?) -> Unit) -> Unit,
-    title: String = "Store details",
-    nameLabel: String = "Store name",
-    saveLabel: String = "Save store details",
-    hoursHint: String = "Leave hours blank if your shop has no fixed hours. Contact details and logo are managed in Profile settings above.",
+    title: String = tr(R.string.msg_store_details, "Store details"),
+    nameLabel: String = tr(R.string.msg_store_name, "Store name"),
+    saveLabel: String = tr(R.string.msg_save_store_details, "Save store details"),
+    hoursHint: String = tr(R.string.msg_leave_hours_blank_if_your_shop_has_no_fixed_hours_co, "Leave hours blank if your shop has no fixed hours. Contact details and logo are managed in Profile settings above."),
 ) {
     var name by remember(rest.id) { mutableStateOf(rest.name) }
     var description by remember(rest.id) { mutableStateOf(rest.description ?: "") }
@@ -1535,11 +1535,11 @@ fun BusinessStoreSettingsCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeading(FoodBuzzIcons.Store, title)
             FormTextField(label = nameLabel, value = name, onValue = { name = it })
-            FormTextField(label = "Description", value = description, onValue = { description = it }, singleLine = false, minLines = 2)
-            FormTextField(label = "Address", value = address, onValue = { address = it }, singleLine = false, minLines = 2)
+            FormTextField(label = tr(R.string.msg_description, "Description"), value = description, onValue = { description = it }, singleLine = false, minLines = 2)
+            FormTextField(label = tr(R.string.msg_address, "Address"), value = address, onValue = { address = it }, singleLine = false, minLines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                FormTextField(label = "Opens at (HH:mm)", value = opensAt, onValue = { opensAt = it }, modifier = Modifier.weight(1f), placeholder = "09:00")
-                FormTextField(label = "Closes at (HH:mm)", value = closesAt, onValue = { closesAt = it }, modifier = Modifier.weight(1f), placeholder = "21:00")
+                FormTextField(label = tr(R.string.msg_opens_at_hh_mm, "Opens at (HH:mm)"), value = opensAt, onValue = { opensAt = it }, modifier = Modifier.weight(1f), placeholder = "09:00")
+                FormTextField(label = tr(R.string.msg_closes_at_hh_mm, "Closes at (HH:mm)"), value = closesAt, onValue = { closesAt = it }, modifier = Modifier.weight(1f), placeholder = "21:00")
             }
             Text(
                 hoursHint,
@@ -1556,7 +1556,7 @@ fun BusinessStoreSettingsCard(
                     val opens = opensAt.trim()
                     val closes = closesAt.trim()
                     if (!validHours(opens) || !validHours(closes)) {
-                        fieldError = "Use HH:mm format for opening hours (e.g. 09:00), or leave blank."
+                        fieldError = tr(R.string.msg_use_hh_mm_format_for_opening_hours_e_g_09_00_or_leav, "Use HH:mm format for opening hours (e.g. 09:00), or leave blank.")
                         savedMsg = null
                     } else {
                         fieldError = null
@@ -1570,7 +1570,7 @@ fun BusinessStoreSettingsCard(
                             .put("closesAt", closes.ifBlank { null })
                         onSaveFields(fields) { err ->
                             saving = false
-                            if (err == null) savedMsg = "Details saved" else fieldError = err
+                            if (err == null) savedMsg = tr(R.string.msg_details_saved, "Details saved") else fieldError = err
                         }
                     }
                 },
@@ -1587,7 +1587,7 @@ fun BusinessStoreSettingsCard(
                     )
                     Spacer(Modifier.width(9.dp))
                 }
-                Text(if (saving) "Saving…" else saveLabel, fontWeight = FontWeight.Bold)
+                Text(if (saving) tr(R.string.msg_saving, "Saving…") else saveLabel, fontWeight = FontWeight.Bold)
             }
             savedMsg?.let { msg ->
                 Text("✓ $msg", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))

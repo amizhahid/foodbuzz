@@ -4,7 +4,7 @@ import { base64UrlEncode } from "./crypto";
 /**
  * FCM HTTP v1 push via a Firebase service account (Workers Free friendly:
  * one OAuth token cached in module memory, one HTTPS call per device).
- * Entirely skipped when FIREBASE_SERVICE_ACCOUNT_JSON is not configured —
+ * Only the external delivery is skipped without FIREBASE_SERVICE_ACCOUNT_JSON —
  * order flows never depend on push succeeding.
  */
 
@@ -84,6 +84,16 @@ export async function sendPushToUser(
   body: string,
   data: Record<string, string> = {},
 ): Promise<PushResult> {
+  // The in-app inbox works without Google Play Services or FCM credentials.
+  const noticeId = crypto.randomUUID();
+  try {
+    await db.prepare(`INSERT INTO user_notices(id,user_id,kind,title,body,order_id,workspace,order_code,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?)`).bind(noticeId,userId,data.type || "update",title,body,data.orderId || null,
+        data.workspace || null,data.orderCode || null,Date.now()).run();
+    data = { ...data, noticeId };
+  } catch {
+    console.warn("Could not save inbox notice");
+  }
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) return { sent: 0, skipped: true };
   let sa: ServiceAccount;
   try {
@@ -94,7 +104,9 @@ export async function sendPushToUser(
   }
 
   const devices = await db
-    .prepare("SELECT id, token FROM devices WHERE user_id = ?")
+    .prepare(`SELECT d.id, d.token FROM devices d JOIN users u ON u.id=d.user_id
+      WHERE d.user_id = ? AND u.is_active=1
+      AND coalesce(json_extract(CASE WHEN json_valid(u.settings_json) THEN u.settings_json ELSE '{}' END,'$.notificationsEnabled'),1) != 0`)
     .bind(userId)
     .all<{ id: string; token: string }>();
   const rows = devices.results ?? [];
@@ -122,8 +134,9 @@ export async function sendPushToUser(
           body: JSON.stringify({
             message: {
               token: device.token,
-              notification: { title, body },
-              data,
+              // The Android service localizes updates in foreground and background.
+              android: { priority: "high" },
+              data: { ...data, title, body },
             },
           }),
         },

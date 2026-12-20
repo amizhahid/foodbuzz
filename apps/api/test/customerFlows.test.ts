@@ -1,4 +1,6 @@
 import wallet from '../src/routes/wallet';
+import notices from '../src/routes/notices';
+import { eligibleCoupons } from '../src/routes/cart';
 import { loyaltyPointsForDelivery } from '../src/lib/loyalty';
 
 import { describe, expect, it } from "vitest";
@@ -199,7 +201,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(6);
+    expect(applied.size).toBe(7);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -510,7 +512,7 @@ describe("restaurant response routing", () => {
 
 describe('wallet funding and delivery rates', () => {
   async function setup() {
-    const { raw, db } = openSqlite(39);
+    const { raw, db } = openSqlite(40);
     seed(raw);
     const env = { ...envFor(db), BKASH_BUSINESS_NUMBER:'01700000000', NAGAD_BUSINESS_NUMBER:'01800000000' };
     const customer = await authHeaders();
@@ -520,6 +522,34 @@ describe('wallet funding and delivery rates', () => {
     const balance = () => (raw.prepare('SELECT coalesce(sum(amount_poisha),0) AS amount FROM wallet_ledger').get() as {amount: number}).amount;
     return {raw,db,env,post,submit,customer,staff,balance};
   }
+  it('only advertises active coupons with remaining redemptions for this customer',async () => {
+    const {raw,db} = await setup();
+    raw.exec(`INSERT INTO promos(id,code,type,created_at,ends_at,max_per_customer,is_active) VALUES
+      ('current','LIVE','free_delivery',1,NULL,NULL,1),
+      ('old','OLD','free_delivery',2,1,NULL,1),
+      ('used','USED','free_delivery',3,NULL,1,1),
+      ('disabled','OFF','free_delivery',4,NULL,NULL,0);
+      INSERT INTO promo_redemptions(id,promo_id,user_id,created_at) VALUES('pr','used','cust-1',1)`);
+    expect((await eligibleCoupons(db,null,'cust-1')).map(p=>p.code)).toEqual(['LIVE']);
+    expect((await eligibleCoupons(db,null,null)).map(p=>p.code)).toEqual(['USED','LIVE']);
+  });
+  it('delivers private funding decisions without Firebase and scopes read receipts to the recipient',async () => {
+    const {submit,post,customer,staff,env} = await setup();
+    const {id} = await (await submit({method:'office',amountPoisha:500,idempotencyKey:'inbox-test'})).json() as {id:string};
+    expect((await post(id+'/review',{status:'rejected',reason:'Receipt missing'})).status).toBe(200);
+    const list = async () => (await (await notices.request('/',{headers:customer},env)).json() as
+      {notices:Array<{id:string;readAt:number|null}>}).notices;
+    const items = await list();
+    expect(items).toMatchObject([{kind:'funding_rejected',readAt:null}]);
+    expect(JSON.stringify(items)).not.toContain('Receipt missing');
+    const path = `/${items[0].id}/read`;
+    expect((await notices.request(path,{method:'POST',headers:staff},env)).status).toBe(404);
+    expect((await list())[0].readAt).toBeNull();
+    expect((await notices.request(path,{method:'POST',headers:customer},env)).status).toBe(200);
+    expect((await list())[0].readAt).toBeGreaterThan(0);
+    expect(await (await wallet.request('/funding',{headers:customer},env)).json())
+      .toMatchObject({requests:[{reason:'Receipt missing'}]});
+  });
   it('applies only admin versions, including pause, at delivery time',async () => {
     const {db,post,customer,env} = await setup();
     const points = () => loyaltyPointsForDelivery(db,{userId:'cust-1',totalPoisha:25599});
@@ -556,7 +586,10 @@ describe('wallet funding and delivery rates', () => {
     if(method==='office') {
       const second = await duplicate.json() as {id:string};
       expect((await post(second.id+'/review',decision)).status).toBe(409);
-      expect((await post(second.id+'/review',{status:'rejected'})).status).toBe(200);
+      expect((await post(second.id+'/review',{status:'rejected',reason:'  '})).status).toBe(400);
+      expect((await post(second.id+'/review',{status:'rejected',reason:'Receipt mismatch'})).status).toBe(200);
+      expect(raw.prepare("SELECT rejection_reason FROM wallet_funding WHERE id=?").get(second.id))
+        .toMatchObject({rejection_reason:"Receipt mismatch"});
     } else {
       expect(duplicate.status).toBe(409);
       expect(() => raw.prepare(`INSERT INTO payment_claims(id,order_id,method,trx_id,sender_number,amount_poisha,status,created_at) VALUES('test','o1',?,'TRANS123','01700000001',12345,'pending',?)`).run(method,NOW)).toThrow(/UNIQUE/);

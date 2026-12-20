@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Env } from "../env";
-import { isPromoCurrentlyValid, type PromoRow } from "./cart";
+import { eligibleCoupons } from "./cart";
 import { requireUser } from "../lib/auth";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -49,12 +49,7 @@ app.get("/coupons", async (c) => {
   try {
     const caller = await requireUser(c);
     if (caller && caller.role !== "customer") return c.json({ items: [] });
-    const rows = await c.env.DB.prepare(
-      "SELECT * FROM promos WHERE is_active = 1 AND restaurant_id IS NULL ORDER BY created_at DESC LIMIT 20",
-    ).all<PromoRow & { description: string | null }>();
-    const now = Date.now();
-    const items = (rows.results ?? [])
-      .filter((p) => isPromoCurrentlyValid(p, now))
+    const items = (await eligibleCoupons(c.env.DB, null, caller?.id ?? null))
       .map((p) => ({
         code: p.code,
         description: p.description,

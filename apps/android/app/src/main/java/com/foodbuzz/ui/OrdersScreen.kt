@@ -125,19 +125,19 @@ fun OrdersScreen(
                 reorderResult = result
             } catch (e: ApiException) {
                 error = if (e.code == "order_not_delivered") {
-                    "Only delivered orders can be reordered."
+                    tr(R.string.msg_only_delivered_orders_can_be_reordered, "Only delivered orders can be reordered.")
                 } else {
                     friendlyError(e.code)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't reorder — please try again"
+                error = e.message ?: tr(R.string.msg_couldn_t_reorder_please_try_again, "Couldn't reorder — please try again")
             } finally {
                 reorderBusyId = null
             }
         }
     }
 
-    var filterMode by remember { mutableStateOf("All") }
+    var filterMode by remember { mutableStateOf(tr(R.string.msg_all, "All")) }
 
     /**
      * Single-flight orders refresh shared by the initial load, the 10s
@@ -149,7 +149,7 @@ fun OrdersScreen(
      * Returns false only when the fetch itself failed.
      */
     suspend fun refreshOrders(manual: Boolean, refreshImages: Boolean): Boolean {
-        val token = syncGate.tryBegin() ?: return true
+        val token = syncGate.tryBegin(supersede = manual) ?: return true
         val wasLoaded = hasLoaded
         var failed = false
         try {
@@ -167,24 +167,26 @@ fun OrdersScreen(
                 }
             }
         } catch (e: ApiException) {
+            if (!syncGate.isCurrent(token)) return false
             failed = true
             if (!wasLoaded) {
                 error = friendlyError(e.code)
             } else if (manual) {
-                refreshNote = "Couldn't refresh — showing previous orders"
+                refreshNote = tr(R.string.msg_couldn_t_refresh_showing_previous_orders, "Couldn't refresh — showing previous orders")
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!syncGate.isCurrent(token)) return false
             failed = true
             if (!wasLoaded) {
-                error = e.message ?: "Couldn't load orders"
+                error = e.message ?: tr(R.string.msg_couldn_t_load_orders, "Couldn't load orders")
             } else if (manual) {
-                refreshNote = "Couldn't refresh — showing previous orders"
+                refreshNote = tr(R.string.msg_couldn_t_refresh_showing_previous_orders, "Couldn't refresh — showing previous orders")
             }
         } finally {
+            if (!wasLoaded && syncGate.isCurrent(token)) loading = false
             syncGate.finish(token)
-            if (!wasLoaded) loading = false
         }
         return !failed
     }
@@ -210,7 +212,7 @@ fun OrdersScreen(
             } finally {
                 refreshing = false
                 if (failed && hasLoaded) {
-                    refreshNote = "Couldn't refresh — showing previous orders"
+                    refreshNote = tr(R.string.msg_couldn_t_refresh_showing_previous_orders, "Couldn't refresh — showing previous orders")
                 }
             }
         }
@@ -270,7 +272,7 @@ fun OrdersScreen(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    "Dismiss",
+                    stringResource(R.string.msg_dismiss),
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Maroon,
@@ -281,7 +283,7 @@ fun OrdersScreen(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-            for (filter in listOf("All", "Ongoing", "Completed", "Cancelled")) {
+            for (filter in listOf(tr(R.string.msg_all, "All"), tr(R.string.msg_ongoing, "Ongoing"), tr(R.string.msg_completed, "Completed"), tr(R.string.msg_cancelled, "Cancelled"))) {
                 val selected = filterMode == filter
                 Box(
                     modifier = Modifier
@@ -307,9 +309,9 @@ fun OrdersScreen(
         Spacer(Modifier.height(12.dp))
         val visibleOrders = orders.filter { order ->
             when (filterMode) {
-                "Ongoing" -> isPollableOrderStatus(order.status)
-                "Completed" -> order.status == "delivered"
-                "Cancelled" -> order.status in listOf("cancelled", "rejected")
+                tr(R.string.msg_ongoing, "Ongoing") -> isPollableOrderStatus(order.status)
+                tr(R.string.msg_completed, "Completed") -> order.status == "delivered"
+                tr(R.string.msg_cancelled, "Cancelled") -> order.status in listOf("cancelled", "rejected")
                 else -> true
             }
         }
@@ -344,14 +346,14 @@ fun OrdersScreen(
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        if (orders.isEmpty()) "No orders yet" else "No more orders",
+                        if (orders.isEmpty()) tr(R.string.msg_no_orders_yet, "No orders yet") else tr(R.string.msg_no_more_orders, "No more orders"),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaroonDark,
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        "Your past and current orders will appear here.",
+                        stringResource(R.string.msg_your_past_and_current_orders_will_appear_here),
                         fontSize = 13.5.sp,
                         color = BuzzSecondary,
                     )
@@ -401,7 +403,7 @@ fun OrdersScreen(
                                     Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = BuzzInk)
                                 }
                                 Text(
-                                    "Order #${order.orderCode}",
+                                    stringResource(R.string.msg_order_1_1332, order.orderCode),
                                     fontSize = 13.sp,
                                     color = BuzzSecondary,
                                 )
@@ -457,9 +459,9 @@ fun OrdersScreen(
                             FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = Maroon, size = 52.dp)
                         }
                         Spacer(Modifier.height(12.dp))
-                        Text("No more orders", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
+                        Text(stringResource(R.string.msg_no_more_orders), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = MaroonDark)
                         Spacer(Modifier.height(4.dp))
-                        Text("Your past and current orders will appear here.", fontSize = 12.5.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_your_past_and_current_orders_will_appear_here), fontSize = 12.5.sp, color = BuzzSecondary)
                     }
                 }
                 }
@@ -542,12 +544,12 @@ fun OrderDetailScreen(
                 reorderResult = result
             } catch (e: ApiException) {
                 error = if (e.code == "order_not_delivered") {
-                    "Only delivered orders can be reordered."
+                    tr(R.string.msg_only_delivered_orders_can_be_reordered, "Only delivered orders can be reordered.")
                 } else {
                     friendlyError(e.code)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Couldn't reorder — please try again"
+                error = e.message ?: tr(R.string.msg_couldn_t_reorder_please_try_again, "Couldn't reorder — please try again")
             } finally {
                 reorderBusy = false
             }
@@ -564,7 +566,7 @@ fun OrderDetailScreen(
      * false only when the fetch itself failed.
      */
     suspend fun refreshOrder(manual: Boolean, fetchReview: Boolean): Boolean {
-        val token = syncGate.tryBegin() ?: return true
+        val token = syncGate.tryBegin(supersede = manual) ?: return true
         val wasLoaded = hasLoaded
         var failed = false
         try {
@@ -581,17 +583,19 @@ fun OrderDetailScreen(
                 }
             }
         } catch (e: ApiException) {
+            if (!syncGate.isCurrent(token)) return false
             failed = true
             if (!wasLoaded) error = friendlyError(e.code) else if (manual) error = friendlyError(e.code)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!syncGate.isCurrent(token)) return false
             failed = true
-            if (!wasLoaded) error = e.message ?: "Couldn't load order"
-            else if (manual) error = e.message ?: "Couldn't load order"
+            if (!wasLoaded) error = e.message ?: tr(R.string.msg_couldn_t_load_order, "Couldn't load order")
+            else if (manual) error = e.message ?: tr(R.string.msg_couldn_t_load_order, "Couldn't load order")
         } finally {
+            if (!wasLoaded && syncGate.isCurrent(token)) loading = false
             syncGate.finish(token)
-            if (!wasLoaded) loading = false
         }
         return !failed
     }
@@ -667,7 +671,7 @@ fun OrderDetailScreen(
                 loading -> Box(modifier = Modifier.fillMaxWidth().height(420.dp), contentAlignment = Alignment.Center) { BrandLoader() }
                 current == null -> {
                     ErrorText(error)
-                    Text("Order not found.")
+                    Text(stringResource(R.string.msg_order_not_found))
                 }
                 else -> {
                     val isCancelled = current.status == "cancelled" || current.status == "rejected"
@@ -702,7 +706,7 @@ fun OrderDetailScreen(
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(current.orderCode))
-                                                android.widget.Toast.makeText(context, "Order ID copied", android.widget.Toast.LENGTH_SHORT).show()
+                                                android.widget.Toast.makeText(context, tr(R.string.msg_order_id_copied, "Order ID copied"), android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                             .padding(4.dp),
                                     ) {
@@ -714,7 +718,7 @@ fun OrderDetailScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
                                         FoodBuzzIcon(FoodBuzzIcons.Calendar, tint = BuzzSecondary, size = 14.dp)
                                         Spacer(Modifier.width(5.dp))
-                                        Text("Scheduled for ${formatTime(it)}", fontSize = 13.sp, color = BuzzSecondary)
+                                        Text(stringResource(R.string.msg_scheduled_for_1, formatTime(it)), fontSize = 13.sp, color = BuzzSecondary)
                                     }
                                 }
                             }
@@ -777,12 +781,12 @@ fun OrderDetailScreen(
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text("Payment method", fontSize = 11.5.sp, color = BuzzSecondary)
+                                    Text(stringResource(R.string.msg_payment_method), fontSize = 11.5.sp, color = BuzzSecondary)
                                     Text(
                                         when (current.paymentMethod) {
-                                            "cod" -> "Cash on delivery"
+                                            "cod" -> tr(R.string.msg_cash_on_delivery, "Cash on delivery")
                                             "bkash" -> "bKash"
-                                            "nagad" -> "Nagad"
+                                            "nagad" -> tr(R.string.msg_nagad, "Nagad")
                                             else -> current.paymentMethod.uppercase()
                                         },
                                         fontSize = 13.5.sp,
@@ -813,7 +817,7 @@ fun OrderDetailScreen(
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text("Delivery by", fontSize = 11.5.sp, color = BuzzSecondary)
+                                    Text(stringResource(R.string.msg_delivery_by), fontSize = 11.5.sp, color = BuzzSecondary)
                                     Text(
                                         deliveryModeLabel(current.deliveryType),
                                         fontSize = 13.5.sp,
@@ -835,7 +839,7 @@ fun OrderDetailScreen(
                                 FoodBuzzIcon(FoodBuzzIcons.Cash, tint = Color(0xFF16A34A), size = 19.dp)
                                 Spacer(Modifier.width(9.dp))
                                 Text(
-                                    "Please keep ${formatTaka(current.totalPoisha)} ready — pay cash on delivery.",
+                                    stringResource(R.string.msg_please_keep_1_ready_pay_cash_on_delivery, formatTaka(current.totalPoisha)),
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Buzz.error,
@@ -849,14 +853,14 @@ fun OrderDetailScreen(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                         ) {
                             Text(
-                                "⏳ Payment under verification — we'll confirm once the TrxID matches. The restaurant starts preparing after that.",
+                                stringResource(R.string.msg_payment_under_verification_we_ll_confirm_once_the_tr),
                                 fontSize = 13.sp,
                                 color = Color(0xFF92400E),
                             )
                         }
                     }
                     current.paymentClaim?.let { claim ->
-                        Text("TrxID: ${claim.trxId} • ${claim.method} • ${claim.status}", fontSize = 13.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_trxid_1_2_3, claim.trxId, claim.method, claim.status), fontSize = 13.sp, color = BuzzSecondary)
                     }
 
                     // ── Items ──────────────────────────────────────────────
@@ -871,7 +875,7 @@ fun OrderDetailScreen(
                                 FoodBuzzIcon(FoodBuzzIcons.Bag, tint = BrandOrange, size = 20.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "Items (${current.items.sumOf { it.qty }})",
+                                    stringResource(R.string.msg_items_1, current.items.sumOf { it.qty }),
                                     fontSize = 16.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = BuzzInk,
@@ -908,7 +912,7 @@ fun OrderDetailScreen(
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(item.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BuzzInk)
-                                        Text("Qty: ${item.qty}", fontSize = 13.sp, color = BuzzSecondary)
+                                        Text(stringResource(R.string.msg_qty_1, item.qty), fontSize = 13.sp, color = BuzzSecondary)
                                         if (item.modifiers.isNotEmpty()) {
                                             Text(
                                                 item.modifiers.joinToString(", ") { m ->
@@ -918,7 +922,7 @@ fun OrderDetailScreen(
                                                 color = BuzzSecondary,
                                             )
                                         }
-                                        item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }?.let { Text("Note: $it", fontSize = 12.5.sp, color = Color(0xFF9A909D)) }
+                                        item.note?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }?.let { Text(stringResource(R.string.msg_note_1, it), fontSize = 12.5.sp, color = Color(0xFF9A909D)) }
                                     }
                                     Text(formatTaka(item.lineTotalPoisha), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = BuzzInk)
                                 }
@@ -937,7 +941,7 @@ fun OrderDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Receipt, tint = BrandOrange, size = 20.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Bill Summary", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                                Text(stringResource(R.string.msg_bill_summary), fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                             }
                             Spacer(Modifier.height(12.dp))
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -947,7 +951,7 @@ fun OrderDetailScreen(
                             if (current.discountPoisha > 0) {
                                 Spacer(Modifier.height(6.dp))
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Discount${current.promoCode?.let { " ($it)" } ?: ""}", fontSize = 14.sp, color = Color(0xFF4A4450))
+                                    Text(stringResource(R.string.msg_discount_1, current.promoCode?.let { " ($it)" } ?: ""), fontSize = 14.sp, color = Color(0xFF4A4450))
                                     Text("-${formatTaka(current.discountPoisha)}", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
                                 }
                             }
@@ -988,7 +992,7 @@ fun OrderDetailScreen(
                                         }
                                         Spacer(Modifier.width(10.dp))
                                         Column {
-                                            Text("Deliver to", fontSize = 11.5.sp, color = BuzzSecondary)
+                                            Text(stringResource(R.string.msg_deliver_to), fontSize = 11.5.sp, color = BuzzSecondary)
                                             Text(address, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = BuzzInk, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                         }
                                     }
@@ -1017,7 +1021,7 @@ fun OrderDetailScreen(
                                         }
                                         Spacer(Modifier.width(10.dp))
                                         Column {
-                                            Text("Phone", fontSize = 11.5.sp, color = BuzzSecondary)
+                                            Text(stringResource(R.string.msg_phone), fontSize = 11.5.sp, color = BuzzSecondary)
                                             Text(phone, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
                                         }
                                     }
@@ -1046,7 +1050,7 @@ fun OrderDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 17.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Call restaurant rider", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                Text(stringResource(R.string.msg_call_restaurant_rider), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Maroon)
                             }
                         }
                     }
@@ -1066,15 +1070,16 @@ fun OrderDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Chat, tint = Maroon, size = 18.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Chat with restaurant & rider", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                Text(stringResource(R.string.msg_chat_with_restaurant_rider), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Maroon)
                             }
                         }
                         OrderChatDialog(
+                            workspace = ChatWorkspace.Customer,
                             targetId = if (showChat) reorderTargetId(current) else null,
                             orderCode = current.orderCode,
                             onDismiss = { showChat = false },
                             note = if (reorderTargetId(current) != current.id) {
-                                "Delivery includes the customer, assigned rider and support. A shop chat also includes that shop. Other shops cannot see it."
+                                tr(R.string.msg_delivery_includes_the_customer_assigned_rider_and_su, "Delivery includes the customer, assigned rider and support. A shop chat also includes that shop. Other shops cannot see it.")
                             } else null,
                             isActive = isActive,
                         )
@@ -1097,7 +1102,7 @@ fun OrderDetailScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        if (current.status == "rejected") "This order was rejected by the restaurant." else "This order was cancelled.",
+                                        if (current.status == "rejected") tr(R.string.msg_this_order_was_rejected_by_the_restaurant, "This order was rejected by the restaurant.") else tr(R.string.msg_this_order_was_cancelled, "This order was cancelled."),
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Buzz.error,
@@ -1107,7 +1112,7 @@ fun OrderDetailScreen(
                                     }
                                     if (current.paymentStatus == "paid" && current.paymentMethod != "cod") {
                                         Text(
-                                            "Payment: ${formatTaka(current.totalPoisha)} paid online — refund via original method.",
+                                            stringResource(R.string.msg_payment_1_paid_online_refund_via_original_method, formatTaka(current.totalPoisha)),
                                             fontSize = 12.5.sp,
                                             color = Color(0xFF9A4A4A),
                                             modifier = Modifier.padding(top = 3.dp),
@@ -1129,7 +1134,7 @@ fun OrderDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FoodBuzzIcon(FoodBuzzIcons.Truck, tint = BrandOrange, size = 21.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Tracking", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                                Text(stringResource(R.string.msg_tracking), fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                             }
                             Spacer(Modifier.height(14.dp))
                             OrderTrackingTimeline(current)
@@ -1161,7 +1166,7 @@ fun OrderDetailScreen(
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
-                                    "Pay ${formatTaka(current.totalPoisha)} via ${current.paymentMethod} Send Money, then submit your TrxID.",
+                                    stringResource(R.string.msg_pay_1_via_2_send_money_then_submit_your_trxid, formatTaka(current.totalPoisha), current.paymentMethod),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.5.sp,
                                     color = BuzzInk,
@@ -1170,7 +1175,7 @@ fun OrderDetailScreen(
                                 OutlinedTextField(
                                     value = trxId,
                                     onValueChange = { trxId = it.uppercase().filter { ch -> ch.isLetterOrDigit() } },
-                                    placeholder = { Text("TrxID", color = Color(0xFF9A909D)) },
+                                    placeholder = { Text(stringResource(R.string.msg_trxid), color = Color(0xFF9A909D)) },
                                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Ticket, tint = Maroon, size = 19.dp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
@@ -1180,7 +1185,7 @@ fun OrderDetailScreen(
                                 OutlinedTextField(
                                     value = senderNumber,
                                     onValueChange = { senderNumber = it },
-                                    placeholder = { Text("Your bKash/Nagad number", color = Color(0xFF9A909D)) },
+                                    placeholder = { Text(stringResource(R.string.msg_your_bkash_nagad_number), color = Color(0xFF9A909D)) },
                                     leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Phone, tint = Maroon, size = 18.dp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
@@ -1202,21 +1207,21 @@ fun OrderDetailScreen(
                                                     trxId.trim(),
                                                     senderNumber.trim(),
                                                 )
-                                                info = "TrxID submitted — waiting for verification. The restaurant will start after it's confirmed."
+                                                info = tr(R.string.msg_trxid_submitted_waiting_for_verification_the_restaur, "TrxID submitted — waiting for verification. The restaurant will start after it's confirmed.")
                                                 trxId = ""
                                                 senderNumber = ""
                                                 reload(fetchReview = false)
                                             } catch (e: ApiException) {
                                                 error = friendlyError(e.code)
                                             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                                                error = e.message ?: "Couldn't submit TrxID"
+                                                error = e.message ?: tr(R.string.msg_couldn_t_submit_trxid, "Couldn't submit TrxID")
                                             } finally {
                                                 busy = false
                                             }
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                                ) { Text("Submit TrxID", fontWeight = FontWeight.ExtraBold, color = Color.White) }
+                                ) { Text(stringResource(R.string.msg_submit_trxid), fontWeight = FontWeight.ExtraBold, color = Color.White) }
                             }
                         }
                     }
@@ -1233,12 +1238,12 @@ fun OrderDetailScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("⭐", fontSize = 18.sp)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Rate your order", fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, color = BuzzInk)
+                                    Text(stringResource(R.string.msg_rate_your_order), fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, color = BuzzInk)
                                 }
                                 val existing = ownReview
                                 if (existing != null) {
                                     Spacer(Modifier.height(8.dp))
-                                    Text("Your rating: ${"★".repeat(existing.rating)}${"☆".repeat(5 - existing.rating)}", color = Color(0xFFD97706), fontWeight = FontWeight.SemiBold)
+                                    Text(stringResource(R.string.msg_your_rating_1_2, "★".repeat(existing.rating), "☆".repeat(5 - existing.rating)), color = Color(0xFFD97706), fontWeight = FontWeight.SemiBold)
                                     existing.comment?.let { Text(it, fontSize = 13.sp, color = BuzzSecondary) }
                                 } else {
                                     Spacer(Modifier.height(8.dp))
@@ -1262,7 +1267,7 @@ fun OrderDetailScreen(
                                     OutlinedTextField(
                                         value = reviewComment,
                                         onValueChange = { reviewComment = it },
-                                        placeholder = { Text("Comment (optional)", color = Color(0xFF9A909D)) },
+                                        placeholder = { Text(stringResource(R.string.msg_comment_optional), color = Color(0xFF9A909D)) },
                                         singleLine = false,
                                         minLines = 2,
                                         shape = RoundedCornerShape(14.dp),
@@ -1278,19 +1283,19 @@ fun OrderDetailScreen(
                                             scope.launch {
                                                 try {
                                                     ApiClient.submitReview(orderId, reviewRating, reviewComment.ifBlank { null })
-                                                    info = "Thanks for your review!"
+                                                    info = tr(R.string.msg_thanks_for_your_review, "Thanks for your review!")
                                                     reload()
                                                 } catch (e: ApiException) {
                                                     error = friendlyError(e.code)
                                                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                                                    error = e.message ?: "Couldn't submit review"
+                                                    error = e.message ?: tr(R.string.msg_couldn_t_submit_review, "Couldn't submit review")
                                                 } finally {
                                                     reviewBusy = false
                                                 }
                                             }
                                         },
                                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                                    ) { Text("Submit review", fontWeight = FontWeight.ExtraBold, color = Color.White) }
+                                    ) { Text(stringResource(R.string.msg_submit_review), fontWeight = FontWeight.ExtraBold, color = Color.White) }
                                 }
                             }
                         }
@@ -1324,7 +1329,7 @@ fun OrderDetailScreen(
                                         } catch (e: kotlinx.coroutines.CancellationException) {
                                             throw e
                                         } catch (e: Exception) {
-                                            error = e.message ?: "Couldn't cancel order"
+                                            error = e.message ?: tr(R.string.msg_couldn_t_cancel_order, "Couldn't cancel order")
                                             confirmingCancel = false
                                         } finally {
                                             busy = false
@@ -1335,7 +1340,7 @@ fun OrderDetailScreen(
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                         ) {
                             Text(
-                                if (confirmingCancel) "Tap again to confirm cancel" else "Cancel order",
+                                if (confirmingCancel) tr(R.string.msg_tap_again_to_confirm_cancel, "Tap again to confirm cancel") else tr(R.string.msg_cancel_order, "Cancel order"),
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFDC2626),
                             )
@@ -1392,15 +1397,15 @@ private fun OrderTrackingTimeline(order: Order) {
     for ((idx, stage) in baseStages.withIndex()) {
         val t = eventTime(stage.key)
         if (cancelled && t == null) continue
-        val label = if (!cancelled && idx == 0 && order.status == "placed") "Order placed — waiting for restaurant" else stage.label
+        val label = if (!cancelled && idx == 0 && order.status == "placed") tr(R.string.msg_order_placed_waiting_for_restaurant, "Order placed — waiting for restaurant") else stage.label
         rows.add(Triple(label, t, if (idx == currentIdx && !cancelled) "current" else if (t != null) "done" else "pending"))
         if (stage.key == "ready" && (riderEvent != null || order.status in listOf("picked_up", "on_the_way", "delivered"))) {
-            rows.add(Triple("Rider assigned", riderEvent?.createdAt, if (riderEvent != null) "done" else "pending"))
+            rows.add(Triple(tr(R.string.msg_rider_assigned, "Rider assigned"), riderEvent?.createdAt, if (riderEvent != null) "done" else "pending"))
         }
     }
     if (cancelled) {
         val cancelEvent = order.events.lastOrNull { it.status == "cancelled" || it.status == "rejected" }
-        rows.add(Triple(if (order.status == "rejected") "Rejected by restaurant" else "Cancelled", cancelEvent?.createdAt, "cancelled"))
+        rows.add(Triple(if (order.status == "rejected") tr(R.string.msg_rejected_by_restaurant, "Rejected by restaurant") else tr(R.string.msg_cancelled, "Cancelled"), cancelEvent?.createdAt, "cancelled"))
     }
     Column {
         rows.forEachIndexed { index, (label, time, state) ->
@@ -1473,7 +1478,7 @@ private fun TrackingCard(
         elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text("Live tracking", fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, color = BuzzInk)
+            Text(stringResource(R.string.msg_live_tracking), fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, color = BuzzInk)
             val t = tracking
             var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
             LaunchedEffect(t?.updatedAt) {
@@ -1483,12 +1488,12 @@ private fun TrackingCard(
                 }
             }
             if (t != null && t.available && t.lat != null && t.lng != null) {
-                t.distanceKm?.let { Text("Rider is about $it km away") }
-                Text("Last update: ${formatTime(t.updatedAt)}", fontSize = 13.sp)
+                t.distanceKm?.let { Text(stringResource(R.string.msg_rider_is_about_1_km_away, it)) }
+                Text(stringResource(R.string.msg_last_update_1, formatTime(t.updatedAt)), fontSize = 13.sp)
                 if (t.updatedAt > 0 && nowMs - t.updatedAt > 60_000) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Location hasn't updated for a while — showing the rider's last known position.",
+                        stringResource(R.string.msg_location_hasn_t_updated_for_a_while_showing_the_ride),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFFB45309),
@@ -1505,13 +1510,13 @@ private fun TrackingCard(
                 Button(onClick = {
                     val uri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${t.lat},${t.lng}")
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                }) { Text("View rider on map") }
+                }) { Text(stringResource(R.string.msg_view_rider_on_map)) }
             } else {
                 Text(
                     when (t?.status) {
-                        "delivered" -> "Delivered ✓"
-                        "on_the_way" -> "Connecting to the rider's GPS…"
-                        else -> "Rider will appear here once delivery starts."
+                        "delivered" -> tr(R.string.msg_delivered_48, "Delivered ✓")
+                        "on_the_way" -> tr(R.string.msg_connecting_to_the_rider_s_gps, "Connecting to the rider's GPS…")
+                        else -> tr(R.string.msg_rider_will_appear_here_once_delivery_starts, "Rider will appear here once delivery starts.")
                     },
                     fontSize = 14.sp,
                     color = BuzzSecondary,
@@ -1523,12 +1528,12 @@ private fun TrackingCard(
 
 
 private fun paymentPillLabel(status: String): String = when (status) {
-    "paid" -> "Paid"
-    "cod_due" -> "COD due"
-    "unpaid" -> "Unpaid"
-    "pending_verification" -> "Verifying"
-    "refunded" -> "Refunded"
-    "partially_refunded" -> "Partly refunded"
+    "paid" -> tr(R.string.msg_paid, "Paid")
+    "cod_due" -> tr(R.string.msg_cod_due, "COD due")
+    "unpaid" -> tr(R.string.msg_unpaid, "Unpaid")
+    "pending_verification" -> tr(R.string.msg_verifying, "Verifying")
+    "refunded" -> tr(R.string.msg_refunded, "Refunded")
+    "partially_refunded" -> tr(R.string.msg_partly_refunded, "Partly refunded")
     else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
@@ -1548,23 +1553,23 @@ internal fun reorderTargetId(order: com.foodbuzz.data.Order): String {
 }
 
 internal fun reorderReasonLabel(reason: String): String = when (reason) {
-    "product_deleted" -> "no longer available"
-    "product_unavailable" -> "currently unavailable"
-    "restaurant_inactive" -> "restaurant unavailable"
-    "restaurant_closed" -> "temporarily closed"
-    "out_of_stock" -> "out of stock"
-    "modifier_unavailable" -> "options no longer available"
-    "qty_limit" -> "quantity limit reached"
-    else -> "currently unavailable"
+    "product_deleted" -> tr(R.string.msg_no_longer_available, "no longer available")
+    "product_unavailable" -> tr(R.string.msg_currently_unavailable, "currently unavailable")
+    "restaurant_inactive" -> tr(R.string.msg_restaurant_unavailable, "restaurant unavailable")
+    "restaurant_closed" -> tr(R.string.msg_temporarily_closed, "temporarily closed")
+    "out_of_stock" -> tr(R.string.msg_out_of_stock_1380, "out of stock")
+    "modifier_unavailable" -> tr(R.string.msg_options_no_longer_available, "options no longer available")
+    "qty_limit" -> tr(R.string.msg_quantity_limit_reached, "quantity limit reached")
+    else -> tr(R.string.msg_currently_unavailable, "currently unavailable")
 }
 
 internal fun reorderAddedLine(item: com.foodbuzz.data.ReorderAddedItem): String {
     val priceNote = if (item.currentUnitPricePoisha != item.previousUnitPricePoisha) {
-        " (was ${formatTaka(item.previousUnitPricePoisha)} \u2192 now ${formatTaka(item.currentUnitPricePoisha)})"
+        tr(R.string.msg_was_1_u2192_now_2, " (was %1\$s \u2192 now %2\$s)", formatTaka(item.previousUnitPricePoisha), formatTaka(item.currentUnitPricePoisha))
     } else {
         ""
     }
-    val qtyNote = if (item.qty < item.requestedQty) " (only ${item.qty} of ${item.requestedQty} available)" else ""
+    val qtyNote = if (item.qty < item.requestedQty) tr(R.string.msg_only_1_of_2_available, " (only %1\$s of %2\$s available)", item.qty, item.requestedQty) else ""
     return "${item.name} \u00d7 ${item.qty}$priceNote$qtyNote"
 }
 
@@ -1585,7 +1590,7 @@ private fun BuyAgainButton(busy: Boolean, onClick: () -> Unit) {
             if (busy) {
                 CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
                 Spacer(Modifier.width(7.dp))
-                Text("Adding\u2026", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(stringResource(R.string.msg_adding_u2026), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
             } else {
                 FoodBuzzIcon(FoodBuzzIcons.Carts, tint = Color.White, size = 15.dp)
                 Spacer(Modifier.width(6.dp))
@@ -1606,7 +1611,7 @@ internal fun ReorderResultDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                if (!hasAdded && result.skipped.isNotEmpty()) "Nothing could be added" else "Reorder summary",
+                if (!hasAdded && result.skipped.isNotEmpty()) tr(R.string.msg_nothing_could_be_added, "Nothing could be added") else tr(R.string.msg_reorder_summary, "Reorder summary"),
                 fontWeight = FontWeight.ExtraBold,
                 color = MaroonDark,
             )
@@ -1614,7 +1619,7 @@ internal fun ReorderResultDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 if (result.added.isEmpty() && result.skipped.isEmpty()) {
-                    Text("This order had no items to reorder.", color = BuzzSecondary, fontSize = 14.sp)
+                    Text(stringResource(R.string.msg_this_order_had_no_items_to_reorder), color = BuzzSecondary, fontSize = 14.sp)
                 }
                 result.added.forEach { item ->
                     Text(
@@ -1625,7 +1630,7 @@ internal fun ReorderResultDialog(
                     )
                     if (item.restaurantName.isNotBlank()) {
                         Text(
-                            "from ${item.restaurantName}",
+                            stringResource(R.string.msg_from_1_1389, item.restaurantName),
                             fontSize = 12.sp,
                             color = Color(0xFF9A909D),
                             modifier = Modifier.padding(bottom = 4.dp),
@@ -1636,7 +1641,7 @@ internal fun ReorderResultDialog(
                     if (result.added.isNotEmpty()) Spacer(Modifier.height(8.dp))
                     result.skipped.forEach { item ->
                         Text(
-                            "\u2014 Skipped: ${reorderSkippedLine(item)}",
+                            stringResource(R.string.msg_u2014_skipped_1, reorderSkippedLine(item)),
                             fontSize = 13.5.sp,
                             color = BuzzSecondary,
                             modifier = Modifier.padding(vertical = 2.dp),
@@ -1652,20 +1657,20 @@ internal fun ReorderResultDialog(
         confirmButton = {
             if (hasAdded) {
                 androidx.compose.material3.TextButton(onClick = onReviewCart) {
-                    Text("Review cart", fontWeight = FontWeight.Bold, color = Maroon)
+                    Text(stringResource(R.string.msg_review_cart), fontWeight = FontWeight.Bold, color = Maroon)
                 }
             }
         },
         dismissButton = {
             androidx.compose.material3.TextButton(onClick = onDismiss) {
-                Text(if (hasAdded) "Done" else "Close", fontWeight = FontWeight.Bold, color = Maroon)
+                Text(if (hasAdded) tr(R.string.msg_done, "Done") else tr(R.string.msg_close, "Close"), fontWeight = FontWeight.Bold, color = Maroon)
             }
         },
     )
 }
 
 private fun summaryNote(result: com.foodbuzz.data.ReorderResult): String =
-    if (result.added.isNotEmpty()) "Prices updated to current menu prices. Checkout confirms final totals." else ""
+    if (result.added.isNotEmpty()) tr(R.string.msg_prices_updated_to_current_menu_prices_checkout_confi, "Prices updated to current menu prices. Checkout confirms final totals.") else ""
 
 @Composable
 fun ParentProgressCard(parentOrderId: String, isActive: Boolean = true) {
@@ -1711,10 +1716,10 @@ internal fun ParentProgressContent(current: com.foodbuzz.data.ParentBundle) {
         elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text("Multi-store delivery", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+            Text(stringResource(R.string.msg_multi_store_delivery), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
             Spacer(Modifier.height(4.dp))
             Text(
-                "One rider collects from every store below, then delivers everything to you.",
+                stringResource(R.string.msg_one_rider_collects_from_every_store_below_then_deliv),
                 fontSize = 12.5.sp,
                 color = BuzzSecondary,
                 lineHeight = 17.sp,

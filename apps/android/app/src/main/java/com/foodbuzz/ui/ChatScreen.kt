@@ -19,15 +19,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal enum class ChatWorkspace(val role: String) {
+    Customer("customer"), Rider("rider"), Shop("restaurant")
+}
+
 @Composable
-fun OrderChatDialog(
+internal fun OrderChatDialog(
+    workspace: ChatWorkspace,
     targetId: String?,
     orderCode: String,
     onDismiss: () -> Unit,
     note: String? = null,
     isActive: Boolean = true,
 ) {
-    if (targetId != null && isActive) ConversationDialog(targetId, orderCode, onDismiss, note)
+    if (targetId != null && isActive) ConversationDialog(targetId, orderCode, onDismiss, note, workspace = workspace)
 }
 
 @Composable
@@ -38,6 +43,7 @@ internal fun ConversationDialog(
     note: String?,
     support: Boolean = false,
     closed: Boolean = false,
+    workspace: ChatWorkspace = ChatWorkspace.Customer,
 ) {
     val context = LocalContext.current
     val parent = rememberCompositionContext()
@@ -46,8 +52,8 @@ internal fun ConversationDialog(
     val content by rememberUpdatedState<@Composable () -> Unit> {
         // Pause polling when the host activity goes into the background.
         CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-            key(targetId, support) {
-                OrderChatScreen(targetId, orderCode, dismiss, note, support, closed)
+            key(targetId, support, workspace) {
+                OrderChatScreen(targetId, orderCode, dismiss, note, support, closed, workspace)
             }
         }
     }
@@ -90,19 +96,25 @@ internal class Conversation(
     cached: ChatFetchResult?,
     private val fetch: suspend (Long, String) -> ChatFetchResult,
     private val post: suspend (String, String, String?) -> ChatMessage,
+    private val workspace: ChatWorkspace = ChatWorkspace.Customer,
+    private val drafts: Drafts = Drafts(),
 ) {
     var history by mutableStateOf(cached)
         private set
     var vendor by mutableStateOf<String?>(null)
     // Draft, retry key and closed state belong to a recipient, not the order.
-    private class ThreadState {
+    internal class Drafts {
+        val threads = mutableMapOf<String?, ThreadState>()
+        var beforeSend = emptySet<String>()
+    }
+
+    internal class ThreadState {
         var text by mutableStateOf("")
         var pending by mutableStateOf<ChatMessage?>(null)
         var error by mutableStateOf<String?>(null)
         var closed by mutableStateOf(false)
     }
-    private val threads = mutableMapOf<String?, ThreadState>()
-    private val current get() = threads.getOrPut(vendor) { ThreadState() }
+    private val current get() = drafts.threads.getOrPut(vendor) { ThreadState() }
     private val initiallyClosed = closedInitially
     var draft: String
         get() = current.text
@@ -125,7 +137,6 @@ internal class Conversation(
     // Cached rows can include POST acknowledgements ahead of the poll cursor.
     private var cursor = cached?.cursor
     private var sendGeneration = 0
-    private var beforeSend = emptySet<String>()
 
     private fun merge(rows: List<ChatMessage>) =
         (history?.messages.orEmpty() + rows).distinctBy { it.id }.sortedWith(chronological)
@@ -156,7 +167,7 @@ internal class Conversation(
     }
 
     private fun hasReceipt(attempt: ChatMessage) = history?.messages.orEmpty().any {
-        it.id !in beforeSend && it.isMine && it.body == attempt.body
+        it.id !in drafts.beforeSend && it.isMine && it.body == attempt.body
     }
 
     private fun confirmed(attempt: ChatMessage) {
@@ -183,11 +194,11 @@ internal class Conversation(
                 }
             }
             val attempt = previous ?: ChatMessage(
-                "pending-${UUID.randomUUID()}", "", "", body, System.currentTimeMillis(), true,
+                "pending-${UUID.randomUUID()}", "", workspace.role, body, System.currentTimeMillis(), true,
                 threadKind = if (target == null) "order" else "vendor", vendorOrderId = target,
                 vendorName = history?.vendors?.find { it.vendorOrderId == target }?.restaurantName,
             )
-            beforeSend = history?.messages.orEmpty().mapTo(mutableSetOf()) { it.id }
+            drafts.beforeSend = history?.messages.orEmpty().mapTo(mutableSetOf()) { it.id }
             pending = attempt
             sendError = null
             val sent = post(body, attempt.id.removePrefix("pending-"), target)
@@ -208,19 +219,22 @@ internal class Conversation(
 
 @Composable
 private fun OrderChatScreen(
-    targetId: String, orderCode: String, onBack: () -> Unit, note: String?, support: Boolean, closed: Boolean,
+    targetId: String, orderCode: String, onBack: () -> Unit, note: String?, support: Boolean, closed: Boolean, workspace: ChatWorkspace,
 ) {
     val scope = rememberCoroutineScope()
     val cache = remember { ApiClient.chatHistory }
+    val requests = LocalRequests.current
     val chat = remember {
         Conversation(
             support, closed, if (support) null else cache[targetId],
+            workspace = workspace,
+            drafts = requests.drafts(support, targetId, workspace),
             fetch = { after, id ->
                 if (support) ticketHistory(targetId) else ApiClient.fetchChatMessages(targetId, after, id)
             },
             post = { text, key, vendor ->
                 if (support) ApiClient.sendSupportMessage(targetId, text, key)
-                else ApiClient.sendChatMessage(targetId, text, key, vendor)
+                else ApiClient.sendChatMessage(targetId, workspace.role, text, key, vendor)
             },
         )
     }
@@ -244,6 +258,6 @@ private fun OrderChatScreen(
         chat.draft, { chat.draft = it }, { scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { chat.send() } }, chat.sending,
         loading = history == null && chat.loadError == null,
         error = chat.loadError, onRetry = { reload++ }, closed = chat.closed,
-        sendError = chat.sendError, limit = if (support) 4000 else 1000,
+        workspace = workspace, sendError = chat.sendError, limit = if (support) 4000 else 1000,
     )
 }

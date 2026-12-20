@@ -1,5 +1,6 @@
 package com.foodbuzz.ui
 
+import com.foodbuzz.R
 import androidx.compose.runtime.*
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.FavoritesData
@@ -9,7 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal val LocalProductFavorites = staticCompositionLocalOf<ProductFavorites> {
-    error("Product favourites require the customer workspace")
+    error(tr(R.string.msg_product_favourites_require_the_customer_workspace, "Product favourites require the customer workspace"))
 }
 
 /** Customer-shell lifetime, like CartQuantitySync. Menu item IDs are unique across stores. */
@@ -64,7 +65,7 @@ internal class ProductFavorites(
                     if (beforeLoad.isNotEmpty()) {
                         beforeLoad.clear()
                         ids = emptySet()
-                        onError("Couldn't load favourites. Please try again.")
+                        onError(tr(R.string.msg_couldn_t_load_favourites_please_try_again, "Couldn't load favourites. Please try again."))
                     }
                 }
             }
@@ -96,7 +97,7 @@ internal class ProductFavorites(
             catch (_: Exception) {
                 ids = if (confirmed) ids + id else ids - id
                 reconcile = true
-                onError("Couldn't update favourite. Please try again.")
+                onError(tr(R.string.msg_couldn_t_update_favourite_please_try_again, "Couldn't update favourite. Please try again."))
             } finally {
                 pending.remove(id)
                 if (!writing && reconcile) {

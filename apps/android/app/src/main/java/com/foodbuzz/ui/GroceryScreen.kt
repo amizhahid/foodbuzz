@@ -1,5 +1,7 @@
 package com.foodbuzz.ui
 
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.R
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import androidx.compose.foundation.Image
@@ -174,7 +176,7 @@ fun GroceryScreen(
             throw e
         } catch (e: Exception) {
             ok = false
-            if (!(isRefresh && shops.isNotEmpty())) error = e.message ?: "Couldn't load shops"
+            if (!(isRefresh && shops.isNotEmpty())) error = e.message ?: tr(R.string.msg_couldn_t_load_shops, "Couldn't load shops")
         } finally {
             // A superseded effect must not clear the loader owned by its
             // replacement (rapid category switching).
@@ -190,7 +192,7 @@ fun GroceryScreen(
         val ok = withTimeoutOrNull(30_000) { loadGrocery(isRefresh = false) }
         if (ok == null) {
             if (shops.isEmpty()) {
-                error = "Couldn't reach the server — check your connection and try again."
+                error = tr(R.string.msg_couldn_t_reach_the_server_check_your_connection_and, "Couldn't reach the server — check your connection and try again.")
             }
             loading = false
         }
@@ -220,7 +222,7 @@ fun GroceryScreen(
             } finally {
                 refreshing = false
                 if (failed && shops.isNotEmpty()) {
-                    refreshError = "Couldn't refresh — showing previous results"
+                    refreshError = tr(R.string.msg_couldn_t_refresh_showing_previous_results, "Couldn't refresh — showing previous results")
                 }
             }
         }
@@ -242,9 +244,9 @@ fun GroceryScreen(
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
         // ── Burgundy header: mini brand row + screen title ───────────
         FoodBuzzAppHeader(
-            title = "Grocery",
+            title = tr(R.string.msg_grocery, "Grocery"),
             titleIcon = FoodBuzzIcons.Grocery,
-            subtitle = "Everyday essentials from nearby shops",
+            subtitle = tr(R.string.msg_everyday_essentials_from_nearby_shops, "Everyday essentials from nearby shops"),
             onBellClick = onOpenOrders,
             onAvatarClick = onOpenAccount,
             collapseProgress = headerCollapse,
@@ -288,7 +290,7 @@ fun GroceryScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            "Dismiss",
+                            stringResource(R.string.msg_dismiss),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Maroon,
@@ -300,7 +302,7 @@ fun GroceryScreen(
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                    items(listOf(null to "All", "healthy" to "Healthy", "drinks" to "Drinks", "snacks" to "Snacks", "desserts" to "Desserts")) { (cuisineId, label) ->
+                    items(listOf(null to tr(R.string.msg_all, "All"), "healthy" to tr(R.string.msg_healthy, "Healthy"), "drinks" to tr(R.string.msg_drinks, "Drinks"), "snacks" to tr(R.string.msg_snacks, "Snacks"), "desserts" to tr(R.string.msg_desserts, "Desserts"))) { (cuisineId, label) ->
                         Box(
                             modifier = Modifier
                                 .clip(Buzz.pill)
@@ -355,7 +357,7 @@ fun GroceryScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandGold, size = 13.dp)
                                         Text(
-                                            " ${shop.ratingAvg} · Min ${formatTaka(shop.minOrderPoisha)}",
+                                            stringResource(R.string.msg_1_min_2, shop.ratingAvg, formatTaka(shop.minOrderPoisha)),
                                             fontSize = 12.5.sp,
                                             color = Color.White.copy(alpha = 0.92f),
                                         )
@@ -422,16 +424,16 @@ fun GroceryScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FoodBuzzIcon(FoodBuzzIcons.Store, tint = Maroon, size = 19.dp)
                             Spacer(Modifier.width(6.dp))
-                            Text("All shops", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(stringResource(R.string.msg_all_shops), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     }
                     if (visibleShops.isEmpty()) {
                         item {
                             Text(
                                 if (groceryCuisine == null) {
-                                    "No grocery shops yet — check back soon."
+                                    tr(R.string.msg_no_grocery_shops_yet_check_back_soon, "No grocery shops yet — check back soon.")
                                 } else {
-                                    "No shops in this category yet."
+                                    tr(R.string.msg_no_shops_in_this_category_yet, "No shops in this category yet.")
                                 },
                                 color = Color(0xFF6B6159),
                             )
@@ -461,7 +463,7 @@ fun GroceryScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RatingRow(ratingAvg = shop.ratingAvg, ratingCount = shop.ratingCount)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("• Min ${formatTaka(shop.minOrderPoisha)}", fontSize = 12.5.sp, color = Color(0xFF6B6159), maxLines = 1)
+                                    Text(stringResource(R.string.msg_min_1_679, formatTaka(shop.minOrderPoisha)), fontSize = 12.5.sp, color = Color(0xFF6B6159), maxLines = 1)
                                 }
                             }
                             Text("›", fontSize = 24.sp, color = Color(0xFF9A8B84))
@@ -476,7 +478,7 @@ fun GroceryScreen(
 }
 
 internal fun groceryFeaturedSection(shop: RestaurantSummary, items: List<MenuItem>) = DiscoverySection(
-    key = "grocery_featured", title = "Featured Products", type = "product_carousel", order = 0,
+    key = "grocery_featured", title = tr(R.string.msg_featured_products_149, "Featured Products"), type = "product_carousel", order = 0,
     products = items.map { item ->
         DiscoveryProduct(
             id = item.id, name = item.name, imageUrl = item.imageUrl,

@@ -125,7 +125,7 @@ fun AccountScreen(
         } catch (e: ApiException) {
             error = friendlyError(e.code)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            error = e.message ?: "Couldn't load profile"
+            error = e.message ?: tr(R.string.msg_couldn_t_load_profile, "Couldn't load profile")
         }
     }
 
@@ -261,7 +261,7 @@ internal fun AccountContent(
                     Text(displayName, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                     Text(email, fontSize = 13.sp, color = BuzzSecondary)
                     Spacer(Modifier.height(3.dp))
-                    Text("View profile →", fontSize = 13.sp, color = BrandOrange, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.msg_view_profile), fontSize = 13.sp, color = BrandOrange, fontWeight = FontWeight.Bold)
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                     me?.role?.takeIf { it.isNotBlank() && it != "customer" }?.let { role ->
@@ -301,14 +301,14 @@ internal fun AccountContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("FoodBuzz Pro", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.height(5.dp))
-                        Text("Save more, earn more & enjoy exclusive member benefits", color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
+                        Text(stringResource(R.string.msg_save_more_earn_more_enjoy_exclusive_member_benefits), color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
                         Spacer(Modifier.height(12.dp))
                         Box(
                             modifier = Modifier.clip(Buzz.pill)
                                 .background(Brush.horizontalGradient(listOf(BrandGold, BrandOrange)))
                                 .padding(horizontal = 15.dp, vertical = 9.dp),
                         ) {
-                            Text("See Plus & Pro Plans →", color = MaroonDark, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(stringResource(R.string.msg_see_plus_pro_plans), color = MaroonDark, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
                         }
                     }
                     FoodBuzzIcon(FoodBuzzIcons.Gift, tint = BrandGold, size = 48.dp)
@@ -334,7 +334,7 @@ internal fun AccountContent(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.wallet), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                        Text(walletAvailable?.let { "Available balance · tap to view history" } ?: "Tap to view balance & history", fontSize = 12.5.sp, color = BuzzSecondary)
+                        Text(walletAvailable?.let { tr(R.string.msg_available_balance_tap_to_view_history, "Available balance · tap to view history") } ?: tr(R.string.msg_tap_to_view_balance_history, "Tap to view balance & history"), fontSize = 12.5.sp, color = BuzzSecondary)
                     }
                     Text(walletAvailable?.let { formatTaka(it) } ?: "—", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = BrandOrange)
                 }
@@ -345,41 +345,57 @@ internal fun AccountContent(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 20.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Perks for you", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(stringResource(R.string.msg_perks_for_you), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                 }
                 AccountPerkRowWithSubtitle(
                     iconRes = FoodBuzzIcons.Crown,
-                    title = "Become a Pro",
-                    subtitle = loyaltyMe?.subscription?.let { sub -> "Active: ${sub.planName} until ${formatTime(sub.endsAt)}" }
-                        ?: loyaltyMe?.plans?.minByOrNull { it.pricePoisha }?.let { plan -> "Plus & Pro plans from ${formatTaka(plan.pricePoisha)}" }
-                        ?: "Plus & Pro membership plans",
+                    title = tr(R.string.msg_become_a_pro, "Become a Pro"),
+                    subtitle = loyaltyMe?.subscription?.let { sub -> tr(R.string.msg_active_1_until_2, "Active: %1\$s until %2\$s", sub.planName, formatTime(sub.endsAt)) }
+                        ?: loyaltyMe?.plans?.minByOrNull { it.pricePoisha }?.let { plan -> tr(R.string.msg_plus_pro_plans_from_1, "Plus & Pro plans from %1\$s", formatTaka(plan.pricePoisha)) }
+                        ?: tr(R.string.msg_plus_pro_membership_plans, "Plus & Pro membership plans"),
                     onClick = onOpenPro,
                 )
                 AccountPerkRowWithSubtitle(
                     iconRes = FoodBuzzIcons.Star,
-                    title = "FoodBuzz Rewards",
-                    subtitle = loyaltyMe?.let { "${it.pointsBalance} points · Redeem & view history" } ?: "Points, redeem & history",
+                    title = tr(R.string.msg_foodbuzz_rewards, "FoodBuzz Rewards"),
+                    subtitle = loyaltyMe?.let { tr(R.string.msg_1_points_redeem_view_history, "%1\$s points · Redeem & view history", it.pointsBalance) } ?: tr(R.string.msg_points_redeem_history, "Points, redeem & history"),
                     onClick = onOpenRewards,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
-                    AccountCompactAction(Modifier.weight(1f), FoodBuzzIcons.Ticket, "Vouchers") { showVouchers = !showVouchers }
-                    AccountCompactAction(Modifier.weight(1f), FoodBuzzIcons.Gift, "Invite friends") {
+                    AccountCompactAction(Modifier.weight(1f), FoodBuzzIcons.Ticket, tr(R.string.msg_vouchers, "Vouchers")) { showVouchers = !showVouchers }
+                    AccountCompactAction(Modifier.weight(1f), FoodBuzzIcons.Gift, tr(R.string.msg_invite_friends, "Invite friends")) {
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "Hungry? Order on FoodBuzz with code WELCOME10 for 10% off your first order!")
+                            putExtra(Intent.EXTRA_TEXT, tr(R.string.msg_order_food_and_groceries_with_foodbuzz_check_the_app, "Order food and groceries with FoodBuzz. Check the app for current offers!"))
                         }
-                        runCatching { context.startActivity(Intent.createChooser(intent, "Invite friends")) }
+                        runCatching { context.startActivity(Intent.createChooser(intent, tr(R.string.msg_invite_friends, "Invite friends"))) }
                     }
                 }
                 if (showVouchers) {
                     Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp)) {
-                        VoucherRow("WELCOME10", "10% off up to ৳100 (min. order ৳300)") { code ->
-                            clipboard.setText(AnnotatedString(code)); copiedCode = code
+                        var offers by remember { mutableStateOf<List<com.foodbuzz.data.HomeCoupon>?>(null) }
+                        var failed by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) {
+                            try { offers = ApiClient.fetchHomeCoupons() }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { failed = true }
                         }
-                        VoucherRow("FREEDEL", "Free delivery (min. order ৳500)") { code ->
-                            clipboard.setText(AnnotatedString(code)); copiedCode = code
+                        when {
+                            failed -> Text(stringResource(R.string.msg_could_not_load_offers_reopen_to_retry))
+                            offers == null -> Text(stringResource(R.string.msg_loading))
+                            offers.isNullOrEmpty() -> Text(stringResource(R.string.msg_no_offers_available))
+                            else -> offers.orEmpty().forEach { offer ->
+                                val deal = when (offer.type) {
+                                    "percent" -> tr(R.string.msg_1_off, "%1\$s%% OFF", offer.value) + (offer.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1_29, " up to %1\$s", formatTaka(it)) } ?: "")
+                                    "free_delivery" -> tr(R.string.msg_free_delivery_168, "Free delivery")
+                                    else -> tr(R.string.msg_1_off_42, "%1\$s OFF", formatTaka(offer.value))
+                                }
+                                VoucherRow(offer.code, deal + if (offer.minOrderPoisha > 0) tr(R.string.msg_min_1, " · Min %1\$s", formatTaka(offer.minOrderPoisha)) else "") { code ->
+                                    clipboard.setText(AnnotatedString(code)); copiedCode = code
+                                }
+                            }
                         }
-                        copiedCode?.let { Text("Copied $it — paste it in your cart", fontSize = 12.5.sp, color = Maroon) }
+                        copiedCode?.let { Text(stringResource(R.string.msg_copied_1_paste_it_in_your_cart, it), fontSize = 12.5.sp, color = Maroon) }
                     }
                 }
             }
@@ -394,15 +410,17 @@ internal fun AccountContent(
                 Spacer(Modifier.height(9.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
                     AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Chat, stringResource(R.string.help)) { onOpenSupport() }
-                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Bell, "Order updates") { onOpenOrders() }
-                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Store, "Become a partner") { showPartner = !showPartner }
-                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Receipt, "Terms & policies") { showTerms = !showTerms }
+                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Bell, tr(R.string.msg_order_updates, "Order updates")) { onOpenOrders() }
+                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Store, tr(R.string.msg_become_a_partner, "Become a partner")) { showPartner = !showPartner }
+                    AccountGeneralAction(Modifier.weight(1f), FoodBuzzIcons.Receipt, tr(R.string.msg_terms_policies, "Terms & policies")) { showTerms = !showTerms }
                 }
                 if (showPartner) {
-                    Text("Partner and rider accounts are created at registration: sign out, tap sign up, and choose Restaurant, Grocery or Rider — then switch workspaces after signing in.", fontSize = 12.5.sp, color = BuzzSecondary, modifier = Modifier.padding(8.dp))
+                    Text(stringResource(R.string.msg_partner_and_rider_accounts_are_created_at_registrati), fontSize = 12.5.sp, color = BuzzSecondary, modifier = Modifier.padding(8.dp))
                 }
                 if (showTerms) {
-                    Text("Prices include charges shown at checkout. bKash/Nagad payments are confirmed by TrxID verification before preparation; COD is collected on delivery.", fontSize = 12.5.sp, color = BuzzSecondary, modifier = Modifier.padding(8.dp))
+                    AccountPolicies()
+
+                    Text(stringResource(R.string.msg_prices_include_charges_shown_at_checkout_bkash_nagad), fontSize = 12.5.sp, color = BuzzSecondary, modifier = Modifier.padding(8.dp))
                 }
             }
         }
@@ -425,16 +443,16 @@ internal fun AccountContent(
                                 modifier = Modifier.clip(Buzz.pill).background(Color(0xFFDCFCE7))
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             ) {
-                                Text("Verified ✓", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Buzz.success)
+                                Text(stringResource(R.string.msg_verified), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Buzz.success)
                             }
                         }
                     }
                     Spacer(Modifier.height(4.dp))
                     if (me?.emailVerified == true) {
-                        Text("Your email is verified. Thanks!", fontSize = 13.sp, color = BuzzSecondary)
+                        Text(stringResource(R.string.msg_your_email_is_verified_thanks), fontSize = 13.sp, color = BuzzSecondary)
                     } else if (!verifySent) {
                         Text(
-                            "Optional — your account works without it. Verify to enable password resets by email code.",
+                            stringResource(R.string.msg_optional_your_account_works_without_it_verify_to_ena),
                             fontSize = 13.sp,
                             color = BuzzSecondary,
                         )
@@ -453,7 +471,7 @@ internal fun AccountContent(
                                     } catch (e: ApiException) {
                                         localError = friendlyError(e.code)
                                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                                        localError = e.message ?: "Couldn't send verification code"
+                                        localError = e.message ?: tr(R.string.msg_couldn_t_send_verification_code, "Couldn't send verification code")
                                     } finally {
                                         verifyBusy = false
                                     }
@@ -471,13 +489,13 @@ internal fun AccountContent(
                             }
                         }
                     } else {
-                        Text("Enter the 6-digit code sent to your email.", fontSize = 13.sp, color = BuzzSecondary)
-                        verifyDevCode?.let { Text("Dev mode code: $it", fontSize = 13.sp) }
+                        Text(stringResource(R.string.msg_enter_the_6_digit_code_sent_to_your_email), fontSize = 13.sp, color = BuzzSecondary)
+                        verifyDevCode?.let { Text(stringResource(R.string.msg_dev_mode_code_1, it), fontSize = 13.sp) }
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(
                             value = verifyCode,
-                            onValueChange = { verifyCode = it.filter(Char::isDigit).take(6) },
-                            label = { Text("Verification code") },
+                            onValueChange = { verifyCode = it.asciiDigits().filter(Char::isDigit).take(6) },
+                            label = { Text(stringResource(R.string.msg_verification_code)) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
@@ -502,7 +520,7 @@ internal fun AccountContent(
                                     } catch (e: ApiException) {
                                         localError = friendlyError(e.code)
                                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                                        localError = e.message ?: "Couldn't verify email"
+                                        localError = e.message ?: tr(R.string.msg_couldn_t_verify_email, "Couldn't verify email")
                                     } finally {
                                         verifyBusy = false
                                     }
@@ -523,9 +541,9 @@ internal fun AccountContent(
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Maroon),
                 shape = Buzz.pill,
                 modifier = Modifier.fillMaxWidth().height(52.dp).border(1.5.dp, Maroon, Buzz.pill),
-            ) { Text("↪ Logout", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+            ) { Text(stringResource(R.string.msg_logout), fontWeight = FontWeight.Bold, fontSize = 15.sp) }
             Spacer(Modifier.height(8.dp))
-            Text("FoodBuzz • Version ${com.foodbuzz.BuildConfig.VERSION_NAME}", fontSize = 11.5.sp, color = Color(0xFF9A909D), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(stringResource(R.string.msg_foodbuzz_version_1, com.foodbuzz.BuildConfig.VERSION_NAME), fontSize = 11.5.sp, color = Color(0xFF9A909D), modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
@@ -627,7 +645,7 @@ private fun VoucherRow(code: String, detail: String, onCopy: (String) -> Unit) {
         }
         Spacer(Modifier.width(10.dp))
         Text(detail, fontSize = 13.sp, color = BuzzSecondary, modifier = Modifier.weight(1f))
-        Text("Copy", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon, modifier = Modifier.clickable { onCopy(code) })
+        Text(stringResource(R.string.msg_copy), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Maroon, modifier = Modifier.clickable { onCopy(code) })
     }
 }
 
@@ -653,11 +671,11 @@ fun AddressesScreen(onBack: () -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             deviceLastLocation(context)?.let { (lat, lng) ->
-                latText = "%.6f".format(lat)
-                lngText = "%.6f".format(lng)
+                latText = "%.6f".format(java.util.Locale.ROOT, lat)
+                lngText = "%.6f".format(java.util.Locale.ROOT, lng)
             }
         } else {
-            error = "Location permission denied — enter coordinates manually."
+            error = tr(R.string.msg_location_permission_denied_enter_coordinates_manuall, "Location permission denied — enter coordinates manually.")
         }
     }
 
@@ -724,14 +742,14 @@ fun AddressesScreen(onBack: () -> Unit) {
                 ) {
                     Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            "Couldn't load your saved addresses",
+                            stringResource(R.string.msg_couldn_t_load_your_saved_addresses),
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 16.sp,
                             color = BuzzInk,
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            error ?: "Couldn't reach the server — check your connection and try again.",
+                            error ?: tr(R.string.msg_couldn_t_reach_the_server_check_your_connection_and, "Couldn't reach the server — check your connection and try again."),
                             color = BuzzSecondary,
                             fontSize = 13.sp,
                         )
@@ -755,7 +773,7 @@ fun AddressesScreen(onBack: () -> Unit) {
         if (loading) {
             item { Box(modifier = Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { BrandLoader() } }
         } else if (!loadFailed && addresses.isEmpty()) {
-            item { Text("No saved addresses yet. Add your home or office below.", color = BuzzSecondary) }
+            item { Text(stringResource(R.string.msg_no_saved_addresses_yet_add_your_home_or_office_below), color = BuzzSecondary) }
         }
         items(addresses, key = { it.id }) { address ->
             Card(
@@ -792,7 +810,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                                     modifier = Modifier.clip(Buzz.pill).background(Color(0xFFDCFCE7))
                                         .padding(horizontal = 9.dp, vertical = 4.dp),
                                 ) {
-                                    Text("✓ Default", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                                    Text(stringResource(R.string.msg_default), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
                                 }
                             }
                         }
@@ -825,7 +843,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         ) {
                             if (!address.isDefault) {
                                 DropdownMenuItem(
-                                    text = { Text("Set as default") },
+                                    text = { Text(stringResource(R.string.msg_set_as_default)) },
                                     onClick = {
                                         menuForId = null
                                         setDefaultAddress(address)
@@ -876,7 +894,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                             }
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text("Add a new address", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                        Text(stringResource(R.string.msg_add_a_new_address), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
                     }
                     Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
@@ -903,7 +921,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         OutlinedTextField(
                             value = latText,
                             onValueChange = { latText = it },
-                            placeholder = { Text("Latitude", color = Color(0xFF9A909D)) },
+                            placeholder = { Text(stringResource(R.string.msg_latitude), color = Color(0xFF9A909D)) },
                             leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -912,7 +930,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                         OutlinedTextField(
                             value = lngText,
                             onValueChange = { lngText = it },
-                            placeholder = { Text("Longitude", color = Color(0xFF9A909D)) },
+                            placeholder = { Text(stringResource(R.string.msg_longitude), color = Color(0xFF9A909D)) },
                             leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Target, tint = Maroon, size = 18.dp) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -928,9 +946,9 @@ fun AddressesScreen(onBack: () -> Unit) {
                             .clickable {
                                 if (hasLocationPermission(context)) {
                                     deviceLastLocation(context)?.let { (lat, lng) ->
-                                        latText = "%.6f".format(lat)
-                                        lngText = "%.6f".format(lng)
-                                    } ?: run { error = "Couldn't get your location. Turn on GPS or enter coordinates." }
+                                        latText = "%.6f".format(java.util.Locale.ROOT, lat)
+                                        lngText = "%.6f".format(java.util.Locale.ROOT, lng)
+                                    } ?: run { error = tr(R.string.msg_couldn_t_get_your_location_turn_on_gps_or_enter_coor, "Couldn't get your location. Turn on GPS or enter coordinates.") }
                                 } else {
                                     permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                                 }
@@ -950,12 +968,12 @@ fun AddressesScreen(onBack: () -> Unit) {
                         shape = Buzz.pill,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         onClick = {
-                            val lat = latText.trim().toDoubleOrNull()
-                            val lng = lngText.trim().toDoubleOrNull()
+                            val lat = latText.asciiDigits().trim().toDoubleOrNull()
+                            val lng = lngText.asciiDigits().trim().toDoubleOrNull()
                             val coordsInvalid = (latText.isNotBlank() != lngText.isNotBlank()) ||
                                 (latText.isNotBlank() && (lat == null || lng == null || lat !in -90.0..90.0 || lng !in -180.0..180.0))
                             if (coordsInvalid) {
-                                error = "Enter both latitude and longitude correctly, or use your current location."
+                                error = tr(R.string.msg_enter_both_latitude_and_longitude_correctly_or_use_y, "Enter both latitude and longitude correctly, or use your current location.")
                                 saveSuccess = null
                             } else {
                                 busy = true
@@ -974,7 +992,7 @@ fun AddressesScreen(onBack: () -> Unit) {
                                         area = ""
                                         latText = ""
                                         lngText = ""
-                                        saveSuccess = "Address saved"
+                                        saveSuccess = tr(R.string.msg_address_saved, "Address saved")
                                         reload()
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
@@ -994,9 +1012,9 @@ fun AddressesScreen(onBack: () -> Unit) {
                                 strokeWidth = 2.5.dp,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text("Saving…", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
+                            Text(stringResource(R.string.msg_saving), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
                         } else {
-                            Text("+ Add address", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
+                            Text(stringResource(R.string.msg_add_address), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
                         }
                     }
                     saveSuccess?.let { msg ->

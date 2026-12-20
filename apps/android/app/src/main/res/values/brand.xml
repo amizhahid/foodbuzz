@@ -261,4 +261,9 @@
     <string name="rider_assigned">Rider assigned</string>
     <string name="pay_mobile">Send money to %1$s, then enter the TrxID</string>
     <string name="pay_mobile_fallback">Pay with %1$s, then enter the TrxID</string>
+    <string name="chat_customer">Customer</string>
+    <string name="chat_rider">Rider</string>
+    <string name="chat_store">Shop</string>
+    <string name="chat_participant">Participant</string>
+    <string name="chat_you">%1$s · You</string>
 </resources>

@@ -287,6 +287,22 @@ export function isPromoCurrentlyValid(promo: PromoRow, now = Date.now()): boolea
   return true;
 }
 
+// Filter before limiting, so expired campaigns cannot crowd out valid offers.
+// The cart still checks order totals and redemption limits at redemption time.
+export async function eligibleCoupons(db: D1Database, restaurantId: string | null, userId: string | null) {
+  const now = Date.now();
+  const rows = await db.prepare(`SELECT p.* FROM promos p
+    WHERE p.restaurant_id IS ? AND p.is_active = 1
+      AND (p.starts_at IS NULL OR p.starts_at <= ?)
+      AND (p.ends_at IS NULL OR p.ends_at >= ?)
+      AND (p.usage_limit IS NULL OR p.used_count < p.usage_limit)
+      AND (p.max_per_customer IS NULL OR ? IS NULL OR p.max_per_customer >
+        (SELECT COUNT(*) FROM promo_redemptions r WHERE r.promo_id=p.id AND r.user_id=?))
+    ORDER BY p.created_at DESC,p.id DESC LIMIT 20`)
+    .bind(restaurantId,now,now,userId,userId).all<PromoRow & {description: string | null}>();
+  return rows.results ?? [];
+}
+
 const app = new Hono<{ Bindings: Env }>();
 
 app.get("/", async (c) => {

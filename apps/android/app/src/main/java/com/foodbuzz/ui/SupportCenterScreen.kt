@@ -35,7 +35,7 @@ fun SupportCenterScreen(
     var tickets by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var selected by remember { mutableStateOf<JSONObject?>(null) }
     var category by remember { mutableStateOf("other") }
-    var subject by remember { mutableStateOf(if (initialOrderId == null) "" else "Help with my order") }
+    var subject by remember { mutableStateOf(if (initialOrderId == null) "" else tr(R.string.msg_help_with_my_order, "Help with my order")) }
     var description by remember { mutableStateOf("") }
     var refund by remember { mutableStateOf(false) }
     var refundAmount by remember { mutableStateOf("") }
@@ -70,10 +70,10 @@ fun SupportCenterScreen(
                         Text(stringResource(R.string.new_ticket), fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         var expanded by remember { mutableStateOf(false) }
                         Box {
-                            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) { Text(category.replace('_',' ').replaceFirstChar { it.uppercase() }) }
+                            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) { Text(category.pretty()) }
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                 listOf("refund","not_delivered","missing_items","wrong_items","damaged_food","payment","restaurant","rider","other").forEach { value ->
-                                    DropdownMenuItem(text = { Text(value.replace('_',' ').replaceFirstChar { it.uppercase() }) }, onClick = { category = value; expanded = false })
+                                    DropdownMenuItem(text = { Text(value.pretty()) }, onClick = { category = value; expanded = false })
                                 }
                             }
                         }
@@ -83,19 +83,19 @@ fun SupportCenterScreen(
                             Checkbox(checked = refund, onCheckedChange = { refund = it })
                             Text(stringResource(R.string.refund))
                         }
-                        if (refund) OutlinedTextField(value = refundAmount, onValueChange = { refundAmount = it.filter { ch -> ch.isDigit() || ch == '.' }.take(9) }, label = { Text(stringResource(R.string.refund_amount)) }, modifier = Modifier.fillMaxWidth())
+                        if (refund) OutlinedTextField(value = refundAmount, onValueChange = { refundAmount = it.asciiDigits().filter { ch -> ch.isDigit() || ch == '.' }.take(9) }, label = { Text(stringResource(R.string.refund_amount)) }, modifier = Modifier.fillMaxWidth())
                         Button(enabled = !busy && subject.trim().length >= 3 && description.trim().length >= 5 && (!refund || poisha != null), onClick = {
                             busy = true; error = null; notice = null
                             scope.launch {
                                 try {
                                     ApiClient.createSupportTicket(category, subject.trim(), description.trim(), initialOrderId, poisha, key)
                                     subject = ""; description = ""; refund = false; refundAmount = ""
-                                    notice = "Your request has been submitted."; loadTickets()
-                                } catch (e: Exception) { error = e.message ?: "Couldn't submit request" }
+                                    notice = tr(R.string.msg_your_request_has_been_submitted, "Your request has been submitted."); loadTickets()
+                                } catch (e: Exception) { error = e.message ?: tr(R.string.msg_couldn_t_submit_request, "Couldn't submit request") }
                                 finally { busy = false }
                             }
                         }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Maroon)) {
-                            Text(if (busy) "Submitting…" else stringResource(R.string.submit_ticket), color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(if (busy) tr(R.string.msg_submitting, "Submitting…") else stringResource(R.string.submit_ticket), color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -107,8 +107,8 @@ fun SupportCenterScreen(
                     Column(Modifier.padding(14.dp)) {
                         Text(ticket.optString("ticket_code"), color = Maroon, fontWeight = FontWeight.Bold)
                         Text(ticket.optString("subject"), fontWeight = FontWeight.SemiBold)
-                        BuzzBadge(ticket.optString("status").replace('_',' '), ticket.optString("status"))
-                        if (ticket.optString("refund_status") != "not_requested") Text("Refund: " + ticket.optString("refund_status").replace('_',' '), color = BuzzSecondary, fontSize = 13.sp)
+                        BuzzBadge(ticket.optString("status").pretty(), ticket.optString("status"))
+                        if (ticket.optString("refund_status") != "not_requested") Text(stringResource(R.string.msg_refund) + ticket.optString("refund_status").pretty(), color = BuzzSecondary, fontSize = 13.sp)
                     }
                 }
             }

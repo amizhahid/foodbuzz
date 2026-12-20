@@ -1025,8 +1025,8 @@ object ApiClient {
     // after a newer mutation has completed.
     private val cartRequestMutex = Mutex()
 
-    var accessToken: String? = null
-    var refreshToken: String? = null
+    private val sessions = SessionGate()
+    val accessToken: String? get() = sessions.current.session?.accessToken
     /** Set by the UI layer to persist rotated tokens. */
     var onTokensRefreshed: ((Session) -> Unit)? = null
 
@@ -1128,11 +1128,11 @@ object ApiClient {
     }
 
     private fun buildRequest(
-        path: String, method: String, body: JSONObject?, auth: Boolean,
+        path: String, method: String, body: JSONObject?, token: String?,
         extraHeaders: Map<String, String> = emptyMap(),
     ): Request {
         val builder = Request.Builder().url(url(path))
-        if (auth) accessToken?.let { builder.header("Authorization", "Bearer $it") }
+        token?.let { builder.header("Authorization", "Bearer $it") }
         extraHeaders.forEach { (name, value) -> builder.header(name, value) }
         when {
             body != null -> builder.method(method, body.toString().toRequestBody(jsonMedia))
@@ -1142,12 +1142,12 @@ object ApiClient {
         return builder.build()
     }
 
-    // ── GET response cache (in-memory, token-keyed, TTL-bounded) ──
+    // ── GET response cache (in-memory, session-keyed, TTL-bounded) ──
     // Complements in-flight dedupe below: returning to a screen within the
     // TTL re-renders instantly from cache while existing refresh loops fetch
     // fresh data in the background. NEVER cached: cart, orders (all list/
     // detail/tracking paths), payment claims — operational data must always
-    // be live. Keys include the access-token hash, so entries can never be
+    // be live. Keys include the session generation, so entries can never be
     // shared across accounts/roles; any successful non-GET mutation (except
     // the internal auth refresh) clears the whole cache, as does logout.
     private data class CacheEntry(val body: String, val status: Int, val etag: String?, val expiresAtMs: Long)
@@ -1156,6 +1156,7 @@ object ApiClient {
 
     private fun cacheTtlMs(path: String): Long {
         val clean = path.substringBefore("?")
+        if (clean.endsWith("/coupons")) return 0
         if (clean == "/v1/admin/funding" || clean.startsWith("/v1/admin/operations/") || clean == "/v1/admin/order-routing") return 0
         // Always-live operational data: never cache.
         if (clean.contains("/orders") || clean.startsWith("/v1/cart") || clean.contains("payment-claims") || clean.contains("tracking")) return 0
@@ -1173,8 +1174,8 @@ object ApiClient {
         }
     }
 
-    private fun cacheKey(path: String, auth: Boolean): String =
-        path + "|" + if (auth) (accessToken?.hashCode() ?: 0).toString() else "-"
+    private fun cacheKey(path: String, owner: SessionGate.Snapshot?): String =
+        path + "|" + (owner?.generation?.toString() ?: "-")
 
     fun clearResponseCache() {
         responseCache.clear()
@@ -1182,7 +1183,7 @@ object ApiClient {
 
     // In-flight GET deduplication (no response caching): concurrent identical
     // GETs (e.g. rapid workspace switching re-entering a dashboard) share one
-    // network call. Keys include the access-token hash, so data can never be
+    // network call. Keys include the session generation, so data can never be
     // shared across accounts/roles; entries are removed on completion, so
     // nothing is ever served stale.
     private val inFlightLock = Any()
@@ -1196,14 +1197,15 @@ object ApiClient {
         auth: Boolean = false,
         extraHeaders: Map<String, String> = emptyMap(),
     ): JSONObject {
+        val owner = if (auth) sessions.current else null
         if (method != "GET") {
-            val result = requestInternal(path, method, body, auth, extraHeaders)
+            val result = requestInternal(path, method, body, owner, extraHeaders)
             if (path != "/v1/auth/refresh") responseCache.clear()
             return result
         }
-        val key = path + "|" + if (auth) (accessToken?.hashCode() ?: 0).toString() else "-"
+        val key = cacheKey(path, owner)
         val deferred: Deferred<JSONObject> = synchronized(inFlightLock) {
-            inFlight[key] ?: dedupeScope.async { requestInternal(path, method, body, auth, extraHeaders) }
+            inFlight[key] ?: dedupeScope.async { requestInternal(path, method, body, owner, extraHeaders) }
                 .also { inFlight[key] = it }
         }
         try {
@@ -1219,11 +1221,11 @@ object ApiClient {
         path: String,
         method: String = "GET",
         body: JSONObject? = null,
-        auth: Boolean = false,
+        owner: SessionGate.Snapshot?,
         extraHeaders: Map<String, String> = emptyMap(),
     ): JSONObject {
         val ttl = if (method == "GET") cacheTtlMs(path) else 0L
-        val key = if (ttl > 0) cacheKey(path, auth) else null
+        val key = if (ttl > 0) cacheKey(path, owner) else null
         if (key != null) {
             val hit = responseCache[key]
             if (hit != null && System.currentTimeMillis() < hit.expiresAtMs) {
@@ -1251,13 +1253,9 @@ object ApiClient {
             }
         }
         val raw = withContext(Dispatchers.IO) {
-            var r = executeWithRetry { buildRequest(path, method, body, auth, extraHeaders) }
-            if (auth && r.status == 401 && !refreshToken.isNullOrBlank() && path != "/v1/auth/refresh") {
-                if (tryRefresh()) {
-                    r = executeWithRetry { buildRequest(path, method, body, auth, extraHeaders) }
-                }
+            withSessionRetry(owner) { token ->
+                executeWithRetry { buildRequest(path, method, body, token, extraHeaders) }
             }
-            r
         }
         if (key != null && raw.status == 200) {
             if (responseCache.size > 256) responseCache.clear()
@@ -1266,28 +1264,36 @@ object ApiClient {
         return parse(raw)
     }
 
-    private suspend fun tryRefresh(): Boolean {
-        val token = refreshToken ?: return false
-        val body = JSONObject().put("refreshToken", token)
+    private suspend fun withSessionRetry(
+        owner: SessionGate.Snapshot?, send: suspend (String?) -> Raw,
+    ): Raw {
+        if (owner == null) return send(null)
+        if (sessions.current.generation != owner.generation) throw ApiException("unauthorized")
+        var result = send(owner.session?.accessToken)
+        if (result.status == 401) {
+            val rotated = sessions.recover(owner, ::refreshSession) { onTokensRefreshed?.invoke(it) }
+            if (rotated != null) result = send(rotated.session?.accessToken)
+        }
+        if (sessions.current.generation != owner.generation) throw ApiException("unauthorized")
+        return result
+    }
+
+    private suspend fun refreshSession(previous: Session): Session? {
+        val body = JSONObject().put("refreshToken", previous.refreshToken)
         val req = Request.Builder()
             .url(url("/v1/auth/refresh"))
             .post(body.toString().toRequestBody(jsonMedia))
             .build()
-        val raw = runCatching { execute(req) }.getOrNull() ?: return false
-        if (raw.status !in 200..299) return false
-        val json = runCatching { JSONObject(raw.body) }.getOrNull() ?: return false
-        accessToken = json.optString("accessToken").ifBlank { null }
-        refreshToken = json.optString("refreshToken").ifBlank { refreshToken }
+        val raw = try { execute(req) } catch (_: IOException) { return null }
+        if (raw.status !in 200..299) return null
+        val json = runCatching { JSONObject(raw.body) }.getOrNull() ?: return null
         val user = json.optJSONObject("user")
-        onTokensRefreshed?.invoke(
-            Session(
-                accessToken = accessToken.orEmpty(),
-                refreshToken = refreshToken.orEmpty(),
-                email = user?.optString("email").orEmpty(),
-                role = user?.optString("role").orEmpty(),
-            ),
+        return Session(
+            accessToken = json.optStr("accessToken") ?: return null,
+            refreshToken = json.optStr("refreshToken") ?: return null,
+            email = user?.optStr("email") ?: previous.email,
+            role = user?.optStr("role") ?: previous.role,
         )
-        return !accessToken.isNullOrBlank()
     }
 
     // In-memory history belongs only to this signed-in session.
@@ -1296,8 +1302,8 @@ object ApiClient {
 
     fun applySession(session: Session) {
         chatHistory = mutableMapOf()
-        accessToken = session.accessToken
-        refreshToken = session.refreshToken
+        sessions.replace(session)
+        responseCache.clear()
     }
 
     /**
@@ -1315,15 +1321,16 @@ object ApiClient {
         }
     }
 
-    suspend fun logout() {
+    suspend fun logout(deviceToken: String?, onSignedOut: () -> Unit) {
         chatHistory = mutableMapOf()
-        val token = refreshToken
-        accessToken = null
-        refreshToken = null
+        val token = sessions.replace(null)?.refreshToken
         responseCache.clear()
+        // Clear the persisted login and leave the authenticated UI even when offline.
+        onSignedOut()
         if (!token.isNullOrBlank()) {
             runCatching {
-                request("/v1/auth/logout", "POST", JSONObject().put("refreshToken", token))
+                request("/v1/auth/logout", "POST",
+                    JSONObject().put("refreshToken", token).put("deviceToken", deviceToken))
             }
         }
     }
@@ -2176,18 +2183,8 @@ object ApiClient {
         if (scheduledAt != null) body.put("scheduledAt", scheduledAt)
         if (!membershipVoucherCode.isNullOrBlank()) body.put("membershipVoucherCode", membershipVoucherCode.trim())
 
-        fun build(): Request {
-            val b = Request.Builder()
-                .url(url("/v1/orders"))
-                .header("Authorization", "Bearer ${accessToken.orEmpty()}")
-                .header("Idempotency-Key", idempotencyKey)
-                .post(body.toString().toRequestBody(jsonMedia))
-            return b.build()
-        }
-
-        var raw = execute(build())
-        if (raw.status == 401 && tryRefresh()) raw = execute(build())
-        val json = parse(raw)
+        val json = request("/v1/orders", "POST", body, auth = true,
+            extraHeaders = mapOf("Idempotency-Key" to idempotencyKey))
         parseOrder(json.optJSONObject("order") ?: JSONObject())
     }
 
@@ -2271,15 +2268,21 @@ object ApiClient {
         ReorderResult(added, skipped, json.optJSONObject("cart")?.let { parseCart(it) }, json.optBoolean("replayed"))
     }
 
-    suspend fun funding(admin: Boolean = false) =
-        request(if (admin) "/v1/admin/funding" else "/v1/wallet/funding", auth = true)
+    suspend fun notices() = request("/v1/notices", auth = true).getJSONArray("notices")
+
+    suspend fun readNotice(id: String) =
+        request("/v1/notices/${android.net.Uri.encode(id)}/read", "POST", JSONObject(), auth = true)
+
+    suspend fun funding(admin: Boolean = false, offset: Int = 0) =
+        request(if (admin) "/v1/admin/funding" else "/v1/wallet/funding?offset=$offset", auth = true)
 
     suspend fun requestFunds(method: String, amount: Int, sender: String, trx: String, key: String) =
         request("/v1/wallet/funding", "POST", JSONObject().put("method", method).put("amountPoisha", amount)
             .put("sender", sender).put("trxId", trx).put("idempotencyKey", key), auth = true)
 
-    suspend fun reviewFunds(id: String, status: String, receipt: String) =
-        request("/v1/admin/funding/$id/review", "POST", JSONObject().put("status", status).put("receipt", receipt), auth = true)
+    suspend fun reviewFunds(id: String, status: String, receipt: String, reason: String) =
+        request("/v1/admin/funding/$id/review", "POST", JSONObject().put("status", status)
+            .put("receipt", receipt).put("reason", reason.trim()), auth = true)
 
     suspend fun saveDeliveryRate(version: Int, points: Int) =
         request("/v1/admin/funding/rate", "POST", JSONObject().put("version", version).put("pointsPer100", points), auth = true)
@@ -2388,12 +2391,13 @@ object ApiClient {
     }
 
     suspend fun sendChatMessage(
-        targetId: String,
+        targetId: String, workspace: String,
         body: String,
         clientMessageId: String? = null,
         vendorOrderId: String? = null,
     ): ChatMessage {
         val payload = JSONObject().put("body", body)
+        payload.put("workspace", workspace)
         if (clientMessageId != null) payload.put("clientMessageId", clientMessageId)
         if (!vendorOrderId.isNullOrBlank()) payload.put("vendorOrderId", vendorOrderId)
         val json = request(
@@ -2447,8 +2451,8 @@ object ApiClient {
         )
     }
 
-    suspend fun fetchLoyaltyMe(): LoyaltyMe {
-        val json = request("/v1/loyalty/me", auth = true)
+    suspend fun fetchLoyaltyMe(offset: Int = 0): LoyaltyMe {
+        val json = request("/v1/loyalty/me?offset=$offset", auth = true)
         val plansJson = json.optJSONArray("plans") ?: JSONArray()
         // The server returns the last 20 ledger rows as "history"; parse them
         // so the rewards screen can show real earn/redeem activity (Test 23).
@@ -2922,17 +2926,15 @@ object ApiClient {
 
     /** THE shared multipart image upload used by menu photos, branding and avatars. */
     suspend fun uploadImageMultipart(path: String, bytes: ByteArray, mime: String): JSONObject = withContext(Dispatchers.IO) {
-        fun build(): Request {
+        val raw = withSessionRetry(sessions.current) { token ->
             val part = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("image", "food.jpg", bytes.toRequestBody(mime.toMediaType()))
                 .build()
             val b = Request.Builder().url(url(path)).post(part)
-            accessToken?.let { b.header("Authorization", "Bearer $it") }
-            return b.build()
+            token?.let { b.header("Authorization", "Bearer $it") }
+            execute(b.build())
         }
-        var raw = execute(build())
-        if (raw.status == 401 && tryRefresh()) raw = execute(build())
         parse(raw)
     }
 
@@ -3068,7 +3070,7 @@ object ApiClient {
     }
 
     suspend fun fetchRestaurantCoupons(restaurantId: String): List<HomeCoupon> {
-        val items = request("/v1/restaurants/$restaurantId/coupons").optJSONArray("items") ?: JSONArray()
+        val items = request("/v1/restaurants/$restaurantId/coupons", auth = true).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i ->
             val c = items.optJSONObject(i) ?: JSONObject()
             HomeCoupon(
