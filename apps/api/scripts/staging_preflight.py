@@ -19,7 +19,6 @@ CLIENT = {"User-Agent": "FoodBuzz-Staging-Verification/1.0", "Accept": "applicat
 # https://developers.cloudflare.com/d1/platform/limits/
 D1_COMPOUND_SELECT_LIMIT = 5
 REVIEWED = [
-    "0040_wallet_notices.sql",
     "0041_delivery_otp.sql",
 ]
 
@@ -46,7 +45,8 @@ def staging_config():
             and [f.name for f in files[33:38]] == ["0034_customer_support.sql", "0035_smart_order_routing.sql",
                                                      "0036_atomic_cart_item_identity.sql", "0037_menu_item_favourites.sql", "0038_admin_operations.sql"]
             and files[38].name == "0039_wallet_funding.sql"
-            and [f.name for f in files[39:]] == REVIEWED, "Unreviewed migration chain")
+            and files[39].name == "0040_wallet_notices.sql"
+            and [f.name for f in files[40:]] == REVIEWED, "Unreviewed migration chain")
     require(hashlib.sha256(files[32].read_bytes()).hexdigest() ==
             "74d01564ab8cd6f4fc0592712ec13bf8ab8e5314311a0932e568ae1073864a78",
             "Applied 0033 changed")
