@@ -1,3 +1,4 @@
+import { fundingAdmin } from "./funding";
 import { Hono, type Context } from "hono";
 import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
@@ -46,6 +47,7 @@ async function requireAdmin(c: Ctx): Promise<{ user: UserRow | null; status: 200
 }
 
 const app = new Hono<{ Bindings: Env }>();
+app.route("/funding", fundingAdmin);
 app.route("/operations", operations);
 app.get("/order-routing", async (c) => {
   const { status } = await requireAdmin(c);
