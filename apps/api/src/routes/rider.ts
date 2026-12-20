@@ -9,6 +9,7 @@ import { getOrderLocation, putOrderLocation } from "../lib/tracking";
 import { isValidLatLng } from "../lib/validate";
 import { loadParentOrder, recomputeParentStatus, serializeOrder, serializeParentAsOrder, serializeParentBundle, serializeOrders, type ParentOrderRow } from "./orders";
 import { pushInBackground, sendPushToUser } from "../lib/push";
+import { deliveryOtpFailure, verifyDeliveryOtp } from "../lib/deliveryOtp";
 import {
   deliveredEventKeyForOrder,
   activeSubscriptionId,
@@ -336,6 +337,10 @@ app.post("/orders/:id/transition", async (c) => {
       if (parentRow.status !== "on_the_way") {
         return c.json({ error: "invalid_status_transition", from: parentRow.status, to: "delivered" }, 409);
       }
+      const parentOtpFail = deliveryOtpFailure(
+        await verifyDeliveryOtp(c.env.DB, "parent_orders", parentRow.id, pBody.deliveryOtp ?? pBody.otp),
+      );
+      if (parentOtpFail) return c.json(parentOtpFail.body, parentOtpFail.status);
       // Persist the delivery-time points snapshot with the delivered claim.
       // A later cron repair must not re-read a subscription after it expires.
       const earnedPointsP = await loyaltyPointsForDelivery(c.env.DB, {
@@ -471,6 +476,13 @@ app.post("/orders/:id/transition", async (c) => {
   }
   if (!riderPrepFromPlaced && !canTransition(fromStatus, toStatus)) {
     return c.json({ error: "invalid_status_transition", from: fromStatus, to: toStatus }, 409);
+  }
+  if (action === "deliver") {
+    const bodyRecord = body as Record<string, unknown>;
+    const otpFail = deliveryOtpFailure(
+      await verifyDeliveryOtp(c.env.DB, "orders", orderId, bodyRecord.deliveryOtp ?? bodyRecord.otp),
+    );
+    if (otpFail) return c.json(otpFail.body, otpFail.status);
   }
 
   const now = Date.now();

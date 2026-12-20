@@ -651,6 +651,7 @@ fun RiderParentDetailScreen(
     var bundle by remember { mutableStateOf<ParentBundle?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busyAction by remember { mutableStateOf<String?>(null) }
+    var showDeliverOtpDialog by remember { mutableStateOf(false) }
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
     var pendingDepart by remember { mutableStateOf(false) }
     var showLocationOffDialog by remember { mutableStateOf(false) }
@@ -794,6 +795,22 @@ fun RiderParentDetailScreen(
         return
     }
 
+    fun doDeliver(otp: String?) {
+        if (busyAction != null) return
+        busyAction = "deliver"
+        scope.launch {
+            try {
+                val updated = ApiClient.riderTransition(parentId, "deliver", otp)
+                syncGate.noteLocalUpdate()
+                bundle = bundle?.let { applyParentOrderToBundle(it, updated) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+            } finally {
+                busyAction = null
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         RiderParentDetailContent(
             bundle = current,
@@ -835,19 +852,10 @@ fun RiderParentDetailScreen(
             },
             onDepart = { attemptDepart() },
             onDeliver = {
-                if (busyAction == null) {
-                    busyAction = "deliver"
-                    scope.launch {
-                        try {
-                            val updated = ApiClient.riderTransition(parentId, "deliver")
-                            syncGate.noteLocalUpdate()
-                            bundle = bundle?.let { applyParentOrderToBundle(it, updated) }
-                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                            error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
-                        } finally {
-                            busyAction = null
-                        }
-                    }
+                if (bundle?.order?.deliveryOtpRequired == true) {
+                    showDeliverOtpDialog = true
+                } else {
+                    doDeliver(null)
                 }
             },
             onNavigateStop = { sub ->
@@ -885,6 +893,15 @@ fun RiderParentDetailScreen(
             isActive = isActive,
         )
 
+        if (showDeliverOtpDialog) {
+            DeliveryOtpDialog(
+                onDismiss = { showDeliverOtpDialog = false },
+                onConfirm = { code ->
+                    showDeliverOtpDialog = false
+                    doDeliver(code)
+                },
+            )
+        }
         if (showLocationOffDialog) {
             AlertDialog(
                 onDismissRequest = { showLocationOffDialog = false; pendingDepart = false },

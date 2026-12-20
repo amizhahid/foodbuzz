@@ -147,6 +147,9 @@ fun Modifier.bringFocusedIntoView(): Modifier {
 }
 
 fun friendlyError(code: String): String = when (code) {
+    "invalid_delivery_otp" -> tr(R.string.msg_invalid_delivery_code, "Incorrect delivery code. Ask the customer to check the code shown in their order details.")
+    "delivery_otp_required" -> tr(R.string.msg_enter_the_delivery_code, "Enter the delivery code shown by the customer.")
+    "delivery_otp_locked" -> tr(R.string.msg_delivery_code_locked, "Too many incorrect attempts. This code is locked — please contact FoodBuzz support.")
     "cart_has_other_restaurant" -> tr(R.string.msg_your_cart_has_items_from_another_restaurant_start_a, "Your cart has items from another restaurant. Start a new cart to add this item.")
     "restaurant_closed" -> tr(R.string.msg_this_restaurant_is_closed_right_now, "This restaurant is closed right now.")
     "outside_delivery_zone" -> tr(R.string.msg_sorry_we_don_t_deliver_to_that_location_yet_try_a_pi, "Sorry, we don't deliver to that location yet. Try a pin inside the city zone.")

@@ -37,13 +37,21 @@ for n, f in enumerate(files, 1):
     if n == 39:
         assert verify(39) == REVIEWED
     if n == 40:
+        assert verify(40) == ["0041_delivery_otp.sql"]
         try:
             verify(39)
         except SystemExit as exc:
             assert "Pending schema already present" in str(exc)
         else:
             raise AssertionError("Accepted partial application")
-assert verify(40) == []
+    if n == 41:
+        try:
+            verify(40)
+        except SystemExit as exc:
+            assert "Pending schema already present" in str(exc)
+        else:
+            raise AssertionError("Accepted partial application")
+assert verify(41) == []
 db.execute("ALTER TABLE support_tickets RENAME COLUMN ticket_code TO other_code")
 try:
     verify(40)

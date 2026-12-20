@@ -183,6 +183,7 @@ fun RestaurantMobileScreen(
     var showHistory by remember { mutableStateOf(false) }
     var menuItems by remember { mutableStateOf<List<PartnerMenuItem>>(emptyList()) }
     var busyId by remember { mutableStateOf<String?>(null) }
+    var pendingDeliverOtpId by remember { mutableStateOf<String?>(null) }
     var riderInputs by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
     var trackingLinks by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var tab by remember { mutableStateOf(0) }
@@ -370,7 +371,20 @@ fun RestaurantMobileScreen(
         }
     }
 
-    fun transition(orderId: String, action: String, riderName: String? = null, riderPhone: String? = null) {
+    fun transition(
+        orderId: String,
+        action: String,
+        riderName: String? = null,
+        riderPhone: String? = null,
+        deliveryOtp: String? = null,
+    ) {
+        if (action == "delivered" && deliveryOtp == null) {
+            val target = (orders + groceryOrders).firstOrNull { it.id == orderId }
+            if (target?.deliveryOtpRequired == true) {
+                pendingDeliverOtpId = orderId
+                return
+            }
+        }
         busyId = orderId
         error = null
         val wasHistoryView = showHistory
@@ -382,6 +396,7 @@ fun RestaurantMobileScreen(
                     prepTimeMin = if (action == "accept") 25 else null,
                     riderName = riderName,
                     riderPhone = riderPhone,
+                    deliveryOtp = deliveryOtp,
                 )
                 if (restaurant?.businessType == "grocery") {
                     groceryOrdersGate.noteLocalUpdate()
@@ -886,6 +901,16 @@ fun RestaurantMobileScreen(
             showCouponForm -> showCouponForm = false
             else -> tab = 0
         }
+    }
+
+    pendingDeliverOtpId?.let { otpOrderId ->
+        DeliveryOtpDialog(
+            onDismiss = { pendingDeliverOtpId = null },
+            onConfirm = { code ->
+                pendingDeliverOtpId = null
+                transition(otpOrderId, "delivered", deliveryOtp = code)
+            },
+        )
     }
 
     // Pixabay picker (restaurant menu item photo): selection imports the

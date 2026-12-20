@@ -874,6 +874,9 @@ data class Order(
     val parentOrderId: String? = null,
     val distanceKm: Double? = null,
     val deliveryInstructions: String? = null,
+    /** Owning-customer-view only (order detail); never sent to riders/partners. */
+    val deliveryOtp: String? = null,
+    val deliveryOtpRequired: Boolean = false,
 )
 
 /** Loyalty/subscription catalogue + balance (Item 8). Points are server-derived; [redeemValuePoisha] is their wallet value. */
@@ -2149,6 +2152,8 @@ object ApiClient {
             parentOrderId = json.optStr("parentOrderId"),
             distanceKm = if (json.isNull("distanceKm")) null else json.optDouble("distanceKm"),
             deliveryInstructions = json.optStr("deliveryInstructions"),
+            deliveryOtp = json.optStr("deliveryOtp"),
+            deliveryOtpRequired = json.optBoolean("deliveryOtpRequired"),
             restaurantRiderName = json.optStr("restaurantRiderName"),
             restaurantRiderPhone = json.optStr("restaurantRiderPhone"),
             items = items,
@@ -2651,11 +2656,14 @@ object ApiClient {
     suspend fun fetchRiderOrder(id: String): Order =
         parseOrder(request("/v1/rider/orders/$id", auth = true).optJSONObject("order") ?: JSONObject())
 
-    suspend fun riderTransition(orderId: String, action: String): Order =
-        parseOrder(
-            request("/v1/rider/orders/$orderId/transition", "POST", JSONObject().put("action", action), auth = true)
+    suspend fun riderTransition(orderId: String, action: String, deliveryOtp: String? = null): Order {
+        val body = JSONObject().put("action", action)
+        if (!deliveryOtp.isNullOrBlank()) body.put("deliveryOtp", deliveryOtp)
+        return parseOrder(
+            request("/v1/rider/orders/$orderId/transition", "POST", body, auth = true)
                 .optJSONObject("order") ?: JSONObject(),
         )
+    }
 
     suspend fun postRiderLocation(lat: Double, lng: Double, orderId: String?, ts: Long? = null) {
         val body = JSONObject().put("lat", lat).put("lng", lng)
@@ -2776,12 +2784,14 @@ object ApiClient {
         reason: String? = null,
         riderName: String? = null,
         riderPhone: String? = null,
+        deliveryOtp: String? = null,
     ): Order {
         val body = JSONObject().put("action", action)
         if (prepTimeMin != null) body.put("prepTimeMin", prepTimeMin)
         if (reason != null) body.put("reason", reason)
         if (riderName != null) body.put("riderName", riderName)
         if (riderPhone != null) body.put("riderPhone", riderPhone)
+        if (!deliveryOtp.isNullOrBlank()) body.put("deliveryOtp", deliveryOtp)
         return parseOrder(
             request("/v1/partner/orders/$orderId/transition", "POST", body, auth = true)
                 .optJSONObject("order") ?: JSONObject(),

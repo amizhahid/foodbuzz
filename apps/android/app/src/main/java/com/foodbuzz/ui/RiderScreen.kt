@@ -904,6 +904,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
     // Pre-departure location gate state ("On the way" pending checks).
     var pendingGoOnTheWay by remember { mutableStateOf(false) }
     var showLocationOffDialog by remember { mutableStateOf(false) }
+    var showDeliverOtpDialog by remember { mutableStateOf(false) }
     var showPermDeniedDialog by remember { mutableStateOf(false) }
     var permPermanentlyDenied by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
@@ -966,8 +967,12 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
         }
     }
 
-    fun transition(action: String) {
+    fun transition(action: String, deliveryOtp: String? = null) {
         if (busy) return // repeated taps while a transition is in flight are ignored
+        if (action == "deliver" && deliveryOtp == null && order?.deliveryOtpRequired == true) {
+            showDeliverOtpDialog = true
+            return
+        }
         if (action == "on-the-way") {
             // Never depart (or start customer-visible tracking) until device
             // location services are ON and permission is granted. Cancelling
@@ -987,7 +992,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
         error = null
         scope.launch {
             try {
-                order = ApiClient.riderTransition(orderId, action)
+                order = ApiClient.riderTransition(orderId, action, deliveryOtp)
             } catch (e: ApiException) {
                 error = friendlyError(e.code)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -1535,6 +1540,16 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                     }
                 }
             }
+        }
+
+        if (showDeliverOtpDialog) {
+            DeliveryOtpDialog(
+                onDismiss = { showDeliverOtpDialog = false },
+                onConfirm = { code ->
+                    showDeliverOtpDialog = false
+                    transition("deliver", code)
+                },
+            )
         }
 
         // ── Pre-departure location dialogs (GPS off / permission denied) ──

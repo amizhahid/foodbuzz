@@ -6,7 +6,7 @@ import { canTransition, eventStatement } from "../lib/orderStatus";
 import { haversineKm } from "../lib/pricing";
 import { serializeOrder, serializeOrders, loadParentOrder, serializeParentAsOrder, recomputeParentStatus, recomputeParentTotals, restockOrderStock, singlePrepaidRefundStatements } from "./orders";
 import { cancelActiveOffer, createNextOffer, expireAndAdvance, getAssignmentView } from "../lib/assignment";
-import { randomId } from "../lib/crypto";
+import { generateOtpCode, randomId } from "../lib/crypto";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { serializeGlobalCategory, slugifyCategory } from "./categories";
 import { purgePublicCaches } from "../lib/cache";
@@ -585,6 +585,26 @@ app.post("/orders/:id/assign-rider", async (c) => {
 // Admin cancel (any non-terminal order) — refunds for paid orders stay manual (bKash send-back) in Phase 2.
 // Parent-aware: cancelling a parent cancels all active subs (+restock, claims
 // rejected, active offer cancelled); cancelling one sub recomputes the parent.
+app.post("/orders/:id/delivery-otp/reset", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const id = c.req.param("id");
+  const otp = generateOtpCode();
+  const now = Date.now();
+  const parent = await loadParentOrder(c.env.DB, id);
+  if (parent) {
+    await c.env.DB.prepare(
+      "UPDATE parent_orders SET delivery_otp = ?, delivery_otp_attempts = 0, updated_at = ? WHERE id = ?",
+    ).bind(otp, now, id).run();
+    return c.json({ deliveryOtp: otp });
+  }
+  const updated = await c.env.DB.prepare(
+    "UPDATE orders SET delivery_otp = ?, delivery_otp_attempts = 0, updated_at = ? WHERE id = ?",
+  ).bind(otp, now, id).run();
+  if ((updated.meta?.changes ?? 0) === 0) return c.json({ error: "order_not_found" }, 404);
+  return c.json({ deliveryOtp: otp });
+});
+
 app.post("/orders/:id/cancel", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
