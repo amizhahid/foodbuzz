@@ -1034,7 +1034,8 @@ private fun CustomerShell(
         )
         is CustomerScreen.Grocery -> com.foodbuzz.ui.GroceryScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
-            onOpenCart = { screen = CustomerScreen.Cart },
+            cartState = confirmedCart,
+            cartSync = cartSync,
             onOpenOrders = { screen = CustomerScreen.Orders },
             onOpenAccount = { screen = CustomerScreen.Account },
             onCartConfirmed = ::acceptCart,

@@ -1,8 +1,12 @@
 package com.foodbuzz.ui
 
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowManager
+import androidx.activity.ComponentDialog
 import androidx.compose.runtime.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -35,14 +39,33 @@ internal fun ConversationDialog(
     support: Boolean = false,
     closed: Boolean = false,
 ) {
-    // This window is independent of the activity Surface and its IME padding.
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        key(targetId, support) {
-            OrderChatScreen(targetId, orderCode, onDismiss, note, support, closed)
+    val context = LocalContext.current
+    val parent = rememberCompositionContext()
+    val owner = LocalLifecycleOwner.current
+    val dismiss by rememberUpdatedState(onDismiss)
+    val content by rememberUpdatedState<@Composable () -> Unit> {
+        // Pause polling when the host activity goes into the background.
+        CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+            key(targetId, support) {
+                OrderChatScreen(targetId, orderCode, dismiss, note, support, closed)
+            }
         }
+    }
+    // A floating Compose Dialog can measure taller than the visible display.
+    // Use a non-floating window so the Scaffold and its insets share real bounds.
+    DisposableEffect(context, parent) {
+        val dialog = ComponentDialog(context, android.R.style.Theme_Material_Light_NoActionBar)
+        val window = requireNotNull(dialog.window)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.setOnCancelListener { dismiss() }
+        dialog.setContentView(ComposeView(dialog.context).apply {
+            setParentCompositionContext(parent)
+            setContent { content() }
+        })
+        window.setLayout(MATCH_PARENT, MATCH_PARENT)
+        dialog.show()
+        onDispose { dialog.dismiss() }
     }
 }
 

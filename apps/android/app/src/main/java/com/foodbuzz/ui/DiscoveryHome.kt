@@ -90,6 +90,7 @@ fun DiscoverySectionBlock(
     cartState: com.foodbuzz.data.CartState? = null,
     onCartStateChange: (com.foodbuzz.data.CartState) -> Unit = {},
     cartSync: CartQuantitySync? = null,
+    grocery: Boolean = false,
 ) {
     val context = LocalContext.current
     val remoteTheme = com.foodbuzz.data.RemoteConfigRepository.current().theme
@@ -193,8 +194,25 @@ fun DiscoverySectionBlock(
         }
     }
 
+    @Composable
+    fun ProductCard(product: DiscoveryProduct) {
+        DiscoveryProductCard(
+            product = product,
+            cartQty = displayedQty(product),
+            onAdd = { onAddClicked(product) },
+            onIncrement = { stepProduct(product, 1) },
+            onDecrement = { stepProduct(product, -1) },
+            onClick = { onOpenRestaurant(summaryFor(product)) },
+            favoriteType = if (grocery) "grocery" else "food",
+        )
+    }
+
     Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            if (grocery) {
+                FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 19.dp)
+                Spacer(Modifier.width(6.dp))
+            }
             if (section.type != "collection") {
                 Text(
                     if (section.title == "Featured Products") stringResource(R.string.featured) else section.title,
@@ -211,7 +229,7 @@ fun DiscoverySectionBlock(
                 "fast_delivery" -> "fastest"
                 else -> "recommended"
             }
-            if (section.seeAll && (section.type == "restaurant_carousel" || section.type == "banner" || section.type == "collection")) {
+            if (section.seeAll && (grocery || section.type == "restaurant_carousel" || section.type == "banner" || section.type == "collection")) {
                 Text(
                     stringResource(R.string.see_all),
                     fontSize = 13.sp,
@@ -300,14 +318,7 @@ fun DiscoverySectionBlock(
                             Row(horizontalArrangement = Arrangement.spacedBy(cardSpacing), modifier = Modifier.fillMaxWidth()) {
                                 row.forEach { product ->
                                     Box(modifier = Modifier.weight(1f)) {
-                                        DiscoveryProductCard(
-                                            product = product,
-                                            cartQty = displayedQty(product),
-                                            onAdd = { onAddClicked(product) },
-                                            onIncrement = { stepProduct(product, 1) },
-                                            onDecrement = { stepProduct(product, -1) },
-                                            onClick = { onOpenRestaurant(summaryFor(product)) },
-                                        )
+                                        ProductCard(product)
                                     }
                                 }
                                 if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -317,14 +328,7 @@ fun DiscoverySectionBlock(
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(cardSpacing)) {
                         items(section.products, key = { it.id }) { product ->
-                            DiscoveryProductCard(
-                                product = product,
-                                cartQty = displayedQty(product),
-                                onAdd = { onAddClicked(product) },
-                                onIncrement = { stepProduct(product, 1) },
-                                onDecrement = { stepProduct(product, -1) },
-                                onClick = { onOpenRestaurant(summaryFor(product)) },
-                            )
+                            ProductCard(product)
                         }
                     }
                 }
@@ -338,14 +342,7 @@ fun DiscoverySectionBlock(
                     Spacer(Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.inset)) {
                         items(section.products, key = { it.id }) { product ->
-                            DiscoveryProductCard(
-                                product = product,
-                                cartQty = displayedQty(product),
-                                onAdd = { onAddClicked(product) },
-                                onIncrement = { stepProduct(product, 1) },
-                                onDecrement = { stepProduct(product, -1) },
-                                onClick = { onOpenRestaurant(summaryFor(product)) },
-                            )
+                            ProductCard(product)
                         }
                     }
                 }
@@ -556,6 +553,7 @@ internal fun DiscoveryProductCard(
     onDecrement: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    favoriteType: String = "food",
 ) {
     val favorites = LocalProductFavorites.current
     val saved = product.id in favorites.ids
@@ -584,7 +582,7 @@ internal fun DiscoveryProductCard(
                 }
                 IconToggleButton(
                     checked = saved,
-                    onCheckedChange = { favorites.toggle("food", product.id) },
+                    onCheckedChange = { favorites.toggle(favoriteType, product.id) },
                     modifier = Modifier.align(Alignment.TopEnd),
                 ) {
                     Box(Modifier.size(32.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {

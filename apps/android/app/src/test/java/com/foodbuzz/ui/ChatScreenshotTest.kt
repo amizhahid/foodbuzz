@@ -1,8 +1,11 @@
 package com.foodbuzz.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -105,6 +108,21 @@ class ChatScreenshotTest {
                     {}, {}, false, false, null, {},
                     bottomInsets = WindowInsets(bottom = 320.dp).union(WindowInsets(bottom = 48.dp)),
                 )
+            }
+        }
+    }
+
+    @Test
+    fun singleMessageWithGestureBar() {
+        paparazzi.snapshot {
+            FoodBuzzTheme {
+                Box(Modifier.size(360.dp, 800.dp)) {
+                    OrderChatContent(
+                        "FB-CHAT", {}, null, listOf(messages[1].copy(body = "hi")),
+                        null, emptyList(), null, {}, "", {}, {}, false, false, null, {},
+                        bottomInsets = WindowInsets(top = 35.dp, bottom = 24.dp),
+                    )
+                }
             }
         }
     }

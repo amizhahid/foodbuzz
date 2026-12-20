@@ -8,6 +8,10 @@ import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.foodbuzz.data.DiscoveryProduct
+import com.foodbuzz.data.CartItem
+import com.foodbuzz.data.CartState
+import com.foodbuzz.data.MenuItem
+import com.foodbuzz.data.RestaurantSummary
 import com.foodbuzz.data.FavoriteProduct
 import com.foodbuzz.data.FavoritesData
 import kotlinx.coroutines.*
@@ -102,6 +106,31 @@ class ProductFavoritesTest {
 
 class ProductFavoritesScreenshotTest {
     @get:Rule val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_6)
+
+    @Test fun groceryFeaturedControls() {
+        val shop = RestaurantSummary("mart", "FoodBuzz Mart", null, null, businessType = "grocery",
+            addressText = null, deliveryMode = "both", ratingAvg = 0.0, ratingCount = 0, minOrderPoisha = 0)
+        val apple = MenuItem("apple", null, "Apple", null, 35000, null, true, true, emptyList())
+        val banana = apple.copy(id = "banana", name = "Banana", pricePoisha = 1000)
+        val section = groceryFeaturedSection(shop, listOf(apple, banana))
+        val line = CartItem(apple.id + "-line", apple.id, apple.name, unitPricePoisha = apple.pricePoisha,
+            qty = 5, note = null, modifiers = emptyList(), lineTotalPoisha = 175000)
+        val cart = CartState(shop.id, shop.name, promoCode = null, items = listOf(line),
+            itemCount = 5, subtotalPoisha = line.lineTotalPoisha, discountPoisha = 0)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val favorites = ProductFavorites(scope, { error(it) }, { saved(false) }) { _, _, _ -> }
+        favorites.refresh()
+        favorites.toggle("grocery", apple.id)
+        paparazzi.snapshot {
+            CompositionLocalProvider(LocalProductFavorites provides favorites) {
+                FoodBuzzTheme {
+                    DiscoverySectionBlock(section, {}, {}, Modifier.background(CreamBg).padding(12.dp),
+                        cartState = cart, grocery = true)
+                }
+            }
+        }
+        scope.cancel()
+    }
 
     @Test fun sharedControls() {
         val scope = CoroutineScope(Dispatchers.Unconfined)

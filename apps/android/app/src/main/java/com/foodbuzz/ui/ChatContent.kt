@@ -58,7 +58,7 @@ internal fun OrderChatContent(
     loading: Boolean,
     error: String?,
     onRetry: () -> Unit,
-    bottomInsets: WindowInsets = WindowInsets.ime.union(WindowInsets.navigationBars),
+    bottomInsets: WindowInsets = WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures),
     closed: Boolean = false,
     sendError: String? = null,
     limit: Int = 1000,
@@ -74,7 +74,7 @@ internal fun OrderChatContent(
     // Reserve the bottom bar FIRST, even with a multiline draft or a small
     // IME viewport. This dialog alone owns its safe areas.
     Scaffold(
-        modifier = Modifier.background(MaroonDark).statusBarsPadding()
+        modifier = Modifier.fillMaxSize().background(MaroonDark).statusBarsPadding()
             .background(cream).windowInsetsPadding(bottomInsets.union(WindowInsets.displayCutout)),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = cream,

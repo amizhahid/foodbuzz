@@ -51,6 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
+import com.foodbuzz.data.CartState
+import com.foodbuzz.data.DiscoveryProduct
+import com.foodbuzz.data.DiscoverySection
 import com.foodbuzz.data.MenuItem
 import com.foodbuzz.data.RestaurantSummary
 import kotlinx.coroutines.currentCoroutineContext
@@ -61,10 +64,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-// Shared brush instances: allocating a gradient per list item per
-// recomposition churns shader objects during scroll; these are constant.
-private val GroceryPlaceholderBrush = Brush.horizontalGradient(listOf(Color(0xFFFB923C), Maroon))
-private val GroceryGoldOrangeBrush = Brush.horizontalGradient(listOf(BrandGold, BrandOrange))
 private val ShopThumbBrush = Brush.horizontalGradient(listOf(MaroonDark, Maroon))
 
 /**
@@ -77,10 +76,11 @@ private val ShopThumbBrush = Brush.horizontalGradient(listOf(MaroonDark, Maroon)
 @Composable
 fun GroceryScreen(
     onOpenRestaurant: (RestaurantSummary) -> Unit,
-    onOpenCart: () -> Unit,
+    cartState: CartState?,
+    cartSync: CartQuantitySync,
     onOpenOrders: (() -> Unit)? = null,
     onOpenAccount: (() -> Unit)? = null,
-    onCartConfirmed: (com.foodbuzz.data.CartState) -> Unit = {},
+    onCartConfirmed: (CartState) -> Unit,
     isActive: Boolean = true,
 ) {
     var shops by remember { mutableStateOf<List<RestaurantSummary>>(emptyList()) }
@@ -90,9 +90,6 @@ fun GroceryScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var groceryCuisine by remember { mutableStateOf<String?>(null) }
-    var busyItemId by remember { mutableStateOf<String?>(null) }
-    var addedNote by remember { mutableStateOf<String?>(null) }
-    val favorites = LocalProductFavorites.current
     val scope = rememberCoroutineScope()
     // Pull-to-refresh (same pattern as the Food homepage): separate from the
     // initial `loading` flag so refreshing never hides existing content.
@@ -406,103 +403,18 @@ fun GroceryScreen(
                         }
                     }
 
-                    if (products.isNotEmpty()) {
-                        item {
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    FoodBuzzIcon(FoodBuzzIcons.Gift, tint = Maroon, size = 19.dp)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Featured products", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                                    Text(
-                                        "See All →",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = BrandOrange,
-                                        modifier = Modifier.clickable { (productsShop ?: featuredShop)?.let { onOpenRestaurant(it) } }.padding(4.dp),
-                                    )
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.inset)) {
-                                    items(products, key = { it.id }) { item ->
-                                        Column(
-                                            modifier = Modifier
-                                                .width(152.dp)
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .background(Color.White)
-                                                .border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.fillMaxWidth().height(94.dp)
-                                                    .background(GroceryPlaceholderBrush),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                CatalogPhoto(item.name, item.imageUrl, Modifier.matchParentSize().clip(Buzz.field))
-                                            }
-                                            Column(modifier = Modifier.padding(10.dp)) {
-                                            Text(
-                                                item.name,
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.height(34.dp),
-                                            )
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(formatTaka(item.pricePoisha), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
-                                            Spacer(Modifier.height(8.dp))
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(Buzz.pill)
-                                                    .background(GroceryGoldOrangeBrush)
-                                                    .clickable(enabled = busyItemId != item.id) {
-                                                        busyItemId = item.id
-                                                        scope.launch {
-                                                            try {
-                                                                val cart = ApiClient.addToCart(item.id, 1, null, emptyList(), java.util.UUID.randomUUID().toString())
-                                                                onCartConfirmed(cart)
-                                                                addedNote = "${item.name} added — tap Carts to check out"
-                                                            } catch (e: ApiException) {
-                                                                addedNote = friendlyError(e.code)
-                                                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                                                                addedNote = e.message ?: "Couldn't add item"
-                                                            } finally {
-                                                                busyItemId = null
-                                                            }
-                                                        }
-                                                    }
-                                                    .padding(vertical = 10.dp),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                if (busyItemId != item.id) {
-                                                    FoodBuzzIcon(FoodBuzzIcons.Carts, tint = MaroonDark, size = 15.dp)
-                                                    Spacer(Modifier.width(5.dp))
-                                                }
-                                                Text(
-                                                    if (busyItemId == item.id) "Adding…" else "Add",
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = MaroonDark,
-                                                )
-                                            }
-                                            Text(
-                                                if (item.id in favorites.ids) "♥ Saved" else "♡ Save to favourites",
-                                                color = Maroon,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.fillMaxWidth().clickable {
-                                                    favorites.toggle("grocery", item.id)
-                                                }.padding(top=7.dp),
-                                            )
-                                            }
-                                        }
-                                    }
-                                }
-                                addedNote?.let {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(it, fontSize = 13.sp, color = Maroon, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onOpenCart() })
-                                }
-                            }
+                    productsShop?.let { shop ->
+                        item(key = "grocery-featured") {
+                            val section = remember(shop, products) { groceryFeaturedSection(shop, products) }
+                            DiscoverySectionBlock(
+                                section = section,
+                                onOpenRestaurant = { onOpenRestaurant(shop) },
+                                onOpenExplore = { onOpenRestaurant(shop) },
+                                cartState = cartState,
+                                onCartStateChange = onCartConfirmed,
+                                cartSync = cartSync,
+                                grocery = true,
+                            )
                         }
                     }
 
@@ -562,3 +474,16 @@ fun GroceryScreen(
         }
     }
 }
+
+internal fun groceryFeaturedSection(shop: RestaurantSummary, items: List<MenuItem>) = DiscoverySection(
+    key = "grocery_featured", title = "Featured Products", type = "product_carousel", order = 0,
+    products = items.map { item ->
+        DiscoveryProduct(
+            id = item.id, name = item.name, imageUrl = item.imageUrl,
+            pricePoisha = item.pricePoisha, compareAtPoisha = item.compareAtPoisha,
+            isVeg = item.isVeg, isAvailable = item.isAvailable, stockStatus = item.stockStatus,
+            prepTimeMin = item.prepTimeMin, modifiers = item.modifiers,
+            restaurantId = shop.id, restaurantName = shop.name,
+        )
+    },
+)
