@@ -62,6 +62,7 @@ internal fun OrderChatContent(
     closed: Boolean = false,
     sendError: String? = null,
     limit: Int = 1000,
+    workspace: ChatWorkspace = ChatWorkspace.Customer,
     listState: LazyListState = key(selectedVendorOrderId) { rememberLazyListState() },
 ) {
     // Restaurant sub-order and legacy/support responses have no selector and
@@ -76,7 +77,7 @@ internal fun OrderChatContent(
     fun tabLabel(id: String?, title: String): String {
         if (id == selectedVendorOrderId) return title
         val latest = messages.lastOrNull { it.vendorOrderId == id } ?: return title
-        return if (!latest.isMine && latest.createdAt > (seen[id] ?: 0L)) "● $title" else title
+        return if (!latest.fromWorkspace(workspace) && latest.createdAt > (seen[id] ?: 0L)) "● $title" else title
     }
     val target = vendors.find { it.vendorOrderId == selectedVendorOrderId }
     var details by remember { mutableStateOf(false) }
@@ -147,7 +148,7 @@ internal fun OrderChatContent(
             Box(Modifier.weight(1f).fillMaxWidth().foodPattern(), contentAlignment = Alignment.Center) {
                 when {
                     visible.isNotEmpty() || optimistic != null -> MessageList(
-                        visible, optimistic, sending, sendError, listState,
+                        visible, optimistic, sending, sendError, listState, workspace,
                     )
                     loading -> BrandLoader()
                     else -> Column(
@@ -198,7 +199,7 @@ private fun Modifier.foodPattern(): Modifier {
 @Composable
 private fun MessageList(
     messages: List<ChatMessage>, optimistic: ChatMessage?, sending: Boolean, sendError: String?,
-    list: LazyListState,
+    list: LazyListState, workspace: ChatWorkspace,
 ) {
     val scope = rememberCoroutineScope()
     val rows = remember(messages, optimistic) { (messages + listOfNotNull(optimistic)).asReversed() }
@@ -240,11 +241,11 @@ private fun MessageList(
                             color = Color(0xFF67545B), fontSize = 12.sp, lineHeight = 16.sp)
                     }
                     val pending = message == optimistic
-                    Bubble(message, if (pending) {
+                    Bubble(message, workspace, if (pending) {
                         if (sending) "Sending…" else "Unconfirmed · Retry with Send"
                     } else clockFormat.format(time), !pending)
                     if (pending && sendError != null) {
-                        Text(sendError, Modifier.align(Alignment.End), color = Maroon, fontSize = 12.sp)
+                        Text(sendError, Modifier.align(if (message.customerSide) Alignment.End else Alignment.Start), color = Maroon, fontSize = 12.sp)
                     }
 
                 }
@@ -261,20 +262,28 @@ private fun MessageList(
     }
 }
 
+// Keep the same transcript layout in every workspace, even when both
+// participants share a login. Account ownership only controls the sent mark.
+internal val ChatMessage.customerSide get() = senderRole == "customer"
+private fun ChatMessage.fromWorkspace(workspace: ChatWorkspace) = isMine && senderRole == workspace.role
+
 @Composable
-private fun Bubble(message: ChatMessage, caption: String, confirmed: Boolean) {
-    val mine = message.isMine
+private fun Bubble(message: ChatMessage, workspace: ChatWorkspace, caption: String, confirmed: Boolean) {
+    val customer = message.customerSide
+    val mine = message.fromWorkspace(workspace)
     val name = when (message.senderRole) {
+        "customer" -> stringResource(R.string.chat_customer)
+        "rider" -> stringResource(R.string.chat_rider)
         "admin" -> "FoodBuzz Support"
-        "rider" -> "Rider"
-        "restaurant" -> message.vendorName ?: "Restaurant"
-        else -> "Customer"
+        "restaurant", "grocery" -> message.vendorName?.takeIf { it.isNotBlank() }
+            ?: stringResource(if (message.senderRole == "grocery") R.string.shop else R.string.chat_store)
+        else -> stringResource(R.string.chat_participant)
     }
     Row(
-        Modifier.fillMaxWidth().wrapContentWidth(if (mine) Alignment.End else Alignment.Start).fillMaxWidth(.86f),
-        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        Modifier.fillMaxWidth().wrapContentWidth(if (customer) Alignment.End else Alignment.Start).fillMaxWidth(.86f),
+        horizontalArrangement = if (customer) Arrangement.End else Arrangement.Start,
     ) {
-        if (!mine) {
+        if (!customer) {
             Box(Modifier.size(34.dp).background(Maroon, CircleShape), contentAlignment = Alignment.Center) {
                 if (message.senderRole == "admin") {
                     Image(painterResource(R.drawable.logo_cloche), null, Modifier.size(27.dp))
@@ -283,20 +292,20 @@ private fun Bubble(message: ChatMessage, caption: String, confirmed: Boolean) {
             Spacer(Modifier.width(7.dp))
         }
         val shape = RoundedCornerShape(
-            topStart = if (mine) 18.dp else 4.dp, topEnd = if (mine) 4.dp else 18.dp,
+            topStart = if (customer) 18.dp else 4.dp, topEnd = if (customer) 4.dp else 18.dp,
             bottomStart = 18.dp, bottomEnd = 18.dp,
         )
         Surface(
             modifier = Modifier.weight(1f, fill = false), shape = shape,
-            color = if (mine) Maroon else Color.White, shadowElevation = 1.dp,
+            color = if (customer) Maroon else Color.White, shadowElevation = 1.dp,
         ) {
             Column(Modifier.width(IntrinsicSize.Max).padding(horizontal = 13.dp, vertical = 8.dp)) {
-                if (!mine) Text(name, color = Maroon, fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 18.sp)
-                if (mine && message.vendorOrderId != null) Text(if (message.senderRole == "restaurant") "You · Shop chat" else "You → ${message.vendorName ?: "Shop chat"}",
-                    color = BrandGold, fontSize = 12.sp, lineHeight = 16.sp)
-                Text(message.body, color = if (mine) Color.White else ink, fontSize = 15.sp, lineHeight = 21.sp)
+                Text(if (mine) stringResource(R.string.chat_you, name) else name,
+                    color = if (customer) BrandGold else Maroon, fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp, lineHeight = 18.sp)
+                Text(message.body, color = if (customer) Color.White else ink, fontSize = 15.sp, lineHeight = 21.sp)
                 Row(Modifier.align(Alignment.End).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val tint = if (mine) Color.White.copy(alpha = .83f) else muted
+                    val tint = if (customer) Color.White.copy(alpha = .83f) else muted
                     Text(caption, color = tint, fontSize = 11.sp, lineHeight = 15.sp)
                     if (mine && confirmed) {
                         Spacer(Modifier.width(4.dp))

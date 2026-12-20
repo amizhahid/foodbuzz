@@ -13,6 +13,19 @@ class ConversationTest {
         ChatMessage(id, "sender", if (mine) "customer" else "admin", "hello", time, mine)
     private fun page(vararg rows: ChatMessage) = ChatFetchResult(rows.toList(), emptyList())
 
+    @Test fun pendingMessagesUseTheSendingWorkspaceBeforeTheReceiptArrives() = runBlocking {
+        for (workspace in ChatWorkspace.entries) {
+            val chat = Conversation(false, false, page(), { _, _ -> page() },
+                { _, _, _ -> throw IOException() }, workspace)
+            chat.draft = "Hello"
+            chat.send()
+            val pending = requireNotNull(chat.pending)
+            assertEquals(workspace.role, pending.senderRole)
+            assertEquals(workspace == ChatWorkspace.Customer, pending.customerSide)
+            assertEquals(pending.customerSide, pending.copy(isMine = false).customerSide)
+        }
+    }
+
     @Test fun draftsAndRetriesStayWithTheirOwnShop() = runBlocking {
         val sent = mutableListOf<Pair<String?, String>>()
         val chat = Conversation(false, false, page(), { _, _ -> page() }, { body, key, target ->

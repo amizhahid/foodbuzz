@@ -1070,6 +1070,7 @@ fun OrderDetailScreen(
                             }
                         }
                         OrderChatDialog(
+                            workspace = ChatWorkspace.Customer,
                             targetId = if (showChat) reorderTargetId(current) else null,
                             orderCode = current.orderCode,
                             onDismiss = { showChat = false },

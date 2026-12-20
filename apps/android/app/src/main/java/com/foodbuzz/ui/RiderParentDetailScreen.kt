@@ -877,6 +877,7 @@ fun RiderParentDetailScreen(
         )
 
         OrderChatDialog(
+            workspace = ChatWorkspace.Rider,
             targetId = if (showChat) parentId else null,
             orderCode = bundle?.parent?.orderCode ?: parentId,
             onDismiss = { showChat = false },

@@ -1292,6 +1292,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                             }
                         }
                         OrderChatDialog(
+                            workspace = ChatWorkspace.Rider,
                             targetId = if (showChat) orderId else null,
                             orderCode = current.orderCode,
                             onDismiss = { showChat = false },

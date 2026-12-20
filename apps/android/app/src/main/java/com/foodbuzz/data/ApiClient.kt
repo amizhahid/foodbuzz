@@ -2388,12 +2388,13 @@ object ApiClient {
     }
 
     suspend fun sendChatMessage(
-        targetId: String,
+        targetId: String, workspace: String,
         body: String,
         clientMessageId: String? = null,
         vendorOrderId: String? = null,
     ): ChatMessage {
         val payload = JSONObject().put("body", body)
+        payload.put("workspace", workspace)
         if (clientMessageId != null) payload.put("clientMessageId", clientMessageId)
         if (!vendorOrderId.isNullOrBlank()) payload.put("vendorOrderId", vendorOrderId)
         val json = request(

@@ -2661,6 +2661,7 @@ internal fun PartnerOrderCard(
                 // P5: partners always use THIS order's thread (their sub-order
                 // thread for parents) — never the shared parent delivery thread.
                 OrderChatDialog(
+                    workspace = ChatWorkspace.Shop,
                     targetId = if (showChat) order.id else null,
                     orderCode = order.orderCode,
                     onDismiss = { showChat = false },

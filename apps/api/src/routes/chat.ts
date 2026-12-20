@@ -60,6 +60,7 @@ interface ResolvedChat {
   targetId: string;
   orderCode: string;
   senderRole: SenderRole;
+  participantRoles: SenderRole[];
   customerUserId: string;
   riderUserId: string | null;
   /** Parent context: all sub-orders + their restaurant owner user ids. */
@@ -74,6 +75,16 @@ interface ResolvedChat {
   threadStatus: string;
   /** Recipients for a post to threadKey (vendor-scoped where applicable). */
   recipientUserIds: string[];
+}
+
+// A single login can be both the buyer and the assigned rider or shop.
+// Only offer roles established from this order, never the account role alone.
+function participants(customer: boolean, rider: boolean, shop: boolean): SenderRole[] {
+  const roles: SenderRole[] = [];
+  if (customer) roles.push("customer");
+  if (rider) roles.push("rider");
+  if (shop) roles.push("restaurant");
+  return roles;
 }
 
 async function riderIdForUser(db: D1Database, userId: string): Promise<string | null> {
@@ -162,6 +173,7 @@ async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<Res
       targetId: parent.id,
       orderCode: parent.order_code,
       senderRole,
+      participantRoles: participants(isCustomer, isRider, false),
       customerUserId: parent.user_id,
       riderUserId,
       subs: subList,
@@ -197,13 +209,14 @@ async function resolveChat(c: Ctx, user: UserRow, targetId: string): Promise<Res
   const restaurant = await restaurantOwnerAndName(db, order.restaurant_id);
   const isSubOrder = !!order.parent_order_id;
   const vendorNamesBySubId = new Map<string, string>();
-  if (isSubOrder && restaurant.name) vendorNamesBySubId.set(order.id, restaurant.name);
+  if (restaurant.name) vendorNamesBySubId.set(order.id, restaurant.name);
   const riderUserId = await userIdForRider(db, riderIdEff);
   return {
     kind: "single",
     targetId: order.id,
     orderCode: order.order_code,
     senderRole,
+    participantRoles: participants(isCustomer, isRider, isRestaurant),
     customerUserId: order.user_id,
     riderUserId,
     subs: [],
@@ -270,6 +283,8 @@ function serializeMessage(m: Record<string, unknown>, userId: string, resolved: 
     createdAt: m.created_at,
     isMine: m.sender_user_id === userId,
     ...threadMetaFor(m, resolved),
+    ...(m.sender_role === "restaurant" && resolved.kind === "single" && !resolved.isSubOrder
+      ? { vendorName: resolved.vendorNamesBySubId.get(resolved.targetId) ?? null } : {}),
   };
 }
 
@@ -328,6 +343,12 @@ app.post("/:targetId/messages", async (c) => {
   const resolved = await resolveChat(c, user, c.req.param("targetId"));
   if (!resolved) return c.json({ error: "order_not_found" }, 404);
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  // Old clients omit workspace and retain the original role precedence.
+  if (body.workspace !== undefined) {
+    const role = resolved.participantRoles.find(role => role === body.workspace);
+    if (!role) return c.json({ error: "invalid_chat_workspace" }, 403);
+    resolved.senderRole = role;
+  }
   const text = typeof body.body === "string" ? body.body.trim() : "";
   if (!text) return c.json({ error: "valid_message_required" }, 400);
   if (text.length > 1000) return c.json({ error: "message_too_long" }, 400);
@@ -376,7 +397,7 @@ app.post("/:targetId/messages", async (c) => {
   if (clientMessageId) {
     const existing = await findByClientId();
     if (existing) {
-      if (String(existing.body ?? "") !== text) return c.json({ error: "client_message_id_conflict" }, 409);
+      if (String(existing.body ?? "") !== text || (body.workspace !== undefined && existing.sender_role !== resolved.senderRole)) return c.json({ error: "client_message_id_conflict" }, 409);
       return c.json({ message: serializeMessage(existing, user.id, resolved), replayed: true });
     }
   }
@@ -397,7 +418,7 @@ app.post("/:targetId/messages", async (c) => {
     if (clientMessageId && isUniqueConstraintError(e)) {
       const existing = await findByClientId();
       if (existing) {
-        if (String(existing.body ?? "") !== text) return c.json({ error: "client_message_id_conflict" }, 409);
+        if (String(existing.body ?? "") !== text || (body.workspace !== undefined && existing.sender_role !== resolved.senderRole)) return c.json({ error: "client_message_id_conflict" }, 409);
         return c.json({ message: serializeMessage(existing, user.id, resolved), replayed: true });
       }
     }

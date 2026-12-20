@@ -261,4 +261,9 @@
     <string name="rider_assigned">রাইডার নির্ধারিত</string>
     <string name="pay_mobile">%1$s নম্বরে টাকা পাঠিয়ে TrxID লিখুন</string>
     <string name="pay_mobile_fallback">%1$s দিয়ে পেমেন্ট করে TrxID লিখুন</string>
+    <string name="chat_customer">গ্রাহক</string>
+    <string name="chat_rider">রাইডার</string>
+    <string name="chat_store">দোকান</string>
+    <string name="chat_participant">অংশগ্রহণকারী</string>
+    <string name="chat_you">%1$s · আপনি</string>
 </resources>
