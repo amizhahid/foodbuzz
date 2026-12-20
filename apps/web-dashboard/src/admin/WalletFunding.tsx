@@ -37,9 +37,12 @@ export default function WalletFunding() {
       receipt = input.trim();
       if (!/^[a-z0-9-]{4,40}$/i.test(receipt)) return setMessage('Receipt needs 4–40 letters, digits or hyphens.');
     }
+    const reason = approve ? '' : window.prompt('Reason visible to the customer (1–300 characters)')?.trim();
+    if (!approve && !reason) return;
+    if (reason && reason.length > 300) return setMessage('Reason must be at most 300 characters.');
     const details = `${formatTaka(row.amountPoisha)} · ${row.email} · ${methods[row.method]} · ${receipt || row.reference || row.id}`;
     if (!window.confirm(`${approve ? 'Payment verified against statement or receipt. Credit wallet?' : 'Reject request?'}\n${details}`)) return;
-    void refresh(() => api.post(`${path}/${row.id}/review`, { status, receipt }));
+    void refresh(() => api.post(`${path}/${row.id}/review`, { status, receipt, reason }));
   }
   return <section className="card">
     <h3>Delivery points &amp; wallet funding</h3>

@@ -25,6 +25,7 @@ import discoveryApp, { cuisinesByRestaurant, discoveryCacheMaxAgeSeconds, offers
 import categoriesApp from "./routes/categories";
 import groceryApp from "./routes/grocery";
 import walletApp from "./routes/wallet";
+import notices from "./routes/notices";
 import supportApp from "./routes/support";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
@@ -85,6 +86,7 @@ app.route("/v1/discovery", discoveryApp);
 app.route("/v1/categories", categoriesApp);
 app.route("/v1/grocery", groceryApp);
 app.route("/v1/wallet", walletApp);
+app.route("/v1/notices", notices);
 app.route("/v1/support", supportApp);
 app.route("/v1", remoteConfigApp);
 
@@ -530,19 +532,16 @@ app.get("/v1/restaurants/:id/menu", async (c) => {
 
 // Public: a restaurant's currently-valid coupons (for its menu page). Platform coupons are excluded.
 app.get("/v1/restaurants/:id/coupons", async (c) => {
-  return edgeCached(c, async () => {
+    const caller = await requireUser(c);
+    c.header("Cache-Control", "private, no-store");
+    if (caller && caller.role !== "customer") return c.json({ items: [] });
     const id = c.req.param("id");
     const restaurant = await c.env.DB.prepare("SELECT id FROM restaurants WHERE id = ? AND is_active = 1")
       .bind(id)
       .first<{ id: string }>();
     if (!restaurant) return c.json({ error: "restaurant_not_found" }, 404);
-    const { isPromoCurrentlyValid } = await import("./routes/cart");
-    const rows = await c.env.DB.prepare(
-      "SELECT * FROM promos WHERE restaurant_id = ? AND is_active = 1 ORDER BY created_at DESC LIMIT 20",
-    ).bind(id).all<import("./routes/cart").PromoRow & { description: string | null }>();
-    const now = Date.now();
-    const items = (rows.results ?? [])
-      .filter((rp) => isPromoCurrentlyValid(rp, now))
+    const { eligibleCoupons } = await import("./routes/cart");
+    const items = (await eligibleCoupons(c.env.DB, id, caller?.id ?? null))
       .map((rp) => ({
         code: rp.code,
         campaignName: rp.campaign_name ?? null,
@@ -554,7 +553,6 @@ app.get("/v1/restaurants/:id/coupons", async (c) => {
         endsAt: rp.ends_at,
       }));
     return c.json({ items });
-  });
 });
 
 app.notFound((c) => c.json({ error: "not_found" }, 404));

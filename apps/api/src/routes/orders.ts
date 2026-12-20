@@ -2478,7 +2478,7 @@ app.post("/:id/cancel", async (c) => {
     for (const ow of ownerRows.results ?? []) {
       pushInBackground(
         c,
-        sendPushToUser(c.env.DB, c.env, ow.owner_id, "Order cancelled", "The customer cancelled a multi-store order", { orderId: parentCancel.id, type: "order_cancelled" }),
+        sendPushToUser(c.env.DB, c.env, ow.owner_id, "Order cancelled", "The customer cancelled a multi-store order", { orderId: parentCancel.id, type: "partner_cancelled" }),
       );
     }
     const updatedParent = await loadParentOrder(c.env.DB, parentCancel.id);
@@ -2522,7 +2522,7 @@ app.post("/:id/cancel", async (c) => {
   if (cancelOwner?.owner_user_id) {
     pushInBackground(
       c,
-      sendPushToUser(c.env.DB, c.env, cancelOwner.owner_user_id, "Order cancelled", "The customer cancelled an order", { orderId, type: "order_cancelled" }),
+      sendPushToUser(c.env.DB, c.env, cancelOwner.owner_user_id, "Order cancelled", "The customer cancelled an order", { orderId, type: "partner_cancelled" }),
     );
   }
   return c.json({ order: await serializeOrder(c.env.DB, orderId) });

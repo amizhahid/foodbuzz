@@ -523,7 +523,7 @@ app.post("/orders/:id/assign-rider", async (c) => {
     await cancelActiveOffer(c.env.DB, c.env, c, parentAssign.id);
     pushInBackground(
       c,
-      sendPushToUser(c.env.DB, c.env, parentRider.user_id, "Delivery assigned", "An admin assigned a delivery order to you", { orderId: parentAssign.id, type: "rider_assigned" }),
+      sendPushToUser(c.env.DB, c.env, parentRider.user_id, "Delivery assigned", "An admin assigned a delivery order to you", { orderId: parentAssign.id, type: "delivery_assigned" }),
     );
     if (pPreviousUserId) {
       pushInBackground(
@@ -571,7 +571,7 @@ app.post("/orders/:id/assign-rider", async (c) => {
   await cancelActiveOffer(c.env.DB, c.env, c, c.req.param("id"));
   pushInBackground(
     c,
-    sendPushToUser(c.env.DB, c.env, rider.user_id, "Delivery assigned", "An admin assigned a delivery order to you", { orderId: c.req.param("id"), type: "rider_assigned" }),
+    sendPushToUser(c.env.DB, c.env, rider.user_id, "Delivery assigned", "An admin assigned a delivery order to you", { orderId: c.req.param("id"), type: "delivery_assigned" }),
   );
   if (previousRiderUserId) {
     pushInBackground(

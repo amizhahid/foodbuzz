@@ -19,7 +19,7 @@ CLIENT = {"User-Agent": "FoodBuzz-Staging-Verification/1.0", "Accept": "applicat
 # https://developers.cloudflare.com/d1/platform/limits/
 D1_COMPOUND_SELECT_LIMIT = 5
 REVIEWED = [
-    "0039_wallet_funding.sql",
+    "0040_wallet_notices.sql",
 ]
 
 
@@ -41,10 +41,11 @@ def staging_config():
     require(json.loads(Path("package-lock.json").read_text())["packages"]["node_modules/wrangler"]["version"] == "3.114.17",
             "Unreviewed Wrangler version")
     files = sorted(Path("migrations").glob("*.sql"))
-    require([f.name[:4] for f in files] == [f"{i:04}" for i in range(1, 40)]
+    require([f.name[:4] for f in files] == [f"{i:04}" for i in range(1, 41)]
             and [f.name for f in files[33:38]] == ["0034_customer_support.sql", "0035_smart_order_routing.sql",
                                                      "0036_atomic_cart_item_identity.sql", "0037_menu_item_favourites.sql", "0038_admin_operations.sql"]
-            and [f.name for f in files[38:]] == REVIEWED, "Unreviewed migration chain")
+            and files[38].name == "0039_wallet_funding.sql"
+            and [f.name for f in files[39:]] == REVIEWED, "Unreviewed migration chain")
     require(hashlib.sha256(files[32].read_bytes()).hexdigest() ==
             "74d01564ab8cd6f4fc0592712ec13bf8ab8e5314311a0932e568ae1073864a78",
             "Applied 0033 changed")
@@ -116,7 +117,7 @@ def identity():
 
 def schema(files, rows, read):
     history = [r["name"] for r in rows]
-    require(len(history) in (38, 39), f"Unexpected or partially applied staging migration ledger ({len(history)} rows)")
+    require(len(history) in (39, 40), f"Unexpected or partially applied staging migration ledger ({len(history)} rows)")
     for index, name in enumerate(history):
         require(name == files[index].name, f"Unexpected migration at position {index+1}; expected {files[index].name}")
     pending = [f.name for f in files[len(history):]]

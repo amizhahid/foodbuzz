@@ -200,7 +200,11 @@ describe("order chat (Item 7)", () => {
       .toMatchObject({ message: { senderRole: "restaurant", vendorName: "Kitchen" } });
   });
 
-  it("customer, restaurant and rider can post and read a single-order conversation with roles + isMine", async () => {
+  it("customer, restaurant and rider can post and read a single-order conversation with roles + isMine", async ({ onTestFinished }) => {
+    // Distinct timestamps: same-millisecond posts are sorted by random id.
+    let time = NOW;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => time++);
+    onTestFinished(() => { clock.mockRestore(); });
     const fx = baseFixture();
 
     const fromCustomer = await send(fx, "cust-1", "customer", "o1", { body: "  Please ring the bell twice  " });
@@ -227,7 +231,10 @@ describe("order chat (Item 7)", () => {
     ]);
   });
 
-  it("P5: vendor threads are sub-order scoped; parent id is the delivery thread (restaurants denied)", async () => {
+  it("P5: vendor threads are sub-order scoped; parent id is the delivery thread (restaurants denied)", async ({ onTestFinished }) => {
+    let time = NOW;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => time++);
+    onTestFinished(() => { clock.mockRestore(); });
     const fx = baseFixture();
     // Restaurant posts via ITS sub-order thread, not the parent id.
     expect((await send(fx, "partner-1", "restaurant", "sub-1", { body: "Sub order ready" })).status).toBe(201);

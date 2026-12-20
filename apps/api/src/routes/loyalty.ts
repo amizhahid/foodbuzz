@@ -110,6 +110,8 @@ app.get("/me", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const now = Date.now();
   const db = c.env.DB;
+  const offset = Number(c.req.query("offset") ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) return c.json({ error: "invalid_offset" },400);
   const [balanceRow, sub, history, plans] = await Promise.all([
     db
       .prepare("SELECT COALESCE(SUM(points), 0) AS balance FROM loyalty_ledger WHERE user_id = ?")
@@ -118,9 +120,9 @@ app.get("/me", async (c) => {
     activeSubscription(db, user.id, now),
     db
       .prepare(
-        "SELECT id, kind, points, order_id, parent_order_id, reason, created_at FROM loyalty_ledger WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20",
+        "SELECT id, kind, points, order_id, parent_order_id, reason, created_at FROM loyalty_ledger WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET ?",
       )
-      .bind(user.id)
+      .bind(user.id,offset)
       .all<Record<string, unknown>>(),
     listPlans(db),
   ]);

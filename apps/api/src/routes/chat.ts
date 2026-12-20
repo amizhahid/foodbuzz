@@ -437,7 +437,9 @@ app.post("/:targetId/messages", async (c) => {
     pushInBackground(
       c,
       sendPushToUser(c.env.DB, c.env, recipientId, titleByRole[resolved.senderRole], `${resolved.orderCode}: open the chat to read the message`, {
-        orderId: resolved.targetId,
+        orderId: threadKey,
+        orderCode: resolved.orderCode,
+        workspace: recipientId === resolved.customerUserId ? "customer" : recipientId === resolved.riderUserId ? "rider" : "restaurant",
         type: "chat_message",
       }),
     );
