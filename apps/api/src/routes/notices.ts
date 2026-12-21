@@ -13,6 +13,15 @@ notices.get("/", async c => {
   return c.json({ notices: rows.results });
 });
 
+notices.post("/read-all", async c => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const result = await c.env.DB.prepare(
+    "UPDATE user_notices SET read_at=? WHERE user_id=? AND read_at IS NULL",
+  ).bind(Date.now(), user.id).run();
+  return c.json({ ok: true, updated: result.meta.changes ?? 0 });
+});
+
 notices.post("/:id/read", async c => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);

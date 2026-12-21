@@ -1573,4 +1573,9 @@
     <string name="msg_reset_delivery_code">"ডেলিভারি কোড রিসেট করুন"</string>
     <string name="msg_new_delivery_code_for_1">"%1$s-এর নতুন ডেলিভারি কোড: %2$s"</string>
     <string name="msg_delivery_code_attempts_left">"ভুল কোড। %1$s বার চেষ্টা করা যাবে।"</string>
+    <string name="msg_notifications_new_count">"%1$sটি নতুন"</string>
+    <string name="msg_mark_all_read">"সব পড়া হয়েছে"</string>
+    <string name="msg_notifications_close_hint">"বন্ধ করতে নিচে টানুন বা বাইরে চাপুন"</string>
+    <string name="msg_no_notifications_hint">"অর্ডার, চ্যাট ও ওয়ালেটের আপডেট এখানে দেখা যাবে।"</string>
+    <string name="msg_delivery_label">"ডেলিভারি"</string>
 </resources>
