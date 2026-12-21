@@ -402,7 +402,7 @@ app.get("/orders", async (c) => {
     clauses.push(`(order_code LIKE ? OR customer_name LIKE ? OR customer_phone LIKE ? OR restaurant_id IN (SELECT id FROM restaurants WHERE name LIKE ?))`);
     binds.push(...Array(4).fill(`%${search}%`));
   }
-  if (payment) { clauses.push("payment_method = ?"); binds.push(payment); }
+  if (payment) { clauses.push("COALESCE(tender_type,payment_method) = ?"); binds.push(payment); }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   const rows = await c.env.DB.prepare(`SELECT id FROM orders ${where} ORDER BY placed_at DESC,id DESC LIMIT ? OFFSET ?`)
     .bind(...binds,limit+1,page*limit)

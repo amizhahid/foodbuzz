@@ -137,6 +137,9 @@ describe("admin dashboard", () => {
     expect(await get("page=0")).toMatchObject({more:true,items:[{id:"o1"}]});
     expect(await get("page=1")).toMatchObject({more:false,items:[{id:"old"}]});
     expect(await get("q=OLD")).toMatchObject({more:false,items:[{id:"old"}]});
+    raw.exec("UPDATE orders SET tender_type='wallet', payment_method='cod' WHERE id='o1'");
+    expect(await get("payment=wallet")).toMatchObject({items:[{id:"o1",paymentMethod:"wallet"}]});
+    expect(await get("q=o1&payment=cod")).toMatchObject({items:[]});
   });
 });
 
