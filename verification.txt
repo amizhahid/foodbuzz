@@ -1,0 +1,20 @@
+Source main: 7a97c6c53587e720c45e85a676ddb8c100b607a6
+Staging debug; no device test
+FoodBuzz-Current-Test33-Staging.apk
+60701152 bytes
+package: name='com.foodbuzz' versionCode='18' versionName='0.9.0' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+Debuggable; signature verified, matching Test 32: 4e7f33a06f2d78857d0ae3e728dce8656574131dc4aa31eacf5c0be0a77476e0
+DEX BuildConfig API_BASE_URL: https://foodbuzz-api-staging.amiz.workers.dev/
+DEX Firebase (enabled): project foodbuzz-staging-33ed3, app 1:1043632135678:android:7d17049cb321b0a6b2b4af
+ZIP integrity and alignment: passed
+JVM tests: 160/160 passed
+9f7cf48254593100ed40e58965ca5f90737644c60f5cf132bea2432a2fda5ca8
+FoodBuzz-Next-Test33-Staging.apk
+60701164 bytes
+package: name='com.foodbuzz.next' versionCode='26' versionName='0.26.0-next' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+Debuggable; signature verified, matching Test 32: 4e7f33a06f2d78857d0ae3e728dce8656574131dc4aa31eacf5c0be0a77476e0
+DEX BuildConfig API_BASE_URL: https://foodbuzz-api-staging.amiz.workers.dev/
+DEX Firebase (enabled): project foodbuzz-staging-33ed3, app 1:1043632135678:android:9918d4c9b06cc03ab2b4af
+ZIP integrity and alignment: passed
+JVM tests: 160/160 passed
+c8c07f927f80b57ecf306c4cc91be8c600848ee9970ef7df1be254050bdac09e
