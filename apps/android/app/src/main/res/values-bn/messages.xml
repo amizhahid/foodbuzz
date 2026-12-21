@@ -1594,4 +1594,26 @@
     <string name="msg_admin_restaurant_overdue">"রেস্তোরাঁর উত্তর দেরি হয়েছে"</string>
     <string name="msg_order_actions">"অর্ডারের কার্যক্রম"</string>
     <string name="msg_invalid_reward_rate">"০ থেকে ১০০০ এর মধ্যে পূর্ণসংখ্যা দিন।"</string>
+    <string name="msg_add_funds_title">"টাকা যোগ করুন"</string>
+    <string name="msg_send_money_first">"আগে টাকা পাঠান"</string>
+    <string name="msg_send_money_step1">"১. %1$s নম্বরে টাকা পাঠান: %2$s।"</string>
+    <string name="msg_send_money_step2">"২. নিচের ফর্মটি পূরণ করুন — পেমেন্ট নিশ্চিত করে তবেই টাকা যোগ করা হবে।"</string>
+    <string name="msg_office_cash_hint">"FoodBuzz অফিসে নগদ টাকা দিয়ে এখানে পরিমাণটি জমা দিন। অনুমোদনের সময় কর্মীরা আপনার রসিদ নম্বর জানতে চাইবেন।"</string>
+    <string name="msg_bkash_subtitle">"টাকা পাঠিয়ে TrxID জমা দিন"</string>
+    <string name="msg_office_subtitle">"অফিসে পরিশোধ করে রসিদ নম্বর রাখুন"</string>
+    <string name="msg_method_unavailable">"এখন অনুপলব্ধ"</string>
+    <string name="msg_number_copied">"নম্বর কপি করা হয়েছে"</string>
+    <string name="msg_amount_label">"পরিমাণ"</string>
+    <string name="msg_sender_phone_label">"প্রেরকের ফোন"</string>
+    <string name="msg_trxid_label">"TrxID"</string>
+    <string name="msg_sender_helper">"যে নম্বর থেকে টাকা পাঠিয়েছেন (১১ ডিজিট)"</string>
+    <string name="msg_trxid_helper">"আপনার পেমেন্ট অ্যাপের ৬–২০ অক্ষর/সংখ্যা"</string>
+    <string name="msg_your_requests">"আপনার অনুরোধ"</string>
+    <string name="msg_request_received_for">"অনুরোধ গৃহীত হয়েছে: %1$s — যাচাইয়ের অপেক্ষায়।"</string>
+    <string name="msg_credited_after_verification">"কর্মীদের যাচাইয়ের পরই টাকা যোগ হবে · সাধারণত কয়েক ঘণ্টার মধ্যে"</string>
+    <string name="msg_current_balance">"বর্তমান ব্যালেন্স"</string>
+    <string name="msg_pending_verification">"যাচাইয়ের অপেক্ষায়"</string>
+    <string name="msg_no_requests_yet">"এখনো কোনো অনুরোধ নেই।"</string>
+    <string name="msg_enter_amount">"পরিমাণ লিখুন"</string>
+    <string name="msg_amount_helper">"৳১ থেকে ৳৫০,০০০ এর মধ্যে"</string>
 </resources>

@@ -23,6 +23,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
@@ -102,6 +105,7 @@ fun WalletScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<WalletTransactionDetail?>(null) }
+    var showAddFunds by remember { mutableStateOf(false) }
     var loyalty by remember { mutableStateOf<LoyaltyMe?>(null) }
     var loyaltyBusy by remember { mutableStateOf(false) }
     var loyaltyMsg by remember { mutableStateOf<String?>(null) }
@@ -162,6 +166,13 @@ fun WalletScreen(
 
     LaunchedEffect(LocalInbox.current?.fundingRevision) { load() }
 
+    if (showAddFunds) {
+        AddFundsPage(
+            currentBalancePoisha = summary?.availablePoisha,
+            onBack = { showAddFunds = false; load() },
+            onSubmitted = { load() },
+        )
+    } else {
     WalletContent(summary, transactions, loyalty, loading, error, loyaltyBusy, loyaltyMsg,
         onBack, onOpenLoyalty, onOpenPro, ::load, ::redeemPoints, onTransaction = { id ->
             scope.launch {
@@ -169,7 +180,7 @@ fun WalletScreen(
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { error = friendlyNetworkError(e) }
             }
-        }, canFund = canFund, onOlder = if (!hasOlder) null else ({
+        }, canFund = canFund, onAddFunds = { showAddFunds = true }, onOlder = if (!hasOlder) null else ({
             loading = true
             scope.launch {
                 try {
@@ -181,6 +192,7 @@ fun WalletScreen(
                 finally { loading = false }
             }
         }))
+    }
 
     detail?.let { d ->
         AlertDialog(
@@ -241,7 +253,7 @@ internal fun WalletContent(
     onBack: () -> Unit, onOpenLoyalty: (() -> Unit)?, onOpenPro: (() -> Unit)?,
     load: () -> Unit, redeemPoints: () -> Unit, onTransaction: (String) -> Unit,
     state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
-    canFund: Boolean = true, onOlder: (() -> Unit)? = null,
+    canFund: Boolean = true, onAddFunds: () -> Unit = {}, onOlder: (() -> Unit)? = null,
 ) {
     val reserved = summary?.reservedPoisha ?: 0
     Column(modifier = Modifier.fillMaxSize().background(CreamBg)) {
@@ -286,11 +298,29 @@ internal fun WalletContent(
                                 fontSize = 12.5.sp,
                                 color = Color.White.copy(alpha = 0.8f),
                             )
+                            if (canFund) {
+                                Spacer(Modifier.height(14.dp))
+                                Box(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).background(BrandOrange)
+                                        .clickable { onAddFunds() }.padding(vertical = 13.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        FoodBuzzIcon(FoodBuzzIcons.Plus, tint = Color.White, size = 18.dp)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            stringResource(R.string.msg_add_funds),
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(16.dp))
-                    if (canFund) WalletFunding(onRefresh = { load() })
-                    // ── Loyalty points & subscription plans (Item 8) ────────────
+                    // ── Loyalty: redeem only (compact) ───────────────────────
                     loyalty?.let { me ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -298,89 +328,51 @@ internal fun WalletContent(
                             colors = CardDefaults.cardColors(containerColor = Color.White),
                             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    FoodBuzzIcon(FoodBuzzIcons.Star, tint = Maroon, size = 20.dp)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(stringResource(R.string.msg_loyalty_points), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                            Row(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Buzz.warm),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FoodBuzzIcon(FoodBuzzIcons.Star, tint = BrandOrange, size = 22.dp)
                                 }
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    stringResource(R.string.msg_1_points_2_in_wallet, me.pointsBalance, formatTaka(me.redeemValuePoisha)),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Maroon,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                me.subscription?.let { sub ->
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.msg_loyalty_points), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BuzzSecondary)
                                     Text(
-                                        stringResource(R.string.msg_active_1_until_2_earns_3_points, sub.planName, formatTime(sub.endsAt), loyaltyMultiplierLabel(sub.earnMultiplierX100)),
-                                        fontSize = 13.sp,
-                                        color = BuzzSecondary,
+                                        stringResource(R.string.msg_1_points_2_in_wallet, me.pointsBalance, formatTaka(me.redeemValuePoisha)),
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Maroon,
                                     )
-                                } ?: Text(
-                                    stringResource(R.string.msg_no_active_plan_subscribe_to_earn_points_faster_on_ev),
-                                    fontSize = 13.sp,
-                                    color = BuzzSecondary,
-                                )
-                                loyaltyMsg?.let { msg ->
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(msg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Maroon)
                                 }
                                 if (me.redeemablePoints > 0) {
-                                    TextButton(enabled = !loyaltyBusy, onClick = { redeemPoints() }) {
-                                        Text(stringResource(R.string.msg_redeem_1_to_wallet, formatTaka(me.redeemValuePoisha)), fontWeight = FontWeight.Bold, color = Maroon)
+                                    OutlinedButton(
+                                        onClick = { redeemPoints() },
+                                        enabled = !loyaltyBusy,
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Maroon),
+                                        border = BorderStroke(1.5.dp, Maroon),
+                                    ) {
+                                        Text(stringResource(R.string.msg_redeem_1_to_wallet, formatTaka(me.redeemValuePoisha)), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                     }
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                // Subscription purchase lives only on FoodBuzz Pro
-                                // (Test 24 separation) — Wallet links there instead
-                                // of running a second purchase mechanism.
-                                if (onOpenPro != null) {
-                                    TextButton(onClick = onOpenPro) {
-                                        Text(stringResource(R.string.msg_foodbuzz_pro_plans), fontWeight = FontWeight.Bold, color = Maroon)
-                                    }
-                                }
-                                // Recent ledger activity (server history) + route to
-                                // the full rewards screen (Test 23).
-                                if (me.history.isNotEmpty()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        stringResource(R.string.msg_recent_points_activity),
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = BuzzInk,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    me.history.take(3).forEach { entry ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                if (entry.reason == "Birthday reward") "Birthday reward" else loyaltyHistoryLabel(entry.kind),
-                                                fontSize = 12.5.sp,
-                                                color = BuzzSecondary,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Text(
-                                                loyaltyHistoryPointsText(entry.points),
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (entry.points >= 0) Color(0xFF15803D) else Maroon,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (onOpenLoyalty != null) {
-                                    TextButton(onClick = onOpenLoyalty) {
-                                        Text(stringResource(R.string.msg_view_all_rewards_history), fontWeight = FontWeight.Bold, color = Maroon)
-                                    }
-                                }
+                            }
+                            loyaltyMsg?.let { msg ->
+                                Text(
+                                    msg,
+                                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Maroon,
+                                )
                             }
                         }
                         Spacer(Modifier.height(16.dp))
                     }
+
                     ErrorText(error)
                     when {
                         loading && summary == null -> Box(
