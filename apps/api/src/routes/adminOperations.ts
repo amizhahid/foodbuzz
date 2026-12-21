@@ -38,20 +38,22 @@ const blockers = `CASE
     THEN 'active_subscription'
   ELSE NULL END`;
 const accountJoin = `FROM users u LEFT JOIN riders r ON r.user_id=u.id
-  WHERE u.role IN ('customer','rider') AND NOT EXISTS(SELECT 1 FROM restaurants WHERE owner_user_id=u.id)`;
-const state = `CASE WHEN u.deleted_at IS NOT NULL THEN 'deleted' WHEN u.is_active=0 THEN 'suspended' ELSE 'active' END`;
-const fields = `u.id,CASE WHEN u.deleted_at IS NULL THEN u.display_name END AS display_name,u.role,u.created_at,u.email_verified_at,u.access_version,${state} AS state,
-  CASE WHEN u.deleted_at IS NULL THEN u.email END AS email,r.id AS rider_id,r.vehicle_type,r.is_verified,r.is_active AS rider_active,r.is_online,
+  WHERE u.deleted_at IS NULL AND u.role IN ('customer','rider') AND NOT EXISTS(SELECT 1 FROM restaurants WHERE owner_user_id=u.id)`;
+const state = `CASE WHEN u.is_active=0 THEN 'suspended' ELSE 'active' END`;
+const fields = `u.id,u.display_name,u.role,u.created_at,u.email_verified_at,u.access_version,${state} AS state,
+  u.email,r.id AS rider_id,r.vehicle_type,r.is_verified,r.is_active AS rider_active,r.is_online,
   (${active}) AS active_orders`;
 
 app.get("/accounts",async c=>{
   const {kind,filter="",q="",page="0"}=c.req.query();
   if (!["rider","customer"].includes(kind) || !["","active","deleted","suspended"].includes(filter)
     || q.length>100 || !/^\d{1,5}$/.test(page)) return c.json({error:"invalid_filter"},400);
+  // Older Android versions still offer this filter.
+  if (filter==="deleted") return c.json({items:[],more:false});
   const rows=await c.env.DB.prepare(`SELECT ${fields} ${accountJoin}
     AND ${kind==="rider"?"r.id IS NOT NULL":"u.role='customer' AND r.id IS NULL"}
-    AND (?='' OR ${state}=?) AND (?='' OR u.id=? OR (u.deleted_at IS NULL AND
-      (u.display_name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR r.vehicle_number LIKE ?)))
+    AND (?='' OR ${state}=?) AND (?='' OR u.id=? OR
+      u.display_name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR r.vehicle_number LIKE ?)
     ORDER BY u.created_at DESC,u.id LIMIT 21 OFFSET ?`)
     .bind(filter,filter,q,q,...Array(4).fill(`%${q}%`),Number(page)*20).all();
   return c.json({items:rows.results.slice(0,20),more:rows.results.length>20});
@@ -61,8 +63,7 @@ app.get("/accounts/:id",async c=>{
   const id=c.req.param("id"),page=c.req.query("page")??"0";
   if(!/^\d{1,5}$/.test(page)) return c.json({error:"invalid_page"},400);
   const account=await c.env.DB.prepare(`SELECT ${fields},${blockers} AS blocker,
-    CASE WHEN u.deleted_at IS NULL THEN u.phone END AS phone,
-    CASE WHEN u.deleted_at IS NULL THEN r.vehicle_number END AS vehicle_number
+    u.phone,r.vehicle_number
     ${accountJoin} AND u.id=?`).bind(id).first();
   if(!account) return c.json({error:"account_not_found"},404);
   const rows=await c.env.DB.prepare(`SELECT id,order_code,status,total_poisha,payment_status,placed_at FROM orders

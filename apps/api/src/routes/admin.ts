@@ -924,6 +924,7 @@ app.get("/riders", async (c) => {
     `SELECT rd.id, rd.user_id, rd.vehicle_type, rd.vehicle_number, rd.is_online, rd.is_verified, rd.is_active,
             rd.current_lat, rd.current_lng, rd.last_seen_at, u.email, u.display_name, u.phone, u.avatar_url
      FROM riders rd JOIN users u ON u.id = rd.user_id
+     WHERE u.deleted_at IS NULL
      ORDER BY rd.created_at DESC LIMIT 100`,
   ).all<Record<string, unknown>>();
   const items = (rows.results ?? []).map((r) => ({

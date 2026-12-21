@@ -204,7 +204,7 @@ private fun AdminFilters(tab: AdminTab, query: AdminQuery, update: (AdminQuery) 
     val options = when (tab) {
         AdminTab.Support -> ticketStates
         AdminTab.Routing -> listOf("delayed","unassigned","intervention")
-        else -> listOf("active","suspended","deleted")
+        else -> listOf("active","suspended")
     }
     Column {
         Field(when (tab) {

@@ -336,6 +336,8 @@ describe("admin operations",()=>{
     expect(raw.prepare("SELECT is_active,is_online FROM riders").get()).toEqual({is_active:0,is_online:0});
     expect(raw.prepare("SELECT id FROM refresh_tokens WHERE revoked_at IS NULL").all()).toHaveLength(0);
     expect((await patch("cust-1","suspend")).status).toBe(200);
+    const people=async(query:string)=>(await admin.request(`/operations/accounts?${query}`,{headers},env)).json();
+    expect(await people("kind=customer&filter=suspended&q=cust-1")).toMatchObject({items:[{id:"cust-1",state:"suspended"}]});
     expect((await patch("cust-1","reactivate",1)).status).toBe(200);
     expect((await supportApp.request("/mine",{headers:customer},env)).status).toBe(401);
     raw.exec(`INSERT INTO support_tickets(id,user_id,subject,status,refund_status,created_at,updated_at)
@@ -346,6 +348,13 @@ describe("admin operations",()=>{
     expect((await patch("cust-1","delete",2)).status).toBe(409);
     raw.exec(`INSERT INTO wallet_ledger(id,user_id,kind,amount_poisha,created_at) VALUES('w2','cust-1','manual_adjustment',-50,2)`);
     expect((await Promise.all([patch("cust-1","delete",2),patch("cust-1","delete",2)])).map(r=>r.status).sort()).toEqual([200,409]);
+    for (const [kind,id] of [["customer","cust-1"],["rider","driver"]]) {
+      for (const suffix of ["",`&q=${id}`,"&filter=deleted"]) {
+        expect(await people(`kind=${kind}${suffix}`)).toEqual({items:[],more:false});
+      }
+      expect((await admin.request(`/operations/accounts/${id}`,{headers},env)).status).toBe(404);
+    }
+    expect(await (await admin.request("/riders",{headers},env)).json()).toEqual({items:[]});
     expect(raw.prepare("SELECT id FROM orders").all()).toEqual([{id:"o1"}]);
     expect(raw.prepare("SELECT action FROM audit_logs WHERE action='delete'").all()).toHaveLength(2);
     expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
