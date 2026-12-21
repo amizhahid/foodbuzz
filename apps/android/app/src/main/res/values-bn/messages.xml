@@ -1593,4 +1593,5 @@
     <string name="msg_admin_claims_waiting">"যাচাইয়ের অপেক্ষায় পেমেন্ট দাবি"</string>
     <string name="msg_admin_restaurant_overdue">"রেস্তোরাঁর উত্তর দেরি হয়েছে"</string>
     <string name="msg_order_actions">"অর্ডারের কার্যক্রম"</string>
+    <string name="msg_invalid_reward_rate">"০ থেকে ১০০০ এর মধ্যে পূর্ণসংখ্যা দিন।"</string>
 </resources>

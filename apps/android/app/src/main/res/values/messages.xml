@@ -1600,4 +1600,5 @@
     <string name="msg_admin_claims_waiting">"Payment claims awaiting verification"</string>
     <string name="msg_admin_restaurant_overdue">"Restaurant response overdue"</string>
     <string name="msg_order_actions">"Order actions"</string>
+    <string name="msg_invalid_reward_rate">"Enter a whole number between 0 and 1000."</string>
 </resources>
