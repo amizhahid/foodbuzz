@@ -1580,4 +1580,9 @@
     <string name="msg_reset_delivery_code">"Reset delivery code"</string>
     <string name="msg_new_delivery_code_for_1">"New delivery code for %1$s: %2$s"</string>
     <string name="msg_delivery_code_attempts_left">"Incorrect code. %1$s attempts remaining."</string>
+    <string name="msg_notifications_new_count">"%1$s new"</string>
+    <string name="msg_mark_all_read">"Mark all read"</string>
+    <string name="msg_notifications_close_hint">"Pull down or tap outside to close"</string>
+    <string name="msg_no_notifications_hint">"New order, chat and wallet updates will appear here."</string>
+    <string name="msg_delivery_label">"Delivery"</string>
 </resources>

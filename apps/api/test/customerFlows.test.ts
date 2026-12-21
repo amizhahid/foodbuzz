@@ -547,8 +547,18 @@ describe('wallet funding and delivery rates', () => {
     expect((await list())[0].readAt).toBeNull();
     expect((await notices.request(path,{method:'POST',headers:customer},env)).status).toBe(200);
     expect((await list())[0].readAt).toBeGreaterThan(0);
+    const second = await (await submit({method:'office',amountPoisha:700,idempotencyKey:'inbox-test-2'})).json() as {id:string};
+    expect((await post(second.id+'/review',{status:'rejected',reason:'Wrong amount'})).status).toBe(200);
+    expect((await list()).filter(n=>n.readAt===null)).toHaveLength(1);
+    expect((await notices.request('/read-all',{method:'POST',headers:staff},env)).status).toBe(200);
+    expect((await list()).filter(n=>n.readAt===null)).toHaveLength(1);
+    const marked = await (await notices.request('/read-all',{method:'POST',headers:customer},env)).json() as {updated:number};
+    expect(marked.updated).toBe(1);
+    expect((await list()).every(n=>n.readAt!==null)).toBe(true);
+    const again = await (await notices.request('/read-all',{method:'POST',headers:customer},env)).json() as {updated:number};
+    expect(again.updated).toBe(0);
     expect(await (await wallet.request('/funding',{headers:customer},env)).json())
-      .toMatchObject({requests:[{reason:'Receipt missing'}]});
+      .toMatchObject({requests:[{reason:'Wrong amount'},{reason:'Receipt missing'}]});
   });
   it('applies only admin versions, including pause, at delivery time',async () => {
     const {db,post,customer,env} = await setup();

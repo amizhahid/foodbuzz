@@ -2283,6 +2283,9 @@ object ApiClient {
     suspend fun readNotice(id: String) =
         request("/v1/notices/${android.net.Uri.encode(id)}/read", "POST", JSONObject(), auth = true)
 
+    suspend fun markAllNoticesRead() =
+        request("/v1/notices/read-all", "POST", JSONObject(), auth = true)
+
     suspend fun funding(admin: Boolean = false, offset: Int = 0) =
         request(if (admin) "/v1/admin/funding" else "/v1/wallet/funding?offset=$offset", auth = true)
 
