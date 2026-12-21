@@ -142,7 +142,7 @@ fun LogoutPill(onClick: () -> Unit) {
     }
 }
 
-data class BottomNavItem(val iconRes: Int, val label: String)
+data class BottomNavItem(val iconRes: Int, val label: String, val badge: Int = 0)
 
 /** Maroon bottom navigation bar (workspace screens). */
 @Composable
@@ -168,7 +168,24 @@ fun WorkspaceBottomNav(items: List<BottomNavItem>, selected: Int, onSelect: (Int
                         .padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    FoodBuzzIcon(item.iconRes, modifier = Modifier.scale(zoom), tint = tint, size = 23.dp)
+                    Box {
+                        FoodBuzzIcon(item.iconRes, modifier = Modifier.scale(zoom), tint = tint, size = 23.dp)
+                        if (item.badge > 0) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-5).dp)
+                                    .clip(RoundedCornerShape(999.dp)).background(BrandOrange)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                            ) {
+                                Text(
+                                    if (item.badge > 99) "99+" else "${item.badge}",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    lineHeight = 11.sp,
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         item.label,

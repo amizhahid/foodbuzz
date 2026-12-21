@@ -48,8 +48,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -83,13 +88,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 internal enum class AdminTab(val label: String? = null) {
-    Payments, Orders, Support(tr(R.string.msg_support_refunds, "Support & Refunds")), Routing(tr(R.string.msg_smart_order_routing_682, "Smart Order Routing")),
+    Overview, Payments, Orders, Support(tr(R.string.msg_support_refunds, "Support & Refunds")), Routing(tr(R.string.msg_smart_order_routing_682, "Smart Order Routing")),
     Intervention(tr(R.string.msg_admin_intervention_settings, "Admin Intervention Settings")), Riders, Restaurants, Customers, Banners, Coupons,
     Merchandising, Categories, Reviews, Announcement
 }
 
 @Composable
 internal fun AdminTab.displayName() = when (this) {
+    AdminTab.Overview -> stringResource(R.string.dashboard)
     AdminTab.Support -> stringResource(R.string.support_admin)
     AdminTab.Routing -> stringResource(R.string.routing_admin)
     AdminTab.Intervention -> stringResource(R.string.intervention_admin)
@@ -226,8 +232,15 @@ fun AdminMobileScreen(
             runCatching { merchItems = ApiClient.fetchMerchMenuItems(rid, merchItemQuery) }
         }
     }
-    var tab by remember { mutableStateOf(AdminTab.Payments) }
+    var tab by remember { mutableStateOf(AdminTab.Overview) }
     var bottomTab by remember { mutableStateOf(0) }
+    var peopleTab by remember { mutableStateOf(AdminTab.Riders) }
+    var manageTab by remember { mutableStateOf<AdminTab?>(null) }
+    var paymentsSegment by remember { mutableStateOf(0) }
+    var ordersSearch by remember { mutableStateOf("") }
+    var ordersFilter by remember { mutableStateOf("all") }
+    var menuOrderId by remember { mutableStateOf<String?>(null) }
+    var fundingPendingCount by remember { mutableStateOf<Int?>(null) }
     var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -411,21 +424,25 @@ fun AdminMobileScreen(
     fun AdminBottomBar() {
         WorkspaceBottomNav(
             items = listOf(
-                BottomNavItem(FoodBuzzIcons.Food, stringResource(R.string.dashboard)),
-                BottomNavItem(FoodBuzzIcons.Card, stringResource(R.string.payments)),
+                BottomNavItem(FoodBuzzIcons.Home, stringResource(R.string.dashboard)),
                 BottomNavItem(FoodBuzzIcons.Receipt, stringResource(R.string.orders)),
-                BottomNavItem(FoodBuzzIcons.Scooter, stringResource(R.string.riders)),
-                BottomNavItem(FoodBuzzIcons.Store, stringResource(R.string.restaurants)),
+                BottomNavItem(
+                    FoodBuzzIcons.Card,
+                    stringResource(R.string.payments),
+                    badge = (stats?.pendingClaims ?: 0) + (fundingPendingCount ?: 0),
+                ),
+                BottomNavItem(FoodBuzzIcons.Customers, tr(R.string.msg_admin_people, "People")),
+                BottomNavItem(FoodBuzzIcons.Gear, tr(R.string.msg_admin_manage, "Manage")),
             ),
             selected = bottomTab,
             onSelect = { idx ->
                 bottomTab = idx
-                tab = when (idx) {
-                    1 -> AdminTab.Payments
-                    2 -> AdminTab.Orders
-                    3 -> AdminTab.Riders
-                    4 -> AdminTab.Restaurants
-                    else -> AdminTab.Payments
+                when (idx) {
+                    0 -> { manageTab = null; tab = AdminTab.Overview }
+                    1 -> { manageTab = null; tab = AdminTab.Orders }
+                    2 -> { manageTab = null; tab = AdminTab.Payments }
+                    3 -> { manageTab = null; tab = peopleTab }
+                    4 -> manageTab?.let { tab = it }
                 }
             },
         )
@@ -436,6 +453,15 @@ fun AdminMobileScreen(
     var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
     var showAdminProfile by remember { mutableStateOf(false) }
     var adminBrandingRestaurants by remember { mutableStateOf<List<BrandingTarget>>(emptyList()) }
+    LaunchedEffect(isActive) {
+        if (!isActive) return@LaunchedEffect
+        runCatching {
+            val arr = ApiClient.funding(admin = true).optJSONArray("requests")
+            fundingPendingCount = arr?.let { a ->
+                (0 until a.length()).count { a.optJSONObject(it)?.optString("status") == "pending" }
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         runCatching { unifiedProfile = ProfileRepository.load(email) }
         runCatching {
@@ -455,13 +481,16 @@ fun AdminMobileScreen(
     }
 
     // System Back for the admin workspace (active layer only), registered
-    // BEFORE the profile early-return below: profile first, then back to
-    // the Payments (root) tab; at the root tab Back follows the system
-    // default. Dialogs compose later and win via LIFO.
+    // BEFORE the profile early-return below: profile first, then the
+    // Manage list, then back to the Overview (root) destination; at the
+    // root Back follows the system default. Dialogs compose later and
+    // win via LIFO.
     BackHandler(
-        enabled = isActive && (showAdminProfile || tab != AdminTab.Payments),
+        enabled = isActive && (showAdminProfile || manageTab != null || bottomTab != 0),
     ) {
-        if (showAdminProfile) showAdminProfile = false else { tab = AdminTab.Payments; bottomTab = 1 }
+        if (showAdminProfile) showAdminProfile = false
+        else if (manageTab != null) manageTab = null
+        else { tab = AdminTab.Overview; bottomTab = 0 }
     }
 
     if (showAdminProfile) {
@@ -520,45 +549,49 @@ fun AdminMobileScreen(
 
         Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) modules@{
 
-        // Dashboard stats live inside the LazyColumn below (single scroll surface).
-        Spacer(Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-            items(AdminTab.entries, key = { it.name }) { t ->
-                val selected = tab == t
-                Box(
-                    modifier = Modifier
-                        .clip(Buzz.pill)
-                        .background(if (selected) Maroon else Color.White)
-                        .border(
-                            1.dp,
-                            if (selected) Maroon else Color(0xFFE9E0D4),
-                            Buzz.pill,
-                        )
-                        .clickable {
-                            tab = t
-                            bottomTab = when (t) {
-                                AdminTab.Payments -> 1
-                                AdminTab.Orders -> 2
-                                AdminTab.Riders -> 3
-                                AdminTab.Restaurants -> 4
-                                else -> -1
-                            }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                ) {
-                    Text(
-                        t.displayName(),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (selected) Color.White else BuzzSecondary,
-                    )
-                }
-            }
+        if (bottomTab == 3) {
+            SegmentedPills(
+                labels = listOf(
+                    stringResource(R.string.riders),
+                    stringResource(R.string.restaurants),
+                    stringResource(R.string.customers),
+                ),
+                selected = when (peopleTab) {
+                    AdminTab.Riders -> 0
+                    AdminTab.Restaurants -> 1
+                    else -> 2
+                },
+                onSelect = { idx ->
+                    peopleTab = listOf(AdminTab.Riders, AdminTab.Restaurants, AdminTab.Customers)[idx]
+                    tab = peopleTab
+                },
+            )
+            Spacer(Modifier.height(10.dp))
         }
-        Spacer(Modifier.height(6.dp))
+        if (bottomTab == 4 && manageTab == null) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                AdminManageList(onOpen = { opened ->
+                    manageTab = opened
+                    tab = opened
+                })
+            }
+            return@modules
+        }
+        manageTab?.let { opened ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { manageTab = null }) {
+                    FoodBuzzIcon(FoodBuzzIcons.Back, tint = Maroon, size = 18.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(tr(R.string.msg_admin_manage, "Manage"), fontWeight = FontWeight.Bold, color = Maroon)
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(opened.displayName(), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         if (operations) {
             androidx.compose.runtime.key(tab) {
-                AdminOperations(tab, isActive, onOrders = { tab = AdminTab.Orders; bottomTab = 2 })
+                AdminOperations(tab, isActive, onOrders = { tab = AdminTab.Orders; bottomTab = 1 })
             }
             return@modules
         }
@@ -597,6 +630,70 @@ fun AdminMobileScreen(
             }
         }
 
+        if (tab == AdminTab.Payments) {
+            SegmentedPills(
+                labels = listOf(
+                    tr(R.string.msg_admin_funding_tab, "Funding"),
+                    tr(R.string.msg_admin_claims_tab, "Claims"),
+                ),
+                selected = paymentsSegment,
+                onSelect = { paymentsSegment = it },
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+
+        if (tab == AdminTab.Orders) {
+            OutlinedTextField(
+                value = ordersSearch,
+                onValueChange = { ordersSearch = it },
+                placeholder = { Text(tr(R.string.msg_admin_search_orders, "Search code, phone, restaurant…")) },
+                leadingIcon = { FoodBuzzIcon(FoodBuzzIcons.Search, tint = BuzzSecondary, size = 19.dp) },
+                singleLine = true,
+                shape = Buzz.pill,
+                modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
+            )
+            Spacer(Modifier.height(8.dp))
+            val filterDefs = listOf(
+                "all" to stringResource(R.string.msg_all_statuses),
+                "placed" to "placed".pretty(),
+                "preparing" to "preparing".pretty(),
+                "on_the_way" to "on_the_way".pretty(),
+                "delivered" to "delivered".pretty(),
+                "attention" to tr(R.string.msg_admin_attention, "Attention"),
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
+                items(filterDefs, key = { it.first }) { (value, label) ->
+                    val isSelected = ordersFilter == value
+                    val count = when (value) {
+                        "all" -> orders.size
+                        "attention" -> orders.count { isAdminAttentionOrder(it) }
+                        else -> orders.count { it.status == value }
+                    }
+                    Box(
+                        modifier = Modifier.clip(Buzz.pill)
+                            .background(if (isSelected) Maroon else Color.White)
+                            .border(1.dp, if (isSelected) Maroon else Color(0xFFE9E0D4), Buzz.pill)
+                            .clickable { ordersFilter = value }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (isSelected) Color.White else BuzzSecondary)
+                            if (count > 0) {
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(999.dp)).background(BrandOrange)
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                ) {
+                                    Text("$count", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
         val visibleRestaurants = restaurants
             .filter { if (bizTypeFilter != "all") it.businessType == bizTypeFilter else true }
             .let { list ->
@@ -606,91 +703,60 @@ fun AdminMobileScreen(
                 }
             }
 
-        LazyColumn(state = headerListState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (bottomTab == 0) {
-                item(key = "admin-dashboard") {
-                    Column {
-            stats?.let { s ->
-                Spacer(Modifier.height(12.dp))
-                SectionHeading(FoodBuzzIcons.Chart, stringResource(R.string.dashboard))
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Carts, value = "${s.ordersToday}", label = stringResource(R.string.orders_today), background = Buzz.rose, iconBackground = Color(0xFFF8CDD2))
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Wallet, value = "${s.pendingClaims}", label = stringResource(R.string.pending_claims), background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Bag, value = "${s.activeOrders}", label = stringResource(R.string.active_orders), background = Color(0xFFE3F7EC), iconBackground = Color(0xFFBDEBCB))
-                    StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Scooter, value = "${s.ridersOnline}", label = stringResource(R.string.online_riders), background = Color(0xFFF0E9FD), iconBackground = Color(0xFFDDD0FA))
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaroonGradient)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FoodBuzzIcon(FoodBuzzIcons.Cash, tint = BrandGold, size = 32.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Box(modifier = Modifier.width(1.dp).height(38.dp).background(Color.White.copy(alpha = 0.25f)))
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.revenue), fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
-                        Text(formatTaka(s.paidRevenuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.cod_due), fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
-                        Text(formatTaka(s.codDuePoisha), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    }
-                    FoodBuzzIcon(FoodBuzzIcons.Food, tint = Color.White.copy(alpha = 0.3f), size = 30.dp)
-                }
+        val visibleAdminOrders = orders.filter { order ->
+            val statusOk = when (ordersFilter) {
+                "all" -> true
+                "attention" -> isAdminAttentionOrder(order)
+                else -> order.status == ordersFilter
             }
+            val q = ordersSearch.trim()
+            statusOk && (q.isBlank() ||
+                order.orderCode.contains(q, ignoreCase = true) ||
+                order.customerPhone?.contains(q) == true ||
+                order.restaurantName.contains(q, ignoreCase = true))
+        }
 
-            if (orders.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                BuzzCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        SectionHeading(FoodBuzzIcons.Chart, stringResource(R.string.by_status))
-                        Spacer(Modifier.height(10.dp))
-                        for ((status, group) in orders.groupBy { it.status }.entries.sortedByDescending { it.value.size }) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
-                                    .clip(Buzz.pill)
-                                    .background(Buzz.rose)
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(Modifier.weight(1f)) { OrderBadge(status) }
-                                Box(
-                                    modifier = Modifier.clip(Buzz.pill).background(Color(0xFFF8CDD2)).padding(horizontal = 10.dp, vertical = 2.dp),
-                                ) {
-                                    Text("${group.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Buzz.error)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-                    }
+        LazyColumn(state = headerListState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (tab == AdminTab.Overview) {
+                item(key = "admin-overview") {
+                    AdminOverviewContent(
+                        stats = stats,
+                        orders = orders,
+                        fundingPending = fundingPendingCount,
+                        onOpenOrders = { filter ->
+                            ordersFilter = filter
+                            tab = AdminTab.Orders
+                            bottomTab = 1
+                            manageTab = null
+                        },
+                        onOpenPayments = { segment ->
+                            paymentsSegment = segment
+                            tab = AdminTab.Payments
+                            bottomTab = 2
+                            manageTab = null
+                        },
+                        onOpenRiders = {
+                            peopleTab = AdminTab.Riders
+                            tab = AdminTab.Riders
+                            bottomTab = 3
+                            manageTab = null
+                        },
+                    )
                 }
             }
             when (tab) {
+                AdminTab.Overview -> Unit
                 AdminTab.Payments -> {
-                    item(key = "funding-admin") { FundingAdmin() }
-                    if (claims.isEmpty()) {
+                    if (paymentsSegment == 0) {
+                        item(key = "funding-admin") { FundingAdmin() }
+                    }
+                    if (paymentsSegment == 1 && claims.isEmpty()) {
                         item { Text(stringResource(R.string.msg_no_payments_waiting_for_verification)) }
                     }
-                    items(claims, key = { it.id }) { claim ->
+                    if (paymentsSegment == 1) items(claims, key = { it.id }) { claim ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text("${claim.orderCode} • ${claim.method.uppercase()} • ${formatTaka(claim.amountPoisha)}", fontWeight = FontWeight.Bold)
+                                Text("${formatTaka(claim.amountPoisha)} • ${claim.orderCode} • ${claim.method.uppercase()}", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                                 Text(stringResource(R.string.msg_trxid_1_from_2, claim.trxId, claim.senderNumber ?: "—"), fontSize = 13.sp)
                                 Text("${claim.customerEmail ?: ""} • ${claim.restaurantName}", fontSize = 13.sp)
                                 Text(formatTime(claim.createdAt), fontSize = 12.sp)
@@ -698,91 +764,163 @@ fun AdminMobileScreen(
                                     Button(
                                         enabled = busyId != claim.id,
                                         onClick = { act(claim.id) { ApiClient.verifyPaymentClaim(claim.id) } },
-                                    ) { Text(stringResource(R.string.msg_verify)) }
-                                    Button(
+                                        colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                                    ) { Text(stringResource(R.string.msg_verify), fontWeight = FontWeight.Bold) }
+                                    OutlinedButton(
                                         enabled = busyId != claim.id,
                                         onClick = { act(claim.id) { ApiClient.rejectPaymentClaim(claim.id) } },
-                                    ) { Text(stringResource(R.string.reject)) }
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Buzz.error),
+                                    ) { Text(stringResource(R.string.reject), fontWeight = FontWeight.Bold) }
                                 }
                             }
                         }
                     }
                 }
                 AdminTab.Orders -> {
-                    if (orders.isEmpty()) {
+                    if (visibleAdminOrders.isEmpty()) {
                         item { Text(stringResource(R.string.msg_no_orders_loaded)) }
                     }
-                    items(orders, key = { it.id }) { order ->
+                    items(visibleAdminOrders, key = { it.id }) { order ->
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(order.orderCode, fontWeight = FontWeight.Bold)
-                                    Text(formatTaka(order.totalPoisha), fontWeight = FontWeight.Bold)
-                                }
-                                Text(order.restaurantName, fontSize = 13.sp)
-                                OrderBadge(order.status)
-                                Text(
-                                    "${order.deliveryType} • ${order.paymentMethod.uppercase()}/${order.paymentStatus}" +
-                                        (if (order.riderId != null) tr(R.string.msg_rider_1_703, " • rider: %1\$s", order.riderName ?: "assigned") else "") +
-                                        (if (order.deliveryType == "platform") " • " + assignmentStatusLabel(order.assignmentStatus) else ""),
-                                    fontSize = 13.sp,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
-                                    if (order.deliveryType == "platform" &&
-                                        order.status in listOf("accepted", "preparing", "ready") &&
-                                        order.riderId == null
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(order.orderCode, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                    Spacer(Modifier.width(8.dp))
+                                    OrderBadge(order.status)
+                                    Spacer(Modifier.width(6.dp))
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFFBF3EC))
+                                            .border(1.dp, Buzz.outline, RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
                                     ) {
-                                        Button(
-                                            enabled = busyId != order.id,
-                                            onClick = { act(order.id) { ApiClient.autoDispatch(order.id) } },
-                                        ) { Text(stringResource(R.string.msg_auto_dispatch)) }
+                                        Text(
+                                            "${order.deliveryType} • ${order.paymentMethod.uppercase()}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = BuzzSecondary,
+                                        )
                                     }
-                                    if (order.deliveryType == "platform" &&
-                                        order.status in listOf("accepted", "preparing", "ready")
-                                    ) {
-                                        TextButton(
-                                            onClick = {
-                                                if (assignmentPanelId == order.id) {
-                                                    assignmentPanelId = null
-                                                } else {
-                                                    assignmentPanelId = order.id
-                                                    reassignTargetId = null
-                                                    reassignReason = ""
-                                                    loadAssignmentPanel(order.id)
-                                                }
-                                            },
-                                        ) { Text(if (assignmentPanelId == order.id) tr(R.string.msg_hide_rider_assignment, "Hide rider assignment") else tr(R.string.msg_rider_assignment, "Rider assignment")) }
-                                    }
-                                    if (order.status !in listOf("delivered", "cancelled", "rejected")) {
-                                        TextButton(
-                                            enabled = busyId != order.id,
-                                            onClick = {
-                                                act(order.id) {
-                                                    val code = ApiClient.resetAdminDeliveryOtp(order.id)
-                                                    resetOtpNotice = tr(
-                                                        R.string.msg_new_delivery_code_for_1,
-                                                        "New delivery code for %1\$s: %2\$s",
-                                                        order.orderCode,
-                                                        code,
-                                                    )
-                                                }
-                                            },
-                                        ) { Text(tr(R.string.msg_reset_delivery_code, "Reset delivery code"), fontSize = 13.sp) }
-                                    }
-                                    if (order.status !in listOf("delivered", "cancelled", "rejected")) {
-                                        TextButton(
-                                            enabled = busyId != order.id,
-                                            onClick = {
-                                                if (confirmCancelId == order.id) {
-                                                    act(order.id) { ApiClient.cancelAdminOrder(order.id) }
-                                                    confirmCancelId = null
-                                                } else {
-                                                    confirmCancelId = order.id
-                                                }
-                                            },
-                                        ) {
-                                            Text(if (confirmCancelId == order.id) tr(R.string.msg_tap_again_to_cancel, "Tap again to cancel") else tr(R.string.msg_cancel, "Cancel"))
+                                    Spacer(Modifier.weight(1f))
+                                    Box {
+                                        IconButton(onClick = { menuOrderId = order.id }) {
+                                            FoodBuzzIcon(FoodBuzzIcons.More, tint = BuzzSecondary, size = 20.dp, contentDescription = tr(R.string.msg_order_actions, "Order actions"))
                                         }
+                                        DropdownMenu(expanded = menuOrderId == order.id, onDismissRequest = { menuOrderId = null }) {
+                                            if (order.deliveryType == "platform" &&
+                                                order.status in listOf("accepted", "preparing", "ready")
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text(if (assignmentPanelId == order.id) tr(R.string.msg_hide_rider_assignment, "Hide rider assignment") else tr(R.string.msg_rider_assignment, "Rider assignment")) },
+                                                    onClick = {
+                                                        menuOrderId = null
+                                                        if (assignmentPanelId == order.id) {
+                                                            assignmentPanelId = null
+                                                        } else {
+                                                            assignmentPanelId = order.id
+                                                            reassignTargetId = null
+                                                            reassignReason = ""
+                                                            loadAssignmentPanel(order.id)
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                            if (order.deliveryType == "platform" &&
+                                                order.status in listOf("accepted", "preparing", "ready") &&
+                                                order.riderId == null
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.msg_auto_dispatch)) },
+                                                    enabled = busyId != order.id,
+                                                    onClick = {
+                                                        menuOrderId = null
+                                                        act(order.id) { ApiClient.autoDispatch(order.id) }
+                                                    },
+                                                )
+                                            }
+                                            if (order.status !in listOf("delivered", "cancelled", "rejected")) {
+                                                DropdownMenuItem(
+                                                    text = { Text(tr(R.string.msg_reset_delivery_code, "Reset delivery code")) },
+                                                    enabled = busyId != order.id,
+                                                    onClick = {
+                                                        menuOrderId = null
+                                                        act(order.id) {
+                                                            val code = ApiClient.resetAdminDeliveryOtp(order.id)
+                                                            resetOtpNotice = tr(
+                                                                R.string.msg_new_delivery_code_for_1,
+                                                                "New delivery code for %1\$s: %2\$s",
+                                                                order.orderCode,
+                                                                code,
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                            if (order.status !in listOf("delivered", "cancelled", "rejected")) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.msg_cancel), color = Buzz.error) },
+                                                    enabled = busyId != order.id,
+                                                    onClick = {
+                                                        menuOrderId = null
+                                                        confirmCancelId = order.id
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "${order.restaurantName} • ${order.customerName ?: ""}",
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF5C5560),
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(formatTime(order.placedAt), fontSize = 12.sp, color = BuzzSecondary)
+                                    Spacer(Modifier.weight(1f))
+                                    Text(formatTaka(order.totalPoisha), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val assigned = order.riderId != null
+                                    Box(
+                                        Modifier.size(9.dp).clip(CircleShape)
+                                            .background(if (assigned) Buzz.success else BrandOrange),
+                                    )
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        if (assigned) {
+                                            tr(R.string.msg_rider_1_703, "Rider: %1\$s", order.riderName ?: "assigned")
+                                        } else if (order.deliveryType == "platform") {
+                                            tr(R.string.msg_unassigned, "Unassigned")
+                                        } else {
+                                            order.restaurantRiderName ?: tr(R.string.msg_shop_rider, "Shop rider")
+                                        },
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (assigned) Buzz.success else Color(0xFF9A5B00),
+                                    )
+                                    if (order.deliveryType == "platform" && !assigned) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "• " + assignmentStatusLabel(order.assignmentStatus),
+                                            fontSize = 12.5.sp,
+                                            color = BuzzSecondary,
+                                        )
+                                    }
+                                }
+                                if (confirmCancelId == order.id) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(
+                                        onClick = {
+                                            act(order.id) { ApiClient.cancelAdminOrder(order.id) }
+                                            confirmCancelId = null
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Buzz.error, contentColor = Color.White),
+                                    ) {
+                                        Text(tr(R.string.msg_tap_again_to_cancel, "Tap again to cancel"), fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 if (assignmentPanelId == order.id) {

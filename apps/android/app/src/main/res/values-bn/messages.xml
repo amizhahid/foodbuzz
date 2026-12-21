@@ -1578,4 +1578,19 @@
     <string name="msg_notifications_close_hint">"বন্ধ করতে নিচে টানুন বা বাইরে চাপুন"</string>
     <string name="msg_no_notifications_hint">"অর্ডার, চ্যাট ও ওয়ালেটের আপডেট এখানে দেখা যাবে।"</string>
     <string name="msg_delivery_label">"ডেলিভারি"</string>
+    <string name="msg_admin_pending_payments">"অপেক্ষমাণ পেমেন্ট"</string>
+    <string name="msg_admin_funding_tab">"ফান্ডিং"</string>
+    <string name="msg_admin_claims_tab">"দাবি"</string>
+    <string name="msg_admin_attention">"মনোযোগ"</string>
+    <string name="msg_admin_needs_attention">"মনোযোগ প্রয়োজন"</string>
+    <string name="msg_admin_all_caught_up">"সব আপডেট হয়েছে"</string>
+    <string name="msg_admin_live_now">"এখন লাইভ"</string>
+    <string name="msg_admin_people">"ব্যক্তি"</string>
+    <string name="msg_admin_manage">"পরিচালনা"</string>
+    <string name="msg_admin_search_orders">"কোড, ফোন, রেস্তোরাঁ খুঁজুন…"</string>
+    <string name="msg_admin_unassigned_orders">"রাইডার না দেওয়া অর্ডার"</string>
+    <string name="msg_admin_funding_requests_waiting">"যাচাইয়ের অপেক্ষায় ফান্ডিং অনুরোধ"</string>
+    <string name="msg_admin_claims_waiting">"যাচাইয়ের অপেক্ষায় পেমেন্ট দাবি"</string>
+    <string name="msg_admin_restaurant_overdue">"রেস্তোরাঁর উত্তর দেরি হয়েছে"</string>
+    <string name="msg_order_actions">"অর্ডারের কার্যক্রম"</string>
 </resources>
