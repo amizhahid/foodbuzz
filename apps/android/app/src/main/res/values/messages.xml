@@ -1579,4 +1579,5 @@
     <string name="msg_delivery_code_locked">"Too many incorrect attempts. This code is locked — please contact FoodBuzz support."</string>
     <string name="msg_reset_delivery_code">"Reset delivery code"</string>
     <string name="msg_new_delivery_code_for_1">"New delivery code for %1$s: %2$s"</string>
+    <string name="msg_delivery_code_attempts_left">"Incorrect code. %1$s attempts remaining."</string>
 </resources>

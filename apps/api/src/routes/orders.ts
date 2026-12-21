@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { generateOtpCode, randomId } from "../lib/crypto";
+import { MAX_DELIVERY_OTP_ATTEMPTS } from "../lib/deliveryOtp";
 import {
   computePromo,
   computeTotals,
@@ -1399,6 +1400,9 @@ app.get("/:id", async (c) => {
     if (parentRow.user_id === user.id) {
       bundle.order.deliveryOtp = parentRow.delivery_otp ?? null;
       (bundle.parent as Record<string, unknown>).deliveryOtp = parentRow.delivery_otp ?? null;
+      const locked = (parentRow.delivery_otp_attempts ?? 0) >= MAX_DELIVERY_OTP_ATTEMPTS;
+      bundle.order.deliveryOtpLocked = locked;
+      (bundle.parent as Record<string, unknown>).deliveryOtpLocked = locked;
     }
     return c.json(bundle);
   }
@@ -1410,10 +1414,12 @@ app.get("/:id", async (c) => {
   }
   const order = await serializeOrder(c.env.DB, c.req.param("id"));
   if (order && row.user_id === user.id) {
-    const otpRow = await c.env.DB.prepare("SELECT delivery_otp FROM orders WHERE id = ?")
+    const otpRow = await c.env.DB.prepare("SELECT delivery_otp, delivery_otp_attempts FROM orders WHERE id = ?")
       .bind(c.req.param("id"))
-      .first<{ delivery_otp: string | null }>();
+      .first<{ delivery_otp: string | null; delivery_otp_attempts: number | null }>();
     (order as Record<string, unknown>).deliveryOtp = otpRow?.delivery_otp ?? null;
+    (order as Record<string, unknown>).deliveryOtpLocked =
+      (otpRow?.delivery_otp_attempts ?? 0) >= MAX_DELIVERY_OTP_ATTEMPTS;
   }
   return c.json({ order });
 });

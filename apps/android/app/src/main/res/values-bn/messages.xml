@@ -1572,4 +1572,5 @@
     <string name="msg_delivery_code_locked">"অনেকবার ভুল চেষ্টা করা হয়েছে। এই কোডটি লক হয়ে গেছে — FoodBuzz সাপোর্টে যোগাযোগ করুন।"</string>
     <string name="msg_reset_delivery_code">"ডেলিভারি কোড রিসেট করুন"</string>
     <string name="msg_new_delivery_code_for_1">"%1$s-এর নতুন ডেলিভারি কোড: %2$s"</string>
+    <string name="msg_delivery_code_attempts_left">"ভুল কোড। %1$s বার চেষ্টা করা যাবে।"</string>
 </resources>
