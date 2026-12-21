@@ -32,6 +32,7 @@ private fun fundingError(e: Exception): String = when ((e as? ApiException)?.cod
     "rate_changed" -> tr(R.string.msg_the_rate_has_changed_refresh_before_editing, "The rate has changed. Refresh before editing.")
     "receipt_required" -> tr(R.string.msg_enter_the_unique_office_receipt_number, "Enter the unique office receipt number.")
     "payment_unavailable" -> tr(R.string.msg_this_payment_method_is_unavailable, "This payment method is unavailable.")
+    "invalid_reward_rate" -> tr(R.string.msg_invalid_reward_rate, "Enter a whole number between 0 and 1000.")
     else -> tr(R.string.msg_could_not_confirm_the_request_refresh_and_check_its, "Could not confirm the request. Refresh and check its status before trying again.")
 }
 
@@ -149,8 +150,6 @@ private fun FundingSheet(onClose: () -> Unit, onSubmitted: (String) -> Unit) {
 @Composable
 internal fun FundingAdmin() {
     var open by remember { mutableStateOf(false) }
-    Button({ open = true }) { Text(stringResource(R.string.msg_loyalty_rate_wallet_requests)) }
-    if (!open) return
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var rate by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -166,14 +165,22 @@ internal fun FundingAdmin() {
         scope.launch {
             try {
                 action()
-                data = ApiClient.funding(admin = true)
-                rate = data!!.getInt("pointsPer100").toString()
+                // Reload best-effort: a failed refresh must not hide a
+                // successful save/review message behind a generic error.
+                runCatching { ApiClient.funding(admin = true) }
+                    .onSuccess { loaded ->
+                        data = loaded
+                        rate = loaded.optInt("pointsPer100", rate.toIntOrNull() ?: 100).toString()
+                    }
+                    .onFailure { if (data == null) message = fundingError(it as? Exception ?: Exception("load_failed")) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { message = fundingError(e) }
             finally { busy = false }
         }
     }
-    LaunchedEffect(Unit) { run() }
+    LaunchedEffect(open) { if (open && data == null) run() }
+    Button({ open = true }) { Text(stringResource(R.string.msg_loyalty_rate_wallet_requests)) }
+    if (!open) return
     fun close() { if (!busy) open = false }
     BuzzSheet(onDismissRequest = ::close, title = { Text(stringResource(R.string.msg_loyalty_wallet)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
