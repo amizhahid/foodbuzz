@@ -429,7 +429,7 @@ fun RestaurantMobileScreen(
             } catch (e: ApiException) {
                 error = when (e.code) {
                     "payment_not_verified" -> tr(R.string.msg_waiting_for_the_customer_s_bkash_nagad_payment_to_be, "Waiting for the customer's bKash/Nagad payment to be verified by admin.")
-                    else -> friendlyError(e.code)
+                    else -> friendlyError(e.code, e.attemptsRemaining)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: tr(R.string.msg_action_failed, "Action failed")

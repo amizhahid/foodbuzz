@@ -766,6 +766,20 @@ fun OrderDetailScreen(
                                     color = BuzzSecondary,
                                     textAlign = TextAlign.Center,
                                 )
+                                if (current.deliveryOtpLocked) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        tr(
+                                            R.string.msg_delivery_code_locked,
+                                            "Too many incorrect attempts. This code is locked — please contact FoodBuzz support.",
+                                        ),
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 17.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Maroon,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
                                 TextButton(onClick = {
                                     clipboard.setText(androidx.compose.ui.text.AnnotatedString(code))
                                     android.widget.Toast.makeText(context, tr(R.string.msg_delivery_code_copied, "Delivery code copied"), android.widget.Toast.LENGTH_SHORT).show()

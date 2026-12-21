@@ -28,7 +28,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /** API error carrying the server's machine-readable `error` code (e.g. "cart_has_other_restaurant"). */
-class ApiException(val code: String) : IOException(code)
+class ApiException(val code: String, val attemptsRemaining: Int? = null) : IOException(code)
 
 data class Session(
     val accessToken: String,
@@ -877,6 +877,7 @@ data class Order(
     /** Owning-customer-view only (order detail); never sent to riders/partners. */
     val deliveryOtp: String? = null,
     val deliveryOtpRequired: Boolean = false,
+    val deliveryOtpLocked: Boolean = false,
 )
 
 /** Loyalty/subscription catalogue + balance (Item 8). Points are server-derived; [redeemValuePoisha] is their wallet value. */
@@ -1125,7 +1126,10 @@ object ApiClient {
     private fun parse(raw: Raw): JSONObject {
         val json = runCatching { JSONObject(raw.body) }.getOrElse { JSONObject() }
         if (raw.status !in 200..299) {
-            throw ApiException(json.optString("error").ifBlank { "http_${raw.status}" })
+            throw ApiException(
+                json.optString("error").ifBlank { "http_${raw.status}" },
+                if (json.has("attemptsRemaining")) json.optInt("attemptsRemaining") else null,
+            )
         }
         return json
     }
@@ -2154,6 +2158,7 @@ object ApiClient {
             deliveryInstructions = json.optStr("deliveryInstructions"),
             deliveryOtp = json.optStr("deliveryOtp"),
             deliveryOtpRequired = json.optBoolean("deliveryOtpRequired"),
+            deliveryOtpLocked = json.optBoolean("deliveryOtpLocked"),
             restaurantRiderName = json.optStr("restaurantRiderName"),
             restaurantRiderPhone = json.optStr("restaurantRiderPhone"),
             items = items,

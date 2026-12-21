@@ -804,7 +804,7 @@ fun RiderParentDetailScreen(
                 syncGate.noteLocalUpdate()
                 bundle = bundle?.let { applyParentOrderToBundle(it, updated) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code) } ?: e.message
+                error = (e as? com.foodbuzz.data.ApiException)?.let { friendlyError(it.code, it.attemptsRemaining) } ?: e.message
             } finally {
                 busyAction = null
             }

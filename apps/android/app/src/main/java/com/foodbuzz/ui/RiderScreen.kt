@@ -994,7 +994,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
             try {
                 order = ApiClient.riderTransition(orderId, action, deliveryOtp)
             } catch (e: ApiException) {
-                error = friendlyError(e.code)
+                error = friendlyError(e.code, e.attemptsRemaining)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: tr(R.string.msg_couldn_t_update_order, "Couldn't update order")
             } finally {
