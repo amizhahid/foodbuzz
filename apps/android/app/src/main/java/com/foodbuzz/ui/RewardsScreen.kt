@@ -309,6 +309,7 @@ internal fun RewardsContent(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (me.pointsPer100 == 0) tr(R.string.msg_delivery_points_are_currently_paused, "• Delivery points are currently paused.")
+                        else if (me.subscription == null || me.subscription.pointsPer100 != null) stringResource(R.string.tier_points_per_100, me.pointsPer100)
                         else tr(R.string.msg_earn_1_points_per_100_of_the_delivered_order_total_w, "• Earn %1\$s points per ৳100 of the delivered order total. We use whole taka, apply your membership multiplier, then round down to whole points.", me.pointsPer100),
                         fontSize = 13.5.sp,
                         color = BuzzSecondary,
@@ -325,7 +326,7 @@ internal fun RewardsContent(
                         fontSize = 13.5.sp,
                         color = BuzzSecondary,
                     )
-                    if (me.pointsPer100 > 0) me.subscription?.let { sub ->
+                    if (me.pointsPer100 > 0) me.subscription?.takeIf { it.pointsPer100 == null }?.let { sub ->
                         Spacer(Modifier.height(4.dp))
                         Text(
                             stringResource(R.string.msg_your_1_membership_is_earning_2_points_on_every_deliv, sub.planName, loyaltyMultiplierLabel(sub.earnMultiplierX100)),

@@ -1616,4 +1616,16 @@
     <string name="msg_no_requests_yet">"এখনো কোনো অনুরোধ নেই।"</string>
     <string name="msg_enter_amount">"পরিমাণ লিখুন"</string>
     <string name="msg_amount_helper">"৳১ থেকে ৳৫০,০০০ এর মধ্যে"</string>
+    <string name="admin_loyalty">লয়্যালটি</string>
+    <string name="admin_wallet">ওয়ালেট</string>
+    <string name="admin_loyalty_hint">সদস্যপদের ধরন অনুযায়ী ডেলিভারির পয়েন্ট নির্ধারণ করুন</string>
+    <string name="admin_wallet_hint">টাকা যোগের অনুরোধ যাচাই ও অনুমোদন করুন</string>
+    <string name="admin_points_title">প্রতি ৳১০০-এ পয়েন্ট</string>
+    <string name="admin_rates_help">পরবর্তী ডেলিভারির জন্য চূড়ান্ত হার নির্ধারণ করুন। অতিরিক্ত গুণক প্রযোজ্য নয়। ০–১০০০ পয়েন্ট লিখুন। ০ দিলে ওই স্তরে পয়েন্ট পাওয়া বন্ধ থাকবে।</string>
+    <string name="admin_normal">সাধারণ</string>
+    <string name="admin_current_points">বর্তমানে: %1$d পয়েন্ট</string>
+    <string name="admin_points">পয়েন্ট</string>
+    <string name="admin_save_rates">হার সংরক্ষণ করুন</string>
+    <string name="tier_points_per_100">প্রতি ৳১০০-এ %1$d পয়েন্ট</string>
+    <string name="tier_active_until">%1$s পর্যন্ত সক্রিয় · %2$s</string>
 </resources>

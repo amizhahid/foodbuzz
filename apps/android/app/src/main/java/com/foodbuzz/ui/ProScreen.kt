@@ -211,7 +211,7 @@ internal fun ProContent(
     onOpenWallet: () -> Unit,
 ) {
     val activePlanId = me.subscription?.planId
-    val highestMultiplier = me.plans.maxOfOrNull { it.earnMultiplierX100 }
+    val highestMultiplier = me.plans.maxOfOrNull { it.pointsPer100 ?: it.earnMultiplierX100 }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -299,7 +299,8 @@ internal fun ProContent(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            stringResource(R.string.msg_active_until_1_earns_2_points_on_every_delivery, formatTime(sub.endsAt), loyaltyMultiplierLabel(sub.earnMultiplierX100)),
+                            sub.pointsPer100?.let { stringResource(R.string.tier_active_until, formatTime(sub.endsAt), stringResource(R.string.tier_points_per_100, it)) }
+                                ?: stringResource(R.string.msg_active_until_1_earns_2_points_on_every_delivery, formatTime(sub.endsAt), loyaltyMultiplierLabel(sub.earnMultiplierX100)),
                             fontSize = 13.sp,
                             color = BuzzSecondary,
                         )
@@ -364,7 +365,7 @@ internal fun ProContent(
             items(me.plans, key = { it.id }) { plan ->
                 ProPlanCard(
                     plan = plan,
-                    isHighestEarnRate = me.plans.size > 1 && plan.earnMultiplierX100 == highestMultiplier,
+                    isHighestEarnRate = me.plans.size > 1 && (plan.pointsPer100 ?: plan.earnMultiplierX100) == highestMultiplier,
                     activePlanId = activePlanId,
                     busy = busy,
                     onSubscribe = { onSubscribe(plan) },
@@ -554,7 +555,8 @@ private fun ProPlanCard(
             // nothing is hardcoded per plan name.
             val benefits = plan.benefits
             val benefitLines = buildList {
-                add(tr(R.string.msg_earns_1_points_on_every_delivery, "✓ Earns %1\$s points on every delivery", loyaltyMultiplierLabel(plan.earnMultiplierX100)))
+                add(plan.pointsPer100?.let { "✓ " + tr(R.string.tier_points_per_100, "%1\$d points per ৳100", it) }
+                    ?: tr(R.string.msg_earns_1_points_on_every_delivery, "✓ Earns %1\$s points on every delivery", loyaltyMultiplierLabel(plan.earnMultiplierX100)))
                 if (benefits.restaurantDiscountPct > 0) {
                     add(
                         tr(R.string.msg_1_off_participating_restaurants, "✓ %1\$s%% off participating restaurants", benefits.restaurantDiscountPct) +
@@ -648,7 +650,7 @@ private fun ProComparisonCard(plans: List<LoyaltyPlan>) {
             )
             ProCompareRow(
                 label = tr(R.string.msg_earn_rate, "Earn rate"),
-                values = plans.map { loyaltyMultiplierLabel(it.earnMultiplierX100) },
+                values = plans.map { plan -> plan.pointsPer100?.let { stringResource(R.string.tier_points_per_100, it) } ?: loyaltyMultiplierLabel(plan.earnMultiplierX100) },
             )
             ProCompareRow(
                 label = tr(R.string.msg_free_delivery_168, "Free delivery"),

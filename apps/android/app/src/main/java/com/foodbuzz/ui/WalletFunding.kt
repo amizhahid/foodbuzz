@@ -522,65 +522,132 @@ private fun AddFundsRequestRow(row: JSONObject) {
     }
 }
 
+internal enum class AdminPaymentPage(val title: Int, val subtitle: Int, val icon: Int) {
+    Loyalty(R.string.admin_loyalty, R.string.admin_loyalty_hint, FoodBuzzIcons.Star),
+    Wallet(R.string.admin_wallet, R.string.admin_wallet_hint, FoodBuzzIcons.Wallet),
+}
+
 @Composable
-internal fun FundingAdmin() {
-    var open by remember { mutableStateOf(false) }
+internal fun AdminPaymentOptions(open: (AdminPaymentPage) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AdminPaymentPage.entries.forEach { page ->
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White)
+                .clickable { open(page) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.size(46.dp).background(CreamBg, CircleShape), contentAlignment = Alignment.Center) {
+                    FoodBuzzIcon(page.icon, tint = if (page == AdminPaymentPage.Loyalty) BrandOrange else Maroon)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(page.title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                    Text(stringResource(page.subtitle), fontSize = 13.sp, color = BuzzSecondary)
+                }
+                Text("›", color = Maroon, fontSize = 26.sp)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AdminPaymentScreen(page: AdminPaymentPage, isActive: Boolean, onBack: () -> Unit, onCount: (Int) -> Unit) {
+    val loyalty = page == AdminPaymentPage.Loyalty
     var data by remember { mutableStateOf<JSONObject?>(null) }
-    var rate by remember { mutableStateOf("") }
+    val keys = listOf("pointsPer100", "proPointsPer100", "plusPointsPer100")
+    var rates by remember { mutableStateOf(listOf("", "", "")) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var review by remember { mutableStateOf<JSONObject?>(null) }
     var reason by remember { mutableStateOf("") }
     var receipt by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    fun run(action: suspend () -> Unit = {}) {
+    var error by remember { mutableStateOf("") }
+    fun run(action: (suspend () -> JSONObject?)? = null) {
         if (busy) return
         busy = true
         message = ""
+        error = ""
         scope.launch {
             try {
-                action()
-                // Reload best-effort: a failed refresh must not hide a
-                // successful save/review message behind a generic error.
-                runCatching { ApiClient.funding(admin = true) }
-                    .onSuccess { loaded ->
-                        data = loaded
-                        rate = loaded.optInt("pointsPer100", rate.toIntOrNull() ?: 100).toString()
-                    }
-                    .onFailure { if (data == null) message = fundingError(it as? Exception ?: Exception("load_failed")) }
+                val loaded = action?.invoke() ?: if (loyalty) ApiClient.deliveryRates() else ApiClient.funding(admin = true)
+                if (loyalty) rates = keys.map { loaded.getInt(it).toString() }
+                else onCount(loaded.requests().size)
+                data = loaded
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { message = fundingError(e) }
+            catch (e: Exception) { error = fundingError(e) }
             finally { busy = false }
         }
     }
-    LaunchedEffect(open) { if (open && data == null) run() }
-    Button({ open = true }) { Text(stringResource(R.string.msg_loyalty_rate_wallet_requests)) }
-    if (!open) return
-    fun close() { if (!busy) open = false }
-    BuzzSheet(onDismissRequest = ::close, title = { Text(stringResource(R.string.msg_loyalty_wallet)) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.msg_base_points_per_100_delivered_before_membership_mult))
-            OutlinedTextField(rate, { rate = it.asciiDigits() }, label = { Text(stringResource(R.string.msg_points_0_1000)) }, singleLine = true, enabled = !busy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            Button(enabled = !busy && data != null && rate.toIntOrNull() in 0..1000 && rate != data?.optInt("pointsPer100").toString(),
-                onClick = { run { ApiClient.saveDeliveryRate(data!!.getInt("version"), rate.toInt()); message = tr(R.string.msg_rate_saved, "Rate saved") } }) { Text(stringResource(R.string.msg_save_rate)) }
-            Text(message, color = Maroon)
-            Text(stringResource(R.string.msg_pending_wallet_requests), fontWeight = FontWeight.Bold)
-            data?.requests()?.forEach { row ->
-                HorizontalDivider()
-                Text(row.summary())
-                Text("${row.getString("email")} · ${formatTime(row.getLong("createdAt"))}")
-                TextButton({ review = row; receipt = ""; reason = "" }, enabled = !busy) { Text(stringResource(R.string.msg_review_1, row.getString("id"))) }
+    LaunchedEffect(page) { run() }
+    androidx.activity.compose.BackHandler(enabled = isActive) { if (!busy) onBack() }
+    Column(Modifier.fillMaxSize().background(CreamBg).imePadding()) {
+        FoodBuzzAppHeader(title = stringResource(page.title), titleIcon = page.icon, onBack = { if (!busy) onBack() })
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(if (loyalty) R.string.admin_points_title else R.string.msg_pending_wallet_requests),
+                    Modifier.weight(1f), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = BuzzInk)
+                TextButton({ run() }, enabled = !busy) { Text(stringResource(R.string.msg_refresh_1605)) }
             }
-            if (data?.requests()?.isEmpty() == true) Text(stringResource(R.string.msg_no_pending_requests))
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (message.isNotBlank()) Text(message, color = Buzz.success, fontWeight = FontWeight.Bold)
+            if (error.isNotBlank()) Text(error, color = Buzz.error)
+            val current = data
+            if (loyalty && current != null) {
+                Text(stringResource(R.string.admin_rates_help), color = BuzzSecondary, fontSize = 14.sp)
+                val names = listOf(stringResource(R.string.admin_normal), "FoodBuzz Pro", "FoodBuzz Plus")
+                names.forEachIndexed { index, name ->
+                    Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(18.dp)).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(name, fontWeight = FontWeight.Bold, color = BuzzInk, fontSize = 16.sp)
+                            Text(stringResource(R.string.admin_current_points, current.getInt(keys[index])), color = BuzzSecondary, fontSize = 13.sp)
+                        }
+                        OutlinedTextField(rates[index], { input ->
+                            val digits = input.asciiDigits()
+                            if (digits.length <= 4 && digits.all { it in '0'..'9' }) {
+                                rates = rates.toMutableList().also { it[index] = digits }
+                                message = ""
+                            }
+                        }, modifier = Modifier.width(108.dp), label = { Text(stringResource(R.string.admin_points)) },
+                            isError = rates[index].toIntOrNull() !in 0..1000, singleLine = true, enabled = !busy,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    }
+                }
+                val changed = !current.optBoolean("tierRatesSet") || keys.indices.any { rates[it].toIntOrNull() != current.getInt(keys[it]) }
+                Button(enabled = !busy && changed && rates.all { it.toIntOrNull() in 0..1000 },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    onClick = { run {
+                        val saved = ApiClient.saveDeliveryRates(current.getInt("version"), rates[0].toInt(), rates[1].toInt(), rates[2].toInt())
+                        message = tr(R.string.msg_rate_saved, "Rate saved")
+                        saved
+                    } }) { Text(stringResource(R.string.admin_save_rates)) }
+            } else if (!loyalty && current != null) {
+                val pending = current.requests()
+                if (pending.isEmpty()) Text(stringResource(R.string.msg_no_pending_requests), color = BuzzSecondary)
+                pending.forEach { row ->
+                    Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(18.dp)).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(row.summary(), fontWeight = FontWeight.Bold, color = BuzzInk)
+                        Text(row.getString("email"))
+                        Text(formatTime(row.getLong("createdAt")), color = BuzzSecondary)
+                        Button({ review = row; receipt = ""; reason = "" }, enabled = !busy) {
+                            Text(stringResource(R.string.msg_verify_payment))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.navigationBarsPadding())
         }
-    }, dismissButton = { TextButton(::close, enabled = !busy) { Text(stringResource(R.string.msg_close)) } },
-        confirmButton = { TextButton({ run() }, enabled = !busy) { Text(stringResource(R.string.msg_refresh_1605)) } })
+    }
     review?.let { row ->
         val office = row.getString("method") == "office"
         fun decide(status: String) {
             review = null
-            run { ApiClient.reviewFunds(row.getString("id"), status, receipt, reason); message = tr(R.string.msg_request_1, "Request %1\$s", status.pretty()) }
+            run {
+                ApiClient.reviewFunds(row.getString("id"), status, receipt, reason)
+                message = tr(R.string.msg_request_1, "Request %1\$s", status.pretty())
+                data = null
+                null
+            }
         }
         BuzzDialog(onDismissRequest = { review = null }, title = { Text(stringResource(R.string.msg_verify_payment)) }, text = {
             Column {

@@ -909,6 +909,7 @@ data class LoyaltyPlan(
     val earnMultiplierX100: Int,
     val freeDeliveryWaived: Boolean,
     val benefits: MembershipBenefits = MembershipBenefits(),
+    val pointsPer100: Int? = null,
 )
 
 /** One granted member voucher from GET /v1/loyalty/me membership block. */
@@ -951,6 +952,7 @@ data class LoyaltySubscription(
     val startsAt: Long,
     val endsAt: Long,
     val earnMultiplierX100: Int,
+    val pointsPer100: Int? = null,
 )
 
 /** One row of the server loyalty ledger history returned by GET /v1/loyalty/me. */
@@ -2297,8 +2299,11 @@ object ApiClient {
         request("/v1/admin/funding/$id/review", "POST", JSONObject().put("status", status)
             .put("receipt", receipt).put("reason", reason.trim()), auth = true)
 
-    suspend fun saveDeliveryRate(version: Int, points: Int) =
-        request("/v1/admin/funding/rate", "POST", JSONObject().put("version", version).put("pointsPer100", points), auth = true)
+    suspend fun deliveryRates() = request("/v1/admin/funding/rate", auth = true)
+
+    suspend fun saveDeliveryRates(version: Int, normal: Int, pro: Int, plus: Int) =
+        request("/v1/admin/funding/rate", "POST", JSONObject().put("version", version)
+            .put("pointsPer100", normal).put("proPointsPer100", pro).put("plusPointsPer100", plus), auth = true)
 
     suspend fun fetchWallet(): WalletSummary {
         val json = request("/v1/wallet", auth = true)
@@ -2450,6 +2455,7 @@ object ApiClient {
         earnMultiplierX100 = json.optInt("earnMultiplierX100", 100),
         freeDeliveryWaived = json.optBoolean("freeDeliveryWaived"),
         benefits = parseMembershipBenefits(json.optJSONObject("benefits")),
+        pointsPer100 = json.optInt("pointsPer100", -1).takeIf { it >= 0 },
     )
 
     private fun parseLoyaltySubscription(json: JSONObject?): LoyaltySubscription? {
@@ -2461,6 +2467,7 @@ object ApiClient {
             startsAt = json.optLong("startsAt"),
             endsAt = json.optLong("endsAt"),
             earnMultiplierX100 = json.optInt("earnMultiplierX100", 100),
+            pointsPer100 = json.optInt("pointsPer100", -1).takeIf { it >= 0 },
         )
     }
 

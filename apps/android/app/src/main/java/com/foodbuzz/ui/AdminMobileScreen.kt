@@ -237,6 +237,7 @@ fun AdminMobileScreen(
     var peopleTab by remember { mutableStateOf(AdminTab.Riders) }
     var manageTab by remember { mutableStateOf<AdminTab?>(null) }
     var paymentsSegment by remember { mutableStateOf(0) }
+    var paymentPage by remember { mutableStateOf<AdminPaymentPage?>(null) }
     var ordersSearch by remember { mutableStateOf("") }
     var ordersFilter by remember { mutableStateOf("all") }
     var menuOrderId by remember { mutableStateOf<String?>(null) }
@@ -491,6 +492,11 @@ fun AdminMobileScreen(
         if (showAdminProfile) showAdminProfile = false
         else if (manageTab != null) manageTab = null
         else { tab = AdminTab.Overview; bottomTab = 0 }
+    }
+
+    paymentPage?.let { page ->
+        AdminPaymentScreen(page, isActive, onBack = { paymentPage = null }, onCount = { fundingPendingCount = it })
+        return
     }
 
     if (showAdminProfile) {
@@ -748,7 +754,7 @@ fun AdminMobileScreen(
                 AdminTab.Overview -> Unit
                 AdminTab.Payments -> {
                     if (paymentsSegment == 0) {
-                        item(key = "funding-admin") { FundingAdmin() }
+                        item(key = "funding-admin") { AdminPaymentOptions { paymentPage = it } }
                     }
                     if (paymentsSegment == 1 && claims.isEmpty()) {
                         item { Text(stringResource(R.string.msg_no_payments_waiting_for_verification)) }
