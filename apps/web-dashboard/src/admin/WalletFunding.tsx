@@ -5,27 +5,70 @@ type Request = {
   id: string; email: string; amountPoisha: number; method: 'bkash' | 'nagad' | 'office';
   sender: string | null; reference: string | null; createdAt: number;
 };
-type Settings = { version: number; pointsPer100: number; requests: Request[] };
+type Settings = { requests: Request[] };
+const tiers = {pointsPer100:'Normal', proPointsPer100:'FoodBuzz Pro', plusPointsPer100:'FoodBuzz Plus'};
+type Tier = keyof typeof tiers;
+type Rates = Record<Tier,number> & {version:number; tierRatesSet:boolean};
+const fields = Object.keys(tiers) as Tier[];
 const path = '/v1/admin/funding';
 const methods = { bkash: 'bKash', nagad: 'Nagad', office: 'Office cash' };
 
-export default function WalletFunding() {
-  const [data, setData] = useState<Settings>();
-  const [rate, setRate] = useState('');
+export function LoyaltyRates() {
+  const [saved, setSaved] = useState<Rates>();
+  const [draft, setDraft] = useState<Record<Tier,string>>({pointsPer100:'',proPointsPer100:'',plusPointsPer100:''});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const points = Number(rate);
+  const valid = fields.every(k => /^\d{1,4}$/.test(draft[k]) && Number(draft[k]) <= 1000);
+  const changed = !saved?.tierRatesSet || fields.some(k=>Number(draft[k]) !== saved[k]);
+  async function update(save: boolean) {
+    if (busy || (save && (!saved || !valid || !changed))) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const url = `${path}/rate`;
+      const result = save ? await api.post<Rates>(url, {
+        version:saved!.version, pointsPer100:Number(draft.pointsPer100),
+        proPointsPer100:Number(draft.proPointsPer100), plusPointsPer100:Number(draft.plusPointsPer100)
+      }) : await api.get<Rates>(url);
+      setSaved(result);
+      setDraft({pointsPer100:String(result.pointsPer100), proPointsPer100:String(result.proPointsPer100), plusPointsPer100:String(result.plusPointsPer100)});
+      if (save) setMessage('Rates saved for future deliveries.');
+    } catch {
+      setMessage('Could not confirm rates. Refresh to check the latest settings before retrying.');
+    } finally { setBusy(false); }
+  }
+  return <section className="card">
+    <h3>Loyalty · points per ৳100</h3>
+    <button disabled={busy} onClick={()=>void update(false)}>{saved ? 'Refresh rates' : 'Load loyalty rates'}</button>
+    <p role="status">{message}</p>
+    {saved && <>
+      <p>{saved.tierRatesSet ? 'Each tier earns its own rate.' : 'Current rates include membership multipliers. Save to switch to independent rates.'} No extra multiplier applies after saving. Set 0–1,000 per tier. Zero pauses that tier.</p>
+      <div className="row">
+        {fields.map(k=><label key={k}>{tiers[k]} · current: {saved[k]}
+          <input type="number" min={0} max={1000} step={1} disabled={busy} value={draft[k]}
+            onChange={e=>setDraft({...draft,[k]:e.target.value})}/>
+        </label>)}
+        <button disabled={busy || !valid || !changed} onClick={()=>void update(true)}>Save rates</button>
+      </div>
+      <p className="muted">Future deliveries only. Whole taka count toward points. Fractional points round down. 100 points redeem for ৳1.</p>
+    </>}
+  </section>;
+}
+
+export default function WalletFunding() {
+  const [data, setData] = useState<Settings>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
   async function refresh(action?: () => Promise<unknown>) {
     setBusy(true);
     setMessage('');
     try {
       if (action) await action();
       const latest = await api.get<Settings>(path);
-      setRate(String(latest.pointsPer100));
       setData(latest);
       if (action) setMessage('Saved.');
     } catch {
-      setMessage('Could not confirm. Refresh and check the current rate, request status or duplicate reference before retrying.');
+      setMessage('Could not confirm. Refresh and check the request status or duplicate reference before retrying.');
     } finally { setBusy(false); }
   }
   function review(row: Request, status: 'approved' | 'rejected') {
@@ -45,18 +88,10 @@ export default function WalletFunding() {
     void refresh(() => api.post(`${path}/${row.id}/review`, { status, receipt, reason }));
   }
   return <section className="card">
-    <h3>Delivery points &amp; wallet funding</h3>
-    <button disabled={busy} onClick={() => void refresh()}>{data ? 'Refresh' : 'Load settings & requests'}</button>
+    <h3>Wallet funding</h3>
+    <button disabled={busy} onClick={() => void refresh()}>{data ? 'Refresh' : 'Load wallet requests'}</button>
     <p role="status">{message}</p>
     {data && <>
-      <div className="row">
-        <label>Base points per ৳100 delivered{' '}
-          <input type="number" min={0} max={1000} step={1} disabled={busy} value={rate} onChange={e => setRate(e.target.value)} />
-        </label>
-        <button disabled={busy || !rate || !Number.isInteger(points) || points < 0 || points > 1000 || points === data.pointsPer100}
-          onClick={() => void refresh(() => api.post(`${path}/rate`, { version: data.version, pointsPer100: points }))}>Save rate</button>
-      </div>
-      <p className="muted">Current: {data.pointsPer100} points per ৳100. Set 0–1,000 (0 pauses earning). Future deliveries use whole taka times the rate and plan multiplier, rounded down to whole points. 100 points redeem for ৳1.</p>
       <h4>Pending wallet requests</h4>
       <p>Verify payer, transaction ID and amount against the payment statement, or collect cash and issue an office receipt before crediting.</p>
       {data.requests.length === 0 ? <p>No pending requests.</p> : <div style={{overflowX:'auto'}}><table>

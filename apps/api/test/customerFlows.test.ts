@@ -201,7 +201,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(8);
+    expect(applied.size).toBe(9);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -521,7 +521,7 @@ describe("restaurant response routing", () => {
 
 describe('wallet funding and delivery rates', () => {
   async function setup() {
-    const { raw, db } = openSqlite(40);
+    const { raw, db } = openSqlite(42);
     seed(raw);
     const env = { ...envFor(db), BKASH_BUSINESS_NUMBER:'01700000000', NAGAD_BUSINESS_NUMBER:'01800000000' };
     const customer = await authHeaders();
@@ -582,6 +582,35 @@ describe('wallet funding and delivery rates', () => {
     expect((await admin.request('/funding',{headers:customer},env)).status).toBe(403);
     expect((await post('rate',{version:1,pointsPer100:0})).status).toBe(200);
     expect(await points()).toBe(0);
+  });
+  it('uses final tier rates once, including zero, expiry and old-client saves',async()=>{
+    const {db,raw,post,staff,customer,env}=await setup();
+    const points=(now=10)=>loyaltyPointsForDelivery(db,{userId:'cust-1',totalPoisha:10000,now});
+    const rates={version:1,pointsPer100:50,proPointsPer100:80,plusPointsPer100:0};
+    expect((await post('rate',{version:0,pointsPer100:50})).status).toBe(200);
+    raw.exec(`INSERT INTO wallet_ledger(id,user_id,kind,amount_poisha,source_key,created_at)
+      VALUES('res','cust-1','reservation',49900,'wallet-reservation:subscription:test-tier',1);
+      INSERT INTO wallet_ledger(id,user_id,kind,amount_poisha,source_key,reservation_id,created_at)
+      VALUES('deb','cust-1','debit',49900,'debit:res','res',2);
+      INSERT INTO user_subscriptions(id,user_id,plan_id,status,starts_at,ends_at,purchase_key,created_at,updated_at)
+      VALUES('s','cust-1','plan-pro','active',3,20,'test-tier',3,3)`);
+    expect(await points()).toBe(100);
+    expect((await post('rate',rates,customer)).status).toBe(403);
+    for (const plusPointsPer100 of [null,undefined,-1,1.5,1001]) {
+      expect((await post('rate',{...rates,plusPointsPer100})).status).toBe(400);
+    }
+    expect((await post('rate',rates)).status).toBe(200);
+    expect((await post('rate',rates)).status).toBe(409);
+    expect(await points()).toBe(80);
+    expect(await points(20)).toBe(50);
+    raw.exec("UPDATE user_subscriptions SET plan_id='plan-plus'");
+    expect(await points()).toBe(0);
+    expect((await post('rate',{version:2,pointsPer100:0})).status).toBe(200);
+    const read=await admin.request('/funding/rate',{headers:staff},env);
+    expect(await read.json()).toMatchObject({...rates,version:3,pointsPer100:0,tierRatesSet:true});
+    expect((await post('rate',{...rates,version:3,pointsPer100:0,plusPointsPer100:65})).status).toBe(200);
+    expect(await points()).toBe(65);
+    expect(await points(20)).toBe(0);
   });
   it.each(['bkash','nagad','office'])('requires review, deduplicates %s and credits once',async method => {
     const {submit,customer,staff,env,post,balance,raw} = await setup();

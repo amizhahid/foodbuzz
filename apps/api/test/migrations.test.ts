@@ -191,7 +191,7 @@ describe("migration chain (fresh database)", () => {
 });
 
 describe("migration chain (upgrade from 0029 with legacy data)", () => {
-  it("applies 0030-0041 without retroactive accrual or data loss and enforces new DB invariants", () => {
+  it("applies 0030-0042 without retroactive accrual or data loss and enforces new DB invariants", () => {
     const run = runUpgradeChain();
     expect(run.pre).toBe(29);
     expect(run.post).toEqual([
@@ -207,6 +207,7 @@ describe("migration chain (upgrade from 0029 with legacy data)", () => {
       "0039_wallet_funding.sql",
       "0040_wallet_notices.sql",
       "0041_delivery_otp.sql",
+      "0042_tier_delivery_rates.sql",
     ]);
     // Legacy delivered history is preserved but deliberately not backfilled.
     for (const col of ["delivered_at", "loyalty_points_earned", "delivered_actor_type", "delivered_actor_id"]) {

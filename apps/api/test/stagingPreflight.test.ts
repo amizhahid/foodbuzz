@@ -35,9 +35,9 @@ def verify(count):
 for n, f in enumerate(files, 1):
     db.executescript(f.read_text())
     if n == 39:
-        assert verify(39) == ["0040_wallet_notices.sql", "0041_delivery_otp.sql"]
+        assert verify(39) == ["0040_wallet_notices.sql", "0041_delivery_otp.sql", *REVIEWED]
     if n == 40:
-        assert verify(40) == ["0041_delivery_otp.sql"]
+        assert verify(40) == ["0041_delivery_otp.sql", *REVIEWED]
         try:
             verify(39)
         except SystemExit as exc:
@@ -51,7 +51,14 @@ for n, f in enumerate(files, 1):
             assert "Pending schema already present" in str(exc)
         else:
             raise AssertionError("Accepted partial application")
-assert verify(41) == []
+        assert verify(41) == REVIEWED
+assert verify(42) == []
+try:
+    verify(41)
+except SystemExit as exc:
+    assert "Pending schema already present" in str(exc)
+else:
+    raise AssertionError("Accepted partial tier migration")
 db.execute("ALTER TABLE support_tickets RENAME COLUMN ticket_code TO other_code")
 try:
     verify(40)

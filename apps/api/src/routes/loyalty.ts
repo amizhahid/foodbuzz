@@ -5,6 +5,7 @@ import { randomId } from "../lib/crypto";
 import {
   DAY_MS,
   deliveryRate,
+  tierRate,
   MIN_REDEEM_POINTS,
   isValidIdempotencyKey,
   redeemValuePoisha,
@@ -102,7 +103,8 @@ app.get("/plans", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const plans = await listPlans(c.env.DB);
-  return c.json({ plans: plans.map(serializePlan) });
+  const rate = await deliveryRate(c.env.DB);
+  return c.json({ plans: plans.map(p => ({ ...serializePlan(p), pointsPer100: tierRate(rate, p.id) })) });
 });
 
 app.get("/me", async (c) => {
@@ -188,14 +190,17 @@ app.get("/me", async (c) => {
       };
     }
   }
+  const rate = await deliveryRate(db);
+  const fixed = tierRate(rate, sub?.plan_id);
   return c.json({
     pointsBalance,
-    pointsPer100: (await deliveryRate(db)).pointsPer100,
+    pointsPer100: fixed ?? rate.pointsPer100,
     redeemablePoints: redeemablePoints(pointsBalance),
     redeemValuePoisha: redeemValuePoisha(pointsBalance),
-    subscription: sub ? serializeSubscription(sub) : null,
+    subscription: sub ? { ...serializeSubscription(sub), pointsPer100: fixed,
+      earnMultiplierX100: fixed == null ? sub.earn_multiplier_x100 : 100 } : null,
     membership: membershipBlock,
-    plans: plans.map(serializePlan),
+    plans: plans.map(p => ({ ...serializePlan(p), pointsPer100: tierRate(rate, p.id) })),
     history: (history.results ?? []).map((h) => ({
       id: h.id,
       kind: h.kind,

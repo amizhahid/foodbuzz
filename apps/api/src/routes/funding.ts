@@ -57,20 +57,37 @@ funding.post('/', async c => {
   return prior ? c.json(prior) : c.json({ error: 'funding_conflict' }, 409);
 });
 
+async function adminRates(db: D1Database) {
+  const rate = await deliveryRate(db);
+  if (rate.proPointsPer100 != null && rate.plusPointsPer100 != null) return { ...rate, tierRatesSet: true };
+  const plans = await db.prepare("SELECT id, earn_multiplier_x100 AS mult FROM subscription_plans WHERE id IN ('plan-pro','plan-plus')")
+    .all<{id:string;mult:number}>();
+  const legacy = (id:string) => Math.floor(rate.pointsPer100 * (plans.results.find(p=>p.id===id)?.mult ?? 100) / 100);
+  return { ...rate, tierRatesSet: false, proPointsPer100: rate.proPointsPer100 ?? legacy('plan-pro'),
+    plusPointsPer100: rate.plusPointsPer100 ?? legacy('plan-plus') };
+}
+
+fundingAdmin.get('/rate', async c => c.json(await adminRates(c.env.DB)));
 fundingAdmin.get('/', async c => {
   const pending = await c.env.DB.prepare(`SELECT ${fields}, f.sender, u.email FROM wallet_funding f JOIN users u ON u.id=f.user_id
     WHERE f.status='pending' ORDER BY f.created_at LIMIT 100`).all();
-  return c.json({ ...await deliveryRate(c.env.DB), requests: pending.results });
+  return c.json({ ...await adminRates(c.env.DB), requests: pending.results });
 });
 
 fundingAdmin.post('/rate', async c => {
-  const { version, pointsPer100 } = await c.req.json().catch(() => null) ?? {};
-  if (!Number.isSafeInteger(version) || version < 0 || !Number.isSafeInteger(pointsPer100) || pointsPer100 < 0 || pointsPer100 > 1000)
+  const { version, pointsPer100, proPointsPer100, plusPointsPer100 } = await c.req.json().catch(() => null) ?? {};
+  const valid = (n:number) => Number.isSafeInteger(n) && n >= 0 && n <= 1000;
+  const legacy = proPointsPer100 === undefined && plusPointsPer100 === undefined;
+  if (!Number.isSafeInteger(version) || version < 0 || !valid(pointsPer100) ||
+      (!legacy && (!valid(proPointsPer100) || !valid(plusPointsPer100))))
     return c.json({ error: 'invalid_reward_rate' }, 400);
-  const result = await c.env.DB.prepare(`INSERT INTO delivery_reward_rates(version,points_per_100,admin_id,created_at)
-    SELECT ?,?,?,? WHERE (SELECT coalesce(max(version),0) FROM delivery_reward_rates)=?`)
-    .bind(version+1,pointsPer100,c.get('actor'),Date.now(),version).run();
-  return result.meta.changes ? c.json({ version: version+1, pointsPer100 }) : c.json({ error: 'rate_changed' }, 409);
+  // A base-only save from an older client must not erase the two member rates.
+  const result = await c.env.DB.prepare(`INSERT INTO delivery_reward_rates(version,points_per_100,pro_points_per_100,plus_points_per_100,admin_id,created_at)
+    SELECT ?,?,coalesce(?,(SELECT pro_points_per_100 FROM delivery_reward_rates WHERE version=?)),
+      coalesce(?,(SELECT plus_points_per_100 FROM delivery_reward_rates WHERE version=?)),?,?
+    WHERE (SELECT coalesce(max(version),0) FROM delivery_reward_rates)=?`)
+    .bind(version+1,pointsPer100,proPointsPer100 ?? null,version,plusPointsPer100 ?? null,version,c.get('actor'),Date.now(),version).run();
+  return result.meta.changes ? c.json(await adminRates(c.env.DB)) : c.json({ error: 'rate_changed' }, 409);
 });
 
 fundingAdmin.post('/:id/review', async c => {

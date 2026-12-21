@@ -1,4 +1,4 @@
-import WalletFunding from "./WalletFunding";
+import WalletFunding, { LoyaltyRates } from "./WalletFunding";
 import { useCallback, useEffect, useState } from "react";
 import { api, API_BASE, fetchAdminSettlements, formatTaka, formatTime, friendlyError, type AdminSettlements } from "../api";
 import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
@@ -738,6 +738,7 @@ export default function AdminConsole() {
         {users.length === 0 && <p className="muted">No customers found.</p>}
       </div>
 
+      <LoyaltyRates />
       <WalletFunding />
 
       <div className="card">
@@ -885,7 +886,6 @@ export default function AdminConsole() {
                     drafts[plan.id] = {
                       pricePoisha: String((plan.pricePoisha ?? 0) / 100),
                       durationDays: String(plan.durationDays ?? 30),
-                      earnMultiplierX100: String(plan.earnMultiplierX100 ?? 100),
                       restaurantDiscountPct: String(b.restaurantDiscountPct ?? 0),
                       restaurantDiscountCapPoisha: String((b.restaurantDiscountCapPoisha ?? 0) / 100),
                       restaurantMinOrderPoisha: String((b.restaurantMinOrderPoisha ?? 0) / 100),
@@ -949,7 +949,6 @@ export default function AdminConsole() {
           const fields: Array<[string, string]> = [
             ["pricePoisha", "Price (৳)"],
             ["durationDays", "Duration (days)"],
-            ["earnMultiplierX100", "Earn multiplier ×100"],
             ["restaurantDiscountPct", "Restaurant discount %"],
             ["restaurantDiscountCapPoisha", "Restaurant cap (৳)"],
             ["restaurantMinOrderPoisha", "Restaurant min order (৳)"],

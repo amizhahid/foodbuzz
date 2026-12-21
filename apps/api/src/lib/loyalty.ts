@@ -14,9 +14,20 @@ export const MIN_REDEEM_POINTS = 100;
 export const DAY_MS = 86_400_000;
 
 export async function deliveryRate(db: D1Database) {
-  const row = await db.prepare("SELECT version, points_per_100 AS pointsPer100 FROM delivery_reward_rates ORDER BY version DESC LIMIT 1")
-    .first<{ version: number; pointsPer100: number }>();
-  return row ?? { version: 0, pointsPer100: POINTS_PER_TAKA * 100 };
+  const row = await db.prepare(`SELECT version, points_per_100 AS pointsPer100,
+    pro_points_per_100 AS proPointsPer100, plus_points_per_100 AS plusPointsPer100
+    FROM delivery_reward_rates ORDER BY version DESC LIMIT 1`)
+    .first<{ version: number; pointsPer100: number; proPointsPer100: number | null; plusPointsPer100: number | null }>();
+  return row ?? { version: 0, pointsPer100: POINTS_PER_TAKA * 100, proPointsPer100: null, plusPointsPer100: null };
+}
+
+export function tierRate(rate: Awaited<ReturnType<typeof deliveryRate>>, planId?: string | null) {
+  return planId === "plan-pro" ? rate.proPointsPer100 : planId === "plan-plus" ? rate.plusPointsPer100 : null;
+}
+
+function deliveryPoints(total: number, rate: Awaited<ReturnType<typeof deliveryRate>>, membership: { planId: string | null; mult: number }) {
+  const fixed = tierRate(rate, membership.planId);
+  return fixed == null ? earnPointsFor(total, membership.mult, rate.pointsPer100) : earnPointsFor(total, 100, fixed);
 }
 
 export function earnPointsFor(totalPoisha: number, multiplierX100: number, pointsPer100 = POINTS_PER_TAKA * 100): number {
@@ -44,20 +55,18 @@ async function activeSubscriptionForEarn(
   db: D1Database,
   userId: string,
   now: number,
-): Promise<{ mult: number; subscriptionId: string | null }> {
+): Promise<{ mult: number; subscriptionId: string | null; planId: string | null }> {
   const row = await db
     .prepare(
-      `SELECT s.id AS subscription_id, p.earn_multiplier_x100 AS mult
+      `SELECT s.id AS subscription_id, s.plan_id, p.earn_multiplier_x100 AS mult
        FROM user_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
        WHERE s.user_id = ? AND s.status = 'active' AND s.starts_at <= ? AND s.ends_at > ?
        ORDER BY s.ends_at DESC LIMIT 1`,
     )
     .bind(userId, now, now)
-    .first<{ mult: number; subscription_id: string }>()
-    .catch(() => null);
+    .first<{ mult: number; subscription_id: string; plan_id: string }>();
   const mult = row?.mult;
-  if (typeof mult !== "number" || mult < 100 || mult > 1000) return { mult: 100, subscriptionId: null };
-  return { mult, subscriptionId: row?.subscription_id ?? null };
+  return { mult: mult ?? 100, subscriptionId: row?.subscription_id ?? null, planId: row?.plan_id ?? null };
 }
 
 export async function activeSubscriptionMultiplierX100(
@@ -84,8 +93,8 @@ export async function loyaltyPointsForDelivery(
   input: { userId: string; totalPoisha: number; now?: number },
 ): Promise<number> {
   const now = input.now ?? Date.now();
-  const mult = await activeSubscriptionMultiplierX100(db, input.userId, now);
-  return earnPointsFor(input.totalPoisha, mult, (await deliveryRate(db)).pointsPer100);
+  const membership = await activeSubscriptionForEarn(db, input.userId, now);
+  return deliveryPoints(input.totalPoisha, await deliveryRate(db), membership);
 }
 
 /**
@@ -114,9 +123,9 @@ export async function loyaltyEarnStatementForDelivery(
   input: { userId: string; totalPoisha: number; sourceKey: string; orderId?: string | null; parentOrderId?: string | null; now?: number },
 ): Promise<D1PreparedStatement | null> {
   const now = input.now ?? Date.now();
-  const { mult, subscriptionId } = await activeSubscriptionForEarn(db, input.userId, now);
-  const points = earnPointsFor(input.totalPoisha, mult, (await deliveryRate(db)).pointsPer100);
-  return loyaltyEarnStatement(db, { ...input, points, subscriptionId, now });
+  const membership = await activeSubscriptionForEarn(db, input.userId, now);
+  const points = deliveryPoints(input.totalPoisha, await deliveryRate(db), membership);
+  return loyaltyEarnStatement(db, { ...input, points, subscriptionId: membership.subscriptionId, now });
 }
 
 export const earnSourceKeyForOrder = (orderId: string): string => `earn:order:${orderId}`;
