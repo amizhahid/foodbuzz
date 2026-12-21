@@ -575,17 +575,33 @@ export default function AdminConsole() {
                         </button>
                       )}
                     {!["delivered", "cancelled", "rejected"].includes(order.status) && (
-                      <button
-                        className="danger small"
-                        disabled={busyId === order.id}
-                        onClick={() => {
-                          if (window.confirm(`Cancel order ${order.orderCode}?`)) {
-                            void act(order.id, () => api.post(`/v1/admin/orders/${order.id}/cancel`, {}), "Order cancelled.");
-                          }
-                        }}
-                      >
-                        Cancel
-                      </button>
+                      <>
+                        <button
+                          className="small secondary"
+                          disabled={busyId === order.id}
+                          onClick={() => {
+                            if (window.confirm(`Reset the delivery code for ${order.orderCode}? The customer will see the new code in their order details.`)) {
+                              void act(order.id, async () => {
+                                const data = await api.post(`/v1/admin/orders/${order.id}/delivery-otp/reset`, {});
+                                window.alert(`New delivery code for ${order.orderCode}: ${data.deliveryOtp}`);
+                              }, "Delivery code reset.");
+                            }
+                          }}
+                        >
+                          Reset delivery code
+                        </button>
+                        <button
+                          className="danger small"
+                          disabled={busyId === order.id}
+                          onClick={() => {
+                            if (window.confirm(`Cancel order ${order.orderCode}?`)) {
+                              void act(order.id, () => api.post(`/v1/admin/orders/${order.id}/cancel`, {}), "Order cancelled.");
+                            }
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </>
                     )}
                   </div>
                 </td>
