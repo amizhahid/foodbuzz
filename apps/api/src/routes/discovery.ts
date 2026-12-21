@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import { isPromoCurrentlyValid, type PromoRow } from "./cart";
 import { busyBoostMinutes as busyBoostFor, effectiveEtaMinutes, isBusy as isBusyRow } from "../lib/busy";
+import { requireUser } from "../lib/auth";
 
 /**
  * ONE homepage discovery endpoint for every merchandising section:
@@ -72,6 +73,7 @@ export async function offersByRestaurant(
   db: D1Database,
   restaurantIds: string[],
   now: number,
+  userId: string | null = null,
 ): Promise<Map<string, Record<string, unknown>>> {
   const out = new Map<string, Record<string, unknown>>();
   if (restaurantIds.length === 0) return out;
@@ -83,9 +85,11 @@ export async function offersByRestaurant(
        FROM promos
        WHERE restaurant_id IN (${placeholders}) AND is_active = 1
          AND (starts_at IS NULL OR starts_at <= ?) AND (ends_at IS NULL OR ends_at > ?)
+         AND (? IS NULL OR max_per_customer IS NULL OR max_per_customer >
+           (SELECT COUNT(*) FROM promo_redemptions r WHERE r.promo_id = promos.id AND r.user_id = ?))
        ORDER BY ends_at IS NULL, ends_at ASC`,
     )
-    .bind(...restaurantIds, now, now)
+    .bind(...restaurantIds, now, now, userId, userId)
     .all<PromoRow & { description: string | null; campaign_name: string | null }>();
   for (const r of rows.results ?? []) {
     if (!r.restaurant_id || out.has(r.restaurant_id)) continue;
@@ -185,13 +189,13 @@ export async function slimRestaurants(
   rows: DiscoveryRestaurantRow[],
   now: number,
   distances?: Map<string, number>,
-  options?: { includeGrocery?: boolean },
+  options?: { includeGrocery?: boolean; userId?: string | null },
 ): Promise<Array<ReturnType<typeof slimRestaurant>>> {
   // Food discovery is restaurant-only; grocery surfaces opt in explicitly.
   const foodRows = options?.includeGrocery ? rows : rows.filter((r) => (r.business_type ?? "restaurant") !== "grocery");
   const ids = foodRows.map((r) => r.id);
   const [offers, cuisines] = await Promise.all([
-    offersByRestaurant(db, ids, now),
+    offersByRestaurant(db, ids, now, options?.userId ?? null),
     cuisinesByRestaurant(db, ids),
   ]);
   return foodRows.map((r) =>
@@ -396,6 +400,11 @@ async function loadActiveCollections(db: D1Database, now: number): Promise<Colle
 
 app.get("/home", async (c) => {
   const db = c.env.DB;
+  // Personalized promo filtering: an authenticated customer no longer sees
+  // coupons whose per-customer limit they have exhausted. Anonymous callers
+  // keep the public feed (they cannot redeem without signing in).
+  const caller = await requireUser(c);
+  const userId = caller && caller.role === "customer" ? caller.id : null;
   const origin = new URL(c.req.url).origin;
   const now = Date.now();
 
@@ -455,9 +464,11 @@ app.get("/home", async (c) => {
        FROM promos p LEFT JOIN restaurants r ON r.id = p.restaurant_id
        WHERE p.is_active = 1 AND (p.starts_at IS NULL OR p.starts_at <= ?) AND (p.ends_at IS NULL OR p.ends_at > ?)
          AND (p.restaurant_id IS NULL OR (r.is_active = 1 AND r.is_open = 1 AND IFNULL(r.business_type, 'restaurant') = 'restaurant'))
+       AND (? IS NULL OR p.max_per_customer IS NULL OR p.max_per_customer >
+         (SELECT COUNT(*) FROM promo_redemptions r2 WHERE r2.promo_id = p.id AND r2.user_id = ?))
        ORDER BY p.ends_at IS NULL, p.ends_at ASC LIMIT 24`,
     )
-    .bind(now, now)
+    .bind(now, now, userId, userId)
     .all<PromoRow & { description: string | null; campaign_name: string | null; restaurant_name: string | null; restaurant_image_url: string | null }>();
 
   const placementsP = activePlacements(db, now);
@@ -682,12 +693,12 @@ app.get("/home", async (c) => {
   // ── Phase 3: slim decoration for all picked sections in parallel ──
   const [nearbyItems, collectionItems, featuredItems, tryItems, fastItems] = await Promise.all([
     nearbyPicked.length > 0
-      ? slimRestaurants(db, origin, nearbyPicked, now, nearby.distances)
+      ? slimRestaurants(db, origin, nearbyPicked, now, nearby.distances, { userId })
       : Promise.resolve(null),
     Promise.all(collectionsPicked.map(({ picked }) => slimRestaurants(db, origin, picked, now))),
-    featuredPicked ? slimRestaurants(db, origin, featuredPicked, now) : Promise.resolve(null),
-    tryPicked ? slimRestaurants(db, origin, tryPicked, now) : Promise.resolve(null),
-    fastPicked ? slimRestaurants(db, origin, fastPicked, now) : Promise.resolve(null),
+    featuredPicked ? slimRestaurants(db, origin, featuredPicked, now, undefined, { userId }) : Promise.resolve(null),
+    tryPicked ? slimRestaurants(db, origin, tryPicked, now, undefined, { userId }) : Promise.resolve(null),
+    fastPicked ? slimRestaurants(db, origin, fastPicked, now, undefined, { userId }) : Promise.resolve(null),
   ]);
 
   if (nearbyPicked.length > 0 && nearbyItems) {
@@ -755,7 +766,8 @@ app.get("/home", async (c) => {
   return c.json(
     { sections, generatedAt: now },
     200,
-    { "Cache-Control": `public, max-age=${cacheMaxAge}` },
+    // Personalized promo filtering must never land in a shared cache.
+    { "Cache-Control": `${userId ? "private" : "public"}, max-age=${cacheMaxAge}` },
   );
 });
 

@@ -1,6 +1,6 @@
 import wallet from '../src/routes/wallet';
 import notices from '../src/routes/notices';
-import { eligibleCoupons } from '../src/routes/cart';
+import { eligibleCoupons, validatePromoEligibility } from '../src/routes/cart';
 import { loyaltyPointsForDelivery } from '../src/lib/loyalty';
 
 import { describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ import social from "../src/routes/social";
 import cart from "../src/routes/cart";
 import admin from "../src/routes/admin";
 import orders from "../src/routes/orders";
+import discovery from "../src/routes/discovery";
 import { cancelActiveOffer, createNextOffer, getAssignmentView, getAssignmentConfig, kickPendingAssignmentsForRider } from "../src/lib/assignment";
 import {
   DEFAULT_ORDER_ROUTING, getOrderRoutingConfig, processRestaurantEscalations,
@@ -581,6 +582,38 @@ describe('wallet funding and delivery rates', () => {
       INSERT INTO promo_redemptions(id,promo_id,user_id,created_at) VALUES('pr','used','cust-1',1)`);
     expect((await eligibleCoupons(db,null,'cust-1')).map(p=>p.code)).toEqual(['LIVE']);
     expect((await eligibleCoupons(db,null,null)).map(p=>p.code)).toEqual(['USED','LIVE']);
+  });
+  it('limits coupons per customer, hides exhausted offers and returns the slot after cancel',async () => {
+    const {raw,db,env,customer,staff} = await setup();
+    // Admin creates a platform coupon limited to one use per customer.
+    const created = await admin.request('/promos',{method:'POST',headers:staff,body:JSON.stringify({code:'PERCUST',type:'percent',value:10,usageLimit:50,maxPerCustomer:1})},env);
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({promo:{code:'PERCUST',maxPerCustomer:1}});
+    const promo = raw.prepare("SELECT * FROM promos WHERE code='PERCUST'").get() as {id:string};
+    const row = () => raw.prepare('SELECT * FROM promos WHERE id=?').get(promo.id) as any;
+    // Eligibility counts this customer's redemptions, not the global count.
+    expect(await validatePromoEligibility(db,row() as never,'cust-1',[])).toBeNull();
+    raw.prepare("INSERT INTO promo_redemptions(id,promo_id,user_id,created_at) VALUES('pr1',?,'cust-1',1)").run(promo.id);
+    expect(await validatePromoEligibility(db,row() as never,'cust-1',[])).toBe('promo_limit_reached_for_you');
+    // Another customer is unaffected; the admin can clear the limit.
+    expect(await validatePromoEligibility(db,row() as never,'cust-2',[])).toBeNull();
+    expect((await admin.request(`/promos/${promo.id}`,{method:'PATCH',headers:staff,body:JSON.stringify({maxPerCustomer:null})},env)).status).toBe(200);
+    expect(await validatePromoEligibility(db,row() as never,'cust-1',[])).toBeNull();
+    // Discovery home hides exhausted coupons from the owner, shows others to anonymous visitors.
+    raw.prepare("UPDATE promos SET max_per_customer=1 WHERE id=?").run(promo.id);
+    const home = async (headers?:Record<string,string>) => JSON.stringify(await (await discovery.request('/home',{headers},env)).json());
+    expect(await home()).toContain('PERCUST');
+    expect(await home(customer)).not.toContain('PERCUST');
+    // Cancelling a placed order that used the coupon frees the customer's slot.
+    raw.prepare("INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,payment_status,promo_id,total_poisha,placed_at,updated_at) VALUES('oc','OC1','cust-1','r1','platform','placed','cod','unpaid',?,10000,1,1)").run(promo.id);
+    raw.prepare("INSERT INTO promo_redemptions(id,promo_id,user_id,order_id,discount_poisha,created_at) VALUES('prc',?,'cust-1','oc',1000,1)").run(promo.id);
+    raw.prepare("UPDATE promos SET used_count=1 WHERE id=?").run(promo.id);
+    expect((await orders.request('/oc/cancel',{method:'POST',headers:customer},env)).status).toBe(200);
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM promo_redemptions WHERE order_id='oc'").get()).toMatchObject({n:0});
+    expect(raw.prepare('SELECT used_count FROM promos WHERE id=?').get(promo.id)).toMatchObject({used_count:0});
+    // The unrelated historical redemption ('pr1') still counts; remove it to confirm the slot is fully free.
+    raw.prepare("DELETE FROM promo_redemptions WHERE id='pr1'").run();
+    expect(await validatePromoEligibility(db,row() as never,'cust-1',[])).toBeNull();
   });
   it('delivers private funding decisions without Firebase and scopes read receipts to the recipient',async () => {
     const {submit,post,customer,staff,env} = await setup();

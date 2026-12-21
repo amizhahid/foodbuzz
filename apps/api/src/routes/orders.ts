@@ -2491,6 +2491,18 @@ app.post("/:id/cancel", async (c) => {
         }));
       }
     }
+    // The customer gets their coupon slot back when they cancel a placed order.
+    if (parentCancel.promo_id) {
+      const used = await c.env.DB.prepare(
+        "SELECT 1 AS x FROM promo_redemptions WHERE promo_id = ? AND order_id IN (SELECT id FROM orders WHERE parent_order_id = ?)",
+      ).bind(parentCancel.promo_id, parentCancel.id).first();
+      if (used) {
+        stmts.push(
+          c.env.DB.prepare("DELETE FROM promo_redemptions WHERE promo_id = ? AND order_id IN (SELECT id FROM orders WHERE parent_order_id = ?)").bind(parentCancel.promo_id, parentCancel.id),
+          c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?").bind(parentCancel.promo_id),
+        );
+      }
+    }
     const batchResults = await c.env.DB.batch(stmts);
     for (let i = 0; i < transitionable.length; i++) {
       // Batch results align with statement order (2 header stmts, then pairs).
@@ -2514,7 +2526,7 @@ app.post("/:id/cancel", async (c) => {
   }
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
     .bind(orderId, user.id)
-    .first<{ id: string; status: string; payment_status: string; payment_method: string; tender_type: string | null; restaurant_id: string }>();
+    .first<{ id: string; status: string; payment_status: string; payment_method: string; tender_type: string | null; restaurant_id: string; promo_id: string | null }>();
   if (!order) return c.json({ error: "order_not_found" }, 404);
   if (order.status !== "placed") return c.json({ error: "order_cannot_be_cancelled" }, 409);
   const walletSingle = (order.tender_type ?? order.payment_method) === "wallet" && order.payment_status === "paid";
@@ -2540,6 +2552,17 @@ app.post("/:id/cancel", async (c) => {
         kind: "reversal", amountPoisha: debitAmt,
         sourceKey: `wallet-reversal:order:${orderId}`, orderId,
       }));
+    }
+  }
+  // The customer gets their coupon slot back when they cancel a placed order.
+  if (order.promo_id) {
+    const used = await c.env.DB.prepare("SELECT 1 AS x FROM promo_redemptions WHERE promo_id = ? AND order_id = ?")
+      .bind(order.promo_id, orderId).first();
+    if (used) {
+      cancelStmts.push(
+        c.env.DB.prepare("DELETE FROM promo_redemptions WHERE promo_id = ? AND order_id = ?").bind(order.promo_id, orderId),
+        c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?").bind(order.promo_id),
+      );
     }
   }
   await c.env.DB.batch(cancelStmts);

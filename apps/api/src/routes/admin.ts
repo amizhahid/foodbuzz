@@ -728,6 +728,18 @@ app.post("/orders/:id/cancel", async (c) => {
         stmts.push(c.env.DB.prepare("UPDATE orders SET payment_status = 'unpaid', updated_at = ? WHERE id = ?").bind(now, sub.id));
       }
     }
+    // A cancelled parent returns the coupon slot it consumed at checkout.
+    if (parent.promo_id) {
+      const used = await c.env.DB.prepare(
+        "SELECT 1 AS x FROM promo_redemptions WHERE promo_id = ? AND order_id IN (SELECT id FROM orders WHERE parent_order_id = ?)",
+      ).bind(parent.promo_id, parent.id).first();
+      if (used) {
+        stmts.push(
+          c.env.DB.prepare("DELETE FROM promo_redemptions WHERE promo_id = ? AND order_id IN (SELECT id FROM orders WHERE parent_order_id = ?)").bind(parent.promo_id, parent.id),
+          c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?").bind(parent.promo_id),
+        );
+      }
+    }
     await c.env.DB.batch(stmts);
     for (const sub of transitionable) {
       await restockOrderStock(c.env.DB, sub.id).catch(() => undefined);
@@ -746,6 +758,17 @@ app.post("/orders/:id/cancel", async (c) => {
     c.env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, targetId),
     eventStatement(c.env.DB, targetId, "cancelled", reason, "admin", user.id, now),
   ];
+  // A cancelled legacy order returns the coupon slot it consumed.
+  if (order.promo_id) {
+    const used = await c.env.DB.prepare("SELECT 1 AS x FROM promo_redemptions WHERE promo_id = ? AND order_id = ?")
+      .bind(order.promo_id, targetId).first();
+    if (used) {
+      cancelStmts.push(
+        c.env.DB.prepare("DELETE FROM promo_redemptions WHERE promo_id = ? AND order_id = ?").bind(order.promo_id, targetId),
+        c.env.DB.prepare("UPDATE promos SET used_count = MAX(used_count - 1, 0) WHERE id = ?").bind(order.promo_id),
+      );
+    }
+  }
   if (!parentOrderId) {
     const flag = await singlePrepaidRefundStatements(c.env.DB, {
       id: targetId,
@@ -2238,13 +2261,14 @@ app.post("/promos", async (c) => {
   const startsAt = typeof b.startsAt === "number" ? Math.round(b.startsAt) : null;
   const endsAt = typeof b.endsAt === "number" ? Math.round(b.endsAt) : null;
   const usageLimit = typeof b.usageLimit === "number" && b.usageLimit > 0 ? Math.round(b.usageLimit) : null;
+  const maxPerCustomer = typeof b.maxPerCustomer === "number" && b.maxPerCustomer > 0 ? Math.round(b.maxPerCustomer) : null;
   const isActive = typeof b.isActive === "boolean" ? (b.isActive ? 1 : 0) : 1;
   const now = Date.now();
   const id = randomId();
   await c.env.DB.prepare(
-    `INSERT INTO promos (id, code, description, type, value, max_discount_poisha, min_order_poisha, starts_at, ends_at, usage_limit, used_count, is_active, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-  ).bind(id, code!, description, type!, value!, maxDiscountPoisha, minOrderPoisha, startsAt, endsAt, usageLimit, isActive, now).run();
+    `INSERT INTO promos (id, code, description, type, value, max_discount_poisha, min_order_poisha, starts_at, ends_at, usage_limit, max_per_customer, used_count, is_active, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+  ).bind(id, code!, description, type!, value!, maxDiscountPoisha, minOrderPoisha, startsAt, endsAt, usageLimit, maxPerCustomer, isActive, now).run();
   const row = await c.env.DB.prepare("SELECT * FROM promos WHERE id = ?").bind(id).first<Record<string, unknown>>();
   return c.json({ promo: row ? serializePromo(row) : null }, 201);
 });
@@ -2286,6 +2310,7 @@ app.patch("/promos/:id", async (c) => {
   if (b.startsAt !== undefined) { updates.push("starts_at = ?"); values.push(typeof b.startsAt === "number" ? Math.round(b.startsAt) : null); }
   if (b.endsAt !== undefined) { updates.push("ends_at = ?"); values.push(typeof b.endsAt === "number" ? Math.round(b.endsAt) : null); }
   if (b.usageLimit !== undefined) { updates.push("usage_limit = ?"); values.push(typeof b.usageLimit === "number" && b.usageLimit > 0 ? Math.round(b.usageLimit) : null); }
+  if (b.maxPerCustomer !== undefined) { updates.push("max_per_customer = ?"); values.push(typeof b.maxPerCustomer === "number" && b.maxPerCustomer > 0 ? Math.round(b.maxPerCustomer) : null); }
   if (typeof b.isActive === "boolean") { updates.push("is_active = ?"); values.push(b.isActive ? 1 : 0); }
   if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
   values.push(c.req.param("id"));
