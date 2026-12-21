@@ -262,6 +262,9 @@ export function friendlyError(code: string): string {
   const map: Record<string, string> = {
     payment_not_verified: "Waiting for bKash/Nagad payment verification before accepting.",
     invalid_status_transition: "That action isn't available for the order's current status.",
+    invalid_delivery_otp: "Incorrect delivery code. Ask the customer to check the code in their order details.",
+    delivery_otp_required: "Enter the delivery code shown by the customer.",
+    delivery_otp_locked: "Too many incorrect attempts. This code is locked — ask an admin to reset it.",
     assign_rider_first: "Assign your delivery rider first.",
     no_rider_available: "No online verified rider free right now.",
     not_a_partner: "This account is not linked to a restaurant.",

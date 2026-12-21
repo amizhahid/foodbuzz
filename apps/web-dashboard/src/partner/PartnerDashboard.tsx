@@ -85,6 +85,21 @@ export default function PartnerDashboard() {
     }
   }
 
+  async function deliverWithOtp(order: AnyOrder) {
+    if (order.deliveryOtpRequired) {
+      const code = window.prompt("Enter the customer's 6-digit delivery code:");
+      if (code === null) return;
+      const trimmed = code.trim();
+      if (!/^\d{6}$/.test(trimmed)) {
+        setError("Enter the 6-digit delivery code shown in the customer's order details.");
+        return;
+      }
+      await act(order.id, { action: "delivered", deliveryOtp: trimmed });
+      return;
+    }
+    await act(order.id, { action: "delivered" });
+  }
+
   async function makeTrackingLink(orderId: string) {
     setError(null);
     try {
@@ -240,7 +255,7 @@ export default function PartnerDashboard() {
     }
     if (order.status === "on_the_way") {
       buttons.push(
-        <button key="delivered" disabled={busy} onClick={() => void act(order.id, { action: "delivered" })}>
+        <button key="delivered" disabled={busy} onClick={() => void deliverWithOtp(order)}>
           Mark delivered
         </button>,
       );
