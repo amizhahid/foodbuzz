@@ -1601,4 +1601,26 @@
     <string name="msg_admin_restaurant_overdue">"Restaurant response overdue"</string>
     <string name="msg_order_actions">"Order actions"</string>
     <string name="msg_invalid_reward_rate">"Enter a whole number between 0 and 1000."</string>
+    <string name="msg_add_funds_title">"Add Funds"</string>
+    <string name="msg_send_money_first">"Send money first"</string>
+    <string name="msg_send_money_step1">"1. Send money to %1$s number %2$s."</string>
+    <string name="msg_send_money_step2">"2. Fill the form below — staff verify the payment before credit."</string>
+    <string name="msg_office_cash_hint">"Pay cash at the FoodBuzz office, then submit the amount here. Staff will ask for your receipt number when approving."</string>
+    <string name="msg_bkash_subtitle">"Send money, then submit TrxID"</string>
+    <string name="msg_office_subtitle">"Pay at office, keep the receipt number"</string>
+    <string name="msg_method_unavailable">"Unavailable right now"</string>
+    <string name="msg_number_copied">"Number copied"</string>
+    <string name="msg_amount_label">"Amount"</string>
+    <string name="msg_sender_phone_label">"Sender phone"</string>
+    <string name="msg_trxid_label">"TrxID"</string>
+    <string name="msg_sender_helper">"The number you sent from (11 digits)"</string>
+    <string name="msg_trxid_helper">"6–20 letters/digits from your payment app"</string>
+    <string name="msg_your_requests">"Your requests"</string>
+    <string name="msg_request_received_for">"Request received: %1$s — awaiting verification."</string>
+    <string name="msg_credited_after_verification">"Credited only after staff verification · usually within a few hours"</string>
+    <string name="msg_current_balance">"Current balance"</string>
+    <string name="msg_pending_verification">"Pending verification"</string>
+    <string name="msg_no_requests_yet">"No requests yet."</string>
+    <string name="msg_enter_amount">"Enter amount"</string>
+    <string name="msg_amount_helper">"Between ৳1 and ৳50,000"</string>
 </resources>

@@ -3,6 +3,18 @@ package com.foodbuzz.ui
 import androidx.compose.ui.res.stringResource
 import com.foodbuzz.R
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,24 +56,11 @@ private fun JSONObject.requests(): List<JSONObject> {
 private fun JSONObject.summary() = "${methods[getString("method")]} · ${formatTaka(getInt("amountPoisha"))} · ${getString("status").pretty()}"
 
 @Composable
-internal fun WalletFunding(onRefresh: () -> Unit) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    var notice by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Button(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.msg_add_funds)) }
-        Text(stringResource(R.string.msg_bkash_nagad_office_cash), color = BuzzSecondary)
-        if (notice.isNotEmpty()) Text(notice, color = Maroon)
-        Spacer(Modifier.height(8.dp))
-    }
-    if (open) FundingSheet(onClose = { open = false; onRefresh() }, onSubmitted = {
-        notice = it
-        open = false
-        onRefresh()
-    })
-}
-
-@Composable
-private fun FundingSheet(onClose: () -> Unit, onSubmitted: (String) -> Unit) {
+internal fun AddFundsPage(
+    currentBalancePoisha: Int?,
+    onBack: () -> Unit,
+    onSubmitted: () -> Unit,
+) {
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var method by rememberSaveable { mutableStateOf("bkash") }
@@ -69,82 +68,458 @@ private fun FundingSheet(onClose: () -> Unit, onSubmitted: (String) -> Unit) {
     var sender by rememberSaveable { mutableStateOf("") }
     var trx by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val requests = LocalRequests.current
     var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
     var more by remember { mutableStateOf(false) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val office = method == "office"
     val number = data?.takeUnless { it.isNull(method) }?.optString(method)?.takeIf { it.isNotBlank() }
     val poisha = fundingPoisha(amount)
     val valid = office || (number != null && sender.matches(Regex("01[3-9][0-9]{8}")) && trx.matches(Regex("[A-Za-z0-9]{6,20}")))
+    val pendingTotal = rows.filter { it.optString("status") == "pending" }.sumOf { it.optInt("amountPoisha") }
+
     LaunchedEffect(reload, LocalInbox.current?.fundingRevision) {
         error = null
         try {
             data = ApiClient.funding()
             rows = data!!.requests()
             more = rows.size == 30
-        }
-        catch (e: CancellationException) { throw e }
+        } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = tr(R.string.msg_can_t_load_payment_options_tap_refresh, "Can't load payment options. Tap Refresh.") }
     }
-    fun close() { if (!busy) onClose() }
-    BuzzSheet(onDismissRequest = ::close, title = { Text(stringResource(R.string.msg_add_funds)) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.msg_your_wallet_is_credited_only_after_staff_verify_the))
-            methods.forEach { (id, label) ->
-                FilterChip(method == id, { method = id; trx = ""; error = null }, { Text(label) }, enabled = !busy)
-            }
-            if (office) Text(stringResource(R.string.msg_submit_a_request_pay_the_exact_amount_at_the_foodbuz))
-            else if (number != null) Text(stringResource(R.string.msg_pay_1_number_2_then_enter_your_payment_details, methods.getValue(method), number), fontWeight = FontWeight.Bold)
-            else Text(if (data == null) tr(R.string.msg_checking_payment_number, "Checking payment number…") else tr(R.string.msg_number_unavailable_do_not_send_money, "Number unavailable. Do not send money."), color = Maroon)
-            OutlinedTextField(amount, { amount = it.asciiDigits() }, enabled = !busy, singleLine = true, label = { Text(stringResource(R.string.msg_amount_1_50_000)) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-            if (!office) {
-                OutlinedTextField(sender, { sender = it.trim().asciiDigits() }, enabled = !busy, singleLine = true, label = { Text(stringResource(R.string.msg_sender_phone_01xxxxxxxxx)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-                OutlinedTextField(trx, { trx = it.trim() }, enabled = !busy, singleLine = true, label = { Text(stringResource(R.string.msg_trxid_6_20_letters_digits)) })
-            }
-            error?.let { Text(it, color = Maroon) }
-            TextButton({ reload++ }, enabled = !busy) { Text(stringResource(R.string.msg_refresh_requests)) }
-            rows.forEach { row ->
-                HorizontalDivider()
-                Text(row.summary(), fontWeight = FontWeight.Bold)
-                Text(stringResource(R.string.msg_1_id_2, formatTime(row.getLong("createdAt")), row.getString("id")))
-                if (!row.isNull("reference")) Text(stringResource(R.string.msg_reference_1, row.getString("reference")))
-                if (!row.isNull("reason")) Text(stringResource(R.string.msg_reason_1, row.getString("reason")), color = Maroon)
-            }
-            if (more) TextButton(enabled = !busy, onClick = {
-                busy = true
-                scope.launch {
-                    try {
-                        val page = ApiClient.funding(offset = rows.size).requests()
-                        more = page.size == 30
-                        rows = (rows + page).distinctBy { it.getString("id") }
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { error = friendlyNetworkError(e) }
-                    finally { busy = false }
+    androidx.activity.compose.BackHandler(enabled = !busy) { onBack() }
+
+    Column(Modifier.fillMaxSize().background(CreamBg)) {
+        FoodBuzzAppHeader(
+            title = tr(R.string.msg_add_funds_title, "Add Funds"),
+            onBack = { if (!busy) onBack() },
+        )
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color.White)
+                        .border(1.dp, Buzz.outline, RoundedCornerShape(16.dp)).padding(12.dp),
+                ) {
+                    Text(tr(R.string.msg_current_balance, "Current balance"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary, letterSpacing = 0.7.sp)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        currentBalancePoisha?.let { formatTaka(it) } ?: "—",
+                        fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk,
+                    )
                 }
-            }) {
-                Text(stringResource(R.string.msg_load_older_requests))
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color.White)
+                        .border(1.dp, Buzz.outline, RoundedCornerShape(16.dp)).padding(12.dp),
+                ) {
+                    Text(tr(R.string.msg_pending_verification, "Pending verification"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary, letterSpacing = 0.7.sp)
+                    Spacer(Modifier.height(3.dp))
+                    Text(formatTaka(pendingTotal), fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF9A5B00))
+                }
+            }
+
+            notice?.let { msg ->
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFE3F3E8)).padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FoodBuzzIcon(FoodBuzzIcons.Check, tint = Buzz.success, size = 20.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(msg, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Buzz.success)
+                }
+            }
+            error?.let { msg ->
+                Spacer(Modifier.height(12.dp))
+                Text(msg, color = Buzz.error, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            Text(
+                tr(R.string.msg_payment_method, "Payment method"),
+                fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = BuzzSecondary,
+                letterSpacing = 1.sp,
+                modifier = Modifier.padding(top = 18.dp, bottom = 4.dp),
+            )
+            AddFundsMethodCard(
+                id = "bkash", selected = method == "bkash", enabled = !busy && number != null || method == "bkash",
+                available = number != null || data == null,
+                onClick = { method = "bkash"; trx = ""; error = null; notice = null },
+            )
+            AddFundsMethodCard(
+                id = "nagad", selected = method == "nagad", enabled = !busy && (data?.optString("nagad")?.isNotBlank() == true || method == "nagad"),
+                available = data?.optString("nagad")?.isNotBlank() == true || data == null,
+                onClick = { method = "nagad"; trx = ""; error = null; notice = null },
+            )
+            AddFundsMethodCard(
+                id = "office", selected = office, enabled = !busy, available = true,
+                onClick = { method = "office"; trx = ""; error = null; notice = null },
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFFFFFBF5))
+                    .border(1.dp, Color(0xFFE9C9A8), RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+            ) {
+                Column {
+                    if (office) {
+                        Text(
+                            tr(
+                                R.string.msg_office_cash_hint,
+                                "Pay cash at the FoodBuzz office, then submit the amount here. Staff will ask for your receipt number when approving.",
+                            ),
+                            fontSize = 13.5.sp, lineHeight = 19.sp, color = Color(0xFF5C5560),
+                        )
+                    } else if (number != null) {
+                        Text(
+                            tr(R.string.msg_send_money_first, "Send money first"),
+                            fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Maroon,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                tr(R.string.msg_send_money_step1, "1. Send money to %1\$s number %2\$s.", methods.getValue(method), number),
+                                fontSize = 13.5.sp, lineHeight = 19.sp, color = Color(0xFF5C5560),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, Maroon, RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(number))
+                                        android.widget.Toast.makeText(context, tr(R.string.msg_number_copied, "Number copied"), android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(tr(R.string.msg_copy, "Copy"), fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            tr(R.string.msg_send_money_step2, "2. Fill the form below — staff verify the payment before credit."),
+                            fontSize = 13.5.sp, lineHeight = 19.sp, color = Color(0xFF5C5560),
+                        )
+                    } else if (data == null) {
+                        Text(
+                            tr(R.string.msg_checking_payment_number, "Checking payment number…"),
+                            fontSize = 13.5.sp, color = BuzzSecondary,
+                        )
+                    } else {
+                        Text(
+                            tr(R.string.msg_number_unavailable_do_not_send_money, "Number unavailable. Do not send money."),
+                            fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Buzz.error,
+                        )
+                    }
+                }
+            }
+
+            Text(
+                tr(R.string.msg_amount_label, "Amount"),
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk,
+                modifier = Modifier.padding(top = 16.dp, bottom = 7.dp),
+            )
+            OutlinedTextField(
+                amount, { amount = it.asciiDigits() }, enabled = !busy, singleLine = true,
+                placeholder = { Text(tr(R.string.msg_enter_amount, "Enter amount")) },
+                prefix = { Text("৳ ", fontWeight = FontWeight.ExtraBold, color = Maroon) },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            )
+            Row(Modifier.padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(100, 500, 1000, 5000).forEach { taka ->
+                    val selectedChip = poisha == taka * 100
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(if (selectedChip) Maroon else Color.White)
+                            .border(1.dp, if (selectedChip) Maroon else Buzz.outline, RoundedCornerShape(999.dp))
+                            .clickable(enabled = !busy) { amount = taka.toString(); error = null }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            formatTaka(taka * 100),
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            color = if (selectedChip) Color.White else Maroon,
+                        )
+                    }
+                }
+            }
+            Text(
+                tr(R.string.msg_amount_helper, "Between ৳1 and ৳50,000"),
+                fontSize = 12.sp, color = BuzzSecondary,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+
+            if (!office) {
+                Text(
+                    tr(R.string.msg_sender_phone_label, "Sender phone"),
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 7.dp),
+                )
+                OutlinedTextField(
+                    sender, { sender = it.trim().asciiDigits() }, enabled = !busy, singleLine = true,
+                    placeholder = { Text(tr(R.string.msg_sender_phone_01xxxxxxxxx, "01XXXXXXXXX")) },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                )
+                Text(
+                    tr(R.string.msg_sender_helper, "The number you sent from (11 digits)"),
+                    fontSize = 12.sp, color = BuzzSecondary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Text(
+                    tr(R.string.msg_trxid_label, "TrxID"),
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 7.dp),
+                )
+                OutlinedTextField(
+                    trx, { trx = it.trim() }, enabled = !busy, singleLine = true,
+                    placeholder = { Text("8H2K4M9PXQ") },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    tr(R.string.msg_trxid_helper, "6–20 letters/digits from your payment app"),
+                    fontSize = 12.sp, color = BuzzSecondary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    tr(R.string.msg_your_requests, "Your requests"),
+                    fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = BuzzSecondary,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { reload++ }, enabled = !busy) {
+                    Text(tr(R.string.msg_refresh_requests, "Refresh"), color = Maroon, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (rows.isEmpty()) {
+                Text(
+                    tr(R.string.msg_no_requests_yet, "No requests yet."),
+                    fontSize = 13.sp, color = BuzzSecondary,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            } else {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column {
+                        rows.forEachIndexed { index, row ->
+                            if (index > 0) HorizontalDivider(color = Buzz.outline, modifier = Modifier.padding(horizontal = 16.dp))
+                            AddFundsRequestRow(row)
+                        }
+                    }
+                }
+            }
+            if (more) {
+                TextButton(
+                    enabled = !busy,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                val page = ApiClient.funding(offset = rows.size).requests()
+                                more = page.size == 30
+                                rows = (rows + page).distinctBy { it.getString("id") }
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { error = fundingError(e) }
+                            finally { busy = false }
+                        }
+                    },
+                ) {
+                    Text(tr(R.string.msg_load_older_requests, "Load older requests"), color = Maroon, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        Column(
+            Modifier.fillMaxWidth().background(Color.White)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            HorizontalDivider(color = Buzz.outline, modifier = Modifier.padding(bottom = 12.dp))
+            Button(
+                enabled = !busy && valid && poisha != null && data != null,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            val intent = if (office) "office:$poisha" else "$method:$poisha:$sender:${trx.uppercase()}"
+                            val key = requests.begin(intent)
+                            val result = ApiClient.requestFunds(method, poisha!!, sender, trx, key)
+                            requests.finish(intent, key)
+                            notice = tr(
+                                R.string.msg_request_received_for,
+                                "Request received: %1\$s — awaiting verification.",
+                                formatTaka(poisha),
+                            )
+                            amount = ""; trx = ""
+                            onSubmitted()
+                            reload++
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { error = fundingError(e) }
+                        finally { busy = false }
+                    }
+                },
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Maroon, contentColor = Color.White),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                Text(
+                    if (busy) tr(R.string.msg_submitting, "Submitting…") else tr(R.string.msg_submit_request, "Submit request"),
+                    fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
+                )
+            }
+            Text(
+                tr(R.string.msg_credited_after_verification, "Credited only after staff verification · usually within a few hours"),
+                fontSize = 12.sp, color = BuzzSecondary, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 9.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddFundsMethodCard(
+    id: String,
+    selected: Boolean,
+    enabled: Boolean,
+    available: Boolean,
+    onClick: () -> Unit,
+) {
+    val (label, subtitle) = when (id) {
+        "bkash" -> "bKash" to tr(R.string.msg_bkash_subtitle, "Send money, then submit TrxID")
+        "nagad" -> tr(R.string.msg_nagad, "Nagad") to tr(R.string.msg_bkash_subtitle, "Send money, then submit TrxID")
+        else -> tr(R.string.msg_direct_cash_from_office, "Direct cash from office") to
+            tr(R.string.msg_office_subtitle, "Pay at office, keep the receipt number")
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 9.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .border(
+                if (selected) 1.5.dp else 1.dp,
+                if (selected) Maroon else Buzz.outline,
+                RoundedCornerShape(18.dp),
+            )
+            .clickable(enabled = enabled && available, onClick = onClick)
+            .padding(13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                .background(
+                    when (id) {
+                        "bkash" -> Color(0xFFFDE8F1)
+                        "nagad" -> Color(0xFFFFF1E0)
+                        else -> Color(0xFFE3F3E8)
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (id == "office") {
+                FoodBuzzIcon(FoodBuzzIcons.Cash, tint = Buzz.success, size = 22.dp)
+            } else {
+                Text(
+                    if (id == "bkash") "b" else "N",
+                    fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
+                    color = if (id == "bkash") Color(0xFFD81B60) else Color(0xFFEE4023),
+                )
             }
         }
-    }, dismissButton = { TextButton(::close, enabled = !busy) { Text(stringResource(R.string.msg_close)) } }, confirmButton = {
-        Button(enabled = !busy && valid && poisha != null && data != null, onClick = {
-            busy = true
-            scope.launch {
-                try {
-                    val intent = if (office) "office:$poisha" else "$method:$poisha:$sender:${trx.uppercase()}"
-                    val key = requests.begin(intent)
-                    val result = ApiClient.requestFunds(method, poisha!!, sender, trx, key)
-                    requests.finish(intent, key)
-                    onSubmitted(tr(R.string.msg_request_1_2, "Request %1\$s · %2\$s", result.getString("id"), result.getString("status").pretty()))
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { error = fundingError(e) }
-                finally { busy = false }
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+            Text(
+                if (available) subtitle else tr(R.string.msg_method_unavailable, "Unavailable right now"),
+                fontSize = 12.5.sp, color = BuzzSecondary,
+            )
+        }
+        Box(
+            Modifier.size(24.dp).clip(CircleShape)
+                .background(if (selected) Maroon else Color.Transparent)
+                .border(2.dp, if (selected) Maroon else Color(0xFFD8C9B4), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) FoodBuzzIcon(FoodBuzzIcons.Check, tint = Color.White, size = 13.dp)
+        }
+    }
+}
+
+@Composable
+private fun AddFundsRequestRow(row: JSONObject) {
+    val methodId = row.optString("method")
+    val status = row.optString("status")
+    val (pillBg, pillFg) = when (status) {
+        "approved" -> Color(0xFFE3F3E8) to Buzz.success
+        "rejected" -> Buzz.rose to Buzz.error
+        else -> Buzz.warm to Color(0xFF9A5B00)
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                .background(
+                    when (methodId) {
+                        "bkash" -> Color(0xFFFDE8F1)
+                        "nagad" -> Color(0xFFFFF1E0)
+                        else -> Color(0xFFE3F3E8)
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (methodId == "office") {
+                FoodBuzzIcon(FoodBuzzIcons.Cash, tint = Buzz.success, size = 20.dp)
+            } else {
+                Text(
+                    if (methodId == "bkash") "b" else "N",
+                    fontSize = 17.sp, fontWeight = FontWeight.ExtraBold,
+                    color = if (methodId == "bkash") Color(0xFFD81B60) else Color(0xFFEE4023),
+                )
             }
-        }) { Text(if (busy) tr(R.string.msg_submitting, "Submitting…") else tr(R.string.msg_submit_request, "Submit request")) }
-    })
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "${methods[methodId]} • ${formatTaka(row.optInt("amountPoisha"))}",
+                fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = BuzzInk,
+            )
+            val reference = row.optString("reference").takeIf { it.isNotBlank() && !row.isNull("reference") }
+            Text(
+                formatTime(row.optLong("createdAt")) + (reference?.let { " • $it" } ?: ""),
+                fontSize = 12.5.sp, color = BuzzSecondary,
+            )
+            if (!row.isNull("reason")) {
+                Text(row.optString("reason"), fontSize = 12.5.sp, color = Buzz.error)
+            }
+        }
+        Box(
+            Modifier.clip(RoundedCornerShape(999.dp)).background(pillBg).padding(horizontal = 9.dp, vertical = 4.dp),
+        ) {
+            Text(status.pretty(), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = pillFg)
+        }
+    }
 }
 
 @Composable
