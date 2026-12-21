@@ -1585,4 +1585,19 @@
     <string name="msg_notifications_close_hint">"Pull down or tap outside to close"</string>
     <string name="msg_no_notifications_hint">"New order, chat and wallet updates will appear here."</string>
     <string name="msg_delivery_label">"Delivery"</string>
+    <string name="msg_admin_pending_payments">"Pending payments"</string>
+    <string name="msg_admin_funding_tab">"Funding"</string>
+    <string name="msg_admin_claims_tab">"Claims"</string>
+    <string name="msg_admin_attention">"Attention"</string>
+    <string name="msg_admin_needs_attention">"Needs attention"</string>
+    <string name="msg_admin_all_caught_up">"All caught up"</string>
+    <string name="msg_admin_live_now">"Live now"</string>
+    <string name="msg_admin_people">"People"</string>
+    <string name="msg_admin_manage">"Manage"</string>
+    <string name="msg_admin_search_orders">"Search code, phone, restaurant…"</string>
+    <string name="msg_admin_unassigned_orders">"Unassigned orders"</string>
+    <string name="msg_admin_funding_requests_waiting">"Funding requests awaiting verification"</string>
+    <string name="msg_admin_claims_waiting">"Payment claims awaiting verification"</string>
+    <string name="msg_admin_restaurant_overdue">"Restaurant response overdue"</string>
+    <string name="msg_order_actions">"Order actions"</string>
 </resources>
