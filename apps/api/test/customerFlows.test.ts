@@ -113,6 +113,33 @@ function seed(raw: DatabaseSync): void {
   ).run(NOW, NOW);
 }
 
+describe("admin dashboard", () => {
+  it("protects operational data and counts a parent checkout once across Dhaka day boundaries", async () => {
+    const {raw,db}=openSqlite(42);seed(raw);
+    const env=envFor(db),headers=await authHeaders("admin-1","admin");
+    for (const path of ["/dashboard","/map"]) {
+      expect((await admin.request(path,{headers:await authHeaders()},env)).status).toBe(403);
+    }
+    expect((await admin.request("/map",{headers},env)).status).toBe(200);
+    expect((await admin.request("/dashboard?days=0",{headers},env)).status).toBe(400);
+    const today=Math.floor((Date.now()+21600000)/86400000)*86400000-21600000;
+    raw.prepare(`INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,total_poisha,payment_status,status,placed_at,created_at,updated_at)
+      VALUES('p','P1','cust-1','town','cod',54000,'paid','delivered',?,1,1)`).run(today);
+    raw.prepare("UPDATE orders SET parent_order_id='p',total_poisha=50000,payment_status='paid',status='delivered',placed_at=?").run(today);
+    raw.prepare(`INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,total_poisha,payment_status,placed_at,updated_at)
+      VALUES('old','OLD','cust-1','r1','platform','delivered',35000,'paid',?,1)`).run(today-86400000);
+    const report=await admin.request("/dashboard?days=1",{headers},env);
+    expect(await report.json()).toMatchObject({start:today,totals:[
+      {currentPeriod:0,orders:1,customers:1,revenue:35000},
+      {currentPeriod:1,orders:1,customers:1,revenue:54000}
+    ]});
+    const get=async(query:string)=>(await admin.request(`/orders?limit=1&${query}`,{headers},env)).json();
+    expect(await get("page=0")).toMatchObject({more:true,items:[{id:"o1"}]});
+    expect(await get("page=1")).toMatchObject({more:false,items:[{id:"old"}]});
+    expect(await get("q=OLD")).toMatchObject({more:false,items:[{id:"old"}]});
+  });
+});
+
 describe("support tickets (real SQLite chain incl. 0034)", () => {
   it("creates a ticket, lists mine, rejects invalid input and unknown orders", async () => {
     const { raw, db } = openSqlite();

@@ -91,6 +91,62 @@ app.patch("/order-routing", async (c) => {
 });
 
 
+// Dashboard dates are calendar dates in Bangladesh (UTC+6), independent of
+// the browser's timezone. Compare the same elapsed portion of each period.
+app.get("/dashboard", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const days = Number(c.req.query("days") ?? 1);
+  if (![1, 7, 30].includes(days)) return c.json({error:"invalid_days"},400);
+  const day = 86400000, now = Date.now(), offset = 6 * 3600000;
+  const start = Math.floor((now + offset) / day) * day - offset - (days - 1) * day;
+  const span = days * day, bucket = days === 1 ? 3600000 : day;
+  const db = c.env.DB;
+  const checkouts = `WITH checkouts AS (
+    SELECT placed_at,status,user_id,total_poisha,payment_status FROM orders
+      WHERE parent_order_id IS NULL AND placed_at BETWEEN ?1 AND ?2
+    UNION ALL SELECT placed_at,status,user_id,total_poisha,payment_status FROM parent_orders
+      WHERE placed_at BETWEEN ?1 AND ?2
+  ), periods AS (
+    SELECT *, placed_at >= ?3 AS current_period,
+      CAST(((placed_at - ?1) % ?4) / ?5 AS INTEGER) AS bucket,
+      CASE WHEN payment_status='paid' THEN total_poisha ELSE 0 END AS paid
+    FROM checkouts WHERE placed_at >= ?3 OR placed_at <= ?6
+  )`;
+  const params = [start-span,now,start,span,bucket,now-span];
+  const [series,totals,queue,top] = await Promise.all([
+    db.prepare(`${checkouts} SELECT current_period AS currentPeriod, bucket,status,count(*) AS orders,
+      sum(paid) AS revenue FROM periods GROUP BY current_period,bucket,status ORDER BY bucket`).bind(...params).all(),
+    db.prepare(`${checkouts} SELECT current_period AS currentPeriod, count(DISTINCT user_id) AS customers,
+      count(*) AS orders, sum(paid) AS revenue FROM periods GROUP BY current_period`).bind(...params).all(),
+    db.prepare(`SELECT
+      (SELECT count(*) FROM riders r JOIN users u ON u.id=r.user_id WHERE r.is_online=1 AND r.is_active=1 AND r.is_verified=1 AND u.is_active=1 AND u.deleted_at IS NULL) AS online,
+      (SELECT count(*) FROM payment_claims WHERE status='pending') AS claims,
+      (SELECT count(*) FROM wallet_funding WHERE status='pending') AS funding,
+      (SELECT count(*) FROM order_routing_state WHERE intervention_at IS NOT NULL AND resolved_at IS NULL) AS interventions`).first(),
+    db.prepare(`SELECT r.name, count(*) AS orders FROM orders o JOIN restaurants r ON r.id=o.restaurant_id
+      WHERE o.placed_at BETWEEN ? AND ? AND o.status='delivered' AND r.is_active=1
+      GROUP BY r.id ORDER BY orders DESC,r.name LIMIT 5`).bind(start,now).all(),
+  ]);
+  return c.json({start,now,days,series:series.results,totals:totals.results,queue,top:top.results});
+});
+
+app.get("/map", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({error:status===401?"unauthorized":"admin_only"},status);
+  const db=c.env.DB;
+  const [stores,riders,deliveries,zones]=await Promise.all([
+    db.prepare(`SELECT name,lat,lng,business_type AS kind FROM restaurants WHERE is_active=1 AND lat IS NOT NULL AND lng IS NOT NULL LIMIT 500`).all(),
+    db.prepare(`SELECT u.display_name AS name,r.current_lat AS lat,r.current_lng AS lng,r.last_seen_at AS seen
+      FROM riders r JOIN users u ON r.user_id=u.id WHERE r.is_online=1 AND r.is_active=1 AND r.is_verified=1 AND u.is_active=1 AND u.deleted_at IS NULL
+      AND r.current_lat IS NOT NULL AND r.current_lng IS NOT NULL LIMIT 500`).all(),
+    db.prepare(`SELECT order_code AS name,lat,lng FROM orders WHERE parent_order_id IS NULL AND status IN ('picked_up','on_the_way')
+      UNION ALL SELECT order_code AS name,lat,lng FROM parent_orders WHERE status IN ('picked_up','on_the_way') LIMIT 500`).all(),
+    db.prepare("SELECT name,polygon_json AS polygon FROM delivery_zones WHERE is_active=1").all(),
+  ]);
+  return c.json({stores:stores.results,riders:riders.results,deliveries:deliveries.results,zones:zones.results});
+});
+
 app.get("/stats", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
@@ -336,15 +392,26 @@ app.get("/orders", async (c) => {
   const binds: Array<string | number> = [];
   if (statusFilter) { clauses.push("status = ?"); binds.push(statusFilter); }
   if (typeFilter) { clauses.push("delivery_type = ?"); binds.push(typeFilter); }
+  const search = c.req.query("q")?.trim();
+  const payment = c.req.query("payment");
+  const page = Number(c.req.query("page") ?? 0);
+  const limit = Number(c.req.query("limit") ?? 100);
+  if (!Number.isInteger(page) || page < 0 || page > 10000 || !Number.isInteger(limit) || limit < 1 || limit > 100 || (search?.length ?? 0)>100)
+    return c.json({error:"invalid_filter"},400);
+  if (search) {
+    clauses.push(`(order_code LIKE ? OR customer_name LIKE ? OR customer_phone LIKE ? OR restaurant_id IN (SELECT id FROM restaurants WHERE name LIKE ?))`);
+    binds.push(...Array(4).fill(`%${search}%`));
+  }
+  if (payment) { clauses.push("payment_method = ?"); binds.push(payment); }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  const rows = await c.env.DB.prepare(`SELECT id FROM orders ${where} ORDER BY placed_at DESC LIMIT 100`)
-    .bind(...binds)
+  const rows = await c.env.DB.prepare(`SELECT id FROM orders ${where} ORDER BY placed_at DESC,id DESC LIMIT ? OFFSET ?`)
+    .bind(...binds,limit+1,page*limit)
     .all<{ id: string }>();
-  const ids=(rows.results ?? []).map((r) => r.id);
+  const ids=(rows.results ?? []).slice(0,limit).map((r) => r.id);
   const orders = await serializeOrders(c.env.DB, ids);
   const routingRows = ids.length ? await c.env.DB.prepare(`SELECT order_id,restaurant_deadline_at,reminder_sent_at,admin_alert_sent_at,intervention_at,resolved_at FROM order_routing_state WHERE order_id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all<Record<string,unknown>>() : {results:[]};
   const routingById=new Map((routingRows.results??[]).map(r=>[String(r.order_id),r]));
-  return c.json({ items: orders.map((o:any)=>({...o,routing: routingById.has(String(o.id)) ? routingById.get(String(o.id)) : null})) });
+  return c.json({ more: rows.results.length > limit, items: orders.map((o:any)=>({...o,routing: routingById.has(String(o.id)) ? routingById.get(String(o.id)) : null})) });
 });
 
 interface RiderCandidate {
@@ -895,12 +962,12 @@ app.get("/users", async (c) => {
   const rows = q
     ? await c.env.DB.prepare(
         `SELECT id, email, display_name, phone, role, email_verified_at, is_active, created_at
-         FROM users WHERE email LIKE ? OR display_name LIKE ? OR phone LIKE ?
+         FROM users WHERE deleted_at IS NULL AND (email LIKE ? OR display_name LIKE ? OR phone LIKE ?)
          ORDER BY created_at DESC LIMIT 100`,
       ).bind(`%${q}%`, `%${q}%`, `%${q}%`).all<Record<string, unknown>>()
     : await c.env.DB.prepare(
         `SELECT id, email, display_name, phone, role, email_verified_at, is_active, created_at
-         FROM users ORDER BY created_at DESC LIMIT 100`,
+         FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 100`,
       ).all<Record<string, unknown>>();
   const items = (rows.results ?? []).map((u) => ({
     id: u.id,
