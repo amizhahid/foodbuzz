@@ -891,7 +891,7 @@ app.get("/wallet/:userId", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const userId = c.req.param("userId");
-  const target = await c.env.DB.prepare("SELECT id, email, display_name, role FROM users WHERE id = ?")
+  const target = await c.env.DB.prepare("SELECT id, email, display_name, role FROM users WHERE id = ? AND deleted_at IS NULL")
     .bind(userId).first<{ id: string; email: string; display_name: string | null; role: string }>();
   if (!target) return c.json({ error: "user_not_found" }, 404);
   await expireStaleReservations(c.env.DB, userId);
@@ -933,7 +933,7 @@ app.post("/wallet/:userId/adjustments", async (c) => {
     return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   }
   const userId = c.req.param("userId");
-  const target = await c.env.DB.prepare("SELECT id FROM users WHERE id = ?")
+  const target = await c.env.DB.prepare("SELECT id FROM users WHERE id = ? AND deleted_at IS NULL")
     .bind(userId).first<{ id: string }>();
   if (!target) return c.json({ error: "user_not_found" }, 404);
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1917,7 +1917,7 @@ app.get("/riders/available-for-order/:orderId", async (c) => {
             (SELECT COUNT(*) FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('accepted','preparing','ready','picked_up','on_the_way'))
             + (SELECT COUNT(*) FROM parent_orders p2 WHERE p2.rider_id = rd.id AND p2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
      FROM riders rd JOIN users u ON u.id = rd.user_id
-     WHERE rd.is_verified = 1 AND rd.is_active = 1
+     WHERE rd.is_verified = 1 AND rd.is_active = 1 AND u.deleted_at IS NULL AND u.is_active = 1
      ORDER BY rd.is_online DESC, rd.last_seen_at DESC`,
   ).all<Record<string, unknown>>();
   const rLat = order.r_lat as number | null;

@@ -114,6 +114,16 @@ function seed(raw: DatabaseSync): void {
 }
 
 describe("admin dashboard", () => {
+  it("keeps deleted accounts out of wallet lookup, adjustment and search", async () => {
+    const {raw,db}=openSqlite(42);seed(raw);
+    const env=envFor(db),headers=await authHeaders("admin-1","admin");
+    const search=()=>admin.request("/users?q=c@example.test",{headers},env);
+    expect(await (await search()).json()).toMatchObject({items:[{id:"cust-1"}]});
+    raw.exec("UPDATE users SET deleted_at=1 WHERE id='cust-1'");
+    expect(await (await search()).json()).toMatchObject({items:[]});
+    expect((await admin.request("/wallet/cust-1",{headers},env)).status).toBe(404);
+    expect((await admin.request("/wallet/cust-1/adjustments",{headers,method:"POST",body:"{}"},env)).status).toBe(404);
+  });
   it("protects operational data and counts a parent checkout once across Dhaka day boundaries", async () => {
     const {raw,db}=openSqlite(42);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");
