@@ -231,6 +231,7 @@ fun AdminMobileScreen(
     var restaurantImages by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var resetOtpNotice by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
     var confirmCancelId by remember { mutableStateOf<String?>(null) }
     var assignmentPanelId by remember { mutableStateOf<String?>(null) }
@@ -501,6 +502,15 @@ fun AdminMobileScreen(
             },
         )
         Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorText(error) }
+        resetOtpNotice?.let { notice ->
+            Text(
+                notice,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BuzzInk,
+            )
+        }
 
         if (loading) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BrandLoader() }
@@ -742,6 +752,22 @@ fun AdminMobileScreen(
                                                 }
                                             },
                                         ) { Text(if (assignmentPanelId == order.id) tr(R.string.msg_hide_rider_assignment, "Hide rider assignment") else tr(R.string.msg_rider_assignment, "Rider assignment")) }
+                                    }
+                                    if (order.status !in listOf("delivered", "cancelled", "rejected")) {
+                                        TextButton(
+                                            enabled = busyId != order.id,
+                                            onClick = {
+                                                act(order.id) {
+                                                    val code = ApiClient.resetAdminDeliveryOtp(order.id)
+                                                    resetOtpNotice = tr(
+                                                        R.string.msg_new_delivery_code_for_1,
+                                                        "New delivery code for %1\$s: %2\$s",
+                                                        order.orderCode,
+                                                        code,
+                                                    )
+                                                }
+                                            },
+                                        ) { Text(tr(R.string.msg_reset_delivery_code, "Reset delivery code"), fontSize = 13.sp) }
                                     }
                                     if (order.status !in listOf("delivered", "cancelled", "rejected")) {
                                         TextButton(

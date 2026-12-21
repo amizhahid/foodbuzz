@@ -3270,6 +3270,11 @@ object ApiClient {
                 .optJSONObject("order") ?: JSONObject(),
         )
 
+    /** Resets a locked delivery OTP; returns the new code for the customer. */
+    suspend fun resetAdminDeliveryOtp(orderId: String): String =
+        request("/v1/admin/orders/$orderId/delivery-otp/reset", "POST", JSONObject(), auth = true)
+            .optString("deliveryOtp")
+
     suspend fun fetchAdminRiders(): List<AdminRider> {
         val items = request("/v1/admin/riders", auth = true).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i ->
