@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  APPROVED_SOURCE: 1e4ef5e42da3ad800524b60d92e1d0e45070184f
+  APPROVED_SOURCE: 2ecc8952edf3bd6eb42fb390fdaa737e9968ec7e
 
 defaults:
   run:
@@ -61,6 +61,7 @@ jobs:
           git diff --exit-code --quiet "$APPROVED_SOURCE" HEAD -- . ':(exclude).github/workflows/api.yml'
           git diff --exit-code --quiet 523a71e2700c06ed1a5939ff8f1ede724acf9970 HEAD -- 'migrations/00[012]*' 'migrations/003[0-3]*'
           git diff --exit-code --quiet ec868bc543ffeda36eafa4e0c475fe5d72d21f49 HEAD -- 'migrations/003[4-8]*'
+          git diff --exit-code --quiet 1e4ef5e42da3ad800524b60d92e1d0e45070184f HEAD -- 'migrations/0039*' 'migrations/004[01]*'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
