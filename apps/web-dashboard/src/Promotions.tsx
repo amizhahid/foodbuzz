@@ -9,6 +9,7 @@ type Coupon = {
   value: number;
   isActive: boolean;
   usedCount: number;
+  maxPerCustomer: number | null;
   restaurantId?: string;
 };
 export default function Promotions({ staff }: { staff: boolean }) {
@@ -37,6 +38,7 @@ export default function Promotions({ staff }: { staff: boolean }) {
           e.preventDefault();
           const form = e.currentTarget,
             fields = new FormData(form);
+          const perUser = fields.get("perUser");
           if (
             confirm(
               `Create active ${staff ? "platform" : "store"} coupon ${fields.get("code")}?`,
@@ -48,6 +50,7 @@ export default function Promotions({ staff }: { staff: boolean }) {
                 type: "percent",
                 value: Number(fields.get("value")),
                 usageLimit: Number(fields.get("uses")),
+                ...(perUser ? { maxPerCustomer: Number(perUser) } : {}),
               });
               form.reset();
             });
@@ -67,6 +70,10 @@ export default function Promotions({ staff }: { staff: boolean }) {
             Usage limit
             <input required name="uses" type="number" min={1} />
           </label>
+          <label>
+            Max uses per customer
+            <input name="perUser" type="number" min={1} placeholder="Unlimited" />
+          </label>
           <button disabled={busy}>Create coupon</button>
         </div>
       </form>
@@ -85,7 +92,11 @@ export default function Promotions({ staff }: { staff: boolean }) {
                   : c.type === "flat"
                     ? formatTaka(c.value)
                     : "Free delivery"}{" "}
-                · {c.usedCount} used {c.restaurantId ? "· Store coupon" : ""}
+                · {c.usedCount} used
+                {c.maxPerCustomer
+                  ? ` · up to ${c.maxPerCustomer} per customer`
+                  : " · unlimited per customer"}{" "}
+                {c.restaurantId ? "· Store coupon" : ""}
               </p>
             </div>
             <button
