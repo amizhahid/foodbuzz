@@ -1,24 +1,19 @@
 import WalletFunding, { LoyaltyRates } from "./WalletFunding";
 import { useCallback, useEffect, useState } from "react";
 import { api, API_BASE, fetchAdminSettlements, formatTaka, formatTime, friendlyError, type AdminSettlements } from "../api";
-import { BanknoteIcon, BikeIcon, ClockIcon, PackageIcon, ShieldIcon } from "../icons";
-import { StatusPill } from "../ui";
 import SupportManagement from "./SupportManagement";
 import OrderRoutingSettings from "./OrderRoutingSettings";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRow = any;
 
-export default function AdminConsole() {
-  const [stats, setStats] = useState<AnyRow>(null);
+export default function AdminConsole({page,search}:{page:string;search:string}) {
   const [claims, setClaims] = useState<AnyRow[]>([]);
   const [refundClaims, setRefundClaims] = useState<AnyRow[]>([]);
-  const [orders, setOrders] = useState<AnyRow[]>([]);
   const [riders, setRiders] = useState<AnyRow[]>([]);
   const [restaurants, setRestaurants] = useState<AnyRow[]>([]);
   const [users, setUsers] = useState<AnyRow[]>([]);
-  const [customerQuery, setCustomerQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [customerQuery, setCustomerQuery] = useState(search);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -26,9 +21,9 @@ export default function AdminConsole() {
   const [draftText, setDraftText] = useState("");
   const [rcNote, setRcNote] = useState("");
   const [bizList, setBizList] = useState<AnyRow[]>([]);
-  const [bizTypeFilter, setBizTypeFilter] = useState("");
+  const [bizTypeFilter, setBizTypeFilter] = useState(page==="groceries"?"grocery":"");
   const [bizStatusView, setBizStatusView] = useState("");
-  const [bizSearch, setBizSearch] = useState("");
+  const [bizSearch, setBizSearch] = useState(search);
   const [bizDeleteFor, setBizDeleteFor] = useState<AnyRow>(null);
   const [bizConfirmName, setBizConfirmName] = useState("");
   const [rcPreviewSource, setRcPreviewSource] = useState<"draft" | "published">("draft");
@@ -49,39 +44,21 @@ export default function AdminConsole() {
   const [settlementsError, setSettlementsError] = useState<string | null>(null);
   const [settlementsLoading, setSettlementsLoading] = useState(false);
 
-  const loadOrders = useCallback(async () => {
-    const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
-    const data = await api.get(`/v1/admin/orders${query}`);
-    setOrders(data.items ?? []);
-  }, [statusFilter]);
-
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [s, c, vc, o, r, rest] = await Promise.all([
-        api.get("/v1/admin/stats"),
-        api.get("/v1/admin/payment-claims?status=pending"),
-        api.get("/v1/admin/payment-claims?status=verified").catch(() => ({ items: [] })),
-        api.get("/v1/admin/orders"),
-        api.get("/v1/admin/riders"),
-        api.get("/v1/admin/restaurants"),
-      ]);
-      setStats(s);
+      if(page==='payments'){
+        const [c,vc]=await Promise.all([api.get('/v1/admin/payment-claims?status=pending'),api.get('/v1/admin/payment-claims?status=verified')]);
       setClaims(c.items ?? []);
       setRefundClaims((vc.items ?? []).filter((x: AnyRow) => x.parentPaymentStatus === "refund_due"));
-      setOrders(o.items ?? []);
-      setRiders(r.items ?? []);
-      setRestaurants(rest.items ?? []);
-      try {
-        const u = await api.get("/v1/admin/users");
-        setUsers(u.items ?? []);
-      } catch {
-        setUsers([]);
       }
+      if(page==='riders')setRiders((await api.get('/v1/admin/riders')).items??[]);
+      if(page==='restaurants'||page==='groceries')setRestaurants((await api.get('/v1/admin/restaurants')).items??[]);
+      if(page==='customers')setUsers((await api.get(`/v1/admin/users?q=${encodeURIComponent(search)}`)).items??[]);
     } catch (e) {
       setError(friendlyError(e instanceof Error ? e.message : "load_failed"));
     }
-  }, []);
+  }, [page,search]);
 
   useEffect(() => {
     void loadAll();
@@ -93,18 +70,20 @@ export default function AdminConsole() {
       setRcData(d);
       const cfg = d.draft?.config ?? d.current?.config;
       if (cfg) setDraftText(JSON.stringify(cfg, null, 2));
+      if(page!=="config")return;
       try {
         const disc = await api.get("/v1/discovery/home");
         setRcDiscovery(Array.isArray(disc.sections) ? disc.sections : []);
       } catch { setRcDiscovery([]); }
     } catch {
       setRcData(null);
+      setError("Unable to load configuration. Refresh to retry.");
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => {
-    void loadRemoteConfig();
-  }, [loadRemoteConfig]);
+    if(['config','pricing','announcements'].includes(page))void loadRemoteConfig();
+  }, [loadRemoteConfig,page]);
 
   const loadBiz = useCallback(async () => {
     try {
@@ -114,15 +93,10 @@ export default function AdminConsole() {
       if (bizSearch.trim()) params.set("q", bizSearch.trim());
       const d = await api.get(`/v1/admin/businesses?${params.toString()}`);
       setBizList(d.items ?? []);
-    } catch { setBizList([]); }
+    } catch { setError("Unable to load businesses."); }
   }, [bizTypeFilter, bizSearch, bizStatusView]);
 
-  useEffect(() => { void loadBiz(); }, [loadBiz]);
-
-  useEffect(() => {
-    void loadOrders().catch(() => undefined);
-  }, [loadOrders]);
-
+  useEffect(()=>{if(!['businesses','groceries'].includes(page))return;const timer=setTimeout(()=>void loadBiz(),250);return ()=>clearTimeout(timer)},[loadBiz,page]);
   const loadSettlements = useCallback(async () => {
     setSettlementsLoading(true);
     setSettlementsError(null);
@@ -136,7 +110,7 @@ export default function AdminConsole() {
   }, [settlementsDays]);
 
   useEffect(() => {
-    void loadSettlements();
+    if(page==="settlements") void loadSettlements();
   }, [loadSettlements]);
 
   async function act(id: string, run: () => Promise<unknown>, successText?: string) {
@@ -153,28 +127,6 @@ export default function AdminConsole() {
       setBusyId(null);
     }
   }
-
-  const dayBuckets = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    d.setDate(d.getDate() - (6 - i));
-    return d.getTime();
-  });
-  const dayCounts = dayBuckets.map((start) =>
-    orders.filter((o) => {
-      const d = new Date(o.placedAt);
-      d.setHours(0, 0, 0, 0);
-      return d.getTime() === start;
-    }).length,
-  );
-  const maxDay = Math.max(1, ...dayCounts);
-  const statusCounts: Array<[string, number]> = Object.entries(
-    orders.reduce<Record<string, number>>((acc, o) => {
-      const key = String(o.status);
-      acc[key] = (acc[key] ?? 0) + 1;
-      return acc;
-    }, {}),
-  );
 
   const draftObj: AnyRow = (() => {
     try { return draftText ? JSON.parse(draftText) : null; } catch { return null; }
@@ -266,78 +218,12 @@ export default function AdminConsole() {
   }
 
   return (
-    <div>
+    <div className="manage">
       {error && <p className="error">{error}</p>}
-      <OrderRoutingSettings />
-      <SupportManagement />
+{page==='dispatch-settings'&&<OrderRoutingSettings/>}
+{page==='support'&&<SupportManagement/>}
       {success && <p className="success">{success}</p>}
-
-      {stats && (
-        <div className="stat-grid">
-          <div className="stat-card">
-            <div className="stat-icon"><PackageIcon size={21} /></div>
-            <div><div className="stat-value">{stats.ordersToday}</div><div className="stat-label">Orders (24h)</div></div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon blue"><ClockIcon size={21} /></div>
-            <div><div className="stat-value">{stats.activeOrders}</div><div className="stat-label">Active orders</div></div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon amber"><ShieldIcon size={21} /></div>
-            <div><div className="stat-value">{stats.pendingClaims}</div><div className="stat-label">Payments to verify</div></div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon teal"><BikeIcon size={21} /></div>
-            <div><div className="stat-value">{stats.ridersOnline}</div><div className="stat-label">Riders online</div></div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon green"><BanknoteIcon size={21} /></div>
-            <div><div className="stat-value">{formatTaka(stats.paidRevenuePoisha)}</div><div className="stat-label">Paid revenue</div></div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon amber"><BanknoteIcon size={21} /></div>
-            <div><div className="stat-value">{formatTaka(stats.codDuePoisha)}</div><div className="stat-label">COD outstanding</div></div>
-          </div>
-        </div>
-      )}
-
-      <div className="card">
-        <h3>Orders Overview</h3>
-        <p className="muted">Last 7 days from recent orders · status distribution</p>
-        <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-end", marginTop: 14 }}>
-          <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flex: "1 1 320px", height: 120, borderBottom: "1px solid var(--border)", paddingBottom: 0 }}>
-            {dayCounts.map((count, i) => (
-              <div key={dayBuckets[i]} style={{ flex: 1, textAlign: "center" }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)" }}>{count}</div>
-                <div
-                  style={{
-                    height: `${Math.max(4, Math.round((count / maxDay) * 78))}px`,
-                    background: "linear-gradient(180deg,#F4D58D,#C79A45)",
-                    borderRadius: "8px 8px 0 0",
-                    marginTop: 4,
-                  }}
-                />
-                <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 5 }}>
-                  {new Date(dayBuckets[i]).getDate()}/{new Date(dayBuckets[i]).getMonth() + 1}
-                </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ minWidth: 190, flex: "0 1 240px" }}>
-            {statusCounts.length === 0 && <p className="muted">No recent orders yet.</p>}
-            {statusCounts
-              .slice()
-              .sort((a, b) => b[1] - a[1])
-              .map(([status, count]) => (
-                <div key={status} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", borderBottom: "1px solid var(--border)" }}>
-                  <span style={{ textTransform: "capitalize" }}>{status.replace(/_/g, " ")}</span>
-                  <strong>{count}</strong>
-                </div>
-              ))}
-          </div>
-        </div>
-      </div>
-
+{['settlements'].includes(page)&&<>
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h3 style={{ margin: 0 }}>Settlements &amp; COD</h3>
@@ -434,7 +320,8 @@ export default function AdminConsole() {
           </>
         )}
       </div>
-
+</>}
+{['payments'].includes(page)&&<>
       <div className="card">
         <h3>Payment verification queue (bKash / Nagad)</h3>
         <p className="muted">
@@ -494,7 +381,7 @@ export default function AdminConsole() {
                   <button
                     className="secondary small"
                     disabled={busyId === claim.id}
-                    onClick={() => { if (window.confirm("Credit the refund delta to the customer's wallet?")) void act(claim.id, async () => { await api.post(`/v1/admin/orders/${claim.parentOrderId}/refund-complete`, { note: "credited to wallet" }); await loadAll(); }, "Refund credited to wallet."); }}
+                    onClick={() => { if (window.confirm("Credit the refund delta to the customer's wallet?")) void act(claim.id, async () => { await api.post(`/v1/admin/orders/${claim.parentOrderId}/refund-complete`, { note: "credited to wallet" }); }, "Refund credited to wallet."); }}
                   >
                     Credit wallet refund
                   </button>
@@ -504,114 +391,8 @@ export default function AdminConsole() {
           </div>
         )}
       </div>
-
-      <div className="card">
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <h3 style={{ margin: 0 }}>Orders & dispatch</h3>
-          <label className="field">
-            Status filter
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-              <option value="">All</option>
-              <option value="placed">Placed</option>
-              <option value="accepted">Accepted</option>
-              <option value="preparing">Preparing</option>
-              <option value="ready">Ready</option>
-              <option value="picked_up">Picked up</option>
-              <option value="on_the_way">On the way</option>
-              <option value="delivered">Delivered</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-          </label>
-        </div>
-        <div className="table-scroll"><table>
-          <thead>
-            <tr>
-              <th>Order</th>
-              <th>Restaurant / customer</th>
-              <th>Status</th>
-              <th>Payment</th>
-              <th>Delivery</th>
-              <th>Total</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {orders.map((order) => (
-              <tr key={order.id}>
-                <td>
-                  <strong>{order.orderCode}</strong>
-                  <div className="muted">{formatTime(order.placedAt)}</div>
-                </td>
-                <td>
-                  {order.restaurantName}
-                  <div className="muted">{order.customerPhone ?? ""}</div>
-                </td>
-                <td>
-                  <StatusPill status={order.status} />
-                  {order.routing?.intervention_at && !order.routing?.resolved_at ? <div className="error" style={{fontSize:12,marginTop:5}}>Admin intervention required</div> : order.routing?.admin_alert_sent_at && !order.routing?.resolved_at ? <div style={{fontSize:12,color:"#B7791F",marginTop:5}}>Restaurant response overdue</div> : null}
-                </td>
-                <td>
-                  {order.paymentMethod.toUpperCase()} • {order.paymentStatus}
-                </td>
-                <td>
-                  {order.deliveryType}
-                  {order.riderId ? " • rider assigned" : order.restaurantRiderName ? ` • ${order.restaurantRiderName}` : ""}
-                  {order.scheduledAt ? <div className="muted">Scheduled {formatTime(order.scheduledAt)}</div> : null}
-                </td>
-                <td>{formatTaka(order.totalPoisha)}</td>
-                <td>
-                  <div className="row">
-                    {order.routing && !order.routing.resolved_at && order.status === "placed" && <button className="small secondary" disabled={busyId===order.id} onClick={()=>void act(order.id,()=>api.post(`/v1/admin/orders/${order.id}/routing/remind`,{}),"Restaurant reminder sent.")}>Remind restaurant</button>}
-                    {order.routing?.intervention_at && !order.routing?.resolved_at && <button className="small" disabled={busyId===order.id} onClick={()=>void act(order.id,()=>api.post(`/v1/admin/orders/${order.id}/routing/resolve`,{note:"Reviewed by admin"}),"Intervention marked resolved.")}>Resolve alert</button>}
-                    {order.deliveryType === "platform" &&
-                      ["accepted", "preparing", "ready"].includes(order.status) &&
-                      !order.riderId && (
-                        <button
-                          className="small"
-                          disabled={busyId === order.id}
-                          onClick={() => void act(order.id, () => api.post(`/v1/admin/orders/${order.id}/auto-dispatch`, {}), "Nearest rider assigned.")}
-                        >
-                          Auto-dispatch
-                        </button>
-                      )}
-                    {!["delivered", "cancelled", "rejected"].includes(order.status) && (
-                      <>
-                        <button
-                          className="small secondary"
-                          disabled={busyId === order.id}
-                          onClick={() => {
-                            if (window.confirm(`Reset the delivery code for ${order.orderCode}? The customer will see the new code in their order details.`)) {
-                              void act(order.id, async () => {
-                                const data = await api.post(`/v1/admin/orders/${order.id}/delivery-otp/reset`, {});
-                                window.alert(`New delivery code for ${order.orderCode}: ${data.deliveryOtp}`);
-                              }, "Delivery code reset.");
-                            }
-                          }}
-                        >
-                          Reset delivery code
-                        </button>
-                        <button
-                          className="danger small"
-                          disabled={busyId === order.id}
-                          onClick={() => {
-                            if (window.confirm(`Cancel order ${order.orderCode}?`)) {
-                              void act(order.id, () => api.post(`/v1/admin/orders/${order.id}/cancel`, {}), "Order cancelled.");
-                            }
-                          }}
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table></div>
-        {orders.length === 0 && <p className="muted">No orders match.</p>}
-      </div>
-
+</>}
+{['riders'].includes(page)&&<>
       <div className="card">
         <h3>Riders</h3>
         <div className="table-scroll"><table>
@@ -678,7 +459,8 @@ export default function AdminConsole() {
         </table></div>
         {riders.length === 0 && <p className="muted">No riders registered yet.</p>}
       </div>
-
+</>}
+{['customers'].includes(page)&&<>
       <div className="card">
         <h3>Customers</h3>
         <div className="row" style={{ marginBottom: 10 }}>
@@ -737,8 +519,11 @@ export default function AdminConsole() {
         </div>
         {users.length === 0 && <p className="muted">No customers found.</p>}
       </div>
-
+</>}
+{['loyalty'].includes(page)&&<>
       <LoyaltyRates />
+</>}
+{['wallet'].includes(page)&&<>
       <WalletFunding />
 
       <div className="card">
@@ -755,10 +540,11 @@ export default function AdminConsole() {
           />
           <button
             className="secondary small"
-            disabled={walletBusy}
+            disabled={walletBusy||!walletQuery.trim()}
             onClick={() =>
               void (async () => {
                 setWalletBusy(true);
+                setWalletData(null);
                 setError(null);
                 try {
                   let userId = walletQuery.trim();
@@ -766,6 +552,7 @@ export default function AdminConsole() {
                     const u = await api.get(`/v1/admin/users${userId ? `?q=${encodeURIComponent(userId)}` : ""}`);
                     const first = (u.items ?? [])[0];
                     if (!first) { setError("No customer found for that search."); setWalletBusy(false); return; }
+                    if(u.items.length!==1){setError("Multiple matches. Enter a unique email, phone or user ID.");return;}
                     userId = first.id;
                   }
                   const w = await api.get(`/v1/admin/wallet/${userId}`);
@@ -826,8 +613,8 @@ export default function AdminConsole() {
                 disabled={walletBusy}
                 onClick={() =>
                   void (async () => {
-                    const taka = Number.parseFloat(adjAmount);
-                    if (!Number.isFinite(taka) || taka <= 0 || adjReason.trim().length < 3) {
+                    const taka = Number(adjAmount);
+                    if (!/^\d+(\.\d{1,2})?$/.test(adjAmount.trim()) || !Number.isFinite(taka) || taka <= 0 || adjReason.trim().length < 3) {
                       setError("Enter a positive amount and a reason (at least 3 characters).");
                       return;
                     }
@@ -835,11 +622,19 @@ export default function AdminConsole() {
                     setError(null);
                     try {
                       const amountPoisha = Math.round(taka * 100) * (adjSign === "credit" ? 1 : -1);
+                      // Reuse the request key after an ambiguous network failure, including after a reload.
+                      const reason = adjReason.trim();
+                      const intent = JSON.stringify([localStorage.getItem("fb_login"),walletData.user.id,amountPoisha,reason]);
+                      const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(intent));
+                      const slot = `fb-adjustment:${Array.from(new Uint8Array(digest)).join(".")}`;
+                      const idempotencyKey = sessionStorage.getItem(slot) ?? crypto.randomUUID();
+                      sessionStorage.setItem(slot,idempotencyKey);
                       await api.post(`/v1/admin/wallet/${walletData.user.id}/adjustments`, {
                         amountPoisha,
-                        reason: adjReason.trim(),
-                        idempotencyKey: crypto.randomUUID(),
+                        reason,
+                        idempotencyKey,
                       });
+                      sessionStorage.removeItem(slot);
                       setSuccess("Wallet adjustment applied.");
                       setAdjAmount("");
                       setAdjReason("");
@@ -859,7 +654,8 @@ export default function AdminConsole() {
           </div>
         )}
       </div>
-
+</>}
+{['membership'].includes(page)&&<>
       <div className="card">
         <h3>Membership plans (FoodBuzz Plus / Pro)</h3>
         <p className="muted">
@@ -1060,9 +856,10 @@ export default function AdminConsole() {
           </div>
         )}
       </div>
-
+</>}
+{['restaurants','groceries'].includes(page)&&<>
       <div className="card">
-        <h3>Restaurants</h3>
+        <h3>Store operations</h3>
         <div className="table-scroll"><table>
           <thead>
             <tr>
@@ -1074,7 +871,7 @@ export default function AdminConsole() {
             </tr>
           </thead>
           <tbody>
-            {restaurants.map((r) => (
+            {restaurants.filter(r=>(r.businessType==="grocery")===(page==="groceries")).map((r) => (
               <tr key={r.id}>
                 <td>
                   <strong>{r.name}</strong>
@@ -1135,7 +932,8 @@ export default function AdminConsole() {
           </tbody>
         </table></div>
       </div>
-
+</>}
+{['announcements'].includes(page)&&<>
       <div className="card">
         <h3>Home Announcement</h3>
         <p className="muted">
@@ -1306,7 +1104,8 @@ export default function AdminConsole() {
           </>
         )}
       </div>
-
+</>}
+{['pricing'].includes(page)&&<>
       <div className="card">
         <h3>Delivery Pricing</h3>
         <p className="muted">
@@ -1314,7 +1113,7 @@ export default function AdminConsole() {
           (stored as poisha). When the engine is OFF, single-vendor orders keep zone
           fees; multi-vendor orders always use this formula. Save the draft, then
           Publish to apply everywhere. Previous versions and rollback stay available
-          in Remote Configuration history below.
+          in Configuration history.
         </p>
         {!rcData && <p className="muted">Loading configuration…</p>}
         {rcData && (() => {
@@ -1406,12 +1205,13 @@ export default function AdminConsole() {
           );
         })()}
       </div>
-
+</>}
+{['businesses', 'groceries'].includes(page)&&<>
       <div className="card">
         <h3>Business Management</h3>
         <p className="muted">All partner businesses — restaurants and grocery shops. Type labels and statuses are live; business type changes and deletion are admin-only and audited.</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
-          {([["", "All"], ["restaurant", "Restaurants"], ["grocery", "Grocery Shops"]] as Array<[string, string]>).map(([v, label]) => (
+          {page!=="groceries" && ([["", "All"], ["restaurant", "Restaurants"], ["grocery", "Grocery Shops"]] as Array<[string, string]>).map(([v, label]) => (
             <button key={v} className="secondary small" disabled={bizTypeFilter === v} onClick={() => setBizTypeFilter(v)}>{label}</button>
           ))}
           <button className="secondary small" disabled={bizStatusView === "deleted"} onClick={() => setBizStatusView("deleted")}>Deleted businesses</button>
@@ -1504,7 +1304,8 @@ export default function AdminConsole() {
           </div>
         )}
       </div>
-
+</>}
+{page==='config'&&<>
       <div className="card">
         <h3>Remote Configuration (FoodBuzz Next)</h3>
         <p className="muted">
@@ -1898,6 +1699,7 @@ export default function AdminConsole() {
           </>
         )}
       </div>
+</>}
 
     </div>
   );

@@ -16,7 +16,7 @@ const STATUS_LABELS: Record<string, string> = {
   partially_refunded: "Partly refunded",
 };
 
-function humanize(value: string): string {
+export function humanize(value: string): string {
   return (
     STATUS_LABELS[value] ??
     value.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())

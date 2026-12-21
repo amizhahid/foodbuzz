@@ -277,13 +277,12 @@ export function friendlyError(code: string): string {
 }
 
 export function formatTaka(poisha: number): string {
-  const taka = Math.floor(poisha / 100);
-  const remainder = Math.abs(poisha % 100);
-  return remainder === 0 ? `Tk ${taka}` : `Tk ${taka}.${String(remainder).padStart(2, "0")}`;
+  return `৳${(poisha/100).toLocaleString("en-US",{minimumFractionDigits:poisha%100?2:0,maximumFractionDigits:2})}`;
 }
 
 export function formatTime(epochMs: number): string {
   return new Date(epochMs).toLocaleString("en-GB", {
+    timeZone: "Asia/Dhaka",
     day: "2-digit",
     month: "short",
     hour: "2-digit",
