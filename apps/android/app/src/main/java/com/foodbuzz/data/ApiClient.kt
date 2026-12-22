@@ -572,7 +572,7 @@ data class GrowthRider(
     val onlineMinutes: Int? = null,
 )
 
-data class CodAccount(val id: String, val name: String?, val deposited: Int, val outstanding: Int)
+data class CodAccount(val id: String, val name: String?, val deposited: Int, val outstanding: Int, val credit: Int = 0)
 data class CodReceipt(val receipt: String, val amount: Int, val createdAt: Long)
 
 data class GrowthCustomer(
@@ -3137,6 +3137,34 @@ object ApiClient {
         )
     }
 
+    private const val settlementAdmin = "/v1/admin/rider-settlement"
+    private const val settlementRider = "/v1/rider/settlement"
+    private fun statementPath(id: String) = "$settlementAdmin/riders/${java.net.URLEncoder.encode(id, "UTF-8")}"
+
+    suspend fun settlement(riderId: String? = null): JSONObject =
+        request(riderId?.let { statementPath(it) } ?: settlementRider, auth = true)
+
+    suspend fun transferQueue(): JSONObject = request(settlementAdmin, auth = true)
+
+    suspend fun submitDeposit(method: String, sender: String, destination: String, amount: Int, reference: String): String =
+        request("$settlementRider/transfers", "POST", JSONObject().put("method", method)
+            .put("sender", sender).put("destination", destination).put("amountPoisha", amount).put("trxId", reference),
+            auth = true).getString("status")
+
+    suspend fun reviewDeposit(id: String, approved: Boolean, evidence: String) {
+        request("$settlementAdmin/transfers/$id", "POST", JSONObject()
+            .put("status", if (approved) "approved" else "rejected")
+            .put(if (approved) "verifiedReference" else "reason", evidence), auth = true)
+    }
+
+    suspend fun updateCodLimit(version: Int, limit: Int) {
+        request("$settlementAdmin/limit", "POST", JSONObject().put("version", version).put("limitPoisha", limit), auth = true)
+    }
+
+    suspend fun recordRiderPayout(id: String, amount: Int, receipt: String) {
+        request("${statementPath(id)}/payout", "POST", JSONObject().put("amountPoisha", amount).put("receipt", receipt), auth = true)
+    }
+
     private fun codPath(riderId: String?) = if (riderId == null) "/v1/rider/cod-deposits"
         else "/v1/admin/riders/${java.net.URLEncoder.encode(riderId, "UTF-8")}/cod-deposits"
 
@@ -3444,7 +3472,7 @@ object ApiClient {
         return AdminGrowth(
             codAccounts = List(accounts.length()) { i ->
                 val row = accounts.getJSONObject(i)
-                CodAccount(row.getString("id"), row.optStr("name"), row.getInt("codDepositedPoisha"), row.getInt("codOutstandingPoisha"))
+                CodAccount(row.getString("id"), row.optStr("name"), row.getInt("codDepositedPoisha"), row.getInt("codOutstandingPoisha"), row.optInt("riderCreditPoisha"))
             }.sortedByDescending { it.outstanding },
             days = json.optInt("days", 30),
             revenue = GrowthRevenue(

@@ -562,10 +562,7 @@ fun RiderScreen(
                             }
                             r.onlineMinutes?.let { OnlineDuration(it) }
                             r.codDepositedPoisha?.let { Text(stringResource(R.string.cod_paid_period, formatTaka(it))) }
-                            r.codOutstandingPoisha?.let {
-                                Text(stringResource(R.string.cod_balance, formatTaka(it)), fontWeight = FontWeight.Bold)
-                                ReceiptPanel()
-                            }
+                            StatementPanel(null, r)
                             if (r.previous.deliveredCount > 0 || r.previous.deliveryFeePoisha > 0) {
                                 Text(
                                     tr(
