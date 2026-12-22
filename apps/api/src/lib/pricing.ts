@@ -78,7 +78,13 @@ export function computePromo(
     return { applicable: false, itemDiscountPoisha: 0, feeWaivedPoisha: 0 };
   }
   if (promo.type === "free_delivery") {
-    return { applicable: true, itemDiscountPoisha: 0, feeWaivedPoisha: deliveryFeePoishaValue };
+    // Waive the delivery fee, capped by max_discount_poisha when set
+    // ("free delivery up to ৳60"): the customer pays any remainder.
+    const waived =
+      promo.max_discount_poisha != null
+        ? Math.min(deliveryFeePoishaValue, promo.max_discount_poisha)
+        : deliveryFeePoishaValue;
+    return { applicable: true, itemDiscountPoisha: 0, feeWaivedPoisha: waived };
   }
   let discount =
     promo.type === "percent"

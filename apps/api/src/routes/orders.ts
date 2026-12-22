@@ -2117,9 +2117,9 @@ export async function recomputeParentTotals(db: D1Database, parentId: string): P
   let feeWaived = 0;
   if (parent.promo_id) {
     const promo = await db
-      .prepare("SELECT type, min_order_poisha, restaurant_id FROM promos WHERE id = ?")
+      .prepare("SELECT type, min_order_poisha, restaurant_id, max_discount_poisha FROM promos WHERE id = ?")
       .bind(parent.promo_id)
-      .first<{ type: string; min_order_poisha: number; restaurant_id: string | null }>();
+      .first<{ type: string; min_order_poisha: number; restaurant_id: string | null; max_discount_poisha: number | null }>();
     if (promo) {
       // Promo base mirrors checkout: vendor-scoped → that vendor's subtotal
       // (unchanged while it stays active); global → remaining subtotal.
@@ -2138,7 +2138,12 @@ export async function recomputeParentTotals(db: D1Database, parentId: string): P
           .run();
         await releasePromoUsage();
       } else {
-        if (promo.type === "free_delivery") feeWaived = parent.delivery_fee_poisha;
+        if (promo.type === "free_delivery") {
+          feeWaived =
+            promo.max_discount_poisha != null
+              ? Math.min(parent.delivery_fee_poisha, promo.max_discount_poisha)
+              : parent.delivery_fee_poisha;
+        }
         // Keep the redemption record consistent with the surviving discount.
         await db
           .prepare(

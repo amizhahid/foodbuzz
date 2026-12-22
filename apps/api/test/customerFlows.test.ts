@@ -1,6 +1,7 @@
 import wallet from '../src/routes/wallet';
 import notices from '../src/routes/notices';
 import { eligibleCoupons, validatePromoEligibility } from '../src/routes/cart';
+import { computePromo } from '../src/lib/pricing';
 import { loyaltyPointsForDelivery } from '../src/lib/loyalty';
 
 import { describe, expect, it } from "vitest";
@@ -582,6 +583,15 @@ describe('wallet funding and delivery rates', () => {
       INSERT INTO promo_redemptions(id,promo_id,user_id,created_at) VALUES('pr','used','cust-1',1)`);
     expect((await eligibleCoupons(db,null,'cust-1')).map(p=>p.code)).toEqual(['LIVE']);
     expect((await eligibleCoupons(db,null,null)).map(p=>p.code)).toEqual(['USED','LIVE']);
+  });
+  it('caps free-delivery waivers at the coupon fee limit', async () => {
+    const base = { type:'free_delivery', value:0, min_order_poisha:0 } as const;
+    // Delivery fee ৳80, coupon covers up to ৳60: customer pays the ৳20 remainder.
+    expect(computePromo({...base,max_discount_poisha:6000},100000,8000)).toMatchObject({applicable:true,itemDiscountPoisha:0,feeWaivedPoisha:6000});
+    // Cheaper delivery than the cap: fully waived.
+    expect(computePromo({...base,max_discount_poisha:6000},100000,5000)).toMatchObject({feeWaivedPoisha:5000});
+    // No cap: full waiver (unchanged legacy behavior).
+    expect(computePromo({...base,max_discount_poisha:null},100000,8000)).toMatchObject({feeWaivedPoisha:8000});
   });
   it('limits coupons per customer, hides exhausted offers and returns the slot after cancel',async () => {
     const {raw,db,env,customer,staff} = await setup();
