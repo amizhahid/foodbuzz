@@ -10,6 +10,13 @@ type AnyOrder = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRow = any;
 
+/** "+12.5%" / "-3.0%" vs previous period, or "—" without a baseline. */
+function deltaText(current: number, previous: number): string {
+  if (!previous) return "—";
+  const pct = Math.round(((current - previous) / previous) * 1000) / 10;
+  return `${pct > 0 ? "+" : ""}${pct}%`;
+}
+
 export default function PartnerDashboard({
   page,
   search,
@@ -395,7 +402,7 @@ export default function PartnerDashboard({
         >
           {[1, 7, 30, 90].map((n) => (
             <option key={n} value={n}>
-              Last {n === 1 ? "24 hours" : n + " days"}
+              {n === 1 ? "Today" : `Last ${n} days`}
             </option>
           ))}
         </select>
@@ -407,27 +414,37 @@ export default function PartnerDashboard({
             icon={Wallet}
             label="Sales"
             value={formatTaka(data.totalSalesPoisha)}
-            detail={days === 1 ? "Last 24 hours" : `Last ${days} days`}
+            detail={
+              data.previous
+                ? `${deltaText(data.totalSalesPoisha, data.previous.totalSalesPoisha)} vs previous`
+                : days === 1
+                  ? "Today"
+                  : `Last ${days} days`
+            }
           />
           <Metric
             icon={ShoppingBag}
             label="Completed"
             value={data.completedOrders}
-            detail="Delivered orders"
+            detail={
+              data.previous
+                ? `${deltaText(data.completedOrders, data.previous.completedOrders)} vs previous`
+                : "Delivered orders"
+            }
           />
           <Metric
             icon={Store}
             label="Earnings"
             value={formatTaka(data.earningsPoisha)}
-            detail={`${data.commissionPercent}% commission`}
+            detail={`${data.commissionPercent}% commission (${formatTaka(data.commissionPoisha ?? 0)})`}
           />
           <Metric
             icon={Star}
-            label="Products"
-            value={data.totalProducts}
+            label="Avg order value"
+            value={formatTaka(data.avgOrderValuePoisha ?? 0)}
             detail={
               <a className="text" href="#menu">
-                Manage items →
+                {data.totalProducts} products →
               </a>
             }
           />
@@ -435,13 +452,52 @@ export default function PartnerDashboard({
       )}
       {data && page === "earnings" && (
         <section className="card">
-          <h2>Daily sales (UTC)</h2>
+          <h2>Daily sales (Bangladesh time)</h2>
           {!data.daily.length && <p>No completed orders.</p>}
           {data.daily.map((d: AnyRow) => (
             <div key={d.day} className="summary between">
               {d.day}
-              <span>{d.orders} orders</span>
+              <span>
+                {d.orders} orders · earnings {formatTaka(d.earningsPoisha ?? 0)}
+              </span>
               <b>{formatTaka(d.salesPoisha)}</b>
+            </div>
+          ))}
+        </section>
+      )}
+      {data?.funnel && page === "earnings" && (
+        <section className="card">
+          <h2>Order funnel</h2>
+          {[
+            ["Total placed", data.funnel.total],
+            ["Delivered", data.funnel.delivered],
+            ["In progress", data.funnel.inProgress],
+            ["Rejected", data.funnel.rejected],
+            ["Cancelled", data.funnel.cancelled],
+          ].map(([label, n]) => (
+            <div key={label} className="summary between">
+              {label}
+              <b>{n}</b>
+            </div>
+          ))}
+          {data.avgPrepMinutes != null && (
+            <p className="muted">Avg prep time: {data.avgPrepMinutes} min</p>
+          )}
+        </section>
+      )}
+      {data?.paymentSplit?.length > 0 && page === "earnings" && (
+        <section className="card">
+          <h2>Payment split (delivered)</h2>
+          {data.paymentSplit.map((row: AnyRow) => (
+            <div key={row.tender} className="summary between">
+              {row.tender === "cod"
+                ? "Cash on delivery"
+                : row.tender === "wallet"
+                  ? "FoodBuzz Wallet"
+                  : "Prepaid (bKash/Nagad)"}
+              <span>
+                {row.orders} · {formatTaka(row.salesPoisha)}
+              </span>
             </div>
           ))}
         </section>
