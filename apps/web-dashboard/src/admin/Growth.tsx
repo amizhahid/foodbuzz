@@ -1,10 +1,70 @@
 import { useState } from "react";
 import { Bike, Download, ShoppingBag, Store, Wallet } from "lucide-react";
-import { formatTaka } from "../api";
+import { api, formatTaka, formatTime } from "../api";
 import { Metric, exportCSV, useResource } from "../shared";
 import { humanize } from "../ui";
 
 type Growth = any;
+
+type Account = { id: string; name: string | null; codOutstandingPoisha: number; codDepositedPoisha: number };
+type Deposit = { id: string; amountPoisha: number; receipt: string; createdAt: number; recordedBy: string };
+
+function CashLedger({ accounts, revision, refresh }: { accounts: Account[]; revision: number; refresh: () => void }) {
+  const [selected, select] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, notify] = useState("");
+  const rider = accounts.find(r => r.id === selected);
+  const path = rider ? `/v1/admin/riders/${encodeURIComponent(rider.id)}/cod-deposits` : null;
+  const history = useResource<{ items: Deposit[] }>(path, revision);
+  return <section className="card">
+    <h2>Rider COD handovers · all time</h2>
+    <p>Check prior receipts first. Balances include deliveries before deposit tracking began.</p>
+    <select aria-label="COD rider" value={rider?.id ?? ""} disabled={busy}
+      onChange={e => { select(e.target.value); notify(""); }}>
+      <option value="">{accounts.length ? "Choose rider" : "No COD activity"}</option>
+      {accounts.map(r => <option key={r.id} value={r.id}>
+        {r.name ?? "Rider"} · {r.id} · {formatTaka(r.codOutstandingPoisha)} outstanding
+      </option>)}
+    </select>
+    {rider && path && <div key={rider.id}>
+      <p>Deposited {formatTaka(rider.codDepositedPoisha)} · Outstanding <b>{formatTaka(rider.codOutstandingPoisha)}</b></p>
+      {rider.codOutstandingPoisha > 0 && <form onSubmit={async e => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const fields = new FormData(form);
+        const amountPoisha = Math.round(Number(fields.get("amount")) * 100);
+        const receipt = String(fields.get("receipt")).trim().toUpperCase();
+        if (busy || !window.confirm(`Confirm cash received from ${rider.name ?? rider.id}: ${formatTaka(amountPoisha)} · receipt ${receipt}?`)) return;
+        setBusy(true);
+        notify("");
+        try {
+          await api.post(path, { amountPoisha, receipt });
+          form.reset();
+          notify(`Receipt ${receipt} recorded.`);
+          refresh();
+        } catch (err) {
+          const code = err instanceof Error ? err.message : "";
+          notify(code === "receipt_already_used" ? "This receipt belongs to a different entry."
+            : code === "exceeds_cod_balance" ? "Amount exceeds the current balance. Refresh and check receipts."
+            : "Could not confirm deposit. Check history and retry with the same receipt.");
+        } finally { setBusy(false); }
+      }}>
+        <label>Cash received (৳)<input required name="amount" type="number" min="0.01" step="0.01"
+          max={Math.min(1000000, rider.codOutstandingPoisha / 100)} disabled={busy} /></label>
+        <label>Unique receipt number<input required name="receipt" pattern="[A-Za-z0-9][A-Za-z0-9\/\-]{2,63}"
+          title="3–64 letters, numbers, slashes or hyphens" disabled={busy} /></label>
+        <button className="btn compact" disabled={busy || !history.data}>Record deposit</button>
+      </form>}
+      <p role="status">{message}</p>
+      <h3>Latest 100 receipts</h3>
+      {history.error || (history.data?.items.length === 0 && <p>No receipts recorded.</p>)}
+      {history.data?.items.map(item => <div key={item.id} className="between summary">
+        <span>{item.receipt}<small>{formatTime(item.createdAt)} · Admin {item.recordedBy}</small></span>
+        <b>{formatTaka(item.amountPoisha)}</b>
+      </div>)}
+    </div>}
+  </section>;
+}
 
 function delta(current: number, previous: number): string {
   if (!previous) return "—";
@@ -14,7 +74,8 @@ function delta(current: number, previous: number): string {
 
 export default function Growth() {
   const [days, setDays] = useState(30);
-  const { data, error } = useResource<Growth>(`/v1/admin/growth?days=${days}`);
+  const [revision, revise] = useState(0);
+  const { data, error } = useResource<Growth>(`/v1/admin/growth?days=${days}`, revision);
   const head = (
     <div>
       <h1>Growth reports</h1>
@@ -55,6 +116,8 @@ export default function Growth() {
       <div className="analytics">
         <section className="card">
           <h2>Order funnel</h2>
+          {data.funnel.cancellationReasons?.map(({ reason, count }: { reason: string; count: number }) =>
+            <div key={reason} className="between summary"><span>Cancelled · {reason}</span><b>{count}</b></div>)}
           {[
             ["Carts created", data.funnel.cartsCreated],
             ["Orders placed", data.funnel.placed],
@@ -131,6 +194,7 @@ export default function Growth() {
         )}
       </section>
 
+      {data.codAccounts && <CashLedger accounts={data.codAccounts} revision={revision} refresh={() => revise(n => n + 1)} />}
       <div className="analytics">
         <section className="card">
           <div className="between">
@@ -140,8 +204,8 @@ export default function Growth() {
               disabled={!data.riders.length}
               onClick={() =>
                 exportCSV("riders", [
-                  ["Rider", "Deliveries", "Fees BDT", "COD collected BDT", "COD orders", "Acceptance %"],
-                  ...data.riders.map((r: any) => [r.name ?? r.id, r.deliveries, r.feesPoisha / 100, r.codPoisha / 100, r.codOrders, r.acceptanceRate ?? ""]),
+                  ["Rider", "Deliveries", "Fees BDT", "COD collected BDT", "COD orders", "Acceptance %", "Online minutes", "All-time deposits BDT", "All-time outstanding BDT"],
+                  ...data.riders.map((r: any) => [r.name ?? r.id, r.deliveries, r.feesPoisha / 100, r.codPoisha / 100, r.codOrders, r.acceptanceRate ?? "", r.onlineMinutes, r.codDepositedPoisha / 100, r.codOutstandingPoisha / 100]),
                 ])
               }
             >
@@ -154,6 +218,7 @@ export default function Growth() {
               <span>
                 <b>{r.name ?? "Rider"}</b>
                 <small>{r.deliveries} deliveries · COD {formatTaka(r.codPoisha)} ({r.codOrders})</small>
+                {r.onlineMinutes != null && <small>Online {Math.floor(r.onlineMinutes / 60)}h {r.onlineMinutes % 60}m · {formatTaka(r.codOutstandingPoisha)} outstanding (all time)</small>}
               </span>
               <span>
                 {formatTaka(r.feesPoisha)}

@@ -1,0 +1,33 @@
+# FoodBuzz: 90-day pilot
+
+These are planning assumptions in taka, not live pricing or measured results. Name a single Bangladesh launch neighbourhood before signing partners. Start within a 3 km service radius of the busiest restaurant cluster; check actual road times at lunch and dinner. Use Bangladesh calendar days.
+
+## Commercial offer
+
+- Restaurant commission: 15% of eligible merchandise subtotal; grocery: 10%. Offer half rates for each partner's first 30 days. Record start/end and agreed rates; check settlements against the signed rate for each order before paying. Exclude delivery fees from commission.
+- Allocate the full standard delivery fee to the rider. Budget any platform-funded fee waiver separately so the rider still receives the agreed amount. Settle rider fees separately from gross COD handovers.
+- Offer new customers one ৳40 discount on a minimum ৳400 basket. Stop at 20% of target deliveries or the monthly cash cap below, whichever comes first. Track redemption and repeat purchase by cohort. Include referral and delivery subsidies in the same cap.
+- Defer paid promotion and new membership sales during the pilot. Honour existing benefits. Afterwards test Plus at ৳99/month and Pro at ৳199/month only if expected benefit costs, including points and delivery subsidies, stay below 70% of net subscription receipts. Count only the month's earned portion.
+
+## Targets and cash needs
+
+|30-day month|Active restaurants + groceries|Delivered/day|Delivered/month|First-order offers|Promo cap|Contribution/order|After ৳60,000 fixed costs|
+|---|---:|---:|---:|---:|---:|---:|---:|
+|1|12 + 3|20|600|120|৳4,800|৳19.25|−৳48,450|
+|2|20 + 5|40|1,200|240|৳9,600|৳46.25|−৳4,500|
+|3|28 + 7|65|1,950|390|৳15,600|৳53|+৳43,350|
+
+Model: ৳500 commissionable basket, 70% restaurant and 30% grocery by merchandise value. Full commission = ৳67.50; assume 100%, 20%, then 0% of value at half rate (replace with actual partner mix). Deduct ৳8 promotion, ৳4 processing/support/refund allowance and ৳2.50 Normal points allowance per delivery. Delivery spread and membership revenue assumed zero. Fixed costs are placeholders for staffing, space and overhead. Taxes, start-up costs and payment delays need separate budgeting.
+
+At full rates break-even is ceil(60,000 / 53) = **1,133 deliveries/month**, about 38/day. At ৳350 baskets, with the same ৳12 cost allowance and 0.5% points, contribution falls to ৳33.50 and break-even rises to 1,792/month. Plan for at least ৳52,950 cumulative operating deficit through month 2 plus working capital. The pilot still ends ৳9,600 below cumulative break-even. Never finance operations with COD, partner payables or customer wallet balances.
+
+## Operating rhythm
+
+1. Dispatch lead: initially cover both peaks with two riders and one backup. Recalculate peak coverage weekly as ceiling(peak orders/hour × average trip minutes / 45). Check idle time and earnings per online hour with riders. Status time includes idle and forgotten online sessions; verify against shift logs.
+2. Finance lead: reconcile **historical handovers first** against receipts. The dashboard starts with all delivered COD less recorded deposits, including pre-launch orders. Enter verified past receipts once; flag missing evidence for review before contacting riders. Receipt dates in the ledger reflect entry time. At shift end count cash with the rider, issue a unique receipt, post once and check remaining balance. Retry with the same receipt. Escalate discrepancies the same day; preserve original records.
+3. Each Monday reconcile delivered baskets, signed commissions, actual rider payouts, platform-funded discounts, points, refunds and processing fees. Recompute contribution and break-even; do not treat dashboard estimates as settled cash. Compare cancellation reasons by order placement period. Investigate missing reasons separately.
+4. Open a second zone only after four consecutive weeks with ≥50 deliveries/day, ≥90% delivered within 45 minutes, ≤5% cancellations, ≥30% 30-day repeat purchase among mature cohorts, positive zone profit and zero unexplained overnight COD. Check Cloudflare usage daily and keep peak usage below 70% of free limits before expansion. Use manual cohort and timing checks where reports lack these measures.
+
+## Staging migration 0043 recovery
+
+Run the staging preflight against the ordered 0042 ledger, then apply only 0043. Verify schema, foreign keys, and zero pending migrations. Existing cancellations have no reason; online history starts at cutover. If application checks fail, pause handover entry, revert the preview and Worker to the previous staging versions, and keep the additive tables, columns, view and trigger. Reconcile any in-flight receipts before resuming. For partial schema or trigger failures, inspect the ledger and D1 recovery point, preserve newer transactions and use a reviewed forward repair; never reset or rerun a partially applied migration.

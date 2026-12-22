@@ -214,11 +214,12 @@ function Detail({ order, refresh }: { order: Order; refresh?: () => void }) {
                   className="danger small"
                   disabled={busyId === order.id}
                   onClick={() => {
-                    if (window.confirm(`Cancel order ${order.orderCode}?`)) {
+                    const reason = window.prompt(`Cancel order ${order.orderCode}? Enter a reason to confirm.`);
+                    if (reason?.trim()) {
                       void act(
                         order.id,
                         () =>
-                          api.post(`/v1/admin/orders/${order.id}/cancel`, {}),
+                          api.post(`/v1/admin/orders/${order.id}/cancel`, { reason: reason.trim() }),
                         "Order cancelled.",
                       );
                     }
