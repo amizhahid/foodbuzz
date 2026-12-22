@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,6 +48,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -76,6 +81,7 @@ import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
 import com.foodbuzz.data.Order
 import com.foodbuzz.data.RiderEarnings
+import com.foodbuzz.data.RiderReports
 import com.foodbuzz.data.RiderInfo
 import com.foodbuzz.data.RiderOffer
 import androidx.compose.ui.layout.ContentScale
@@ -152,6 +158,8 @@ fun RiderScreen(
     var offerNowMs by remember { mutableStateOf(0L) }
     var showHistory by remember { mutableStateOf(false) }
     var earnings by remember { mutableStateOf<RiderEarnings?>(null) }
+    var riderReports by remember { mutableStateOf<RiderReports?>(null) }
+    var riderReportDays by remember { mutableStateOf(7) }
     var todayDelivered by remember { mutableStateOf(0) }
     var todayCodPoisha by remember { mutableStateOf(0) }
     var selectedOrderId by remember { mutableStateOf<String?>(null) }
@@ -175,12 +183,14 @@ fun RiderScreen(
             coroutineScope {
                 val riderD = async { ApiClient.fetchRiderMe() }
                 val earningsD = async { runCatching { ApiClient.fetchRiderEarnings() } }
+                val reportsD = async { runCatching { ApiClient.fetchRiderReports(riderReportDays) } }
                 val historyD = async { runCatching { ApiClient.fetchRiderOrders(true) } }
                 val activeD = async { runCatching { ApiClient.fetchRiderOrders(false) } }
                 rider = riderD.await()
                 notRegistered = false
                 loading = false
                 earningsD.await().onSuccess { earnings = it }
+                reportsD.await().onSuccess { riderReports = it }
                 historyD.await().onSuccess { history ->
                     val nowCal = java.util.Calendar.getInstance()
                     val todayItems = history.filter { order ->
@@ -477,6 +487,151 @@ fun RiderScreen(
                 }
 
                 @Composable
+                fun RiderReportsSection() {
+                    val ranges = listOf(
+                        1 to tr(R.string.msg_today, "Today"),
+                        7 to tr(R.string.msg_7_days, "7 Days"),
+                        30 to tr(R.string.msg_30_days, "30 Days"),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap), modifier = Modifier.fillMaxWidth()) {
+                            ranges.forEach { (days, label) ->
+                                val selected = riderReportDays == days
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(Buzz.pill)
+                                        .background(if (selected) Maroon else Color.White)
+                                        .border(1.dp, if (selected) Maroon else Buzz.outline, Buzz.pill)
+                                        .clickable {
+                                            riderReportDays = days
+                                            scope.launch {
+                                                runCatching { riderReports = ApiClient.fetchRiderReports(days) }
+                                            }
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (selected) Color.White else Color(0xFF4A4450))
+                                }
+                            }
+                        }
+                        val r = riderReports
+                        if (r == null) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = Maroon)
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                StatTile(
+                                    modifier = Modifier.weight(1f),
+                                    iconRes = FoodBuzzIcons.Bag,
+                                    value = "${r.deliveredCount}",
+                                    label = stringResource(R.string.delivered_orders),
+                                    background = Buzz.rose,
+                                    iconBackground = Color(0xFFF8CDD2),
+                                )
+                                StatTile(
+                                    modifier = Modifier.weight(1f),
+                                    iconRes = FoodBuzzIcons.Coins, iconTint = Color(0xFFD97706),
+                                    value = formatTaka(r.deliveryFeePoisha),
+                                    label = tr(R.string.msg_earnings, "Earnings"),
+                                    background = Color(0xFFFFFBEB),
+                                    iconBackground = Color(0xFFFDE8B0),
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                StatTile(
+                                    modifier = Modifier.weight(1f),
+                                    iconRes = FoodBuzzIcons.Wallet,
+                                    value = formatTaka(r.codCollectedPoisha),
+                                    label = tr(R.string.msg_cod_collected, "COD collected"),
+                                    background = Color(0xFFE8F1FD),
+                                    iconBackground = Color(0xFFC7DFFB),
+                                )
+                                StatTile(
+                                    modifier = Modifier.weight(1f),
+                                    iconRes = FoodBuzzIcons.Clock,
+                                    value = formatTaka(r.avgFeePerDeliveryPoisha),
+                                    label = tr(R.string.msg_avg_per_delivery, "Avg / delivery"),
+                                    background = Color(0xFFE3F7EC),
+                                    iconBackground = Color(0xFFBDEBCB),
+                                )
+                            }
+                            if (r.previous.deliveredCount > 0 || r.previous.deliveryFeePoisha > 0) {
+                                Text(
+                                    tr(
+                                        R.string.msg_up_x_down_y,
+                                        "%1\$s vs previous period",
+                                        listOfNotNull(
+                                            deltaLabel(r.deliveryFeePoisha, r.previous.deliveryFeePoisha)?.let { "Fees $it" },
+                                            deltaLabel(r.deliveredCount, r.previous.deliveredCount)?.let { "Deliveries $it" },
+                                            deltaLabel(r.codCollectedPoisha, r.previous.codCollectedPoisha)?.let { "COD $it" },
+                                        ).joinToString(" · "),
+                                    ),
+                                    fontSize = 12.sp,
+                                    color = BuzzSecondary,
+                                )
+                            }
+                            BuzzCard(Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    SectionHeading(FoodBuzzIcons.Chart, stringResource(R.string.msg_daily_breakdown))
+                                    Spacer(Modifier.height(12.dp))
+                                    val byDay = r.daily.associateBy { it.day }
+                                    val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Dhaka"))
+                                    val daysList = (0 until riderReportDays).map { offset ->
+                                        val date = today.minusDays((riderReportDays - 1 - offset).toLong())
+                                        date to (byDay[date.toString()] ?: com.foodbuzz.data.RiderDailyReport(date.toString(), 0, 0, 0))
+                                    }
+                                    val maxFees = (daysList.maxOfOrNull { it.second.feesPoisha } ?: 0).coerceAtLeast(1)
+                                    Canvas(modifier = Modifier.fillMaxWidth().height(120.dp)) {
+                                        val barCount = daysList.size.coerceAtLeast(1)
+                                        val gap = 6.dp.toPx()
+                                        val barWidth = (size.width - gap * (barCount - 1)) / barCount
+                                        daysList.forEachIndexed { index, (_, day) ->
+                                            val barHeight = (day.feesPoisha.toFloat() / maxFees) * size.height
+                                            val x = index * (barWidth + gap)
+                                            drawRoundRect(
+                                                color = Maroon,
+                                                topLeft = Offset(x, size.height - barHeight),
+                                                size = Size(barWidth, barHeight.coerceAtLeast(4.dp.toPx())),
+                                                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    daysList.reversed().forEach { (date, day) ->
+                                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(date.toString(), fontSize = 12.5.sp, color = BuzzInk)
+                                            Text(
+                                                tr(R.string.msg_deliveries_fees_cod, "%1\$s deliveries · %2\$s fees · %3\$s COD", day.deliveries, formatTaka(day.feesPoisha), formatTaka(day.codPoisha)),
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = BuzzInk,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            BuzzCard(Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SectionHeading(FoodBuzzIcons.Chart, tr(R.string.msg_performance, "Performance"))
+                                    r.offers.acceptanceRate?.let { rate ->
+                                        ReportRow(tr(R.string.msg_acceptance_rate, "Acceptance rate"), "${formatQty(rate)}%")
+                                    }
+                                    ReportRow(tr(R.string.msg_offers_accepted, "Offers accepted"), "${r.offers.accepted}")
+                                    ReportRow(tr(R.string.msg_offers_declined, "Offers declined"), "${r.offers.declined}")
+                                    r.avgDeliveryMinutes?.let { mins ->
+                                        ReportRow(tr(R.string.msg_avg_delivery_time, "Avg delivery time"), tr(R.string.msg_x_min, "%1\$s min", formatQty(mins)))
+                                    }
+                                    ReportRow(tr(R.string.msg_cod_orders, "COD orders"), "${r.codOrders}")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                @Composable
                 fun OffersSection() {
                     val liveOffers = offers.filter { it.expiresAt > offerNowMs }
                     if (liveOffers.isEmpty()) return
@@ -719,7 +874,7 @@ fun RiderScreen(
                             item { OrdersSection() }
                         }
                         1 -> item { OrdersSection() }
-                        2 -> item { EarningsCard() }
+                        2 -> item { RiderReportsSection() }
                         3 -> item {
                             BuzzCard(
                                 modifier = Modifier.fillMaxWidth(),

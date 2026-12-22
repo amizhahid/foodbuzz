@@ -383,12 +383,40 @@ data class DailySales(
     val day: String,
     val salesPoisha: Int,
     val orders: Int,
+    val earningsPoisha: Int = 0,
 )
 
 data class TopProduct(
     val name: String,
     val qtySold: Double,
     val unit: String?,
+    val revenuePoisha: Int = 0,
+)
+
+data class ReportPrevious(
+    val totalSalesPoisha: Int = 0,
+    val completedOrders: Int = 0,
+    val earningsPoisha: Int = 0,
+)
+
+data class OrderFunnel(
+    val total: Int = 0,
+    val delivered: Int = 0,
+    val rejected: Int = 0,
+    val cancelled: Int = 0,
+    val inProgress: Int = 0,
+)
+
+data class PaymentSplitRow(
+    val tender: String,
+    val orders: Int,
+    val salesPoisha: Int,
+)
+
+data class TopCategory(
+    val name: String,
+    val qtySold: Double,
+    val revenuePoisha: Int,
 )
 
 data class PartnerReports(
@@ -397,9 +425,53 @@ data class PartnerReports(
     val completedOrders: Int,
     val earningsPoisha: Int,
     val commissionPercent: Double,
+    val commissionPoisha: Int = 0,
+    val subtotalPoisha: Int = 0,
+    val discountPoisha: Int = 0,
+    val deliveryFeePoisha: Int = 0,
+    val avgOrderValuePoisha: Int = 0,
+    val previous: ReportPrevious = ReportPrevious(),
+    val funnel: OrderFunnel = OrderFunnel(),
+    val paymentSplit: List<PaymentSplitRow> = emptyList(),
+    val avgPrepMinutes: Double? = null,
     val totalProducts: Int,
     val daily: List<DailySales>,
     val topProducts: List<TopProduct>,
+    val topCategories: List<TopCategory> = emptyList(),
+)
+
+data class RiderDailyReport(
+    val day: String,
+    val deliveries: Int,
+    val feesPoisha: Int,
+    val codPoisha: Int,
+)
+
+data class RiderReportPrevious(
+    val deliveredCount: Int = 0,
+    val deliveryFeePoisha: Int = 0,
+    val codCollectedPoisha: Int = 0,
+)
+
+data class RiderOffers(
+    val accepted: Int = 0,
+    val declined: Int = 0,
+    val expired: Int = 0,
+    val cancelled: Int = 0,
+    val acceptanceRate: Double? = null,
+)
+
+data class RiderReports(
+    val days: Int,
+    val deliveredCount: Int,
+    val deliveryFeePoisha: Int,
+    val codCollectedPoisha: Int,
+    val codOrders: Int = 0,
+    val avgFeePerDeliveryPoisha: Int = 0,
+    val previous: RiderReportPrevious = RiderReportPrevious(),
+    val daily: List<RiderDailyReport> = emptyList(),
+    val offers: RiderOffers = RiderOffers(),
+    val avgDeliveryMinutes: Double? = null,
 )
 
 data class PartnerMenuItem(
@@ -2928,21 +3000,102 @@ object ApiClient {
         val json = request("/v1/partner/reports?days=$days", auth = true)
         val dailyJson = json.optJSONArray("daily") ?: JSONArray()
         val topJson = json.optJSONArray("topProducts") ?: JSONArray()
+        val prevJson = json.optJSONObject("previous") ?: JSONObject()
+        val funnelJson = json.optJSONObject("funnel") ?: JSONObject()
+        val splitJson = json.optJSONArray("paymentSplit") ?: JSONArray()
+        val catJson = json.optJSONArray("topCategories") ?: JSONArray()
         return PartnerReports(
             days = json.optInt("days", days),
             totalSalesPoisha = json.optInt("totalSalesPoisha"),
             completedOrders = json.optInt("completedOrders"),
             earningsPoisha = json.optInt("earningsPoisha"),
             commissionPercent = json.optDouble("commissionPercent"),
+            commissionPoisha = json.optInt("commissionPoisha"),
+            subtotalPoisha = json.optInt("subtotalPoisha"),
+            discountPoisha = json.optInt("discountPoisha"),
+            deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
+            avgOrderValuePoisha = json.optInt("avgOrderValuePoisha"),
+            previous = ReportPrevious(
+                totalSalesPoisha = prevJson.optInt("totalSalesPoisha"),
+                completedOrders = prevJson.optInt("completedOrders"),
+                earningsPoisha = prevJson.optInt("earningsPoisha"),
+            ),
+            funnel = OrderFunnel(
+                total = funnelJson.optInt("total"),
+                delivered = funnelJson.optInt("delivered"),
+                rejected = funnelJson.optInt("rejected"),
+                cancelled = funnelJson.optInt("cancelled"),
+                inProgress = funnelJson.optInt("inProgress"),
+            ),
+            paymentSplit = List(splitJson.length()) { i ->
+                val t = splitJson.optJSONObject(i) ?: JSONObject()
+                PaymentSplitRow(
+                    tender = t.optString("tender"),
+                    orders = t.optInt("orders"),
+                    salesPoisha = t.optInt("salesPoisha"),
+                )
+            },
+            avgPrepMinutes = if (json.isNull("avgPrepMinutes")) null else json.optDouble("avgPrepMinutes"),
             totalProducts = json.optInt("totalProducts"),
             daily = List(dailyJson.length()) { i ->
                 val d = dailyJson.optJSONObject(i) ?: JSONObject()
-                DailySales(day = d.optString("day"), salesPoisha = d.optInt("salesPoisha"), orders = d.optInt("orders"))
+                DailySales(
+                    day = d.optString("day"),
+                    salesPoisha = d.optInt("salesPoisha"),
+                    orders = d.optInt("orders"),
+                    earningsPoisha = d.optInt("earningsPoisha"),
+                )
             },
             topProducts = List(topJson.length()) { i ->
                 val t = topJson.optJSONObject(i) ?: JSONObject()
-                TopProduct(name = t.optString("name"), qtySold = t.optDouble("qtySold"), unit = t.optStr("unit"))
+                TopProduct(
+                    name = t.optString("name"),
+                    qtySold = t.optDouble("qtySold"),
+                    unit = t.optStr("unit"),
+                    revenuePoisha = t.optInt("revenuePoisha"),
+                )
             },
+            topCategories = List(catJson.length()) { i ->
+                val t = catJson.optJSONObject(i) ?: JSONObject()
+                TopCategory(name = t.optString("name"), qtySold = t.optDouble("qtySold"), revenuePoisha = t.optInt("revenuePoisha"))
+            },
+        )
+    }
+
+    suspend fun fetchRiderReports(days: Int): RiderReports {
+        val json = request("/v1/rider/reports?days=$days", auth = true)
+        val dailyJson = json.optJSONArray("daily") ?: JSONArray()
+        val prevJson = json.optJSONObject("previous") ?: JSONObject()
+        val offersJson = json.optJSONObject("offers") ?: JSONObject()
+        return RiderReports(
+            days = json.optInt("days", days),
+            deliveredCount = json.optInt("deliveredCount"),
+            deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
+            codCollectedPoisha = json.optInt("codCollectedPoisha"),
+            codOrders = json.optInt("codOrders"),
+            avgFeePerDeliveryPoisha = json.optInt("avgFeePerDeliveryPoisha"),
+            previous = RiderReportPrevious(
+                deliveredCount = prevJson.optInt("deliveredCount"),
+                deliveryFeePoisha = prevJson.optInt("deliveryFeePoisha"),
+                codCollectedPoisha = prevJson.optInt("codCollectedPoisha"),
+            ),
+            daily = List(dailyJson.length()) { i ->
+                val d = dailyJson.optJSONObject(i) ?: JSONObject()
+                RiderDailyReport(
+                    day = d.optString("day"),
+                    deliveries = d.optInt("deliveries"),
+                    feesPoisha = d.optInt("feesPoisha"),
+                    codPoisha = d.optInt("codPoisha"),
+                )
+            },
+            offers = RiderOffers(
+                accepted = offersJson.optInt("accepted"),
+                declined = offersJson.optInt("declined"),
+                expired = offersJson.optInt("expired"),
+                cancelled = offersJson.optInt("cancelled"),
+                acceptanceRate = if (offersJson.isNull("acceptanceRate")) null else offersJson.optDouble("acceptanceRate"),
+            ),
+            avgDeliveryMinutes = if (json.isNull("avgDeliveryMinutes")) null else json.optDouble("avgDeliveryMinutes"),
         )
     }
 

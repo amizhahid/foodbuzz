@@ -1335,6 +1335,14 @@ fun GroceryOrdersScreen(
 
 // ── Screen 6: Reports ────────────────────────────────────────────────────────
 
+/** "+12.5%" / "-3.0%" vs the previous period, or null when there is no baseline. */
+internal fun deltaLabel(current: Int, previous: Int): String? {
+    if (previous <= 0) return null
+    val pct = (current - previous) * 100.0 / previous
+    val rounded = Math.round(pct * 10) / 10.0
+    return if (rounded > 0) "+$rounded%" else "$rounded%"
+}
+
 @Composable
 fun GroceryReportsScreen(
     reports: PartnerReports?,
@@ -1403,6 +1411,39 @@ fun GroceryReportsScreen(
                     iconBackground = Color(0xFFDDD0FA),
                 )
             }
+            if (r != null && (r.previous.completedOrders > 0 || r.previous.totalSalesPoisha > 0 || r.previous.earningsPoisha > 0)) {
+                Text(
+                    tr(
+                        R.string.msg_up_x_down_y,
+                        "%1\$s vs previous period",
+                        listOfNotNull(
+                            deltaLabel(r.earningsPoisha, r.previous.earningsPoisha)?.let { "Earnings $it" },
+                            deltaLabel(r.totalSalesPoisha, r.previous.totalSalesPoisha)?.let { "Sales $it" },
+                            deltaLabel(r.completedOrders, r.previous.completedOrders)?.let { "Orders $it" },
+                        ).joinToString(" · "),
+                    ),
+                    fontSize = 12.sp,
+                    color = BuzzSecondary,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                StatTile(
+                    modifier = Modifier.weight(1f),
+                    iconRes = FoodBuzzIcons.Bag,
+                    value = formatTaka(r?.avgOrderValuePoisha ?: 0),
+                    label = tr(R.string.msg_avg_order_value, "Avg order value"),
+                    background = Buzz.rose,
+                    iconBackground = Color(0xFFF8CDD2),
+                )
+                StatTile(
+                    modifier = Modifier.weight(1f),
+                    iconRes = FoodBuzzIcons.Percent, iconTint = Color(0xFF92400E),
+                    value = formatTaka(r?.commissionPoisha ?: 0),
+                    label = tr(R.string.msg_commission, "Commission"),
+                    background = Color(0xFFFFFBEB),
+                    iconBackground = Color(0xFFFDE8B0),
+                )
+            }
 
             GroceryWhiteCard {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1410,7 +1451,7 @@ fun GroceryReportsScreen(
                     Spacer(Modifier.height(12.dp))
                     val daily = remember(r?.daily, selectedDays) {
                         val byDay = (r?.daily ?: emptyList()).associateBy { it.day }
-                        val today = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+                        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Dhaka"))
                         (0 until selectedDays).map { offset ->
                             val date = today.minusDays((selectedDays - 1 - offset).toLong())
                             val key = date.toString()
@@ -1436,7 +1477,7 @@ fun GroceryReportsScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     val labels = remember(selectedDays) {
-                        val today = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+                        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Dhaka"))
                         (0 until selectedDays).map { offset ->
                             val date = today.minusDays((selectedDays - 1 - offset).toLong())
                             if (selectedDays > 14) {
@@ -1491,6 +1532,80 @@ fun GroceryReportsScreen(
                                 color = BuzzInk,
                             )
                             Text(" ›", fontSize = 18.sp, color = Color(0xFF9A909D))
+                        }
+                        if (top.revenuePoisha > 0) {
+                            Text(formatTaka(top.revenuePoisha), fontSize = 12.sp, color = BuzzSecondary)
+                        }
+                    }
+                }
+            }
+
+            if (!r?.paymentSplit.isNullOrEmpty()) {
+                GroceryWhiteCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.msg_payment_split), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                        r!!.paymentSplit.forEach { row ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    when (row.tender) {
+                                        "cod" -> stringResource(R.string.msg_cash_on_delivery)
+                                        "wallet" -> stringResource(R.string.msg_wallet)
+                                        else -> stringResource(R.string.msg_prepaid_bkash_nagad)
+                                    },
+                                    fontSize = 13.5.sp,
+                                    color = BuzzInk,
+                                )
+                                Text("${row.orders} · ${formatTaka(row.salesPoisha)}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ((r?.funnel?.total ?: 0) > 0) {
+                GroceryWhiteCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.msg_order_funnel), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                        val f = r!!.funnel
+                        listOf(
+                            stringResource(R.string.msg_total_orders_placed) to f.total,
+                            stringResource(R.string.delivered_orders) to f.delivered,
+                            stringResource(R.string.msg_in_progress) to f.inProgress,
+                            stringResource(R.string.msg_rejected) to f.rejected,
+                            stringResource(R.string.msg_cancelled) to f.cancelled,
+                        ).forEach { (label, count) ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(label, fontSize = 13.5.sp, color = BuzzInk)
+                                Text("$count", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
+                            }
+                        }
+                        if (f.total > 0) {
+                            Text(
+                                tr(R.string.msg_rejection_rate, "Rejection rate: %1\$s%%", Math.round(f.rejected * 1000.0 / f.total) / 10.0),
+                                fontSize = 12.5.sp,
+                                color = BuzzSecondary,
+                            )
+                        }
+                        r.avgPrepMinutes?.let { mins ->
+                            Text(
+                                tr(R.string.msg_avg_prep_time_value, "Avg prep time: %1\$s min", formatQty(mins)),
+                                fontSize = 12.5.sp,
+                                color = BuzzSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!r?.topCategories.isNullOrEmpty()) {
+                GroceryWhiteCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.msg_top_categories), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                        r!!.topCategories.forEach { cat ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(cat.name, fontSize = 13.5.sp, color = BuzzInk, modifier = Modifier.weight(1f))
+                                Text("${formatQty(cat.qtySold)} · ${formatTaka(cat.revenuePoisha)}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
+                            }
                         }
                     }
                 }

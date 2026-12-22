@@ -314,8 +314,10 @@ fun RestaurantMobileScreen(
                 if (restaurant?.businessType == "grocery") {
                     loadGroceryOrders(supersede = true)
                     runCatching { groceryToday = ApiClient.fetchPartnerReports(1) }
-                    runCatching { groceryReports = ApiClient.fetchPartnerReports(groceryReportDays) }
                 }
+                // Both business types get the full reports screen (the
+                // restaurant tab previously showed only static rows).
+                runCatching { groceryReports = ApiClient.fetchPartnerReports(groceryReportDays) }
                 notPartner = false
                 loading = false
                 ordersD.await().onSuccess { fresh ->
@@ -1864,6 +1866,19 @@ fun RestaurantMobileScreen(
                         }
                         3 -> {
                             item {
+                                GroceryReportsScreen(
+                                    reports = groceryReports,
+                                    selectedDays = groceryReportDays,
+                                    onRangeChange = { days ->
+                                        groceryReportDays = days
+                                        scope.launch {
+                                            runCatching { groceryReports = ApiClient.fetchPartnerReports(days) }
+                                        }
+                                    },
+                                    loading = groceryReports == null,
+                                )
+                            }
+                            item {
                                 BuzzCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(20.dp),
@@ -1873,7 +1888,6 @@ fun RestaurantMobileScreen(
                                         ReportRow(tr(R.string.msg_active_orders_255, "Active orders"), "$activeOrdersCount")
                                         ReportRow(tr(R.string.msg_delivered_all_time, "Delivered (all time)"), "$deliveredTotal")
                                         ReportRow(tr(R.string.msg_menu_items, "Menu items"), "${menuItems.size}")
-                                        ReportRow(tr(R.string.msg_commission, "Commission"), "${rest.commissionPercent}%")
                                         ReportRow(tr(R.string.msg_delivery_1191, "Delivery"), partnerModeLabel(rest.deliveryMode))
                                         ReportRow(tr(R.string.msg_status, "Status"), if (rest.isOpen) tr(R.string.msg_open_now, "Open now") else tr(R.string.msg_closed, "Closed"))
                                     }
@@ -2224,7 +2238,7 @@ fun RestaurantMobileScreen(
 }
 
 @Composable
-private fun ReportRow(label: String, value: String) {
+internal fun ReportRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, fontSize = 14.sp, color = BuzzSecondary)
         Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
