@@ -90,7 +90,7 @@ import kotlinx.coroutines.launch
 internal enum class AdminTab(val label: String? = null) {
     Overview, Payments, Orders, Support(tr(R.string.msg_support_refunds, "Support & Refunds")), Routing(tr(R.string.msg_smart_order_routing_682, "Smart Order Routing")),
     Intervention(tr(R.string.msg_admin_intervention_settings, "Admin Intervention Settings")), Riders, Restaurants, Customers, Banners, Coupons,
-    Merchandising, Categories, Reviews, Announcement
+    Merchandising, Categories, Reviews, Announcement, Reports
 }
 
 @Composable
@@ -104,6 +104,7 @@ internal fun AdminTab.displayName() = when (this) {
     AdminTab.Riders -> stringResource(R.string.riders)
     AdminTab.Orders -> stringResource(R.string.orders)
     AdminTab.Payments -> stringResource(R.string.payments)
+    AdminTab.Reports -> stringResource(R.string.reports)
     else -> label ?: name
 }
 
@@ -127,6 +128,8 @@ fun AdminMobileScreen(
     isActive: Boolean = true,
 ) {
     var stats by remember { mutableStateOf<AdminStats?>(null) }
+    var growth by remember { mutableStateOf<com.foodbuzz.data.AdminGrowth?>(null) }
+    var growthDays by remember { mutableStateOf(30) }
     var claims by remember { mutableStateOf<List<AdminPaymentClaim>>(emptyList()) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var restaurants by remember { mutableStateOf<List<AdminRestaurant>>(emptyList()) }
@@ -483,6 +486,12 @@ fun AdminMobileScreen(
             }
         }
     }
+    // Growth reports load lazily (heavier aggregate endpoint) only while
+    // the Reports tab is showing, and refetch on period change.
+    LaunchedEffect(tab, growthDays) {
+        if (!isActive || tab != AdminTab.Reports) return@LaunchedEffect
+        runCatching { growth = ApiClient.fetchAdminGrowth(growthDays) }
+    }
 
     // System Back for the admin workspace (active layer only), registered
     // BEFORE the profile early-return below: profile first, then the
@@ -755,6 +764,27 @@ fun AdminMobileScreen(
             }
             when (tab) {
                 AdminTab.Overview -> Unit
+                AdminTab.Reports -> {
+                    item(key = "admin-growth") {
+                        AdminGrowthContent(
+                            growth = growth,
+                            selectedDays = growthDays,
+                            onRangeChange = { growthDays = it },
+                            onOpenBusinesses = {
+                                peopleTab = AdminTab.Restaurants; tab = AdminTab.Restaurants; bottomTab = 3; manageTab = null
+                            },
+                            onOpenRiders = {
+                                peopleTab = AdminTab.Riders; tab = AdminTab.Riders; bottomTab = 3; manageTab = null
+                            },
+                            onOpenCustomers = {
+                                peopleTab = AdminTab.Customers; tab = AdminTab.Customers; bottomTab = 3; manageTab = null
+                            },
+                            onOpenCoupons = {
+                                manageTab = AdminTab.Coupons; tab = AdminTab.Coupons; bottomTab = 4
+                            },
+                        )
+                    }
+                }
                 AdminTab.Payments -> {
                     if (paymentsSegment == 0) {
                         item(key = "funding-admin") { AdminPaymentOptions { paymentPage = it } }

@@ -539,6 +539,72 @@ data class AdminStats(
     val codDuePoisha: Int,
 )
 
+data class GrowthRevenue(
+    val gmvPoisha: Int = 0, val subtotalPoisha: Int = 0, val discountsPoisha: Int = 0,
+    val deliveryFeesPoisha: Int = 0, val commissionPoisha: Int = 0,
+    val partnerEarningsPoisha: Int = 0, val paidRevenuePoisha: Int = 0,
+    val deliveredOrders: Int = 0, val takeRatePercent: Double = 0.0,
+    val previousGmvPoisha: Int = 0, val previousCommissionPoisha: Int = 0,
+)
+
+data class GrowthFunnel(
+    val cartsCreated: Int = 0, val placed: Int = 0, val delivered: Int = 0,
+    val rejected: Int = 0, val cancelled: Int = 0,
+    val cartToOrderPercent: Double? = null, val deliveredPercent: Double? = null,
+)
+
+data class GrowthBusiness(
+    val id: String, val name: String, val kind: String,
+    val salesPoisha: Int, val orders: Int, val commissionPoisha: Int,
+    val earningsPoisha: Int, val commissionPercent: Double,
+    val ratingAvg: Double, val ratingCount: Int,
+    val previousSalesPoisha: Int = 0, val avgPrepMinutes: Double? = null,
+)
+
+data class GrowthRider(
+    val id: String, val name: String?,
+    val deliveries: Int, val feesPoisha: Int, val codPoisha: Int, val codOrders: Int,
+    val offersAccepted: Int = 0, val offersDeclined: Int = 0, val acceptanceRate: Double? = null,
+)
+
+data class GrowthCustomer(
+    val id: String, val name: String?, val email: String?,
+    val orders: Int, val salesPoisha: Int,
+)
+
+data class GrowthPromo(
+    val code: String, val type: String, val redemptions: Int,
+    val discountGivenPoisha: Int, val orders: Int, val revenuePoisha: Int,
+)
+
+data class AdminGrowth(
+    val days: Int,
+    val revenue: GrowthRevenue = GrowthRevenue(),
+    val funnel: GrowthFunnel = GrowthFunnel(),
+    val newCustomers: Int = 0,
+    val repeatCustomers: Int = 0,
+    val topCustomers: List<GrowthCustomer> = emptyList(),
+    val businesses: List<GrowthBusiness> = emptyList(),
+    val zeroOrderBusinesses: Int = 0,
+    val businessSplit: List<TopCategory> = emptyList(),
+    val riders: List<GrowthRider> = emptyList(),
+    val inactiveVerifiedRiders: Int = 0,
+    val promos: List<GrowthPromo> = emptyList(),
+    val membershipActiveNow: Int = 0,
+    val membershipNewInPeriod: Int = 0,
+    val membershipBenefitCostPoisha: Int = 0,
+    val memberOrdersInPeriod: Int = 0,
+    val memberAvgOrderPoisha: Int? = null,
+    val demandPeakHour: Int? = null,
+    val demandZones: List<TopCategory> = emptyList(),
+    val walletOutstandingPoisha: Int = 0,
+    val pointsOutstanding: Int = 0,
+    val pointsValuePoisha: Int = 0,
+    val refundDueCount: Int = 0,
+    val refundDuePoisha: Int = 0,
+    val pendingClaimsOver24h: Int = 0,
+)
+
 data class AdminPaymentClaim(
     val id: String,
     val orderId: String,
@@ -3326,6 +3392,116 @@ object ApiClient {
             codDuePoisha = json.optInt("codDuePoisha"),
         )
     }
+
+    internal fun parseAdminGrowth(json: JSONObject): AdminGrowth {
+        val rev = json.optJSONObject("revenue") ?: JSONObject()
+        val prev = rev.optJSONObject("previous") ?: JSONObject()
+        val funnel = json.optJSONObject("funnel") ?: JSONObject()
+        val cust = json.optJSONObject("customers") ?: JSONObject()
+        val membership = json.optJSONObject("membership") ?: JSONObject()
+        val demand = json.optJSONObject("demand") ?: JSONObject()
+        val liabilities = json.optJSONObject("liabilities") ?: JSONObject()
+        val claimsAging = liabilities.optJSONObject("pendingClaimsAging") ?: JSONObject()
+        val topArr = cust.optJSONArray("top") ?: JSONArray()
+        val bizArr = json.optJSONArray("businesses") ?: JSONArray()
+        val riderArr = json.optJSONArray("riders") ?: JSONArray()
+        val promoArr = json.optJSONArray("promos") ?: JSONArray()
+        val splitArr = json.optJSONArray("businessSplit") ?: JSONArray()
+        val zoneArr = demand.optJSONArray("byZone") ?: JSONArray()
+        val hourArr = demand.optJSONArray("byHour") ?: JSONArray()
+        val peakHour = (0 until hourArr.length()).maxByOrNull { i ->
+            hourArr.optJSONObject(i)?.optInt("orders") ?: 0
+        }?.let { hourArr.optJSONObject(it)?.optInt("hour") }
+        return AdminGrowth(
+            days = json.optInt("days", 30),
+            revenue = GrowthRevenue(
+                gmvPoisha = rev.optInt("gmvPoisha"),
+                subtotalPoisha = rev.optInt("subtotalPoisha"),
+                discountsPoisha = rev.optInt("discountsPoisha"),
+                deliveryFeesPoisha = rev.optInt("deliveryFeesPoisha"),
+                commissionPoisha = rev.optInt("commissionPoisha"),
+                partnerEarningsPoisha = rev.optInt("partnerEarningsPoisha"),
+                paidRevenuePoisha = rev.optInt("paidRevenuePoisha"),
+                deliveredOrders = rev.optInt("deliveredOrders"),
+                takeRatePercent = rev.optDouble("takeRatePercent"),
+                previousGmvPoisha = prev.optInt("gmvPoisha"),
+                previousCommissionPoisha = prev.optInt("commissionPoisha"),
+            ),
+            funnel = GrowthFunnel(
+                cartsCreated = funnel.optInt("cartsCreated"),
+                placed = funnel.optInt("placed"),
+                delivered = funnel.optInt("delivered"),
+                rejected = funnel.optInt("rejected"),
+                cancelled = funnel.optInt("cancelled"),
+                cartToOrderPercent = if (funnel.isNull("cartToOrderPercent")) null else funnel.optDouble("cartToOrderPercent"),
+                deliveredPercent = if (funnel.isNull("deliveredPercent")) null else funnel.optDouble("deliveredPercent"),
+            ),
+            newCustomers = cust.optInt("newCustomers"),
+            repeatCustomers = cust.optInt("repeatCustomers"),
+            topCustomers = List(topArr.length()) { i ->
+                val c = topArr.optJSONObject(i) ?: JSONObject()
+                GrowthCustomer(
+                    id = c.optString("id"), name = c.optStr("name"), email = c.optStr("email"),
+                    orders = c.optInt("orders"), salesPoisha = c.optInt("salesPoisha"),
+                )
+            },
+            businesses = List(bizArr.length()) { i ->
+                val b = bizArr.optJSONObject(i) ?: JSONObject()
+                GrowthBusiness(
+                    id = b.optString("id"), name = b.optString("name"), kind = b.optString("kind", "restaurant"),
+                    salesPoisha = b.optInt("salesPoisha"), orders = b.optInt("orders"),
+                    commissionPoisha = b.optInt("commissionPoisha"), earningsPoisha = b.optInt("earningsPoisha"),
+                    commissionPercent = b.optDouble("commissionPercent"),
+                    ratingAvg = b.optDouble("ratingAvg"), ratingCount = b.optInt("ratingCount"),
+                    previousSalesPoisha = b.optInt("previousSalesPoisha"),
+                    avgPrepMinutes = if (b.isNull("avgPrepMinutes")) null else b.optDouble("avgPrepMinutes"),
+                )
+            },
+            zeroOrderBusinesses = json.optInt("zeroOrderBusinesses"),
+            businessSplit = List(splitArr.length()) { i ->
+                val s = splitArr.optJSONObject(i) ?: JSONObject()
+                TopCategory(name = s.optString("kind"), qtySold = s.optInt("orders").toDouble(), revenuePoisha = s.optInt("salesPoisha"))
+            },
+            riders = List(riderArr.length()) { i ->
+                val r = riderArr.optJSONObject(i) ?: JSONObject()
+                GrowthRider(
+                    id = r.optString("id"), name = r.optStr("name"),
+                    deliveries = r.optInt("deliveries"), feesPoisha = r.optInt("feesPoisha"),
+                    codPoisha = r.optInt("codPoisha"), codOrders = r.optInt("codOrders"),
+                    offersAccepted = r.optInt("offersAccepted"), offersDeclined = r.optInt("offersDeclined"),
+                    acceptanceRate = if (r.isNull("acceptanceRate")) null else r.optDouble("acceptanceRate"),
+                )
+            },
+            inactiveVerifiedRiders = json.optInt("inactiveVerifiedRiders"),
+            promos = List(promoArr.length()) { i ->
+                val p = promoArr.optJSONObject(i) ?: JSONObject()
+                GrowthPromo(
+                    code = p.optString("code"), type = p.optString("type"),
+                    redemptions = p.optInt("redemptions"), discountGivenPoisha = p.optInt("discountGivenPoisha"),
+                    orders = p.optInt("orders"), revenuePoisha = p.optInt("revenuePoisha"),
+                )
+            },
+            membershipActiveNow = membership.optInt("activeNow"),
+            membershipNewInPeriod = membership.optInt("newInPeriod"),
+            membershipBenefitCostPoisha = membership.optInt("benefitCostPoisha"),
+            memberOrdersInPeriod = membership.optInt("memberOrdersInPeriod"),
+            memberAvgOrderPoisha = if (membership.isNull("memberAvgOrderPoisha")) null else membership.optInt("memberAvgOrderPoisha"),
+            demandPeakHour = peakHour,
+            demandZones = List(zoneArr.length()) { i ->
+                val z = zoneArr.optJSONObject(i) ?: JSONObject()
+                TopCategory(name = z.optString("zone"), qtySold = z.optInt("orders").toDouble(), revenuePoisha = z.optInt("salesPoisha"))
+            },
+            walletOutstandingPoisha = liabilities.optInt("walletOutstandingPoisha"),
+            pointsOutstanding = liabilities.optInt("pointsOutstanding"),
+            pointsValuePoisha = liabilities.optInt("pointsValuePoisha"),
+            refundDueCount = liabilities.optInt("refundDueCount"),
+            refundDuePoisha = liabilities.optInt("refundDuePoisha"),
+            pendingClaimsOver24h = claimsAging.optInt("over24"),
+        )
+    }
+
+    suspend fun fetchAdminGrowth(days: Int): AdminGrowth =
+        parseAdminGrowth(request("/v1/admin/growth?days=$days", auth = true))
 
     suspend fun fetchAdminPaymentClaims(): List<AdminPaymentClaim> {
         val items = request("/v1/admin/payment-claims?status=pending", auth = true).optJSONArray("items") ?: JSONArray()
