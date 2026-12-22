@@ -268,6 +268,116 @@ app.get("/earnings", async (c) => {
   });
 });
 
+// Rider reports: period aggregates for the earnings/reports tab. Periods are
+// Bangladesh calendar days; days=0 means all time. Multi-store parents count
+// once (fee lives on parent_orders, subs carry 0 and no rider).
+app.get("/reports", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const daysRaw = Math.floor(Number(c.req.query("days") ?? 30));
+  const days = [0, 1, 7, 30, 90].includes(daysRaw) ? daysRaw : 30;
+  const DAY = 86_400_000, now = Date.now();
+  const start = days === 0 ? 0 : Math.floor((now + 6 * 3600000) / DAY) * DAY - 6 * 3600000 - (days - 1) * DAY;
+  const prevStart = days === 0 ? 0 : start - days * DAY;
+  const end = now + 1;
+  type Agg = { delivered_count: number; fee_total: number; cod_collected: number; cod_orders: number };
+  const aggregate = async (from: number, to: number): Promise<Agg> => {
+    const range = (col: string) =>
+      from > 0 ? `AND ${col} >= ? AND ${col} < ?` : "";
+    const binds = (base: unknown[]) => (from > 0 ? [...base, from, to] : base);
+    const [row, parentRow] = await Promise.all([
+      c.env.DB.prepare(
+        `SELECT COUNT(*) AS delivered_count, IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
+                IFNULL(SUM(CASE WHEN COALESCE(tender_type, payment_method) = 'cod' THEN total_poisha ELSE 0 END),0) AS cod_collected,
+                IFNULL(SUM(CASE WHEN COALESCE(tender_type, payment_method) = 'cod' THEN 1 ELSE 0 END),0) AS cod_orders
+         FROM orders WHERE rider_id = ? AND status = 'delivered' AND parent_order_id IS NULL ${range("placed_at")}`,
+      ).bind(...binds([rider.id])).first<Agg>(),
+      c.env.DB.prepare(
+        `SELECT COUNT(*) AS delivered_count, IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
+                IFNULL(SUM(CASE WHEN COALESCE(tender_type, payment_method) = 'cod' THEN total_poisha ELSE 0 END),0) AS cod_collected,
+                IFNULL(SUM(CASE WHEN COALESCE(tender_type, payment_method) = 'cod' THEN 1 ELSE 0 END),0) AS cod_orders
+         FROM parent_orders WHERE rider_id = ? AND status = 'delivered' ${range("placed_at")}`,
+      ).bind(...binds([rider.id])).first<Agg>(),
+    ]);
+    return {
+      delivered_count: (row?.delivered_count ?? 0) + (parentRow?.delivered_count ?? 0),
+      fee_total: (row?.fee_total ?? 0) + (parentRow?.fee_total ?? 0),
+      cod_collected: (row?.cod_collected ?? 0) + (parentRow?.cod_collected ?? 0),
+      cod_orders: (row?.cod_orders ?? 0) + (parentRow?.cod_orders ?? 0),
+    };
+  };
+  const [current, previous, dailyRows, offerRows, deliveryTimeRow] = await Promise.all([
+    aggregate(start, end),
+    days === 0 ? Promise.resolve<Agg>({ delivered_count: 0, fee_total: 0, cod_collected: 0, cod_orders: 0 }) : aggregate(prevStart, start),
+    days === 0
+      ? Promise.resolve<{ results?: { day: string; deliveries: number; fees: number; cod: number }[] }>({ results: [] })
+      : c.env.DB.prepare(
+          `SELECT day, SUM(deliveries) AS deliveries, SUM(fees) AS fees, SUM(cod) AS cod FROM (
+             SELECT strftime('%Y-%m-%d', (placed_at + 21600000) / 1000, 'unixepoch') AS day,
+                    1 AS deliveries, delivery_fee_poisha AS fees,
+                    CASE WHEN COALESCE(tender_type, payment_method) = 'cod' THEN total_poisha ELSE 0 END AS cod
+             FROM orders WHERE rider_id = ? AND status = 'delivered' AND parent_order_id IS NULL AND placed_at >= ? AND placed_at < ?
+             UNION ALL
+             SELECT strftime('%Y-%m-%d', (placed_at + 21600000) / 1000, 'unixepoch') AS day,
+                    1 AS deliveries, delivery_fee_poisha AS fees,
+                    CASE WHEN COALESCE(tender_type, payment_method) = 'cod' THEN total_poisha ELSE 0 END AS cod
+             FROM parent_orders WHERE rider_id = ? AND status = 'delivered' AND placed_at >= ? AND placed_at < ?
+           ) GROUP BY day ORDER BY day ASC`,
+        ).bind(rider.id, start, end, rider.id, start, end).all<{ day: string; deliveries: number; fees: number; cod: number }>(),
+    c.env.DB.prepare(
+      `SELECT status, COUNT(*) AS n FROM rider_assignment_offers
+       WHERE rider_id = ? AND offered_at >= ? AND offered_at < ? GROUP BY status`,
+    ).bind(rider.id, start, end).all<{ status: string; n: number }>().catch(() => ({ results: [] as { status: string; n: number }[] })),
+    // Average handled time on legacy orders: picked_up event -> delivered event.
+    c.env.DB.prepare(
+      `SELECT AVG(delivered_at - picked_at) / 60000.0 AS minutes FROM (
+         SELECT o.id,
+           MIN(CASE WHEN e.status = 'picked_up' THEN e.created_at END) AS picked_at,
+           MIN(CASE WHEN e.status = 'delivered' THEN e.created_at END) AS delivered_at
+         FROM orders o JOIN order_events e ON e.order_id = o.id
+         WHERE o.rider_id = ? AND o.status = 'delivered' AND o.parent_order_id IS NULL
+           AND o.placed_at >= ? AND o.placed_at < ? AND e.status IN ('picked_up', 'delivered')
+         GROUP BY o.id
+       ) WHERE picked_at IS NOT NULL AND delivered_at IS NOT NULL AND delivered_at >= picked_at`,
+    ).bind(rider.id, start, end).first<{ minutes: number | null }>().catch(() => null),
+  ]);
+  const offerCounts: Record<string, number> = {};
+  for (const r of offerRows.results ?? []) offerCounts[r.status] = r.n;
+  const accepted = offerCounts.accepted ?? 0;
+  const decided = accepted + (offerCounts.declined ?? 0);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return c.json({
+    days,
+    start,
+    deliveredCount: current.delivered_count,
+    deliveryFeePoisha: current.fee_total,
+    codCollectedPoisha: current.cod_collected,
+    codOrders: current.cod_orders,
+    avgFeePerDeliveryPoisha: current.delivered_count ? Math.round(current.fee_total / current.delivered_count) : 0,
+    previous: {
+      deliveredCount: previous.delivered_count,
+      deliveryFeePoisha: previous.fee_total,
+      codCollectedPoisha: previous.cod_collected,
+    },
+    daily: (dailyRows.results ?? []).map((d) => ({
+      day: d.day,
+      deliveries: d.deliveries,
+      feesPoisha: d.fees,
+      codPoisha: d.cod,
+    })),
+    offers: {
+      accepted,
+      declined: offerCounts.declined ?? 0,
+      expired: offerCounts.expired ?? 0,
+      cancelled: offerCounts.cancelled ?? 0,
+      acceptanceRate: decided ? Math.round((accepted / decided) * 1000) / 10 : null,
+    },
+    avgDeliveryMinutes: deliveryTimeRow?.minutes != null ? Math.round(num(deliveryTimeRow.minutes) * 10) / 10 : null,
+  });
+});
+
 const ACTION_TO_STATUS: Record<string, string> = {
   // Shared preparation processing: the ASSIGNED rider may confirm and
   // advance preparation alongside the restaurant (server enforces the

@@ -1006,47 +1006,122 @@ app.post("/orders/:id/transition", async (c) => {
 
 // Partner reports: delivered-order aggregates for the dashboard/reports tabs.
 // Earnings = partner share of subtotal after commission (rounded per order).
+// Periods are Bangladesh calendar days (today + previous N-1 days); the
+// previous period is the same length immediately before, for deltas.
+// Response is additive — older clients read the original fields.
 app.get("/reports", async (c) => {
   const { user, restaurant } = await requirePartner(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
   const daysRaw = Math.floor(Number(c.req.query("days") ?? 30));
   const days = Number.isFinite(daysRaw) ? Math.min(90, Math.max(1, daysRaw)) : 30;
-  const since = Date.now() - days * 86_400_000;
+  const DAY = 86_400_000, now = Date.now();
+  const start = Math.floor((now + 6 * 3600000) / DAY) * DAY - 6 * 3600000 - (days - 1) * DAY;
+  const prevStart = start - days * DAY;
   const commission = restaurant.commission_percent ?? 0;
-  const [agg, dailyRows, topRows, productCount] = await Promise.all([
+  const aggSql = `SELECT COUNT(*) AS orders_count, IFNULL(SUM(total_poisha), 0) AS sales,
+              IFNULL(SUM(ROUND(subtotal_poisha * (100 - ?) / 100.0)), 0) AS earnings,
+              IFNULL(SUM(subtotal_poisha), 0) AS subtotal,
+              IFNULL(SUM(discount_poisha), 0) AS discounts,
+              IFNULL(SUM(delivery_fee_poisha), 0) AS fees,
+              IFNULL(SUM(ROUND(subtotal_poisha * ? / 100.0)), 0) AS commission_poisha
+       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ? AND placed_at < ?`;
+  type Agg = { orders_count: number; sales: number; earnings: number; subtotal: number; discounts: number; fees: number; commission_poisha: number };
+  const [agg, prevAgg, dailyRows, topRows, productCount, funnelRows, payRows, prepRow, catRows] = await Promise.all([
+    c.env.DB.prepare(aggSql).bind(commission, commission, restaurant.id, start, now + 1).first<Agg>(),
+    c.env.DB.prepare(aggSql).bind(commission, commission, restaurant.id, prevStart, start).first<Agg>(),
     c.env.DB.prepare(
-      `SELECT COUNT(*) AS orders_count, IFNULL(SUM(total_poisha), 0) AS sales,
+      `SELECT strftime('%Y-%m-%d', (placed_at + 21600000) / 1000, 'unixepoch') AS day,
+              IFNULL(SUM(total_poisha), 0) AS sales, COUNT(*) AS orders,
               IFNULL(SUM(ROUND(subtotal_poisha * (100 - ?) / 100.0)), 0) AS earnings
-       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ?`,
-    ).bind(commission, restaurant.id, since).first<{ orders_count: number; sales: number; earnings: number }>(),
-    c.env.DB.prepare(
-      `SELECT strftime('%Y-%m-%d', placed_at / 1000, 'unixepoch') AS day,
-              IFNULL(SUM(total_poisha), 0) AS sales, COUNT(*) AS orders
-       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ?
+       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ? AND placed_at < ?
        GROUP BY day ORDER BY day ASC`,
-    ).bind(restaurant.id, since).all<{ day: string; sales: number; orders: number }>(),
+    ).bind(commission, restaurant.id, start, now + 1).all<{ day: string; sales: number; orders: number; earnings: number }>(),
     c.env.DB.prepare(
-      `SELECT oi.name AS name, SUM(oi.qty) AS qty_sold, mi.unit AS unit
+      `SELECT oi.name AS name, SUM(oi.qty) AS qty_sold, mi.unit AS unit,
+              IFNULL(SUM(oi.qty * oi.unit_price_poisha), 0) AS revenue
        FROM order_items oi
        JOIN orders o ON o.id = oi.order_id
        LEFT JOIN menu_items mi ON mi.id = oi.menu_item_id
-       WHERE o.restaurant_id = ? AND o.status = 'delivered' AND o.placed_at >= ?
+       WHERE o.restaurant_id = ? AND o.status = 'delivered' AND o.placed_at >= ? AND o.placed_at < ?
        GROUP BY oi.name, mi.unit ORDER BY qty_sold DESC LIMIT 5`,
-    ).bind(restaurant.id, since).all<{ name: string; qty_sold: number; unit: string | null }>(),
+    ).bind(restaurant.id, start, now + 1).all<{ name: string; qty_sold: number; unit: string | null; revenue: number }>(),
     c.env.DB.prepare(
       "SELECT COUNT(*) AS n FROM menu_items WHERE restaurant_id = ? AND IFNULL(is_hidden, 0) = 0",
     ).bind(restaurant.id).first<{ n: number }>(),
+    c.env.DB.prepare(
+      `SELECT status, COUNT(*) AS n FROM orders
+       WHERE restaurant_id = ? AND placed_at >= ? AND placed_at < ? GROUP BY status`,
+    ).bind(restaurant.id, start, now + 1).all<{ status: string; n: number }>(),
+    c.env.DB.prepare(
+      `SELECT CASE WHEN COALESCE(tender_type, payment_method) = 'cod' THEN 'cod'
+                    WHEN COALESCE(tender_type, payment_method) = 'wallet' THEN 'wallet'
+                    ELSE 'prepaid' END AS tender,
+              COUNT(*) AS orders, IFNULL(SUM(total_poisha), 0) AS sales
+       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ? AND placed_at < ?
+       GROUP BY tender`,
+    ).bind(restaurant.id, start, now + 1).all<{ tender: string; orders: number; sales: number }>(),
+    // Average preparation time: placed event -> ready event, per sub-order.
+    c.env.DB.prepare(
+      `SELECT AVG(ready_at - placed_at) / 60000.0 AS minutes FROM (
+         SELECT o.id,
+           MIN(CASE WHEN e.status = 'placed' THEN e.created_at END) AS placed_at,
+           MIN(CASE WHEN e.status = 'ready' THEN e.created_at END) AS ready_at
+         FROM orders o JOIN order_events e ON e.order_id = o.id
+         WHERE o.restaurant_id = ? AND o.placed_at >= ? AND o.placed_at < ?
+           AND e.status IN ('placed', 'ready')
+         GROUP BY o.id
+       ) WHERE placed_at IS NOT NULL AND ready_at IS NOT NULL AND ready_at >= placed_at`,
+    ).bind(restaurant.id, start, now + 1).first<{ minutes: number | null }>().catch(() => null),
+    c.env.DB.prepare(
+      `SELECT COALESCE(cat.name, 'Uncategorized') AS name, SUM(oi.qty) AS qty_sold,
+              IFNULL(SUM(oi.qty * oi.unit_price_poisha), 0) AS revenue
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       LEFT JOIN menu_items mi ON mi.id = oi.menu_item_id
+       LEFT JOIN categories cat ON cat.id = mi.category_id
+       WHERE o.restaurant_id = ? AND o.status = 'delivered' AND o.placed_at >= ? AND o.placed_at < ?
+       GROUP BY COALESCE(cat.name, 'Uncategorized') ORDER BY revenue DESC LIMIT 5`,
+    ).bind(restaurant.id, start, now + 1).all<{ name: string; qty_sold: number; revenue: number }>(),
   ]);
+  const a = agg ?? ({} as Agg);
+  const p = prevAgg ?? ({} as Agg);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const funnel: Record<string, number> = {};
+  for (const row of funnelRows.results ?? []) funnel[row.status] = row.n;
+  const totalPlaced = Object.values(funnel).reduce((s, n) => s + n, 0);
+  const completed = num(a.orders_count);
   return c.json({
     days,
-    totalSalesPoisha: agg?.sales ?? 0,
-    completedOrders: agg?.orders_count ?? 0,
-    earningsPoisha: agg?.earnings ?? 0,
+    start,
+    totalSalesPoisha: num(a.sales),
+    completedOrders: completed,
+    earningsPoisha: num(a.earnings),
     commissionPercent: commission,
+    commissionPoisha: num(a.commission_poisha),
+    subtotalPoisha: num(a.subtotal),
+    discountPoisha: num(a.discounts),
+    deliveryFeePoisha: num(a.fees),
+    avgOrderValuePoisha: completed ? Math.round(num(a.sales) / completed) : 0,
+    previous: {
+      totalSalesPoisha: num(p.sales),
+      completedOrders: num(p.orders_count),
+      earningsPoisha: num(p.earnings),
+    },
+    funnel: {
+      total: totalPlaced,
+      delivered: num(funnel.delivered),
+      rejected: num(funnel.rejected),
+      cancelled: num(funnel.cancelled),
+      inProgress: totalPlaced - num(funnel.delivered) - num(funnel.rejected) - num(funnel.cancelled),
+      byStatus: funnel,
+    },
+    paymentSplit: (payRows.results ?? []).map((r) => ({ tender: r.tender, orders: r.orders, salesPoisha: r.sales })),
+    avgPrepMinutes: prepRow?.minutes != null ? Math.round(num(prepRow.minutes) * 10) / 10 : null,
     totalProducts: productCount?.n ?? 0,
-    daily: (dailyRows.results ?? []).map((d) => ({ day: d.day, salesPoisha: d.sales, orders: d.orders })),
-    topProducts: (topRows.results ?? []).map((t) => ({ name: t.name, qtySold: t.qty_sold, unit: t.unit ?? null })),
+    daily: (dailyRows.results ?? []).map((d) => ({ day: d.day, salesPoisha: d.sales, orders: d.orders, earningsPoisha: d.earnings })),
+    topProducts: (topRows.results ?? []).map((t) => ({ name: t.name, qtySold: t.qty_sold, unit: t.unit ?? null, revenuePoisha: t.revenue })),
+    topCategories: (catRows.results ?? []).map((t) => ({ name: t.name, qtySold: t.qty_sold, revenuePoisha: t.revenue })),
   });
 });
 

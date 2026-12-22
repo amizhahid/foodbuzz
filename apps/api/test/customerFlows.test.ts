@@ -18,6 +18,8 @@ import cart from "../src/routes/cart";
 import admin from "../src/routes/admin";
 import orders from "../src/routes/orders";
 import discovery from "../src/routes/discovery";
+import partnerApp from "../src/routes/partner";
+import riderApp from "../src/routes/rider";
 import { cancelActiveOffer, createNextOffer, getAssignmentView, getAssignmentConfig, kickPendingAssignmentsForRider } from "../src/lib/assignment";
 import {
   DEFAULT_ORDER_ROUTING, getOrderRoutingConfig, processRestaurantEscalations,
@@ -558,6 +560,116 @@ describe("restaurant response routing", () => {
     expect(await cancelActiveOffer(db,env,{},"o2",false)).toBe(true);
     expect(raw.prepare("SELECT COUNT(*) n FROM order_routing_events WHERE event_type='admin_intervention_resolved'").get()).toEqual({n:1});
     expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
+describe("partner and rider reports", () => {
+  const DAY = 86_400_000;
+  const dhakaStart = (daysAgo: number) =>
+    Math.floor((Date.now() + 21600000) / DAY) * DAY - 21600000 - daysAgo * DAY;
+
+  function setupReports() {
+    const { raw, db } = openSqlite(42);
+    seed(raw);
+    // Partner owns r1 at 10% commission; a rider user 'driver' exists.
+    raw.prepare("INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('owner-1','o@example.test','O','restaurant',1,1,1)").run();
+    raw.prepare("INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('driver','d@example.test','D','rider',1,1,1)").run();
+    raw.exec(`UPDATE restaurants SET owner_user_id='owner-1', commission_percent=10 WHERE id='r1';
+      INSERT INTO riders(id,user_id,is_verified,is_online,created_at,updated_at) VALUES('rd','driver',1,1,1,1);
+      INSERT INTO categories(id,restaurant_id,name,sort_order) VALUES('cat1','r1','Biryani',0);
+      INSERT INTO menu_items(id,restaurant_id,category_id,name,price_poisha,created_at,updated_at) VALUES('m1','r1','cat1','Chicken Biryani',35000,1,1)`);
+    const env = envFor(db);
+    return { raw, env };
+  }
+
+  it("partner reports: period totals, previous period, funnel, payment split, prep time", async () => {
+    const { raw, env } = setupReports();
+    const today = dhakaStart(0);
+    const yesterday = dhakaStart(1);
+    const insert = (id: string, status: string, placed: number, tender: string, subtotal: number, total: number) =>
+      raw.prepare(`INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,tender_type,payment_status,promo_id,subtotal_poisha,discount_poisha,delivery_fee_poisha,total_poisha,placed_at,updated_at)
+        VALUES(?,?,?,?, 'platform',?,'cod',?,'paid',NULL,?,1000,5000,?,?,?)`)
+        .run(id, id.toUpperCase(), "cust-1", "r1", status, tender, subtotal, total, placed, placed);
+    // Today: 2 delivered (COD ¥1000 subtotal, wallet ¥2000), 1 rejected.
+    insert("t1", "delivered", today + 3600000, "cod", 100000, 96000);
+    insert("t2", "delivered", today + 7200000, "wallet", 200000, 196000);
+    insert("t3", "rejected", today + 8000000, "cod", 50000, 46000);
+    // Yesterday (previous period for days=1): 1 delivered.
+    insert("y1", "delivered", yesterday + 3600000, "bkash", 50000, 46000);
+    // Items + prep events for t1.
+    raw.exec(`INSERT INTO order_items(id,order_id,menu_item_id,name,unit_price_poisha,qty) VALUES('oi1','t1','m1','Chicken Biryani',35000,2),('oi2','t2','m1','Chicken Biryani',35000,1);
+      INSERT INTO order_events(id,order_id,status,created_at) VALUES('e1','t1','placed',${today + 3600000}),('e2','t1','ready',${today + 3600000 + 20 * 60000})`);
+    const headers = await authHeaders("owner-1", "restaurant");
+    const res = await partnerApp.request("/reports?days=1", { headers }, env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({
+      days: 1,
+      start: today,
+      totalSalesPoisha: 292000,
+      completedOrders: 2,
+      earningsPoisha: 270000,
+      commissionPoisha: 30000,
+      avgOrderValuePoisha: 146000,
+      previous: { totalSalesPoisha: 46000, completedOrders: 1, earningsPoisha: 45000 },
+      // Funnel includes the seeded placed order 'o1' still in progress.
+      funnel: { total: 4, delivered: 2, rejected: 1, cancelled: 0, inProgress: 1 },
+      avgPrepMinutes: 20,
+    });
+    expect(body.paymentSplit).toEqual(expect.arrayContaining([
+      { tender: "cod", orders: 1, salesPoisha: 96000 },
+      { tender: "wallet", orders: 1, salesPoisha: 196000 },
+    ]));
+    expect(body.topProducts).toEqual([expect.objectContaining({ name: "Chicken Biryani", qtySold: 3, revenuePoisha: 105000 })]);
+    expect(body.topCategories).toEqual([expect.objectContaining({ name: "Biryani", revenuePoisha: 105000 })]);
+    expect(body.daily).toHaveLength(1);
+    expect(body.daily[0]).toMatchObject({ orders: 2, salesPoisha: 292000, earningsPoisha: 270000 });
+    // Anonymous / non-partner callers stay rejected.
+    expect((await partnerApp.request("/reports?days=1", { headers: await authHeaders() }, env)).status).toBe(404);
+  });
+
+  it("rider reports: period totals count a multi-store parent once, with offers and deltas", async () => {
+    const { raw, env } = setupReports();
+    const today = dhakaStart(0);
+    const yesterday = dhakaStart(1);
+    const insertLegacy = (id: string, placed: number, tender: string) =>
+      raw.prepare(`INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,tender_type,payment_status,total_poisha,delivery_fee_poisha,rider_id,placed_at,updated_at)
+        VALUES(?,?,?,?, 'platform','delivered','cod',?,'paid',80000,6000,'rd',?,?)`)
+        .run(id, id.toUpperCase(), "cust-1", "r1", tender, placed, placed);
+    insertLegacy("r1o", today + 3600000, "cod");
+    insertLegacy("r2o", yesterday + 3600000, "bkash");
+    // Multi-store parent delivered today: fee counted once, COD collected.
+    raw.prepare(`INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,tender_type,payment_status,status,total_poisha,delivery_fee_poisha,rider_id,placed_at,created_at,updated_at)
+      VALUES('rp','RP1','cust-1','town','cod','cod','paid','delivered',150000,7000,'rd',?1,1,1)`).run(today + 7200000);
+    raw.prepare(`INSERT INTO orders(id,order_code,user_id,restaurant_id,parent_order_id,delivery_type,status,payment_method,payment_status,total_poisha,delivery_fee_poisha,placed_at,updated_at)
+      VALUES('rps','RPS','cust-1','r1','rp','platform','delivered','cod','paid',70000,0,?1,?1)`).run(today + 7200000);
+    // Legacy delivery timing: picked up then delivered 30 minutes later.
+    raw.exec(`INSERT INTO order_events(id,order_id,status,created_at) VALUES('pe1','r1o','picked_up',${today + 3600000 + 600000}),('pe2','r1o','delivered',${today + 3600000 + 2400000})`);
+    raw.exec(`INSERT INTO rider_assignment_offers(id,order_id,rider_id,status,offered_at,expires_at,created_at,updated_at) VALUES
+      ('off1','r1o','rd','accepted',${today + 1000},${today + 61000},${today + 1000},${today + 1000}),
+      ('off2','r2o','rd','declined',${today + 2000},${today + 62000},${today + 2000},${today + 2000})`);
+    const headers = await authHeaders("driver", "rider");
+    const res = await riderApp.request("/reports?days=1", { headers }, env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({
+      days: 1,
+      deliveredCount: 2,
+      deliveryFeePoisha: 13000,
+      codCollectedPoisha: 230000,
+      codOrders: 2,
+      avgFeePerDeliveryPoisha: 6500,
+      previous: { deliveredCount: 1, deliveryFeePoisha: 6000, codCollectedPoisha: 0 },
+      offers: { accepted: 1, declined: 1, acceptanceRate: 50 },
+      avgDeliveryMinutes: 30,
+    });
+    expect(body.daily).toHaveLength(1);
+    expect(body.daily[0]).toMatchObject({ deliveries: 2, feesPoisha: 13000, codPoisha: 230000 });
+    // Invalid days fall back to 30; non-riders rejected.
+    expect(await (await riderApp.request("/reports?days=999", { headers }, env)).json()).toMatchObject({ days: 30 });
+    expect((await riderApp.request("/reports?days=1", { headers: await authHeaders() }, env)).status).toBe(404);
+    // 7-day view includes yesterday's delivery too.
+    expect(await (await riderApp.request("/reports?days=7", { headers }, env)).json()).toMatchObject({ deliveredCount: 3 });
   });
 });
 
