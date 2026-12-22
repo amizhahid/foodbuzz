@@ -59,15 +59,15 @@ function EditCoupon({
       }
       const next = percent ? Math.round(raw) : Math.round(raw * 100);
       if (next !== coupon.value) body.value = next;
-      if (percent) {
-        const cap = String(fields.get("cap") ?? "").trim();
-        const capPoisha = cap === "" ? null : Math.round(Number(cap) * 100);
-        if (cap !== "" && !(Number(cap) > 0)) {
-          setIssue("Enter the maximum discount in taka, or leave it blank.");
-          return;
-        }
-        if ((coupon.maxDiscountPoisha ?? null) !== capPoisha) body.maxDiscountPoisha = capPoisha;
+    }
+    if (percent || freeDelivery) {
+      const cap = String(fields.get("cap") ?? "").trim();
+      const capPoisha = cap === "" ? null : Math.round(Number(cap) * 100);
+      if (cap !== "" && !(Number(cap) > 0)) {
+        setIssue(percent ? "Enter the maximum discount in taka, or leave it blank." : "Enter the delivery fee limit in taka, or leave it blank.");
+        return;
       }
+      if ((coupon.maxDiscountPoisha ?? null) !== capPoisha) body.maxDiscountPoisha = capPoisha;
     }
     const usage = String(fields.get("usage") ?? "").trim();
     const usageLimit = usage === "" ? null : Number(usage);
@@ -105,7 +105,7 @@ function EditCoupon({
     <Drawer title={`Edit ${coupon.code}`} close={close}>
       <form onSubmit={submit}>
         <p className="muted">
-          {percent ? `${coupon.value}% off` : flat ? `${formatTaka(coupon.value)} off` : "Free delivery"} ·{" "}
+          {percent ? `${coupon.value}% off` : flat ? `${formatTaka(coupon.value)} off` : `Free delivery${coupon.maxDiscountPoisha ? ` (fee up to ${formatTaka(coupon.maxDiscountPoisha)})` : ""}`} ·{" "}
           {coupon.usedCount} used{coupon.maxPerCustomer ? ` · up to ${coupon.maxPerCustomer} per customer` : ""}
         </p>
         {issue && <p className="error">{issue}</p>}
@@ -126,15 +126,15 @@ function EditCoupon({
             />
           </label>
         )}
-        {percent && (
+        {(percent || freeDelivery) && (
           <label>
-            Maximum discount (৳, optional)
+            {percent ? "Maximum discount (৳, optional)" : "Delivery fee covered up to (৳, optional)"}
             <input
               name="cap"
               type="number"
               min={0.01}
               step={0.01}
-              placeholder="No cap"
+              placeholder={percent ? "No cap" : "Full delivery fee"}
               defaultValue={coupon.maxDiscountPoisha == null ? "" : coupon.maxDiscountPoisha / 100}
             />
           </label>
@@ -168,7 +168,9 @@ export default function Promotions({ staff }: { staff: boolean }) {
   const [revision, reload] = useState(0),
     [busy, setBusy] = useState(false),
     [issue, setIssue] = useState(""),
-    [editing, setEditing] = useState<Coupon>();
+    [editing, setEditing] = useState<Coupon>(),
+    // Partner stores cannot issue free-delivery coupons (API-enforced).
+    [createType, setCreateType] = useState<"percent" | "flat" | "free_delivery">("percent");
   const { data, error } = useResource<{ items: Coupon[] }>(path, revision);
   async function save(run: () => Promise<unknown>) {
     setBusy(true);
@@ -190,7 +192,21 @@ export default function Promotions({ staff }: { staff: boolean }) {
           e.preventDefault();
           const form = e.currentTarget,
             fields = new FormData(form);
-          const perUser = fields.get("perUser");
+          const perUser = fields.get("perUser"),
+            cap = String(fields.get("cap") ?? "").trim(),
+            minOrder = String(fields.get("minOrder") ?? "").trim();
+          if (createType !== "flat" && createType !== "free_delivery" && !(Number(fields.get("value")) >= 1 && Number(fields.get("value")) <= 90)) {
+            setIssue("Percentage discount must be between 1 and 90.");
+            return;
+          }
+          if (createType === "flat" && !(Number(fields.get("value")) > 0)) {
+            setIssue("Enter the discount amount in taka.");
+            return;
+          }
+          if (cap !== "" && !(Number(cap) > 0)) {
+            setIssue("Enter the limit amount in taka, or leave it blank.");
+            return;
+          }
           if (
             confirm(
               `Create active ${staff ? "platform" : "store"} coupon ${fields.get("code")}?`,
@@ -199,24 +215,58 @@ export default function Promotions({ staff }: { staff: boolean }) {
             void save(async () => {
               await api.post(path, {
                 code: fields.get("code"),
-                type: "percent",
-                value: Number(fields.get("value")),
+                type: createType,
+                value:
+                  createType === "percent"
+                    ? Number(fields.get("value"))
+                    : createType === "flat"
+                      ? Math.round(Number(fields.get("value")) * 100)
+                      : 0,
                 usageLimit: Number(fields.get("uses")),
+                ...(minOrder ? { minOrderPoisha: Math.round(Number(minOrder) * 100) } : {}),
+                ...(cap ? { maxDiscountPoisha: Math.round(Number(cap) * 100) } : {}),
                 ...(perUser ? { maxPerCustomer: Number(perUser) } : {}),
               });
               form.reset();
             });
         }}
       >
-        <h3>Create a percentage coupon</h3>
+        <h3>Create a coupon</h3>
         <div className="row">
           <label>
             Code
             <input required name="code" minLength={3} maxLength={20} />
           </label>
           <label>
-            Discount (%)
-            <input required name="value" type="number" min={1} max={90} />
+            Coupon type
+            <select name="type" value={createType} onChange={(e) => setCreateType(e.target.value as typeof createType)}>
+              <option value="percent">Percentage off</option>
+              <option value="flat">Flat amount off</option>
+              {staff && <option value="free_delivery">Free delivery</option>}
+            </select>
+          </label>
+          {createType !== "free_delivery" && (
+            <label>
+              {createType === "percent" ? "Discount (%)" : "Discount amount (৳)"}
+              <input
+                required
+                name="value"
+                type="number"
+                min={createType === "percent" ? 1 : 0.01}
+                max={createType === "percent" ? 90 : undefined}
+                step={createType === "percent" ? 1 : 0.01}
+              />
+            </label>
+          )}
+          {createType !== "flat" && (
+            <label>
+              {createType === "percent" ? "Max discount (৳, optional)" : "Delivery fee covered up to (৳, optional)"}
+              <input name="cap" type="number" min={0.01} step={0.01} placeholder={createType === "percent" ? "No cap" : "Full delivery fee"} />
+            </label>
+          )}
+          <label>
+            Minimum order (৳, optional)
+            <input name="minOrder" type="number" min={0} step={0.01} placeholder="No minimum" />
           </label>
           <label>
             Usage limit
@@ -243,7 +293,7 @@ export default function Promotions({ staff }: { staff: boolean }) {
                   ? `${c.value}%`
                   : c.type === "flat"
                     ? formatTaka(c.value)
-                    : "Free delivery"}{" "}
+                    : `Free delivery${c.maxDiscountPoisha ? ` (fee up to ${formatTaka(c.maxDiscountPoisha)})` : ""}`}{" "}
                 · {c.usedCount} used
                 {c.maxPerCustomer
                   ? ` · up to ${c.maxPerCustomer} per customer`
