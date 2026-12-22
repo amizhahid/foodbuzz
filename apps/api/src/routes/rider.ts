@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { onlineMinutes } from "../lib/riderHours";
+import { riderSettlement } from "./riderSettlement";
 import type { Env } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, sha256Hex } from "../lib/crypto";
@@ -53,6 +54,7 @@ async function riderForUser(db: D1Database, userId: string): Promise<RiderRow | 
 }
 
 const app = new Hono<{ Bindings: Env }>();
+app.route("/settlement", riderSettlement);
 
 app.post("/register", async (c) => {
   const user = await requireUser(c);
@@ -349,10 +351,10 @@ app.get("/reports", async (c) => {
   const accepted = offerCounts.accepted ?? 0;
   const decided = accepted + (offerCounts.declined ?? 0);
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  const balance = await c.env.DB.prepare(`SELECT collected,deposited,
+  const balance = await c.env.DB.prepare(`SELECT balance,deposited,
     (SELECT COALESCE(SUM(amount_poisha),0) FROM rider_cod_deposits WHERE rider_id=? AND created_at>=? AND created_at<?) AS period
-    FROM rider_cod_balances WHERE id=?`).bind(rider.id,start,end,rider.id)
-    .first<{ collected:number; deposited:number; period:number }>();
+    FROM rider_net WHERE id=?`).bind(rider.id,start,end,rider.id)
+    .first<{ balance:number; deposited:number; period:number }>();
   if (!balance) return c.json({ error: "rider_not_found" }, 404);
   return c.json({
     days,
@@ -383,7 +385,8 @@ app.get("/reports", async (c) => {
     avgDeliveryMinutes: deliveryTimeRow?.minutes != null ? Math.round(num(deliveryTimeRow.minutes) * 10) / 10 : null,
     codDepositedPoisha: balance.period,
     codDepositedAllTimePoisha: balance.deposited,
-    codOutstandingPoisha: balance.collected - balance.deposited,
+    codOutstandingPoisha: Math.max(0,balance.balance),
+    riderCreditPoisha: Math.max(0,-balance.balance),
     onlineMinutes: (await onlineMinutes(c.env.DB, start, now, rider.id)).get(rider.id) ?? 0,
   });
 });

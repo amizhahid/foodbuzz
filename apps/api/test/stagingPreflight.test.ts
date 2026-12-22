@@ -34,10 +34,11 @@ def verify(count):
 
 for n, f in enumerate(files, 1):
     db.executescript(f.read_text())
+    prior = ["0043_cod_deposits_online_cancel.sql", *REVIEWED]
     if n == 39:
-        assert verify(39) == ["0040_wallet_notices.sql", "0041_delivery_otp.sql", "0042_tier_delivery_rates.sql", *REVIEWED]
+        assert verify(39) == ["0040_wallet_notices.sql", "0041_delivery_otp.sql", "0042_tier_delivery_rates.sql", *prior]
     if n == 40:
-        assert verify(40) == ["0041_delivery_otp.sql", "0042_tier_delivery_rates.sql", *REVIEWED]
+        assert verify(40) == ["0041_delivery_otp.sql", "0042_tier_delivery_rates.sql", *prior]
         try:
             verify(39)
         except SystemExit as exc:
@@ -51,19 +52,21 @@ for n, f in enumerate(files, 1):
             assert "Pending schema already present" in str(exc)
         else:
             raise AssertionError("Accepted partial application")
-        assert verify(41) == ["0042_tier_delivery_rates.sql", *REVIEWED]
+        assert verify(41) == ["0042_tier_delivery_rates.sql", *prior]
     if n == 42:
-        assert verify(42) == REVIEWED
-assert verify(43) == []
+        assert verify(42) == prior
+    if n == 43:
+        assert verify(43) == REVIEWED
+assert verify(44) == []
 try:
-    verify(42)
+    verify(43)
 except SystemExit as exc:
     assert "Pending schema already present" in str(exc)
 else:
     raise AssertionError("Accepted partial COD migration")
 db.execute("ALTER TABLE support_tickets RENAME COLUMN ticket_code TO other_code")
 try:
-    verify(43)
+    verify(44)
 except SystemExit as exc:
     assert "ticket_code" in str(exc)
 else:

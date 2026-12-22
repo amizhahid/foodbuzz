@@ -30,6 +30,7 @@ import supportApp from "./routes/support";
 import remoteConfigApp from "./routes/remoteConfig";
 import { updateProfileDetails } from "./services/profile";
 import { runMaintenanceCron } from "./lib/cron";
+import { remindRiders } from "./routes/riderSettlement";
 import { processRestaurantEscalations } from "./lib/orderRouting";
 
 export { OrderTracker } from "./lib/tracking";
@@ -576,6 +577,7 @@ app.onError((err, c) => {
 const scheduled = (_event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {
   ctx.waitUntil(
     Promise.all([
+      remindRiders(env, _event.scheduledTime),
       // Staging checks restaurant windows each minute; keep the original
       // five-minute cadence for the more expensive maintenance tasks.
       ...(env.ENVIRONMENT !== "staging" || Math.floor(_event.scheduledTime / 60000) % 5 === 0

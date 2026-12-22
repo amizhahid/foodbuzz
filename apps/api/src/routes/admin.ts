@@ -1,4 +1,5 @@
 import { fundingAdmin } from "./funding";
+import { adminSettlement } from "./riderSettlement";
 import { onlineMinutes } from "../lib/riderHours";
 import { Hono, type Context } from "hono";
 import type { Env, UserRow } from "../env";
@@ -49,6 +50,7 @@ async function requireAdmin(c: Ctx): Promise<{ user: UserRow | null; status: 200
 
 const app = new Hono<{ Bindings: Env }>();
 app.route("/funding", fundingAdmin);
+app.route("/rider-settlement", adminSettlement);
 app.route("/operations", operations);
 app.get("/order-routing", async (c) => {
   const { status } = await requireAdmin(c);
@@ -289,12 +291,13 @@ app.get("/growth", async (c) => {
     if (r.status === "declined") e.declined += r.n;
     offerMap.set(r.id, e);
   }
-  const balances = await db.prepare("SELECT * FROM rider_cod_balances")
-    .all<{ id: string; name: string | null; collected: number; deposited: number }>();
+  const balances = await db.prepare("SELECT * FROM rider_net")
+    .all<{ id: string; name: string | null; collected: number; deposited: number; earned:number; paid:number; balance:number }>();
   const hours = await onlineMinutes(db, start, now);
   const accounts = new Map(balances.results.map(r => [r.id, {
     id: r.id, name: r.name, onlineMinutes: hours.get(r.id) ?? 0,
-    codDepositedPoisha: r.deposited, codOutstandingPoisha: r.collected - r.deposited,
+    codDepositedPoisha: r.deposited, codOutstandingPoisha: Math.max(0,r.balance),
+    riderCreditPoisha: Math.max(0,-r.balance), feeCreditsPoisha:r.earned, paidPoisha:r.paid, collectedPoisha:r.collected,
   }]));
   const riders = [...riderMap.values()]
     .filter(e => accounts.has(e.id))
@@ -377,7 +380,7 @@ app.get("/growth", async (c) => {
     zeroOrderBusinesses,
     businessSplit: (grocerySplit.results ?? []).map((r) => ({ kind: r.kind, orders: r.orders, salesPoisha: r.sales })),
     riders,
-    codAccounts: [...accounts.values()].filter(r => r.codOutstandingPoisha || r.codDepositedPoisha),
+    codAccounts: [...accounts.values()].filter(r => r.collectedPoisha || r.codDepositedPoisha || r.feeCreditsPoisha),
     inactiveVerifiedRiders: inactiveRiders,
     promos,
     membership: {
@@ -403,8 +406,7 @@ app.get("/growth", async (c) => {
   });
 });
 
-// COD deposits: admin records cash handed over by a rider; rider COD
-// outstanding = delivered COD collected (all time) - deposits (all time).
+// Cash handovers use the net balance less pending electronic transfers.
 app.post("/riders/:id/cod-deposits", async (c) => {
   const { user, status } = await requireAdmin(c);
   if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
@@ -421,9 +423,11 @@ app.post("/riders/:id/cod-deposits", async (c) => {
   const id = randomId();
   await c.env.DB.prepare(
     `INSERT INTO rider_cod_deposits (id,rider_id,amount_poisha,receipt,note,recorded_by,created_at)
-     SELECT ?,id,?,?,?,?,? FROM rider_cod_balances WHERE id=? AND collected-deposited >= ?
+     SELECT ?,id,?,?,?,?,? FROM rider_net n WHERE id=? AND balance >= ? +
+       (SELECT COALESCE(SUM(amount),0) FROM rider_transfers WHERE rider_id=n.id AND status='pending')
+     AND NOT EXISTS(SELECT 1 FROM rider_transfers WHERE reference=? AND status!='rejected')
      ON CONFLICT(receipt) DO NOTHING`,
-  ).bind(id, amountPoisha, receipt, note, user.id, Date.now(), riderId, amountPoisha).run();
+  ).bind(id, amountPoisha, receipt, note, user.id, Date.now(), riderId, amountPoisha,receipt).run();
   const saved = await c.env.DB.prepare("SELECT * FROM rider_cod_deposits WHERE receipt=?").bind(receipt).first();
   if (!saved) return c.json({ error: "exceeds_cod_balance" }, 409);
   if (saved.rider_id !== riderId || saved.amount_poisha !== amountPoisha || saved.recorded_by !== user.id || saved.note !== note)
@@ -784,9 +788,10 @@ app.post("/orders/:id/auto-dispatch", async (c) => {
       `SELECT rd.id, rd.user_id, rd.current_lat, rd.current_lng, rd.last_seen_at
        FROM riders rd
        WHERE rd.is_verified = 1 AND rd.is_active = 1 AND rd.is_online = 1
+         AND NOT EXISTS (SELECT 1 FROM rider_cod_paused WHERE id=rd.id AND ?='cod')
          AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = rd.id AND o2.status IN ('picked_up','on_the_way'))
          AND NOT EXISTS (SELECT 1 FROM parent_orders p2 WHERE p2.rider_id = rd.id AND p2.status IN ('picked_up','on_the_way'))`,
-    ).all<RiderCandidate>();
+    ).bind(parentDispatch.tender_type ?? parentDispatch.payment_method).all<RiderCandidate>();
     const pList = pCandidates.results ?? [];
     if (pList.length === 0) return c.json({ error: "no_rider_available" }, 409);
     let pChosen = pList[0];
@@ -825,6 +830,7 @@ app.post("/orders/:id/auto-dispatch", async (c) => {
     `SELECT rd.id, rd.user_id, rd.current_lat, rd.current_lng, rd.last_seen_at
      FROM riders rd
      WHERE rd.is_verified = 1 AND rd.is_active = 1 AND rd.is_online = 1
+       AND NOT EXISTS (SELECT 1 FROM rider_cod_paused WHERE id=rd.id AND ?='cod')
        AND NOT EXISTS (
          SELECT 1 FROM orders o2
          WHERE o2.rider_id = rd.id AND o2.status IN ('picked_up','on_the_way')
@@ -833,7 +839,7 @@ app.post("/orders/:id/auto-dispatch", async (c) => {
          SELECT 1 FROM parent_orders p2
          WHERE p2.rider_id = rd.id AND p2.status IN ('picked_up','on_the_way')
        )`,
-  ).all<RiderCandidate>();
+  ).bind(order.tender_type ?? order.payment_method).all<RiderCandidate>();
   const list = candidates.results ?? [];
   if (list.length === 0) return c.json({ error: "no_rider_available" }, 409);
 

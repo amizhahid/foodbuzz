@@ -1,4 +1,5 @@
 import wallet from '../src/routes/wallet';
+import { remindRiders } from "../src/routes/riderSettlement";
 import notices from '../src/routes/notices';
 import { eligibleCoupons, validatePromoEligibility } from '../src/routes/cart';
 import { computePromo } from '../src/lib/pricing';
@@ -51,7 +52,10 @@ class SqliteStatement {
   private params(): unknown[] {
     return this.binds.map(normalizeBind);
   }
-  runSync(): { success: true; meta: { changes: number; last_row_id: number } } {
+  runSync(): { success: true; results?: unknown[]; meta: { changes: number; last_row_id: number } } {
+    if (/^\s*SELECT\b/i.test(this.sql)) {
+      return { success:true, results:this.db.prepare(this.sql).all(...this.params()), meta:{changes:0,last_row_id:0} };
+    }
     const res = this.db.prepare(this.sql).run(...this.params());
     return { success: true, meta: { changes: Number(res.changes ?? 0), last_row_id: Number(res.lastInsertRowid ?? 0) } };
   }
@@ -129,7 +133,7 @@ describe("admin dashboard", () => {
     expect((await admin.request("/wallet/cust-1/adjustments",{headers,method:"POST",body:"{}"},env)).status).toBe(404);
   });
   it("growth analytics: revenue quality, business/rider boards, funnel and liabilities", async () => {
-    const {raw,db}=openSqlite(43);seed(raw);
+    const {raw,db}=openSqlite(44);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");
     const DAY=86400000, today=Math.floor((Date.now()+21600000)/DAY)*DAY-21600000, yesterday=today-DAY;
     expect((await admin.request("/growth?days=1",{headers:await authHeaders()},env)).status).toBe(403);
@@ -297,7 +301,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(10);
+    expect(applied.size).toBe(11);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -565,7 +569,7 @@ describe("authenticated favourites and cart", () => {
 
 describe("restaurant response routing", () => {
   it("snapshots each kitchen, gates recovery and deduplicates all stages and interventions", async () => {
-    const {raw,db} = openSqlite();
+    const {raw,db} = openSqlite(44);
     catalog(raw);
     const env = envFor(db);
     const staff = await authHeaders("admin-1","admin");
@@ -621,7 +625,7 @@ describe("partner and rider reports", () => {
     Math.floor((Date.now() + 21600000) / DAY) * DAY - 21600000 - daysAgo * DAY;
 
   function setupReports() {
-    const { raw, db } = openSqlite(43);
+    const { raw, db } = openSqlite(44);
     seed(raw);
     // Partner owns r1 at 10% commission; a rider user 'driver' exists.
     raw.prepare("INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('owner-1','o@example.test','O','restaurant',1,1,1)").run();
@@ -680,6 +684,64 @@ describe("partner and rider reports", () => {
     expect((await partnerApp.request("/reports?days=1", { headers: await authHeaders() }, env)).status).toBe(404);
   });
 
+  it("nets new delivery fees, pauses COD only and reconciles verified transfers and payouts once", async () => {
+    const {raw,env}=setupReports();
+    env.BKASH_BUSINESS_NUMBER="01700000000";
+    const driver=await authHeaders("driver","rider"), manager=await authHeaders("admin-1","admin");
+    const request=(path:string, body?:unknown, headers=manager)=>admin.request("/rider-settlement"+path,
+      {headers,method:body?"POST":"GET",body:JSON.stringify(body)},env);
+    const transfer=(trxId:string, amountPoisha=74000)=>riderApp.request("/settlement/transfers",{
+      method:"POST",headers:driver,body:JSON.stringify({trxId,amountPoisha,method:"bkash",sender:"01800000000",destination:"01700000000"})
+    },env);
+    const statement=async()=>await (await riderApp.request("/settlement",{headers:driver},env)).json() as any;
+    raw.exec(`INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,tender_type,payment_status,total_poisha,delivery_fee_poisha,rider_id,placed_at,updated_at)
+      VALUES ('one','C1','cust-1','r1','platform','picked_up','cod','cod','paid',80000,6000,'rd',1,2),
+             ('two','C2','cust-1','r1','platform','accepted','cod','cod','cod_due',50000,4000,NULL,1,2),
+             ('three','C3','cust-1','r1','platform','accepted','cod','wallet','paid',50000,4000,NULL,1,2);
+      UPDATE orders SET status='delivered' WHERE id='one'`);
+    expect(await statement()).toMatchObject({collectedPoisha:80000,balancePoisha:74000,earnedPoisha:6000});
+    const evening = Date.UTC(2026,11,22,14);
+    await remindRiders(env,evening);
+    await remindRiders(env,evening+300000);
+    expect(raw.prepare("SELECT count(*) AS n FROM user_notices WHERE user_id='driver' AND kind='rider_settlement'").get()).toMatchObject({n:1});
+    expect((await request("/limit",{version:0,limitPoisha:74000},driver)).status).toBe(403);
+    expect((await request("/limit",{version:0,limitPoisha:74000})).status).toBe(200);
+    expect((await request("/limit",{version:0,limitPoisha:0})).status).toBe(409);
+    raw.exec("UPDATE orders SET rider_id='rd' WHERE id IN ('two','three')");
+    expect(raw.prepare("SELECT rider_id FROM orders WHERE id='two'").get()).toMatchObject({rider_id:null});
+    expect(raw.prepare("SELECT rider_id FROM orders WHERE id='three'").get()).toMatchObject({rider_id:"rd"});
+    expect((await transfer("TX123456",74001)).status).toBe(409);
+    const rejected=await (await transfer("BAD123456")).json() as any;
+    expect((await request("/transfers/"+rejected.id,{status:"rejected",reason:"Missing payment"})).status).toBe(200);
+    expect((await request("/transfers/"+rejected.id,{status:"approved",verifiedReference:"BAD123456"})).status).toBe(409);
+    expect((await statement()).balancePoisha).toBe(74000);
+    const first=await transfer("TX123456");
+    expect(first.status).toBe(201);
+    const {id}=await first.json() as any;
+    expect((await transfer("tx123456")).status).toBe(200);
+    expect((await transfer("TX123457",100)).status).toBe(409);
+    expect((await statement()).balancePoisha).toBe(74000);
+    const review=(verifiedReference:string)=>request("/transfers/"+id,{status:"approved",verifiedReference});
+    expect((await review("BADREF")).status).toBe(409);
+    expect((await review("TX123456")).status).toBe(200);
+    expect((await review("TX123456")).status).toBe(200);
+    expect(await statement()).toMatchObject({balancePoisha:0,depositedPoisha:74000});
+    expect(()=>raw.exec(`INSERT INTO payment_claims(id,order_id,method,trx_id,sender_number,amount_poisha,status,created_at)
+        VALUES('dup','two','bkash','tx123456','01800000000',74000,'pending',1)`)).toThrow(/UNIQUE/);
+    raw.exec("UPDATE orders SET rider_id='rd' WHERE id='two'; UPDATE orders SET status='delivered' WHERE id='three'");
+    expect(raw.prepare("SELECT rider_id FROM orders WHERE id='two'").get()).toMatchObject({rider_id:"rd"});
+    expect((await statement()).balancePoisha).toBe(-4000);
+    const pay=(amountPoisha:number)=>request("/riders/rd/payout",{amountPoisha,receipt:"OUT-1"});
+    expect((await pay(4001)).status).toBe(409);
+    expect((await pay(4000)).status).toBe(200);
+    expect((await pay(4000)).status).toBe(200);
+    expect(await statement()).toMatchObject({balancePoisha:0,paidPoisha:4000});
+    raw.exec(`INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,tender_type,payment_status,status,total_poisha,delivery_fee_poisha,rider_id,placed_at,created_at,updated_at)
+      VALUES('bundle','B1','cust-1','town','cod','cod','paid','on_the_way',150000,7000,'rd',1,1,1);
+      UPDATE orders SET parent_order_id='bundle',status='delivered' WHERE id='two';
+      UPDATE parent_orders SET status='delivered' WHERE id='bundle'`);
+    expect(await statement()).toMatchObject({balancePoisha:143000,earnedPoisha:17000});
+  });
   it("rider COD deposits, online minutes and customer cancel reasons", async () => {
     const { raw, env } = setupReports();
     const today = dhakaStart(1);

@@ -210,6 +210,7 @@ export async function expireStaleOffer(db: D1Database, orderId: string, now = Da
 
 async function rankCandidates(
   db: D1Database,
+  target: DeliveryTarget,
   restaurantLat: number | null,
   restaurantLng: number | null,
   cfg: AssignmentConfig,
@@ -223,12 +224,14 @@ async function rankCandidates(
          + (SELECT COUNT(*) FROM parent_orders p2 WHERE p2.rider_id = rd.id AND p2.status IN ('accepted','preparing','ready','picked_up','on_the_way')) AS workload
        FROM riders rd JOIN users u ON u.id = rd.user_id
        WHERE rd.is_verified = 1 AND rd.is_active = 1 AND rd.is_online = 1 AND u.is_active = 1
+         AND NOT EXISTS (SELECT 1 FROM rider_cod_paused WHERE id=rd.id AND
+           (SELECT COALESCE(tender_type,payment_method) FROM ${target.kind==="parent"?"parent_orders":"orders"} WHERE id=?)='cod')
          AND rd.current_lat IS NOT NULL AND rd.current_lng IS NOT NULL
          AND rd.last_seen_at IS NOT NULL AND rd.last_seen_at >= ?
          AND NOT EXISTS (SELECT 1 FROM orders o3 WHERE o3.rider_id = rd.id AND o3.status IN ('picked_up','on_the_way'))
          AND NOT EXISTS (SELECT 1 FROM parent_orders p3 WHERE p3.rider_id = rd.id AND p3.status IN ('picked_up','on_the_way'))`,
     )
-    .bind(now - GPS_FRESH_MS)
+    .bind(target.id, now - GPS_FRESH_MS)
     .all<{ id: string; user_id: string; display_name: string | null; current_lat: number; current_lng: number; last_seen_at: number | null; workload: number }>();
   const out: Candidate[] = [];
   for (const r of rows.results ?? []) {
@@ -316,6 +319,7 @@ export async function createNextOffer(
   const excluded = new Set((excludedRows.results ?? []).map((r) => r.rider_id));
   const candidates = await rankCandidates(
     db,
+    target,
     target.firstLat,
     target.firstLng,
     cfg,
