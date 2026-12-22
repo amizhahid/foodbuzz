@@ -86,6 +86,29 @@ app.get("/me", async (c) => {
   return c.json({ rider: serializeRider(rider) });
 });
 
+app.post("/vehicle", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider || !rider.is_active) return c.json({ error: "rider_unavailable" }, 403);
+  const body = await c.req.json().catch(() => null);
+  const type = typeof body?.vehicleType === "string" ? body.vehicleType.trim() : "";
+  const number = typeof body?.vehicleNumber === "string" ? body.vehicleNumber.trim() : "";
+  if (!type || type.length > 40 || number.length > 20 || /[\x00-\x1f]/.test(type + number))
+    return c.json({ error: "invalid_vehicle" }, 400);
+  if (rider.vehicle_type === type && (rider.vehicle_number ?? "") === number)
+    return c.json({ rider: serializeRider(rider) });
+  // A live assignment or pending offer must never lose its verified driver.
+  const result = await c.env.DB.prepare(`UPDATE riders SET vehicle_type=?,vehicle_number=?,is_verified=0,updated_at=?
+    WHERE id=? AND user_id=? AND is_active=1 AND is_online=0 AND vehicle_type IS ? AND vehicle_number IS ?
+    AND NOT EXISTS(SELECT 1 FROM orders WHERE rider_id=riders.id AND status NOT IN ('delivered','cancelled','rejected'))
+    AND NOT EXISTS(SELECT 1 FROM parent_orders WHERE rider_id=riders.id AND status NOT IN ('delivered','cancelled','rejected'))
+    AND NOT EXISTS(SELECT 1 FROM rider_assignment_offers WHERE rider_id=riders.id AND status='offered' AND expires_at>?)`)
+    .bind(type,number || null,Date.now(),rider.id,user.id,rider.vehicle_type,rider.vehicle_number,Date.now()).run();
+  if (!result.meta.changes) return c.json({ error: "vehicle_change_blocked" },409);
+  return c.json({ rider: serializeRider({ ...rider, vehicle_type:type, vehicle_number:number || null, is_verified:0, is_online:0 }) });
+});
+
 app.post("/status", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
@@ -96,8 +119,9 @@ app.post("/status", async (c) => {
   if (typeof b.online !== "boolean") return c.json({ error: "online_boolean_required" }, 400);
   const hasCoords = b.lat !== undefined && b.lng !== undefined;
   if (hasCoords && !isValidLatLng(b.lat, b.lng)) return c.json({ error: "invalid_coordinates" }, 400);
-  await c.env.DB.prepare(
-    "UPDATE riders SET is_online = ?, current_lat = COALESCE(?, current_lat), current_lng = COALESCE(?, current_lng), last_seen_at = ?, updated_at = ? WHERE id = ?",
+  const changed = await c.env.DB.prepare(
+    `UPDATE riders SET is_online = ?, current_lat = COALESCE(?, current_lat), current_lng = COALESCE(?, current_lng), last_seen_at = ?, updated_at = ? WHERE id = ?
+      ${b.online ? "AND is_active=1 AND is_verified=1" : ""}`,
   )
     .bind(
       b.online ? 1 : 0,
@@ -106,6 +130,7 @@ app.post("/status", async (c) => {
       Date.now(), Date.now(), rider.id,
     )
     .run();
+  if (!changed.meta.changes) return c.json({ error: "rider_not_verified" },403);
   if (b.online) {
     // Just became eligible: immediately match dispatch-pending orders
     // that were placed while this rider was offline/stale.

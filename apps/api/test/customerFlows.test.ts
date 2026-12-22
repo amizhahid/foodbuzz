@@ -638,6 +638,23 @@ describe("partner and rider reports", () => {
     return { raw, env };
   }
 
+  it("allows only idle offline riders to change vehicles and requires fresh verification", async () => {
+    const {raw,env}=setupReports();
+    const driver=await authHeaders("driver","rider");
+    const change=(headers=driver)=>riderApp.request("/vehicle",{method:"POST",headers,
+      body:JSON.stringify({vehicleType:"Motorbike",vehicleNumber:"DHAKA-123",isVerified:true,riderId:"other"})},env);
+    expect((await change(await authHeaders())).status).toBe(403);
+    expect((await change()).status).toBe(409);
+    raw.exec(`UPDATE riders SET is_online=0 WHERE id='rd';
+      INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,payment_status,total_poisha,rider_id,placed_at,updated_at)
+      VALUES('trip','TRIP','cust-1','r1','platform','accepted','cod','cod_due',80000,'rd',1,1)`);
+    expect((await change()).status).toBe(409);
+    raw.exec("UPDATE orders SET status='cancelled' WHERE id='trip'");
+    expect(await (await change()).json()).toMatchObject({rider:{id:"rd",isVerified:false,vehicleNumber:"DHAKA-123"}});
+    expect((await riderApp.request("/status",{method:"POST",headers:driver,body:'{"online":true}'},env)).status).toBe(403);
+    raw.exec("UPDATE riders SET is_verified=1 WHERE id='rd'");
+    expect(await (await change()).json()).toMatchObject({rider:{isVerified:true}});
+  });
   it("partner wallet snapshots commissions, separates self-collected COD, reserves withdrawals and gates orders", async () => {
     const {raw,env}=setupReports();
     env.BKASH_BUSINESS_NUMBER="01700000000";

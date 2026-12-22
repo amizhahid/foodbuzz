@@ -475,18 +475,20 @@ export async function acceptOffer(
         .prepare(
           `UPDATE parent_orders SET rider_id = ?, updated_at = ?
            WHERE id = ? AND rider_id IS NULL AND status IN ('placed','accepted','preparing','ready')
+             AND EXISTS (SELECT 1 FROM riders WHERE id=? AND is_verified=1 AND is_active=1 AND is_online=1)
              AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = ? AND o2.status IN ('picked_up','on_the_way'))
              AND NOT EXISTS (SELECT 1 FROM parent_orders p2 WHERE p2.rider_id = ? AND p2.status IN ('picked_up','on_the_way'))`,
         )
-        .bind(riderId, now, targetId, riderId, riderId)
+        .bind(riderId, now, targetId, riderId, riderId, riderId)
         .run()
     : await db
         .prepare(
           `UPDATE orders SET rider_id = ?, updated_at = ?
            WHERE id = ? AND rider_id IS NULL AND status IN ('placed','accepted','preparing','ready')
+             AND EXISTS (SELECT 1 FROM riders WHERE id=? AND is_verified=1 AND is_active=1 AND is_online=1)
              AND NOT EXISTS (SELECT 1 FROM orders o2 WHERE o2.rider_id = ? AND o2.status IN ('picked_up','on_the_way'))`,
         )
-        .bind(riderId, now, targetId, riderId)
+        .bind(riderId, now, targetId, riderId, riderId)
         .run();
   if ((orderRes.meta?.changes ?? 0) === 0) {
     // Lost a race: compensate the offer back to expired, then classify.
