@@ -36,6 +36,9 @@ function EditCoupon({
 }) {
   const percent = coupon.type === "percent";
   const flat = coupon.type === "flat";
+  // Free-delivery coupons carry no discount amount (the API pins value to 0),
+  // so their value field is hidden and never validated or sent.
+  const freeDelivery = coupon.type === "free_delivery";
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -48,7 +51,7 @@ function EditCoupon({
       return;
     }
     if (code !== coupon.code) body.code = code;
-    if (!flat) {
+    if (!freeDelivery) {
       const raw = Number(fields.get("value"));
       if (!Number.isFinite(raw) || (percent ? raw < 1 || raw > 90 : raw <= 0)) {
         setIssue(percent ? "Discount must be between 1 and 90 percent." : "Enter a discount amount in taka.");
@@ -110,18 +113,19 @@ function EditCoupon({
           Code
           <input name="code" defaultValue={coupon.code} maxLength={20} minLength={3} required />
         </label>
-        <label>
-          {percent ? "Discount (%)" : flat ? "Discount amount (৳)" : "Discount"}
-          <input
-            name="value"
-            type="number"
-            disabled={flat}
-            min={percent ? 1 : 0.01}
-            max={percent ? 90 : undefined}
-            step={percent ? 1 : 0.01}
-            defaultValue={percent ? coupon.value : coupon.value / 100}
-          />
-        </label>
+        {!freeDelivery && (
+          <label>
+            {percent ? "Discount (%)" : "Discount amount (৳)"}
+            <input
+              name="value"
+              type="number"
+              min={percent ? 1 : 0.01}
+              max={percent ? 90 : undefined}
+              step={percent ? 1 : 0.01}
+              defaultValue={percent ? coupon.value : coupon.value / 100}
+            />
+          </label>
+        )}
         {percent && (
           <label>
             Maximum discount (৳, optional)
