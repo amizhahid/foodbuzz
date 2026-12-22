@@ -1,4 +1,5 @@
 import { useState } from "react";
+import PartnerWallet from "../PartnerWallet";
 import { Bike, Download, ShoppingBag, Store, Wallet } from "lucide-react";
 import { api, formatTaka, formatTime } from "../api";
 import { Metric, exportCSV, useResource } from "../shared";
@@ -248,6 +249,7 @@ export default function Growth() {
         )}
       </section>
 
+      <PartnerWallet admin onChange={() => revise(n=>n+1)} />
       {data.codAccounts && <CashLedger accounts={data.codAccounts} revision={revision} refresh={() => revise(n => n + 1)} />}
       <div className="analytics">
         <section className="card">

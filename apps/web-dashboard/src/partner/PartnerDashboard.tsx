@@ -1,4 +1,5 @@
 import { Metric, useResource } from "../shared";
+import PartnerWallet from "../PartnerWallet";
 import { Wallet, ShoppingBag, Store, Star } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, formatTaka, formatTime, friendlyError } from "../api";
@@ -408,6 +409,7 @@ export default function PartnerDashboard({
         </select>
       )}
       {report.error && <p className="error">{report.error}</p>}
+      {page === "earnings" && <PartnerWallet />}
       {data && (
         <div className="metrics">
           <Metric
