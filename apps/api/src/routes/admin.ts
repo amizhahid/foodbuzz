@@ -131,6 +131,265 @@ app.get("/dashboard", async (c) => {
   return c.json({start,now,days,series:series.results,totals:totals.results,queue,top:top.results});
 });
 
+// Growth analytics for admin: revenue quality, funnel, customers, business
+// and rider leaderboards, promo/membership ROI, demand timing/zones and
+// outstanding liabilities. Bangladesh calendar periods like /dashboard;
+// previous period included for deltas. All aggregates are bounded by the
+// selected period (max 90 days) to stay within D1 free-tier budgets.
+app.get("/growth", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const days = Number(c.req.query("days") ?? 30);
+  if (![1, 7, 30, 90].includes(days)) return c.json({ error: "invalid_days" }, 400);
+  const DAY = 86400000, now = Date.now();
+  const start = Math.floor((now + 21600000) / DAY) * DAY - 21600000 - (days - 1) * DAY;
+  const prevStart = start - days * DAY;
+  const db = c.env.DB;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const checkoutCte = `WITH checkouts AS (
+    SELECT placed_at,status,user_id,total_poisha,payment_status,payment_method,tender_type,promo_id,parent_order_id FROM orders WHERE parent_order_id IS NULL
+    UNION ALL SELECT placed_at,status,user_id,total_poisha,payment_status,payment_method,tender_type,promo_id,id FROM parent_orders
+  )`;
+  type BizAgg = { sales: number; orders: number; subtotal: number; discounts: number; fees: number; earnings: number; commission: number };
+  const bizAggSql = `SELECT IFNULL(SUM(o.total_poisha),0) AS sales, COUNT(*) AS orders,
+      IFNULL(SUM(o.subtotal_poisha),0) AS subtotal, IFNULL(SUM(o.discount_poisha),0) AS discounts,
+      IFNULL(SUM(o.delivery_fee_poisha),0) AS fees,
+      IFNULL(SUM(ROUND(o.subtotal_poisha * (100 - IFNULL(r.commission_percent,0)) / 100.0)),0) AS earnings,
+      IFNULL(SUM(ROUND(o.subtotal_poisha * IFNULL(r.commission_percent,0) / 100.0)),0) AS commission
+    FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+    WHERE o.status = 'delivered' AND o.placed_at >= ? AND o.placed_at < ?`;
+  const [
+    bizAgg, bizPrevAgg, checkoutAgg, funnelAgg, cartsRow, newCustRow, repeatRow,
+    bizRows, bizPrevRows, riderLegacyRows, riderParentRows, offerRows,
+    promoRows, promoRevenueRows, memberRow, memberOrderRow, grocerySplit,
+    hourRows, zoneRows, liabilityRow, refundDueRow, claimsAgingRows, topCustRows, prepByBiz,
+  ] = await Promise.all([
+    db.prepare(bizAggSql).bind(start, now + 1).first<BizAgg>(),
+    db.prepare(bizAggSql).bind(prevStart, start).first<BizAgg>(),
+    db.prepare(`${checkoutCte} SELECT COUNT(*) AS placed,
+        IFNULL(SUM(CASE WHEN status='delivered' THEN 1 ELSE 0 END),0) AS delivered,
+        IFNULL(SUM(CASE WHEN payment_status='paid' THEN total_poisha ELSE 0 END),0) AS paidRevenue
+      FROM checkouts WHERE placed_at >= ?1 AND placed_at < ?2`).bind(start, now + 1).first<{ placed: number; delivered: number; paidRevenue: number }>(),
+    db.prepare(`${checkoutCte} SELECT status, COUNT(*) AS n FROM checkouts WHERE placed_at >= ?1 AND placed_at < ?2 GROUP BY status`).bind(start, now + 1).all<{ status: string; n: number }>(),
+    db.prepare("SELECT COUNT(*) AS n FROM carts WHERE created_at >= ? AND created_at < ?").bind(start, now + 1).first<{ n: number }>().catch(() => ({ n: 0 })),
+    db.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer' AND deleted_at IS NULL AND created_at >= ? AND created_at < ?").bind(start, now + 1).first<{ n: number }>(),
+    db.prepare(`${checkoutCte} SELECT COUNT(*) AS n FROM (SELECT user_id FROM checkouts WHERE status='delivered' AND placed_at >= ?1 AND placed_at < ?2 GROUP BY user_id HAVING COUNT(*) >= 2)`).bind(start, now + 1).first<{ n: number }>(),
+    // Restaurant sales leaderboard (delivered, with commission/earnings).
+    db.prepare(`SELECT r.id AS id, r.name AS name, IFNULL(r.business_type,'restaurant') AS kind,
+        IFNULL(SUM(o.total_poisha),0) AS sales, COUNT(*) AS orders,
+        IFNULL(SUM(o.subtotal_poisha),0) AS subtotal,
+        IFNULL(SUM(ROUND(o.subtotal_poisha * IFNULL(r.commission_percent,0) / 100.0)),0) AS commission,
+        IFNULL(SUM(ROUND(o.subtotal_poisha * (100 - IFNULL(r.commission_percent,0)) / 100.0)),0) AS earnings,
+        r.commission_percent AS commissionPercent, r.rating_avg AS ratingAvg, r.rating_count AS ratingCount
+      FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+      WHERE o.status='delivered' AND o.placed_at >= ? AND o.placed_at < ?
+      GROUP BY r.id ORDER BY sales DESC LIMIT 10`).bind(start, now + 1).all<Record<string, unknown>>(),
+    db.prepare(`SELECT o.restaurant_id AS id, COUNT(*) AS orders, IFNULL(SUM(o.total_poisha),0) AS sales
+      FROM orders o WHERE o.status='delivered' AND o.placed_at >= ? AND o.placed_at < ? GROUP BY o.restaurant_id`).bind(prevStart, start).all<{ id: string; orders: number; sales: number }>(),
+    // Rider leaderboard: legacy deliveries + multi-store parents (once).
+    db.prepare(`SELECT rider_id AS id, COUNT(*) AS deliveries, IFNULL(SUM(delivery_fee_poisha),0) AS fees,
+        IFNULL(SUM(CASE WHEN COALESCE(tender_type,payment_method)='cod' THEN total_poisha ELSE 0 END),0) AS cod,
+        IFNULL(SUM(CASE WHEN COALESCE(tender_type,payment_method)='cod' THEN 1 ELSE 0 END),0) AS codOrders
+      FROM orders WHERE rider_id IS NOT NULL AND status='delivered' AND parent_order_id IS NULL AND placed_at >= ? AND placed_at < ? GROUP BY rider_id`).bind(start, now + 1).all<Record<string, unknown>>(),
+    db.prepare(`SELECT rider_id AS id, COUNT(*) AS deliveries, IFNULL(SUM(delivery_fee_poisha),0) AS fees,
+        IFNULL(SUM(CASE WHEN COALESCE(tender_type,payment_method)='cod' THEN total_poisha ELSE 0 END),0) AS cod,
+        IFNULL(SUM(CASE WHEN COALESCE(tender_type,payment_method)='cod' THEN 1 ELSE 0 END),0) AS codOrders
+      FROM parent_orders WHERE rider_id IS NOT NULL AND status='delivered' AND placed_at >= ? AND placed_at < ? GROUP BY rider_id`).bind(start, now + 1).all<Record<string, unknown>>(),
+    db.prepare(`SELECT rider_id AS id, status, COUNT(*) AS n FROM rider_assignment_offers WHERE offered_at >= ? AND offered_at < ? GROUP BY rider_id, status`).bind(start, now + 1).all<{ id: string; status: string; n: number }>().catch(() => ({ results: [] as { id: string; status: string; n: number }[] })),
+    db.prepare(`SELECT p.id AS id, p.code AS code, p.type AS type, COUNT(*) AS redemptions,
+        IFNULL(SUM(pr.discount_poisha),0) AS discountGiven
+      FROM promo_redemptions pr JOIN promos p ON p.id = pr.promo_id
+      WHERE pr.created_at >= ? AND pr.created_at < ? GROUP BY p.id ORDER BY discountGiven DESC LIMIT 10`).bind(start, now + 1).all<Record<string, unknown>>(),
+    db.prepare(`SELECT promo_id AS id, COUNT(*) AS orders, IFNULL(SUM(total_poisha),0) AS revenue
+      FROM orders WHERE status='delivered' AND promo_id IS NOT NULL AND placed_at >= ? AND placed_at < ? GROUP BY promo_id`).bind(start, now + 1).all<{ id: string; orders: number; revenue: number }>(),
+    db.prepare(`SELECT
+        (SELECT COUNT(*) FROM user_subscriptions WHERE status='active' AND ends_at > ?) AS activeNow,
+        (SELECT COUNT(*) FROM user_subscriptions WHERE starts_at >= ? AND starts_at < ?) AS newInPeriod,
+        (SELECT IFNULL(SUM(discount_poisha),0) FROM membership_benefit_usage WHERE status='applied' AND created_at >= ? AND created_at < ?) AS benefitCost`).bind(now, start, now + 1, start, now + 1).first<{ activeNow: number; newInPeriod: number; benefitCost: number }>().catch(() => ({ activeNow: 0, newInPeriod: 0, benefitCost: 0 })),
+    // Delivered checkouts that used a membership benefit in-period (member AOV proxy).
+    db.prepare(`${checkoutCte} SELECT COUNT(*) AS orders, IFNULL(SUM(total_poisha),0) AS sales FROM checkouts
+      WHERE status='delivered' AND placed_at >= ?1 AND placed_at < ?2
+        AND EXISTS (SELECT 1 FROM membership_benefit_usage u WHERE u.parent_order_id = checkouts.parent_order_id AND u.created_at >= ?1 AND u.created_at < ?2)`).bind(start, now + 1).first<{ orders: number; sales: number }>().catch(() => ({ orders: 0, sales: 0 })),
+    db.prepare(`SELECT IFNULL(business_type,'restaurant') AS kind, COUNT(*) AS orders, IFNULL(SUM(total_poisha),0) AS sales
+      FROM orders WHERE status='delivered' AND placed_at >= ? AND placed_at < ? GROUP BY kind`).bind(start, now + 1).all<{ kind: string; orders: number; sales: number }>(),
+    db.prepare(`${checkoutCte} SELECT CAST(strftime('%H', (placed_at + 21600000) / 1000, 'unixepoch') AS INTEGER) AS hour, COUNT(*) AS n
+      FROM checkouts WHERE placed_at >= ?1 AND placed_at < ?2 GROUP BY hour ORDER BY hour`).bind(start, now + 1).all<{ hour: number; n: number }>(),
+    db.prepare(`SELECT COALESCE(z.name,'Unzoned') AS name, COUNT(*) AS orders, IFNULL(SUM(o.total_poisha),0) AS sales
+      FROM orders o LEFT JOIN restaurants r ON r.id = o.restaurant_id LEFT JOIN delivery_zones z ON z.id = r.zone_id
+      WHERE o.status='delivered' AND o.placed_at >= ? AND o.placed_at < ? GROUP BY COALESCE(z.name,'Unzoned') ORDER BY sales DESC LIMIT 10`).bind(start, now + 1).all<{ name: string; orders: number; sales: number }>(),
+    db.prepare(`SELECT
+        (SELECT IFNULL(SUM(${WALLET_EFFECT_SQL}),0) FROM wallet_ledger) AS walletOutstanding,
+        (SELECT IFNULL(SUM(points),0) FROM loyalty_ledger) AS pointsOutstanding,
+        (SELECT IFNULL(SUM(discount_poisha),0) FROM promo_redemptions WHERE created_at >= ? AND created_at < ?) AS promoCost`).bind(start, now + 1).first<{ walletOutstanding: number; pointsOutstanding: number; promoCost: number }>(),
+    db.prepare(`SELECT
+        (SELECT COUNT(*) FROM orders WHERE payment_status='refund_due') + (SELECT COUNT(*) FROM parent_orders WHERE payment_status='refund_due') AS count,
+        (SELECT IFNULL(SUM(total_poisha),0) FROM orders WHERE payment_status='refund_due') + (SELECT IFNULL(SUM(total_poisha),0) FROM parent_orders WHERE payment_status='refund_due') AS amount`).first<{ count: number; amount: number }>(),
+    db.prepare(`SELECT CASE WHEN created_at >= ? - 3600000 THEN 'lt1h' WHEN created_at >= ? - 21600000 THEN 'h1_6' WHEN created_at >= ? - 86400000 THEN 'h6_24' ELSE 'over24' END AS bucket, COUNT(*) AS n
+      FROM payment_claims WHERE status='pending' GROUP BY bucket`).bind(now, now, now).all<{ bucket: string; n: number }>(),
+    db.prepare(`${checkoutCte} SELECT c.user_id AS id, u.email AS email, u.display_name AS name, COUNT(*) AS orders, IFNULL(SUM(c.total_poisha),0) AS sales
+      FROM checkouts c JOIN users u ON u.id = c.user_id
+      WHERE c.status='delivered' AND c.placed_at >= ?1 AND c.placed_at < ?2 AND u.deleted_at IS NULL
+      GROUP BY c.user_id ORDER BY sales DESC LIMIT 10`).bind(start, now + 1).all<Record<string, unknown>>(),
+    // Avg prep minutes per business (placed -> ready events).
+    db.prepare(`SELECT restaurant_id AS id, AVG(ready_at - placed_at) / 60000.0 AS minutes FROM (
+        SELECT o.id, o.restaurant_id,
+          MIN(CASE WHEN e.status='placed' THEN e.created_at END) AS placed_at,
+          MIN(CASE WHEN e.status='ready' THEN e.created_at END) AS ready_at
+        FROM orders o JOIN order_events e ON e.order_id = o.id
+        WHERE o.placed_at >= ? AND o.placed_at < ? AND e.status IN ('placed','ready')
+        GROUP BY o.id
+      ) WHERE placed_at IS NOT NULL AND ready_at IS NOT NULL AND ready_at >= placed_at GROUP BY restaurant_id`).bind(start, now + 1).all<{ id: string; minutes: number }>().catch(() => ({ results: [] as { id: string; minutes: number }[] })),
+  ]);
+
+  const biz = (bizAgg ?? {}) as BizAgg;
+  const bizPrev = (bizPrevAgg ?? {}) as BizAgg;
+  const byStatus: Record<string, number> = {};
+  for (const r of funnelAgg.results ?? []) byStatus[r.status] = r.n;
+  const placed = num(checkoutAgg?.placed);
+  const delivered = num((funnelAgg.results ?? []).find((r) => r.status === "delivered")?.n ?? checkoutAgg?.delivered);
+
+  // Businesses with previous-period sales for mover deltas + prep times.
+  const prevByBiz = new Map((bizPrevRows.results ?? []).map((r) => [r.id, r]));
+  const prepByBizId = new Map((prepByBiz.results ?? []).map((r) => [r.id, r.minutes]));
+  const businesses = (bizRows.results ?? []).map((r) => {
+    const prev = prevByBiz.get(String(r.id));
+    return {
+      id: r.id, name: r.name, kind: r.kind,
+      salesPoisha: num(r.sales), orders: num(r.orders), subtotalPoisha: num(r.subtotal),
+      commissionPoisha: num(r.commission), earningsPoisha: num(r.earnings),
+      commissionPercent: num(r.commissionPercent),
+      ratingAvg: num(r.ratingAvg), ratingCount: num(r.ratingCount),
+      previousSalesPoisha: prev ? num(prev.sales) : 0,
+      avgPrepMinutes: prepByBizId.has(String(r.id)) ? Math.round(num(prepByBizId.get(String(r.id))) * 10) / 10 : null,
+    };
+  });
+  const zeroOrderBusinesses = num((await db.prepare(
+    `SELECT COUNT(*) AS n FROM restaurants r WHERE r.is_active=1 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.restaurant_id=r.id AND o.placed_at >= ? AND o.placed_at < ?)`,
+  ).bind(start, now + 1).first<{ n: number }>())?.n);
+
+  // Riders: merge legacy + parent deliveries, then attach offer stats.
+  const riderMap = new Map<string, { id: string; deliveries: number; feesPoisha: number; codPoisha: number; codOrders: number }>();
+  const addRider = (rows: { results?: Record<string, unknown>[] }, withOffers: boolean) => {
+    for (const row of rows.results ?? []) {
+      const id = String(row.id);
+      const e = riderMap.get(id) ?? { id, deliveries: 0, feesPoisha: 0, codPoisha: 0, codOrders: 0 };
+      e.deliveries += num(row.deliveries); e.feesPoisha += num(row.fees);
+      e.codPoisha += num(row.cod); e.codOrders += num(row.codOrders);
+      riderMap.set(id, e);
+    }
+    void withOffers;
+  };
+  addRider(riderLegacyRows, false);
+  addRider(riderParentRows, false);
+  const offerMap = new Map<string, { accepted: number; declined: number }>();
+  for (const r of offerRows.results ?? []) {
+    const e = offerMap.get(r.id) ?? { accepted: 0, declined: 0 };
+    if (r.status === "accepted") e.accepted += r.n;
+    if (r.status === "declined") e.declined += r.n;
+    offerMap.set(r.id, e);
+  }
+  const riderIds = [...riderMap.keys()];
+  const riderNameRows = riderIds.length
+    ? await db.prepare(`SELECT rd.id AS id, u.display_name AS name FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id IN (${riderIds.map(() => "?").join(",")})`).bind(...riderIds).all<{ id: string; name: string }>()
+    : { results: [] as { id: string; name: string }[] };
+  const riderName = new Map((riderNameRows.results ?? []).map((r) => [r.id, r.name]));
+  const riders = [...riderMap.values()]
+    .map((e) => {
+      const offers = offerMap.get(e.id) ?? { accepted: 0, declined: 0 };
+      const decided = offers.accepted + offers.declined;
+      return {
+        ...e, name: riderName.get(e.id) ?? null,
+        offersAccepted: offers.accepted, offersDeclined: offers.declined,
+        acceptanceRate: decided ? Math.round((offers.accepted / decided) * 1000) / 10 : null,
+      };
+    })
+    .sort((a, b) => b.feesPoisha - a.feesPoisha)
+    .slice(0, 10);
+  const inactiveRiders = num((await db.prepare(
+    `SELECT COUNT(*) AS n FROM riders rd JOIN users u ON u.id = rd.user_id
+     WHERE rd.is_verified=1 AND rd.is_active=1 AND u.is_active=1 AND u.deleted_at IS NULL
+       AND (rd.last_seen_at IS NULL OR rd.last_seen_at < ?)`,
+  ).bind(now - 7 * DAY).first<{ n: number }>())?.n);
+
+  // Promo ROI: redemptions/discounts joined with attributed delivered revenue.
+  const promoRevenue = new Map((promoRevenueRows.results ?? []).map((r) => [r.id, r]));
+  const promos = (promoRows.results ?? []).map((r) => {
+    const rev = promoRevenue.get(String(r.id));
+    return {
+      id: r.id, code: r.code, type: r.type,
+      redemptions: num(r.redemptions), discountGivenPoisha: num(r.discountGiven),
+      orders: rev ? num(rev.orders) : 0, revenuePoisha: rev ? num(rev.revenue) : 0,
+    };
+  });
+
+  const memberOrders = num(memberOrderRow?.orders);
+  const claimsAging: Record<string, number> = { lt1h: 0, h1_6: 0, h6_24: 0, over24: 0 };
+  for (const r of claimsAgingRows.results ?? []) claimsAging[r.bucket] = r.n;
+
+  return c.json({
+    days, start, now,
+    revenue: {
+      gmvPoisha: num(biz.sales),
+      subtotalPoisha: num(biz.subtotal),
+      discountsPoisha: num(biz.discounts),
+      deliveryFeesPoisha: num(biz.fees),
+      commissionPoisha: num(biz.commission),
+      partnerEarningsPoisha: num(biz.earnings),
+      paidRevenuePoisha: num(checkoutAgg?.paidRevenue),
+      previous: {
+        gmvPoisha: num(bizPrev.sales), commissionPoisha: num(bizPrev.commission),
+        partnerEarningsPoisha: num(bizPrev.earnings), orders: num(bizPrev.orders),
+      },
+      deliveredOrders: num(biz.orders),
+      takeRatePercent: num(biz.subtotal) ? Math.round((num(biz.commission) / num(biz.subtotal)) * 1000) / 10 : 0,
+    },
+    funnel: {
+      cartsCreated: num(cartsRow?.n),
+      placed,
+      delivered,
+      rejected: num(byStatus.rejected),
+      cancelled: num(byStatus.cancelled),
+      cartToOrderPercent: num(cartsRow?.n) ? Math.round((placed / num(cartsRow?.n)) * 1000) / 10 : null,
+      deliveredPercent: placed ? Math.round((delivered / placed) * 1000) / 10 : null,
+      byStatus,
+    },
+    customers: {
+      newCustomers: num(newCustRow?.n),
+      repeatCustomers: num(repeatRow?.n),
+      top: (topCustRows.results ?? []).map((r) => ({
+        id: r.id, name: r.name ?? null, email: r.email ?? null,
+        orders: num(r.orders), salesPoisha: num(r.sales),
+      })),
+    },
+    businesses,
+    zeroOrderBusinesses,
+    businessSplit: (grocerySplit.results ?? []).map((r) => ({ kind: r.kind, orders: r.orders, salesPoisha: r.sales })),
+    riders,
+    inactiveVerifiedRiders: inactiveRiders,
+    promos,
+    membership: {
+      activeNow: num(memberRow?.activeNow),
+      newInPeriod: num(memberRow?.newInPeriod),
+      benefitCostPoisha: num(memberRow?.benefitCost),
+      memberOrdersInPeriod: memberOrders,
+      memberAvgOrderPoisha: memberOrders ? Math.round(num(memberOrderRow?.sales) / memberOrders) : null,
+    },
+    demand: {
+      byHour: (hourRows.results ?? []).map((r) => ({ hour: r.hour, orders: r.n })),
+      byZone: (zoneRows.results ?? []).map((r) => ({ zone: r.name, orders: r.orders, salesPoisha: r.sales })),
+    },
+    liabilities: {
+      walletOutstandingPoisha: num(liabilityRow?.walletOutstanding),
+      pointsOutstanding: num(liabilityRow?.pointsOutstanding),
+      pointsValuePoisha: Math.floor(num(liabilityRow?.pointsOutstanding) / 100),
+      promoDiscountGivenPoisha: num(liabilityRow?.promoCost),
+      refundDueCount: num(refundDueRow?.count),
+      refundDuePoisha: num(refundDueRow?.amount),
+      pendingClaimsAging: claimsAging,
+    },
+  });
+});
+
 app.get("/map", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({error:status===401?"unauthorized":"admin_only"},status);

@@ -128,6 +128,58 @@ describe("admin dashboard", () => {
     expect((await admin.request("/wallet/cust-1",{headers},env)).status).toBe(404);
     expect((await admin.request("/wallet/cust-1/adjustments",{headers,method:"POST",body:"{}"},env)).status).toBe(404);
   });
+  it("growth analytics: revenue quality, business/rider boards, funnel and liabilities", async () => {
+    const {raw,db}=openSqlite(42);seed(raw);
+    const env=envFor(db),headers=await authHeaders("admin-1","admin");
+    const DAY=86400000, today=Math.floor((Date.now()+21600000)/DAY)*DAY-21600000, yesterday=today-DAY;
+    expect((await admin.request("/growth?days=1",{headers:await authHeaders()},env)).status).toBe(403);
+    expect((await admin.request("/growth?days=5",{headers},env)).status).toBe(400);
+    raw.prepare("INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('driver','d@example.test','Driver','rider',1,1,1)").run();
+    raw.exec(`UPDATE restaurants SET commission_percent=10, rating_avg=4.5, rating_count=12 WHERE id='r1';
+      INSERT INTO riders(id,user_id,is_verified,is_online,created_at,updated_at) VALUES('rd','driver',1,1,1,1);
+      UPDATE riders SET last_seen_at=${today} WHERE id='rd';
+      INSERT INTO categories(id,restaurant_id,name,sort_order) VALUES('cat1','r1','Biryani',0);
+      INSERT INTO menu_items(id,restaurant_id,category_id,name,price_poisha,created_at,updated_at) VALUES('m1','r1','cat1','Chicken Biryani',35000,1,1);
+      INSERT INTO promos(id,code,type,value,max_discount_poisha,min_order_poisha,usage_limit,used_count,is_active,created_at) VALUES('pr1','GROWTH10','percent',10,5000,0,NULL,1,1,1)`);
+    const order=(id:string,status:string,placed:number,subtotal:number,fee:number,tender:string,paymentStatus='paid')=>
+      raw.prepare(`INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,tender_type,payment_status,subtotal_poisha,discount_poisha,delivery_fee_poisha,total_poisha,rider_id,placed_at,updated_at)
+        VALUES(?,?,?,?, 'platform',?,'cod',?,?,?,1000,?,?, 'rd',?,?)`).run(id,id.toUpperCase(),'cust-1','r1',status,tender,paymentStatus,subtotal,fee,subtotal-1000+fee,placed,placed);
+    // Today: 2 delivered (one COD, one wallet), 1 rejected. Yesterday: 1 delivered.
+    order('g1','delivered',today+3600000,100000,5000,'cod');
+    order('g2','delivered',today+7200000,200000,5000,'wallet');
+    order('g3','rejected',today+8000000,50000,5000,'cod','unpaid');
+    order('g4','delivered',yesterday+3600000,50000,5000,'bkash');
+    raw.exec(`INSERT INTO order_items(id,order_id,menu_item_id,name,unit_price_poisha,qty) VALUES('oi1','g1','m1','Chicken Biryani',35000,2);
+      INSERT INTO order_events(id,order_id,status,created_at) VALUES('e1','g1','placed',${today+3600000}),('e2','g1','ready',${today+3600000+900000});
+      INSERT INTO promo_redemptions(id,promo_id,user_id,order_id,discount_poisha,created_at) VALUES('prd1','pr1','cust-1','g1',5000,${today+3600000});
+      INSERT INTO rider_assignment_offers(id,order_id,rider_id,status,offered_at,expires_at,created_at,updated_at) VALUES('off1','g1','rd','accepted',${today+1000},${today+61000},${today+1000},${today+1000});
+      INSERT INTO wallet_ledger(id,user_id,kind,amount_poisha,source_key,created_at) VALUES('wl1','cust-1','manual_adjustment',25000,'adj-test',${today});
+      INSERT INTO loyalty_ledger(id,user_id,kind,points,source_key,created_at) VALUES('ll1','cust-1','earn',1500,'test',${today});
+      INSERT INTO payment_claims(id,order_id,method,amount_poisha,trx_id,sender_number,status,created_at) VALUES('pc1','g1','bkash',1000,'TRX1','01','pending',${Date.now()})`);
+    const res=await admin.request("/growth?days=1",{headers},env);
+    expect(res.status).toBe(200);
+    const body=await res.json() as any;
+    expect(body.revenue).toMatchObject({
+      gmvPoisha: 308000, commissionPoisha: 30000, partnerEarningsPoisha: 270000,
+      previous: { gmvPoisha: 54000, commissionPoisha: 5000 },
+      deliveredOrders: 2,
+    });
+    expect(body.funnel).toMatchObject({ placed: 4, delivered: 2, rejected: 1 });
+    expect(body.businesses).toEqual([expect.objectContaining({
+      name: "K", salesPoisha: 308000, commissionPoisha: 30000, earningsPoisha: 270000,
+      commissionPercent: 10, avgPrepMinutes: 15,
+    })]);
+    expect(body.riders).toEqual([expect.objectContaining({
+      name: "Driver", deliveries: 2, feesPoisha: 10000, codOrders: 1, acceptanceRate: 100,
+    })]);
+    expect(body.promos).toEqual([expect.objectContaining({ code: "GROWTH10", discountGivenPoisha: 5000 })]);
+    expect(body.customers.top).toEqual([expect.objectContaining({ email: "c@example.test" })]);
+    expect(body.liabilities).toMatchObject({
+      walletOutstandingPoisha: 25000, pointsOutstanding: 1500, pointsValuePoisha: 15,
+      pendingClaimsAging: { lt1h: 1 },
+    });
+    expect(body.demand.byHour.length).toBeGreaterThan(0);
+  });
   it("protects operational data and counts a parent checkout once across Dhaka day boundaries", async () => {
     const {raw,db}=openSqlite(42);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");
