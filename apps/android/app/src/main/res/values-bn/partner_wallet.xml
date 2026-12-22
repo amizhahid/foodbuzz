@@ -1,0 +1,28 @@
+<resources>
+    <string name="pw_title">পার্টনার ওয়ালেট</string>
+    <string name="pw_saved">সংরক্ষিত হয়েছে। হালনাগাদ হিসাব দেখুন।</string>
+    <string name="pw_schedule">চালুর পরের নতুন অর্ডার · প্রতি সোমবার উত্তোলনের অনুরোধ যাচাই</string>
+    <string name="pw_totals">কমিশন %1$s · নিষ্পত্তি %2$s · বাকি %3$s</string>
+    <string name="pw_select">রেস্তোরাঁ বা গ্রোসারি বেছে নিন</string>
+    <string name="pw_cash">পার্টনারের সংগৃহীত নগদ টাকা</string>
+    <string name="pw_payments">যাচাইকৃত পেমেন্ট</string>
+    <string name="pw_withdrawn">উত্তোলন করা হয়েছে</string>
+    <string name="pw_reserved">উত্তোলনের জন্য সংরক্ষিত</string>
+    <string name="pw_available">উত্তোলনযোগ্য %1$s · FoodBuzz-কে দিতে হবে %2$s</string>
+    <string name="pw_paused">যাচাইয়ের পর বকেয়া সীমার নিচে না আসা পর্যন্ত নতুন অর্ডার বন্ধ থাকবে।</string>
+    <string name="pw_received">পার্টনারের কাছ থেকে প্রাপ্ত টাকা যাচাই করুন</string>
+    <string name="pw_paid">পার্টনারকে পরিশোধ করা টাকা নথিভুক্ত করুন</string>
+    <string name="pw_evidence">যাচাইকৃত লেনদেন বা রসিদ নম্বর</string>
+    <string name="pw_confirm">নিশ্চিত করুন</string>
+    <string name="pw_limit">অর্ডার বন্ধের সীমা ৳ (০ দিলে নিষ্ক্রিয়)</string>
+    <string name="pw_terms">কমিশন ও সীমা সংরক্ষণ করুন</string>
+    <string name="pw_report">পরিশোধ করা কমিশনের তথ্য দিন</string>
+    <string name="pw_withdraw">উত্তোলনের অনুরোধ · সর্বনিম্ন ৳৫০০</string>
+    <string name="pw_physical">নগদ টাকা</string>
+    <string name="pw_bank">ব্যাংক ট্রান্সফার</string>
+    <string name="pw_bank_check">পাঠানোর আগে FoodBuzz-এর সঙ্গে ব্যাংকের তথ্য যাচাই করুন।</string>
+    <string name="pw_amount">টাকার পরিমাণ (৳)</string>
+    <string name="pw_sender">প্রেরকের নম্বর অথবা ব্যাংক ও হিসাব নম্বর</string>
+    <string name="pw_recipient">প্রাপকের নম্বর অথবা ব্যাংক ও হিসাব নম্বর</string>
+    <string name="pw_csv">হিসাব ডাউনলোড করুন (CSV)</string>
+</resources>

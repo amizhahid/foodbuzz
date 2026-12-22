@@ -1,0 +1,28 @@
+<resources>
+    <string name="pw_title">Partner wallet</string>
+    <string name="pw_saved">Saved. Check the updated statement.</string>
+    <string name="pw_schedule">New orders since activation · Weekly payout review on Monday</string>
+    <string name="pw_totals">Commission %1$s · Settled %2$s · Outstanding %3$s</string>
+    <string name="pw_select">Choose restaurant or grocery</string>
+    <string name="pw_cash">Cash collected by partner</string>
+    <string name="pw_payments">Verified payments</string>
+    <string name="pw_withdrawn">Withdrawals paid</string>
+    <string name="pw_reserved">Reserved for withdrawal</string>
+    <string name="pw_available">Available %1$s · Owed to FoodBuzz %2$s</string>
+    <string name="pw_paused">New orders paused until verified debt falls below the limit.</string>
+    <string name="pw_received">Verify funds received from partner</string>
+    <string name="pw_paid">Record money already paid to partner</string>
+    <string name="pw_evidence">Verified transaction or receipt ID</string>
+    <string name="pw_confirm">Confirm</string>
+    <string name="pw_limit">Pause at ৳ (0 disables)</string>
+    <string name="pw_terms">Save commission and limit</string>
+    <string name="pw_report">Report a commission payment already made</string>
+    <string name="pw_withdraw">Request withdrawal · Minimum ৳500</string>
+    <string name="pw_physical">Cash</string>
+    <string name="pw_bank">Bank transfer</string>
+    <string name="pw_bank_check">Confirm bank details directly with FoodBuzz before sending.</string>
+    <string name="pw_amount">Amount (৳)</string>
+    <string name="pw_sender">Sender number or bank and account</string>
+    <string name="pw_recipient">Recipient number or bank and account</string>
+    <string name="pw_csv">Download statement (CSV)</string>
+</resources>

@@ -424,6 +424,7 @@ internal fun AdminGrowthContent(
                 reasonLabel(reason) to count.toString()
             })
         }
+        PartnerWalletPanel(admin = true)
         AdminLedger(g.codAccounts, onRefresh)
         if (g.businesses.isNotEmpty()) {
             Card(

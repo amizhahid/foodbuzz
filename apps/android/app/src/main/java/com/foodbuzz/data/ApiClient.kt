@@ -3137,6 +3137,28 @@ object ApiClient {
         )
     }
 
+    private const val partnerFinance = "/v1/admin/partner-wallet"
+
+    suspend fun partnerWallet(admin: Boolean, store: String? = null): JSONObject {
+        val path = when {
+            !admin -> "/v1/partner/wallet"
+            store == null -> partnerFinance
+            else -> "$partnerFinance/${java.net.URLEncoder.encode(store, "UTF-8")}"
+        }
+        return request(path, auth = true)
+    }
+
+    suspend fun partnerWalletRequest(body: JSONObject) =
+        request("/v1/partner/wallet/requests", "POST", body, auth = true)
+
+    suspend fun reviewPartnerRequest(id: String, approved: Boolean, evidence: String) =
+        request("$partnerFinance/requests/$id/review", "POST", JSONObject()
+            .put("status", if (approved) "approved" else "rejected")
+            .put(if (approved) "reference" else "reason", evidence), auth = true)
+
+    suspend fun savePartnerTerms(store: String, body: JSONObject) =
+        request("$partnerFinance/${java.net.URLEncoder.encode(store, "UTF-8")}/limit", "POST", body, auth = true)
+
     private const val settlementAdmin = "/v1/admin/rider-settlement"
     private const val settlementRider = "/v1/rider/settlement"
     private fun statementPath(id: String) = "$settlementAdmin/riders/${java.net.URLEncoder.encode(id, "UTF-8")}"
