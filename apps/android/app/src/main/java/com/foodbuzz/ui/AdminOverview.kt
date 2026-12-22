@@ -300,6 +300,7 @@ internal fun AdminManageList(onOpen: (AdminTab) -> Unit) {
 @Composable
 internal fun AdminGrowthContent(
     growth: com.foodbuzz.data.AdminGrowth?,
+    onRefresh: () -> Unit,
     selectedDays: Int,
     onRangeChange: (Int) -> Unit,
     onOpenBusinesses: () -> Unit,
@@ -418,6 +419,12 @@ internal fun AdminGrowthContent(
             ),
         )
 
+        if (g.funnel.reasons.isNotEmpty()) {
+            growthCard(stringResource(R.string.cod_reasons), g.funnel.reasons.map { (reason, count) ->
+                reasonLabel(reason) to count.toString()
+            })
+        }
+        AdminLedger(g.codAccounts, onRefresh)
         if (g.businesses.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -468,6 +475,7 @@ internal fun AdminGrowthContent(
                     }
                     g.riders.forEach { r ->
                         Column {
+                            r.onlineMinutes?.let { OnlineDuration(it) }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(r.name ?: r.id, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BuzzInk, modifier = Modifier.weight(1f))
                                 Text(formatTaka(r.feesPoisha), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)

@@ -515,6 +515,7 @@ fun OrderDetailScreen(
     var trxId by remember { mutableStateOf("") }
     var senderNumber by remember { mutableStateOf("") }
     var confirmingCancel by remember { mutableStateOf(false) }
+    var cancelReason by remember { mutableStateOf<String?>(null) }
     var tracking by remember { mutableStateOf<TrackingInfo?>(null) }
     var ownReview by remember { mutableStateOf<com.foodbuzz.data.RestaurantReview?>(null) }
     var reviewRating by remember { mutableStateOf(5) }
@@ -1371,8 +1372,19 @@ fun OrderDetailScreen(
 
                     // ── Cancel order (customer, while still placed) ────────
                     if (current.status == "placed" && current.paymentStatus != "paid") {
+                        if (confirmingCancel) {
+                            Text(stringResource(R.string.cod_reason), fontWeight = FontWeight.Bold)
+                            cancelOptions.forEach { (reason, label) ->
+                                TextButton(enabled = !busy, onClick = { cancelReason = reason }) {
+                                    Text((if (cancelReason == reason) "✓ " else "") + stringResource(label))
+                                }
+                            }
+                            TextButton(enabled = !busy, onClick = { confirmingCancel = false; cancelReason = null }) {
+                                Text(stringResource(R.string.cod_keep))
+                            }
+                        }
                         Button(
-                            enabled = !busy,
+                            enabled = !busy && (!confirmingCancel || cancelReason != null),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFDC2626)),
                             border = BorderStroke(1.5.dp, Color(0xFFDC2626)),
                             shape = Buzz.pill,
@@ -1387,7 +1399,7 @@ fun OrderDetailScreen(
                                             // (immediate badge/timeline update);
                                             // noteLocalUpdate discards any poll
                                             // fetch that started before it.
-                                            val cancelled = ApiClient.cancelOrder(current.id)
+                                            val cancelled = ApiClient.cancelOrder(current.id, cancelReason)
                                             syncGate.noteLocalUpdate()
                                             order = cancelled
                                             confirmingCancel = false

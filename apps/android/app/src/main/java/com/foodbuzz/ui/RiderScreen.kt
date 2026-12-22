@@ -190,7 +190,7 @@ fun RiderScreen(
                 notRegistered = false
                 loading = false
                 earningsD.await().onSuccess { earnings = it }
-                reportsD.await().onSuccess { riderReports = it }
+                reportsD.await().onSuccess { if (it.days == riderReportDays) riderReports = it }
                 historyD.await().onSuccess { history ->
                     val nowCal = java.util.Calendar.getInstance()
                     val todayItems = history.filter { order ->
@@ -506,7 +506,9 @@ fun RiderScreen(
                                         .clickable {
                                             riderReportDays = days
                                             scope.launch {
-                                                runCatching { riderReports = ApiClient.fetchRiderReports(days) }
+                                                runCatching { ApiClient.fetchRiderReports(days) }
+                                                    .onSuccess { if (days == riderReportDays) riderReports = it }
+                                                    .onFailure { error = tr(R.string.cod_retry, "Unable to load. Try again.") }
                                             }
                                         }
                                         .padding(vertical = 10.dp),
@@ -516,7 +518,7 @@ fun RiderScreen(
                                 }
                             }
                         }
-                        val r = riderReports
+                        val r = riderReports?.takeIf { it.days == riderReportDays }
                         if (r == null) {
                             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = Maroon)
@@ -557,6 +559,12 @@ fun RiderScreen(
                                     background = Color(0xFFE3F7EC),
                                     iconBackground = Color(0xFFBDEBCB),
                                 )
+                            }
+                            r.onlineMinutes?.let { OnlineDuration(it) }
+                            r.codDepositedPoisha?.let { Text(stringResource(R.string.cod_paid_period, formatTaka(it))) }
+                            r.codOutstandingPoisha?.let {
+                                Text(stringResource(R.string.cod_balance, formatTaka(it)), fontWeight = FontWeight.Bold)
+                                ReceiptPanel()
                             }
                             if (r.previous.deliveredCount > 0 || r.previous.deliveryFeePoisha > 0) {
                                 Text(

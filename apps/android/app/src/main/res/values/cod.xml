@@ -1,0 +1,32 @@
+<resources>
+    <string name="cod_online">Online · %1$dh %2$dm</string>
+    <string name="cod_ledger">Rider COD handovers</string>
+    <string name="cod_prior">Balances include deliveries before tracking began. Check earlier receipts first.</string>
+    <string name="cod_empty">No COD activity</string>
+    <string name="cod_choose">Choose a rider</string>
+    <string name="cod_paid_total">Deposited (all time) · %1$s</string>
+    <string name="cod_paid_period">Deposited in this period · %1$s</string>
+    <string name="cod_balance">Outstanding (all time) · %1$s</string>
+    <string name="cod_hide">Hide receipts</string>
+    <string name="cod_history">View deposit history</string>
+    <string name="cod_retry">Unable to load. Try again.</string>
+    <string name="cod_amount">Cash received (৳)</string>
+    <string name="cod_number">Unique receipt number</string>
+    <string name="cod_hint">3–64 English letters, digits, slashes or hyphens. Start with a letter or digit.</string>
+    <string name="cod_record">Record deposit</string>
+    <string name="cod_confirm">Confirm cash received?</string>
+    <string name="cod_saved">Receipt recorded.</string>
+    <string name="cod_duplicate">This receipt belongs to another deposit.</string>
+    <string name="cod_excess">Amount exceeds the current balance.</string>
+    <string name="cod_uncertain">Deposit unconfirmed. Check history and retry with the same receipt.</string>
+    <string name="cod_recent">Latest receipts (up to %1$d)</string>
+    <string name="cod_no_receipts">No deposits recorded.</string>
+    <string name="cod_reasons">Cancellation reasons</string>
+    <string name="cod_reason">Why are you cancelling?</string>
+    <string name="cod_mind">Changed my mind</string>
+    <string name="cod_items">Wrong items</string>
+    <string name="cod_address">Wrong address</string>
+    <string name="cod_delay">Delivery taking too long</string>
+    <string name="cod_other">Other</string>
+    <string name="cod_keep">Keep my order</string>
+</resources>

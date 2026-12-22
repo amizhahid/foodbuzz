@@ -1,0 +1,32 @@
+<resources>
+    <string name="cod_online">অনলাইন · %1$d ঘণ্টা %2$d মিনিট</string>
+    <string name="cod_ledger">রাইডারের ক্যাশ জমা</string>
+    <string name="cod_prior">হিসাব শুরুর আগের ডেলিভারিও অন্তর্ভুক্ত। আগে পুরোনো রসিদ যাচাই করুন।</string>
+    <string name="cod_empty">কোনো ক্যাশ লেনদেন নেই</string>
+    <string name="cod_choose">রাইডার বেছে নিন</string>
+    <string name="cod_paid_total">সর্বমোট জমা · %1$s</string>
+    <string name="cod_paid_period">এই সময়ে জমা · %1$s</string>
+    <string name="cod_balance">সর্বমোট বাকি · %1$s</string>
+    <string name="cod_hide">রসিদ লুকান</string>
+    <string name="cod_history">জমার ইতিহাস দেখুন</string>
+    <string name="cod_retry">লোড করা যায়নি। আবার চেষ্টা করুন।</string>
+    <string name="cod_amount">প্রাপ্ত নগদ টাকা (৳)</string>
+    <string name="cod_number">স্বতন্ত্র রসিদ নম্বর</string>
+    <string name="cod_hint">৩–৬৪টি ইংরেজি অক্ষর, সংখ্যা, স্ল্যাশ বা হাইফেন। অক্ষর বা সংখ্যা দিয়ে শুরু করুন।</string>
+    <string name="cod_record">জমা নথিভুক্ত করুন</string>
+    <string name="cod_confirm">নগদ টাকা পেয়েছেন?</string>
+    <string name="cod_saved">রসিদ নথিভুক্ত হয়েছে।</string>
+    <string name="cod_duplicate">এই রসিদ অন্য জমার জন্য ব্যবহৃত হয়েছে।</string>
+    <string name="cod_excess">পরিমাণ বর্তমান বকেয়ার চেয়ে বেশি।</string>
+    <string name="cod_uncertain">জমা নিশ্চিত হয়নি। ইতিহাস দেখে একই রসিদ দিয়ে আবার চেষ্টা করুন।</string>
+    <string name="cod_recent">সাম্প্রতিক রসিদ (সর্বোচ্চ %1$dটি)</string>
+    <string name="cod_no_receipts">এখনও কোনো জমা নেই।</string>
+    <string name="cod_reasons">বাতিলের কারণসমূহ</string>
+    <string name="cod_reason">কেন বাতিল করছেন?</string>
+    <string name="cod_mind">মত বদলেছি</string>
+    <string name="cod_items">ভুল পণ্য বেছে নিয়েছি</string>
+    <string name="cod_address">ভুল ঠিকানা</string>
+    <string name="cod_delay">ডেলিভারিতে বেশি সময় লাগছে</string>
+    <string name="cod_other">অন্যান্য</string>
+    <string name="cod_keep">অর্ডারটি রাখুন</string>
+</resources>

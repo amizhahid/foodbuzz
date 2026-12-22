@@ -130,6 +130,8 @@ fun AdminMobileScreen(
     var stats by remember { mutableStateOf<AdminStats?>(null) }
     var growth by remember { mutableStateOf<com.foodbuzz.data.AdminGrowth?>(null) }
     var growthDays by remember { mutableStateOf(30) }
+    var growthRevision by remember { mutableStateOf(0) }
+    var growthFailed by remember { mutableStateOf(false) }
     var claims by remember { mutableStateOf<List<AdminPaymentClaim>>(emptyList()) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var restaurants by remember { mutableStateOf<List<AdminRestaurant>>(emptyList()) }
@@ -488,9 +490,14 @@ fun AdminMobileScreen(
     }
     // Growth reports load lazily (heavier aggregate endpoint) only while
     // the Reports tab is showing, and refetch on period change.
-    LaunchedEffect(tab, growthDays) {
+    LaunchedEffect(tab, growthDays, growthRevision, isActive) {
         if (!isActive || tab != AdminTab.Reports) return@LaunchedEffect
-        runCatching { growth = ApiClient.fetchAdminGrowth(growthDays) }
+        growthFailed = false
+        if (growth?.days != growthDays) growth = null
+        try {
+            growth = ApiClient.fetchAdminGrowth(growthDays)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { growthFailed = true }
     }
 
     // System Back for the admin workspace (active layer only), registered
@@ -766,8 +773,15 @@ fun AdminMobileScreen(
                 AdminTab.Overview -> Unit
                 AdminTab.Reports -> {
                     item(key = "admin-growth") {
+                        if (growthFailed) {
+                            androidx.compose.material3.TextButton(onClick = { growthRevision++ }) {
+                                Text(stringResource(R.string.cod_retry))
+                            }
+                            return@item
+                        }
                         AdminGrowthContent(
                             growth = growth,
+                            onRefresh = { growthRevision++ },
                             selectedDays = growthDays,
                             onRangeChange = { growthDays = it },
                             onOpenBusinesses = {

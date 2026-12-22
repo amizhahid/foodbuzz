@@ -472,6 +472,9 @@ data class RiderReports(
     val daily: List<RiderDailyReport> = emptyList(),
     val offers: RiderOffers = RiderOffers(),
     val avgDeliveryMinutes: Double? = null,
+    val onlineMinutes: Int? = null,
+    val codDepositedPoisha: Int? = null,
+    val codOutstandingPoisha: Int? = null,
 )
 
 data class PartnerMenuItem(
@@ -548,6 +551,7 @@ data class GrowthRevenue(
 )
 
 data class GrowthFunnel(
+    val reasons: List<Pair<String, Int>> = emptyList(),
     val cartsCreated: Int = 0, val placed: Int = 0, val delivered: Int = 0,
     val rejected: Int = 0, val cancelled: Int = 0,
     val cartToOrderPercent: Double? = null, val deliveredPercent: Double? = null,
@@ -565,7 +569,11 @@ data class GrowthRider(
     val id: String, val name: String?,
     val deliveries: Int, val feesPoisha: Int, val codPoisha: Int, val codOrders: Int,
     val offersAccepted: Int = 0, val offersDeclined: Int = 0, val acceptanceRate: Double? = null,
+    val onlineMinutes: Int? = null,
 )
+
+data class CodAccount(val id: String, val name: String?, val deposited: Int, val outstanding: Int)
+data class CodReceipt(val receipt: String, val amount: Int, val createdAt: Long)
 
 data class GrowthCustomer(
     val id: String, val name: String?, val email: String?,
@@ -579,6 +587,7 @@ data class GrowthPromo(
 
 data class AdminGrowth(
     val days: Int,
+    val codAccounts: List<CodAccount> = emptyList(),
     val revenue: GrowthRevenue = GrowthRevenue(),
     val funnel: GrowthFunnel = GrowthFunnel(),
     val newCustomers: Int = 0,
@@ -2494,9 +2503,9 @@ object ApiClient {
         request("/v1/orders/$orderId/payment/claim", "POST", body, auth = true)
     }
 
-    suspend fun cancelOrder(id: String): Order =
+    suspend fun cancelOrder(id: String, reason: String? = null): Order =
         parseOrder(
-            request("/v1/orders/$id/cancel", "POST", JSONObject(), auth = true)
+            request("/v1/orders/$id/cancel", "POST", JSONObject().put("reason", reason), auth = true)
                 .optJSONObject("order") ?: JSONObject(),
         )
 
@@ -3128,6 +3137,21 @@ object ApiClient {
         )
     }
 
+    private fun codPath(riderId: String?) = if (riderId == null) "/v1/rider/cod-deposits"
+        else "/v1/admin/riders/${java.net.URLEncoder.encode(riderId, "UTF-8")}/cod-deposits"
+
+    suspend fun codReceipts(riderId: String?): List<CodReceipt> {
+        val rows = request(codPath(riderId), auth = true).getJSONArray("items")
+        return List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            CodReceipt(row.getString("receipt"), row.getInt("amountPoisha"), row.getLong("createdAt"))
+        }
+    }
+
+    suspend fun recordCod(riderId: String, amount: Int, receipt: String) {
+        request(codPath(riderId), "POST", JSONObject().put("receipt", receipt).put("amountPoisha", amount), auth = true)
+    }
+
     suspend fun fetchRiderReports(days: Int): RiderReports {
         val json = request("/v1/rider/reports?days=$days", auth = true)
         val dailyJson = json.optJSONArray("daily") ?: JSONArray()
@@ -3162,6 +3186,9 @@ object ApiClient {
                 acceptanceRate = if (offersJson.isNull("acceptanceRate")) null else offersJson.optDouble("acceptanceRate"),
             ),
             avgDeliveryMinutes = if (json.isNull("avgDeliveryMinutes")) null else json.optDouble("avgDeliveryMinutes"),
+            onlineMinutes = if (json.isNull("onlineMinutes")) null else json.getInt("onlineMinutes"),
+            codDepositedPoisha = if (json.isNull("codDepositedPoisha")) null else json.getInt("codDepositedPoisha"),
+            codOutstandingPoisha = if (json.isNull("codOutstandingPoisha")) null else json.getInt("codOutstandingPoisha"),
         )
     }
 
@@ -3405,6 +3432,8 @@ object ApiClient {
         val topArr = cust.optJSONArray("top") ?: JSONArray()
         val bizArr = json.optJSONArray("businesses") ?: JSONArray()
         val riderArr = json.optJSONArray("riders") ?: JSONArray()
+        val accounts = json.optJSONArray("codAccounts") ?: JSONArray()
+        val reasons = funnel.optJSONArray("cancellationReasons") ?: JSONArray()
         val promoArr = json.optJSONArray("promos") ?: JSONArray()
         val splitArr = json.optJSONArray("businessSplit") ?: JSONArray()
         val zoneArr = demand.optJSONArray("byZone") ?: JSONArray()
@@ -3413,6 +3442,10 @@ object ApiClient {
             hourArr.optJSONObject(i)?.optInt("orders") ?: 0
         }?.let { hourArr.optJSONObject(it)?.optInt("hour") }
         return AdminGrowth(
+            codAccounts = List(accounts.length()) { i ->
+                val row = accounts.getJSONObject(i)
+                CodAccount(row.getString("id"), row.optStr("name"), row.getInt("codDepositedPoisha"), row.getInt("codOutstandingPoisha"))
+            }.sortedByDescending { it.outstanding },
             days = json.optInt("days", 30),
             revenue = GrowthRevenue(
                 gmvPoisha = rev.optInt("gmvPoisha"),
@@ -3428,6 +3461,10 @@ object ApiClient {
                 previousCommissionPoisha = prev.optInt("commissionPoisha"),
             ),
             funnel = GrowthFunnel(
+                reasons = List(reasons.length()) { i ->
+                    val row = reasons.getJSONObject(i)
+                    row.getString("reason") to row.getInt("count")
+                },
                 cartsCreated = funnel.optInt("cartsCreated"),
                 placed = funnel.optInt("placed"),
                 delivered = funnel.optInt("delivered"),
@@ -3470,6 +3507,7 @@ object ApiClient {
                     codPoisha = r.optInt("codPoisha"), codOrders = r.optInt("codOrders"),
                     offersAccepted = r.optInt("offersAccepted"), offersDeclined = r.optInt("offersDeclined"),
                     acceptanceRate = if (r.isNull("acceptanceRate")) null else r.optDouble("acceptanceRate"),
+                    onlineMinutes = if (r.isNull("onlineMinutes")) null else r.getInt("onlineMinutes"),
                 )
             },
             inactiveVerifiedRiders = json.optInt("inactiveVerifiedRiders"),
