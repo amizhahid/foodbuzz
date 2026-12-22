@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  APPROVED_SOURCE: 48252a17acf0b7d2526ccd799a27ebcec18d5e32
+  APPROVED_SOURCE: 393f06b61377568d37c4aacef9fe300e60cc5c22
 
 defaults:
   run:
@@ -62,6 +62,7 @@ jobs:
           git diff --exit-code --quiet 523a71e2700c06ed1a5939ff8f1ede724acf9970 HEAD -- 'migrations/00[012]*' 'migrations/003[0-3]*'
           git diff --exit-code --quiet ec868bc543ffeda36eafa4e0c475fe5d72d21f49 HEAD -- 'migrations/003[4-8]*'
           git diff --exit-code --quiet 1e4ef5e42da3ad800524b60d92e1d0e45070184f HEAD -- 'migrations/0039*' 'migrations/004[01]*'
+          git diff --exit-code --quiet 48252a17acf0b7d2526ccd799a27ebcec18d5e32 HEAD -- 'migrations/0042*'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
