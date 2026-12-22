@@ -1,0 +1,16 @@
+# Restaurant and grocery settlement
+
+Use **Earnings → Partner wallet** for partners and **Growth reports → Partner wallet** for staff. The wallet starts at zero after migration 0045. Only orders placed after activation enter it. Earlier sales stay in reporting as estimates; reconcile those separately. Retain existing rates; new restaurant and grocery registrations start at 15% and 10%. Commission changes apply to future orders.
+
+At checkout the server snapshots the commission rate and whether a store-specific item coupon applies. Delivery earns the merchandise subtotal less commission (rounded once in poisha) and store-specific item discounts. FoodBuzz funds platform offers and membership benefits. Credit the delivery fee only for partner delivery. For partner-delivered COD, subtract the entire cash amount already collected. Platform COD, wallet and verified prepaid orders are FoodBuzz collections. Each delivered suborder settles once; the parent never creates another partner credit. Cancelled and rejected items do not settle.
+
+Example: ৳1,000 items, ৳60 delivery, 15%. With a FoodBuzz rider the partner earns ৳850; with its own courier collecting ৳1,060 it owes ৳150. Combined, these orders leave ৳700 payable to the partner. Do not also collect the ৳150 separately.
+
+- A negative balance is owed to FoodBuzz. At the default ৳3,000 threshold new checkout is blocked for that partner until verified debt drops below it. Existing orders continue. Admin can change the threshold; zero disables it.
+- Request at least ৳500 from available credit. Each request reserves funds immediately. Review withdrawals every Monday (Bangladesh time); the date is a schedule, not an automatic bank payment. Check the current statement and confirm ownership and payout destination before sending money. Reject an obsolete request with a reason before paying.
+- Cash, bKash, Nagad and bank transfers are external. Confirm bank instructions directly with FoodBuzz. Never enter a PIN or OTP. For incoming payments verify the actual sender, amount, destination and provider reference. For cash use a unique numbered receipt. Record outgoing payouts only after sending. Never transfer again after a timeout: check the statement and retry with the same reference.
+- CSV and statement show the latest 100 entries. Keep exports and provider receipts for weekly reconciliation. The commission settled figure includes offsets against amounts otherwise payable. It is not a bank balance.
+
+## Staging recovery
+
+Preflight must show the complete 0044 schema, valid foreign keys and a recovery bookmark. Apply only 0045; verify zero pending migrations, then check authenticated roles on staging. On failure suspend reviews and transfers, preserve requests, terms and sales and check the actual D1 migration history. Older Workers ignore the new ledger but the database triggers still apply. Use a reviewed forward repair and reconcile the affected interval against orders and external receipts before resuming. Do not reset the database or replay payouts.

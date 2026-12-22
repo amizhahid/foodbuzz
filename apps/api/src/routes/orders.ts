@@ -905,6 +905,7 @@ async function handleMultiVendorCheckout(
     if (walletReservationFresh && walletReservationId) {
       await releaseReservation(c.env.DB, user.id, walletReservationId, "Order placement failed").catch(() => undefined);
     }
+    if (String(err).includes("partner_limit_reached")) return c.json({error:"business_closed"},409);
     // Lost a concurrent same-key race: the winner's batch committed; return
     // its bundle instead of surfacing the PK violation as a 500.
     if (idempotencyKey) {
@@ -1298,6 +1299,7 @@ app.post("/", async (c) => {
     if (walletReservationFresh && walletReservationId) {
       await releaseReservation(c.env.DB, user.id, walletReservationId, "Order placement failed").catch(() => undefined);
     }
+    if (String(err).includes("partner_limit_reached")) return c.json({error:"restaurant_closed"},409);
     // Concurrent same-key race: return the winner's order instead of a 500.
     if (idempotencyKey) {
       const raced = await c.env.DB.prepare(

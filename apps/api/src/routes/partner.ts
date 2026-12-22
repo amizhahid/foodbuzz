@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { partnerWallet } from "./partnerWallet";
 import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
@@ -252,6 +253,7 @@ async function ownedRestaurant(
 }
 
 const app = new Hono<{ Bindings: Env }>();
+app.route("/wallet",partnerWallet);
 
 async function requirePartner(c: Context<{ Bindings: Env }>) {
   const user = await requireUser(c);
@@ -1020,12 +1022,12 @@ app.get("/reports", async (c) => {
   const prevStart = start - days * DAY;
   const commission = restaurant.commission_percent ?? 0;
   const aggSql = `SELECT COUNT(*) AS orders_count, IFNULL(SUM(total_poisha), 0) AS sales,
-              IFNULL(SUM(ROUND(subtotal_poisha * (100 - ?) / 100.0)), 0) AS earnings,
+              IFNULL(SUM(subtotal_poisha-COALESCE(s.commission,ROUND(subtotal_poisha*?/100.0))-COALESCE(s.discount,0)+COALESCE(s.delivery,0)),0) AS earnings,
               IFNULL(SUM(subtotal_poisha), 0) AS subtotal,
               IFNULL(SUM(discount_poisha), 0) AS discounts,
               IFNULL(SUM(delivery_fee_poisha), 0) AS fees,
-              IFNULL(SUM(ROUND(subtotal_poisha * ? / 100.0)), 0) AS commission_poisha
-       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ? AND placed_at < ?`;
+              IFNULL(SUM(COALESCE(s.commission,ROUND(subtotal_poisha * ? / 100.0))), 0) AS commission_poisha
+       FROM orders o LEFT JOIN partner_sales s ON s.order_id=o.id WHERE o.restaurant_id = ? AND status = 'delivered' AND placed_at >= ? AND placed_at < ?`;
   type Agg = { orders_count: number; sales: number; earnings: number; subtotal: number; discounts: number; fees: number; commission_poisha: number };
   const [agg, prevAgg, dailyRows, topRows, productCount, funnelRows, payRows, prepRow, catRows] = await Promise.all([
     c.env.DB.prepare(aggSql).bind(commission, commission, restaurant.id, start, now + 1).first<Agg>(),
@@ -1033,8 +1035,8 @@ app.get("/reports", async (c) => {
     c.env.DB.prepare(
       `SELECT strftime('%Y-%m-%d', (placed_at + 21600000) / 1000, 'unixepoch') AS day,
               IFNULL(SUM(total_poisha), 0) AS sales, COUNT(*) AS orders,
-              IFNULL(SUM(ROUND(subtotal_poisha * (100 - ?) / 100.0)), 0) AS earnings
-       FROM orders WHERE restaurant_id = ? AND status = 'delivered' AND placed_at >= ? AND placed_at < ?
+              IFNULL(SUM(subtotal_poisha-COALESCE(s.commission,ROUND(subtotal_poisha*?/100.0))-COALESCE(s.discount,0)+COALESCE(s.delivery,0)),0) AS earnings
+       FROM orders o LEFT JOIN partner_sales s ON s.order_id=o.id WHERE o.restaurant_id = ? AND status = 'delivered' AND placed_at >= ? AND placed_at < ?
        GROUP BY day ORDER BY day ASC`,
     ).bind(commission, restaurant.id, start, now + 1).all<{ day: string; sales: number; orders: number; earnings: number }>(),
     c.env.DB.prepare(

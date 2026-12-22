@@ -133,7 +133,7 @@ describe("admin dashboard", () => {
     expect((await admin.request("/wallet/cust-1/adjustments",{headers,method:"POST",body:"{}"},env)).status).toBe(404);
   });
   it("growth analytics: revenue quality, business/rider boards, funnel and liabilities", async () => {
-    const {raw,db}=openSqlite(44);seed(raw);
+    const {raw,db}=openSqlite(45);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");
     const DAY=86400000, today=Math.floor((Date.now()+21600000)/DAY)*DAY-21600000, yesterday=today-DAY;
     expect((await admin.request("/growth?days=1",{headers:await authHeaders()},env)).status).toBe(403);
@@ -301,7 +301,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(11);
+    expect(applied.size).toBe(12);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -625,7 +625,7 @@ describe("partner and rider reports", () => {
     Math.floor((Date.now() + 21600000) / DAY) * DAY - 21600000 - daysAgo * DAY;
 
   function setupReports() {
-    const { raw, db } = openSqlite(44);
+    const { raw, db } = openSqlite(45);
     seed(raw);
     // Partner owns r1 at 10% commission; a rider user 'driver' exists.
     raw.prepare("INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('owner-1','o@example.test','O','restaurant',1,1,1)").run();
@@ -638,6 +638,76 @@ describe("partner and rider reports", () => {
     return { raw, env };
   }
 
+  it("partner wallet snapshots commissions, separates self-collected COD, reserves withdrawals and gates orders", async () => {
+    const {raw,env}=setupReports();
+    env.BKASH_BUSINESS_NUMBER="01700000000";
+    const owner=await authHeaders("owner-1","restaurant"), staff=await authHeaders("admin-1","admin");
+    const get=async()=>await (await partnerApp.request("/wallet",{headers:owner},env)).json() as any;
+    const post=(body:object)=>partnerApp.request("/wallet/requests",{method:"POST",headers:owner,body:JSON.stringify(body)},env);
+    const review=(id:string,body:object,headers=staff)=>admin.request(`/partner-wallet/requests/${id}/review`,{
+      method:"POST",headers,body:JSON.stringify(body)},env);
+    const place=(id:string,type="platform",tender="cod")=>raw.prepare(`INSERT INTO orders
+      (id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,tender_type,payment_status,subtotal_poisha,delivery_fee_poisha,total_poisha,placed_at,updated_at)
+      VALUES(?,?,'cust-1','r1',?,'placed','cod',?,'paid',100000,6000,106000,?,?)`).run(id,id,type,tender,NOW,NOW);
+    expect((await partnerApp.request("/wallet",{headers:await authHeaders()},env)).status).toBe(403);
+    expect((await admin.request("/partner-wallet",{headers:owner},env)).status).toBe(403);
+    place("own","restaurant");
+    const change=()=>admin.request("/partner-wallet/r1/limit",{method:"POST",headers:staff,
+      body:JSON.stringify({cap:10000,previous:300000,commissionPercent:15,previousRate:10})},env);
+    expect((await change()).status).toBe(200);
+    expect((await change()).status).toBe(409);
+    raw.exec("UPDATE orders SET status='delivered' WHERE id='own'");
+    expect((await get()).account).toMatchObject({balance:-10000,commission:10000,collected:106000});
+    expect(()=>place("deny")).toThrow(/partner_limit_reached/);
+    const payment={kind:"payment",method:"bkash",amount:10000,reference:"REFABC123",account:"01800000000",
+      destination:"01700000000",requestKey:"request-1"};
+    const paymentRes=await post(payment);
+    expect(paymentRes.status).toBe(201);
+    const {id}=await paymentRes.json() as any;
+    expect((await post(payment)).status).toBe(200);
+    expect((await get()).account.balance).toBe(-10000);
+    const approval={status:"approved",reference:"REFABC123"};
+    expect((await review(id,approval,owner)).status).toBe(403);
+    expect((await review(id,{...approval,reference:"WRONGID"})).status).toBe(409);
+    expect((await review(id,approval)).status).toBe(200);
+    expect((await review(id,approval)).status).toBe(200);
+    expect((await get()).account.balance).toBe(0);
+    expect(()=>raw.exec(`INSERT INTO payment_claims(id,order_id,method,trx_id,sender_number,amount_poisha,status,created_at)
+      VALUES('dup','own','bkash','refabc123','01800000000',10000,'pending',1)`)).toThrow(/UNIQUE/);
+    place("platform");
+    place("cancel");
+    place("reject");
+    raw.exec(`UPDATE orders SET status='delivered' WHERE id='platform';
+      UPDATE orders SET status='rejected' WHERE id='reject';
+      UPDATE orders SET status='cancelled' WHERE id='cancel'`);
+    expect((await get()).account).toMatchObject({balance:85000,commission:25000,sales:200000});
+    const withdrawal={kind:"withdrawal",method:"bank",account:"Example bank 12345",requestKey:"request-2",amount:85000};
+    expect((await post({...withdrawal,amount:49999})).status).toBe(400);
+    const payout=await (await post(withdrawal)).json() as any;
+    expect((await post({...withdrawal,requestKey:"request-3"})).status).toBe(409);
+    expect((await get()).account.reserved).toBe(85000);
+    expect((await review(payout.id,{status:"rejected",reason:"Check details"})).status).toBe(200);
+    expect((await get()).account.reserved).toBe(0);
+    const retry=await (await post({...withdrawal,requestKey:"request-4"})).json() as any;
+    expect((await review(retry.id,{status:"approved",reference:"BANK-ABC"})).status).toBe(200);
+    expect((await get()).account).toMatchObject({balance:0,withdrawals:85000});
+    place("wallet","restaurant","wallet");
+    raw.exec("UPDATE orders SET status='delivered' WHERE id='wallet'");
+    expect((await get()).account.balance).toBe(91000);
+    const summary=await (await admin.request("/partner-wallet",{headers:staff},env)).json() as any;
+    expect(summary.accounts).toEqual(expect.arrayContaining([expect.objectContaining({id:"r1",commission:40000})]));
+    const report=await (await partnerApp.request("/reports?days=7",{headers:owner},env)).json() as any;
+    expect(report.commissionPoisha).toBe(40000);
+    raw.exec(`UPDATE restaurants SET business_type='grocery' WHERE id='r1';
+      INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,tender_type,payment_status,status,total_poisha,delivery_fee_poisha,placed_at,created_at,updated_at)
+      VALUES('parent','P1','cust-1','town','cod','cod','paid','on_the_way',200000,7000,1,1,1);
+      INSERT INTO promos(id,code,type,value,restaurant_id,created_at) VALUES('promo','STORE','flat',5000,'r1',1);
+      INSERT INTO orders(id,order_code,user_id,restaurant_id,parent_order_id,delivery_type,status,payment_method,tender_type,payment_status,
+        subtotal_poisha,delivery_fee_poisha,total_poisha,discount_poisha,promo_id,placed_at,updated_at)
+      VALUES('sub','S1','cust-1','r1','parent','platform','placed','cod','cod','paid',100000,0,95000,5000,'promo',1,1);
+      UPDATE orders SET status='delivered' WHERE id='sub'`);
+    expect((await get()).account).toMatchObject({kind:"grocery",balance:171000,commission:55000});
+  });
   it("partner reports: period totals, previous period, funnel, payment split, prep time", async () => {
     const { raw, env } = setupReports();
     const today = dhakaStart(0);

@@ -197,7 +197,7 @@ app.post("/register", async (c) => {
         `INSERT INTO restaurants (id, owner_user_id, name, slug, description, image_url, address_text, lat, lng,
            zone_id, delivery_mode, commission_percent, is_open, is_active, rating_avg, rating_count,
            min_order_poisha, business_type, created_at, updated_at)
-         VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, NULL, ?, 15, 0, 1, 0, 0, 0, ?, ?, ?)`,
+          VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, NULL, ?, ?, 0, 1, 0, 0, 0, ?, ?, ?)`,
       ).bind(
         restaurantId,
         userId,
@@ -207,6 +207,7 @@ app.post("/register", async (c) => {
         restaurantPayload.lat,
         restaurantPayload.lng,
         restaurantPayload.deliveryMode,
+        businessType === "grocery" ? 10 : 15,
         businessType,
         now,
         now,

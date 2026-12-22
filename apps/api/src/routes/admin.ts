@@ -1,5 +1,6 @@
 import { fundingAdmin } from "./funding";
 import { adminSettlement } from "./riderSettlement";
+import { adminPartnerWallet } from "./partnerWallet";
 import { onlineMinutes } from "../lib/riderHours";
 import { Hono, type Context } from "hono";
 import type { Env, UserRow } from "../env";
@@ -51,6 +52,7 @@ async function requireAdmin(c: Ctx): Promise<{ user: UserRow | null; status: 200
 const app = new Hono<{ Bindings: Env }>();
 app.route("/funding", fundingAdmin);
 app.route("/rider-settlement", adminSettlement);
+app.route("/partner-wallet", adminPartnerWallet);
 app.route("/operations", operations);
 app.get("/order-routing", async (c) => {
   const { status } = await requireAdmin(c);
@@ -157,9 +159,10 @@ app.get("/growth", async (c) => {
   const bizAggSql = `SELECT IFNULL(SUM(o.total_poisha),0) AS sales, COUNT(*) AS orders,
       IFNULL(SUM(o.subtotal_poisha),0) AS subtotal, IFNULL(SUM(o.discount_poisha),0) AS discounts,
       IFNULL(SUM(o.delivery_fee_poisha),0) AS fees,
-      IFNULL(SUM(ROUND(o.subtotal_poisha * (100 - IFNULL(r.commission_percent,0)) / 100.0)),0) AS earnings,
-      IFNULL(SUM(ROUND(o.subtotal_poisha * IFNULL(r.commission_percent,0) / 100.0)),0) AS commission
+      IFNULL(SUM(o.subtotal_poisha-COALESCE(s.commission,ROUND(o.subtotal_poisha*r.commission_percent/100.0))-COALESCE(s.discount,0)+COALESCE(s.delivery,0)),0) AS earnings,
+      IFNULL(SUM(COALESCE(s.commission,ROUND(o.subtotal_poisha*r.commission_percent/100.0))),0) AS commission
     FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+    LEFT JOIN partner_sales s ON s.order_id=o.id
     WHERE o.status = 'delivered' AND o.placed_at >= ? AND o.placed_at < ?`;
   const [
     bizAgg, bizPrevAgg, checkoutAgg, funnelAgg, cartsRow, newCustRow, repeatRow,
@@ -181,10 +184,11 @@ app.get("/growth", async (c) => {
     db.prepare(`SELECT r.id AS id, r.name AS name, IFNULL(r.business_type,'restaurant') AS kind,
         IFNULL(SUM(o.total_poisha),0) AS sales, COUNT(*) AS orders,
         IFNULL(SUM(o.subtotal_poisha),0) AS subtotal,
-        IFNULL(SUM(ROUND(o.subtotal_poisha * IFNULL(r.commission_percent,0) / 100.0)),0) AS commission,
-        IFNULL(SUM(ROUND(o.subtotal_poisha * (100 - IFNULL(r.commission_percent,0)) / 100.0)),0) AS earnings,
+        IFNULL(SUM(COALESCE(s.commission,ROUND(o.subtotal_poisha*r.commission_percent/100.0))),0) AS commission,
+        IFNULL(SUM(o.subtotal_poisha-COALESCE(s.commission,ROUND(o.subtotal_poisha*r.commission_percent/100.0))-COALESCE(s.discount,0)+COALESCE(s.delivery,0)),0) AS earnings,
         r.commission_percent AS commissionPercent, r.rating_avg AS ratingAvg, r.rating_count AS ratingCount
       FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+      LEFT JOIN partner_sales s ON s.order_id=o.id
       WHERE o.status='delivered' AND o.placed_at >= ? AND o.placed_at < ?
       GROUP BY r.id ORDER BY sales DESC LIMIT 10`).bind(start, now + 1).all<Record<string, unknown>>(),
     db.prepare(`SELECT o.restaurant_id AS id, COUNT(*) AS orders, IFNULL(SUM(o.total_poisha),0) AS sales

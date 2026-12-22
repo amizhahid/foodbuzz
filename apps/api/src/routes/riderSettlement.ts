@@ -108,6 +108,7 @@ adminSettlement.post("/transfers/:id", async c => {
     AND (?='rejected' OR (reference=?
       AND NOT EXISTS(SELECT 1 FROM payment_claims p WHERE p.method=rider_transfers.method AND upper(trim(p.trx_id))=rider_transfers.reference)
       AND NOT EXISTS(SELECT 1 FROM wallet_funding f WHERE f.method=rider_transfers.method AND f.reference=rider_transfers.reference AND f.status!='rejected')
+      AND NOT EXISTS(SELECT 1 FROM partner_requests p WHERE p.method=rider_transfers.method AND p.reference=rider_transfers.reference AND p.status='approved')
       AND NOT EXISTS(SELECT 1 FROM rider_cod_deposits WHERE receipt=rider_transfers.reference)))`)
     .bind(status,actor,Date.now(),note,id,status,ref).run();
   const saved=await db.prepare(`SELECT r.user_id FROM rider_transfers t JOIN riders r ON r.id=t.rider_id
