@@ -741,6 +741,7 @@ data class AdminPromo(
     val startsAt: Long?,
     val endsAt: Long?,
     val usageLimit: Int?,
+    val maxPerCustomer: Int? = null,
     val usedCount: Int,
     val isActive: Boolean,
 )
@@ -3612,6 +3613,7 @@ object ApiClient {
         startsAt = if (json.isNull("startsAt")) null else json.optLong("startsAt"),
         endsAt = if (json.isNull("endsAt")) null else json.optLong("endsAt"),
         usageLimit = if (json.isNull("usageLimit")) null else json.optInt("usageLimit"),
+        maxPerCustomer = if (json.isNull("maxPerCustomer")) null else json.optInt("maxPerCustomer"),
         usedCount = json.optInt("usedCount"),
         isActive = json.optBoolean("isActive"),
     )
@@ -3629,11 +3631,17 @@ object ApiClient {
         maxDiscountPoisha: Int?,
         minOrderPoisha: Int,
         isActive: Boolean,
+        usageLimit: Int? = null,
+        maxPerCustomer: Int? = null,
+        endsAt: Long? = null,
     ): AdminPromo {
         val body = JSONObject().put("code", code).put("type", type).put("value", value)
             .put("minOrderPoisha", minOrderPoisha).put("isActive", isActive)
         if (!description.isNullOrBlank()) body.put("description", description)
         if (maxDiscountPoisha != null) body.put("maxDiscountPoisha", maxDiscountPoisha)
+        if (usageLimit != null) body.put("usageLimit", usageLimit)
+        if (maxPerCustomer != null) body.put("maxPerCustomer", maxPerCustomer)
+        if (endsAt != null) body.put("endsAt", endsAt)
         return parseAdminPromo(request("/v1/admin/promos", "POST", body, auth = true).optJSONObject("promo") ?: JSONObject())
     }
 
@@ -3647,6 +3655,12 @@ object ApiClient {
         clearMaxDiscount: Boolean = false,
         minOrderPoisha: Int? = null,
         isActive: Boolean? = null,
+        usageLimit: Int? = null,
+        clearUsageLimit: Boolean = false,
+        maxPerCustomer: Int? = null,
+        clearMaxPerCustomer: Boolean = false,
+        endsAt: Long? = null,
+        clearEndsAt: Boolean = false,
     ) {
         val body = JSONObject()
         if (code != null) body.put("code", code)
@@ -3657,6 +3671,12 @@ object ApiClient {
         else if (maxDiscountPoisha != null) body.put("maxDiscountPoisha", maxDiscountPoisha)
         if (minOrderPoisha != null) body.put("minOrderPoisha", minOrderPoisha)
         if (isActive != null) body.put("isActive", isActive)
+        if (clearUsageLimit) body.put("usageLimit", JSONObject.NULL)
+        else if (usageLimit != null) body.put("usageLimit", usageLimit)
+        if (clearMaxPerCustomer) body.put("maxPerCustomer", JSONObject.NULL)
+        else if (maxPerCustomer != null) body.put("maxPerCustomer", maxPerCustomer)
+        if (clearEndsAt) body.put("endsAt", JSONObject.NULL)
+        else if (endsAt != null) body.put("endsAt", endsAt)
         request("/v1/admin/promos/$promoId", "PATCH", body, auth = true)
     }
 

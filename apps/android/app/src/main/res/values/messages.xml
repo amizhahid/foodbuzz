@@ -710,6 +710,10 @@
     <string name="msg_match_riders_immediately_while_notifying_the_restaur">"Match riders immediately while notifying the restaurant."</string>
     <string name="msg_max">"Max"</string>
     <string name="msg_max_discount_blank_no_cap">"Max discount ৳ (blank = no cap)"</string>
+    <string name="msg_fee_covered_up_to_blank_full_fee">"Delivery fee covered up to ৳ (blank = full fee waived)"</string>
+    <string name="msg_free_delivery_up_to">"Free delivery up to %1$s"</string>
+    <string name="msg_up_to_1_per_customer">"Up to %1$s per customer"</string>
+    <string name="msg_expiry_yyyy_mm_dd_blank_no_expiry">"Expiry (yyyy-MM-dd, blank = no expiry)"</string>
     <string name="msg_max_redemptions">"Max redemptions"</string>
     <string name="msg_maximum_discount_optional">"Maximum discount ৳ (optional)"</string>
     <string name="msg_maximum_fee_blank_no_maximum">"Maximum fee (৳) — blank = no maximum"</string>

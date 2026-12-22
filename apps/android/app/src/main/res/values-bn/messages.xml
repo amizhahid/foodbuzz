@@ -703,7 +703,10 @@
     <string name="msg_mark_ready_109">"প্রস্তুত হিসেবে চিহ্নিত করুন"</string>
     <string name="msg_match_riders_immediately_while_notifying_the_restaur">"রেস্তোরাঁকে জানানোর সঙ্গে সঙ্গে রাইডার খুঁজুন।"</string>
     <string name="msg_max">"সর্বোচ্চ"</string>
-    <string name="msg_max_discount_blank_no_cap">"সর্বোচ্চ ছাড় ৳ (ফাঁকা = সীমাহীন)"</string>
+    <string name="msg_fee_covered_up_to_blank_full_fee">"ডেলিভারি ফি কভার সর্বোচ্চ ৳ (ফাঁকা = পুরো ফি মওকুফ)"</string>
+    <string name="msg_free_delivery_up_to">"সর্বোচ্চ %1$s পর্যন্ত ফ্রি ডেলিভারি"</string>
+    <string name="msg_up_to_1_per_customer">"প্রতি গ্রাহক সর্বোচ্চ %1$s বার"</string>
+    <string name="msg_expiry_yyyy_mm_dd_blank_no_expiry">"মেয়াদ শেষ (yyyy-MM-dd, ফাঁকা = মেয়াদ নেই)"</string>
     <string name="msg_max_redemptions">"সর্বোচ্চ ব্যবহার"</string>
     <string name="msg_maximum_discount_optional">"সর্বোচ্চ ছাড় ৳ (ঐচ্ছিক)"</string>
     <string name="msg_maximum_fee_blank_no_maximum">"সর্বোচ্চ ফি (৳) — ফাঁকা = সীমাহীন"</string>

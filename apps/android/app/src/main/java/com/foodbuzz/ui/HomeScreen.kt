@@ -1190,7 +1190,8 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
         }
         "free_delivery" -> {
             headlineTop = tr(R.string.msg_free, "FREE")
-            headlineBottom = tr(R.string.msg_delivery, "DELIVERY")
+            headlineBottom = coupon.maxDiscountPoisha?.let { tr(R.string.msg_free_delivery_up_to, "Free delivery up to %1\$s", formatTaka(it)) }
+                ?: tr(R.string.msg_delivery, "DELIVERY")
         }
         else -> {
             headlineTop = formatTaka(coupon.value)
@@ -1204,7 +1205,8 @@ private fun CouponCard(coupon: HomeCoupon, onClick: () -> Unit) {
     }
     val description = coupon.description ?: when (coupon.type) {
         "percent" -> tr(R.string.msg_1_off_197, "%1\$s%% off", coupon.value) + (coupon.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1_29, " up to %1\$s", formatTaka(it)) } ?: "")
-        "free_delivery" -> tr(R.string.msg_free_delivery_on_your_order, "Free delivery on your order")
+        "free_delivery" -> coupon.maxDiscountPoisha?.let { tr(R.string.msg_free_delivery_up_to, "Free delivery up to %1\$s", formatTaka(it)) }
+            ?: tr(R.string.msg_free_delivery_on_your_order, "Free delivery on your order")
         else -> tr(R.string.msg_1_off_your_order, "%1\$s off your order", formatTaka(coupon.value))
     }
     Box(

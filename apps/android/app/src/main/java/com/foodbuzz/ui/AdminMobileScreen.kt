@@ -152,6 +152,9 @@ fun AdminMobileScreen(
     var cValue by remember { mutableStateOf("") }
     var cMaxDisc by remember { mutableStateOf("") }
     var cMinOrder by remember { mutableStateOf("") }
+    var cUsageLimit by remember { mutableStateOf("") }
+    var cMaxPerCust by remember { mutableStateOf("") }
+    var cEnds by remember { mutableStateOf("") }
     var cActive by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var merchPlacements by remember { mutableStateOf<List<MerchPlacement>>(emptyList()) }
@@ -1205,10 +1208,38 @@ fun AdminMobileScreen(
                                         modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
                                     )
                                 }
-                                if (cType == "percent") {
-                                    OutlinedTextField(value = cMaxDisc, onValueChange = { cMaxDisc = it.filter { ch -> ch.isDigit() } }, label = { Text(stringResource(R.string.msg_max_discount_blank_no_cap)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                if (cType == "percent" || cType == "free_delivery") {
+                                    OutlinedTextField(
+                                        value = cMaxDisc,
+                                        onValueChange = { cMaxDisc = it.filter { ch -> ch.isDigit() } },
+                                        label = {
+                                            Text(
+                                                if (cType == "free_delivery") stringResource(R.string.msg_fee_covered_up_to_blank_full_fee)
+                                                else stringResource(R.string.msg_max_discount_blank_no_cap),
+                                            )
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
+                                    )
                                 }
                                 OutlinedTextField(value = cMinOrder, onValueChange = { cMinOrder = it.filter { ch -> ch.isDigit() } }, label = { Text(stringResource(R.string.msg_minimum_order_blank_0)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+                                Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
+                                    OutlinedTextField(
+                                        value = cUsageLimit,
+                                        onValueChange = { cUsageLimit = it.filter { ch -> ch.isDigit() } },
+                                        label = { Text(stringResource(R.string.msg_max_redemptions)) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).bringFocusedIntoView(),
+                                    )
+                                    OutlinedTextField(
+                                        value = cMaxPerCust,
+                                        onValueChange = { cMaxPerCust = it.filter { ch -> ch.isDigit() } },
+                                        label = { Text(stringResource(R.string.msg_per_customer)) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).bringFocusedIntoView(),
+                                    )
+                                }
+                                OutlinedTextField(value = cEnds, onValueChange = { cEnds = it }, label = { Text(stringResource(R.string.msg_expiry_yyyy_mm_dd_blank_no_expiry)) }, singleLine = true, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
                                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     Button(
                                         enabled = cCode.isNotBlank() && (cType == "free_delivery" || cValue.isNotBlank()) && busyId != "save-coupon",
@@ -1217,22 +1248,44 @@ fun AdminMobileScreen(
                                             val value = when (cType) { "percent" -> raw; "flat" -> raw * 100; else -> 0 }
                                             val maxDisc = cMaxDisc.toIntOrNull()?.let { it * 100 }
                                             val minOrder = (cMinOrder.toIntOrNull() ?: 0) * 100
+                                            val usageLimit = cUsageLimit.trim().toIntOrNull()?.takeIf { it > 0 }
+                                            val maxPerCust = cMaxPerCust.trim().toIntOrNull()?.takeIf { it > 0 }
+                                            val endsAt: Long? = cEnds.trim().takeIf { it.isNotEmpty() }?.let { text ->
+                                                runCatching {
+                                                    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+                                                    fmt.timeZone = java.util.TimeZone.getTimeZone("Asia/Dhaka")
+                                                    val cal = java.util.Calendar.getInstance(fmt.timeZone)
+                                                    cal.time = fmt.parse(text)!!
+                                                    cal.set(java.util.Calendar.HOUR_OF_DAY, 23)
+                                                    cal.set(java.util.Calendar.MINUTE, 59)
+                                                    cal.set(java.util.Calendar.SECOND, 59)
+                                                    cal.timeInMillis
+                                                }.getOrNull() ?: -1L
+                                            }
                                             act("save-coupon") {
+                                                if (endsAt == -1L) throw IllegalArgumentException("Expiry date must look like 2027-01-31")
                                                 val id = editingPromoId
                                                 if (id == null) {
-                                                    ApiClient.createAdminPromo(cCode.trim(), cDesc.ifBlank { null }, cType, value, maxDisc, minOrder, cActive)
+                                                    ApiClient.createAdminPromo(cCode.trim(), cDesc.ifBlank { null }, cType, value, maxDisc, minOrder, cActive, usageLimit, maxPerCust, endsAt)
                                                 } else {
-                                                    ApiClient.patchAdminPromo(id, code = cCode.trim(), description = cDesc, type = cType, value = value, maxDiscountPoisha = maxDisc, clearMaxDiscount = maxDisc == null, minOrderPoisha = minOrder, isActive = cActive)
+                                                    ApiClient.patchAdminPromo(
+                                                        id, code = cCode.trim(), description = cDesc, type = cType, value = value,
+                                                        maxDiscountPoisha = maxDisc, clearMaxDiscount = maxDisc == null,
+                                                        minOrderPoisha = minOrder, isActive = cActive,
+                                                        usageLimit = usageLimit, clearUsageLimit = usageLimit == null,
+                                                        maxPerCustomer = maxPerCust, clearMaxPerCustomer = maxPerCust == null,
+                                                        endsAt = endsAt, clearEndsAt = endsAt == null,
+                                                    )
                                                 }
                                                 editingPromoId = null
-                                                cCode = ""; cDesc = ""; cType = "percent"; cValue = ""; cMaxDisc = ""; cMinOrder = ""; cActive = true
+                                                cCode = ""; cDesc = ""; cType = "percent"; cValue = ""; cMaxDisc = ""; cMinOrder = ""; cUsageLimit = ""; cMaxPerCust = ""; cEnds = ""; cActive = true
                                             }
                                         },
                                     ) { Text(if (editingPromoId == null) tr(R.string.msg_create_coupon, "Create coupon") else tr(R.string.msg_save_changes, "Save changes")) }
                                     if (editingPromoId != null) {
                                         TextButton(onClick = {
                                             editingPromoId = null
-                                            cCode = ""; cDesc = ""; cType = "percent"; cValue = ""; cMaxDisc = ""; cMinOrder = ""; cActive = true
+                                            cCode = ""; cDesc = ""; cType = "percent"; cValue = ""; cMaxDisc = ""; cMinOrder = ""; cUsageLimit = ""; cMaxPerCust = ""; cEnds = ""; cActive = true
                                         }) { Text(stringResource(R.string.msg_cancel_edit)) }
                                     }
                                 }
@@ -1246,7 +1299,9 @@ fun AdminMobileScreen(
                     items(promos, key = { it.id }) { promo ->
                         val valueText = when (promo.type) {
                             "percent" -> tr(R.string.msg_1_off_197, "%1\$s%% off", promo.value) + (promo.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1_29, " up to %1\$s", formatTaka(it)) } ?: "")
-                            "free_delivery" -> tr(R.string.msg_free_delivery_168, "Free delivery")
+                            "free_delivery" -> promo.maxDiscountPoisha?.let {
+                                tr(R.string.msg_free_delivery_up_to, "Free delivery up to %1\$s", formatTaka(it))
+                            } ?: tr(R.string.msg_free_delivery_168, "Free delivery")
                             else -> tr(R.string.msg_1_off_754, "%1\$s off", formatTaka(promo.value))
                         }
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -1265,6 +1320,9 @@ fun AdminMobileScreen(
                                     )
                                 }
                                 Text(stringResource(R.string.msg_1_min_order_2_used_3x, valueText, formatTaka(promo.minOrderPoisha), promo.usedCount), fontSize = 13.sp)
+                                promo.maxPerCustomer?.let {
+                                    Text(tr(R.string.msg_up_to_1_per_customer, "Up to %1\$s per customer", it), fontSize = 12.5.sp, color = BuzzSecondary)
+                                }
                                 promo.description?.let { Text(it, fontSize = 12.5.sp, color = BuzzSecondary) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
                                     TextButton(onClick = {
@@ -1275,6 +1333,13 @@ fun AdminMobileScreen(
                                         cValue = when (promo.type) { "percent" -> promo.value.toString(); "flat" -> (promo.value / 100).toString(); else -> "" }
                                         cMaxDisc = promo.maxDiscountPoisha?.let { (it / 100).toString() } ?: ""
                                         cMinOrder = if (promo.minOrderPoisha > 0) (promo.minOrderPoisha / 100).toString() else ""
+                                        cUsageLimit = promo.usageLimit?.toString() ?: ""
+                                        cMaxPerCust = promo.maxPerCustomer?.toString() ?: ""
+                                        cEnds = promo.endsAt?.let {
+                                            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH)
+                                            fmt.timeZone = java.util.TimeZone.getTimeZone("Asia/Dhaka")
+                                            fmt.format(java.util.Date(it))
+                                        } ?: ""
                                         cActive = promo.isActive
                                     }) { Text(stringResource(R.string.msg_edit)) }
                                     TextButton(

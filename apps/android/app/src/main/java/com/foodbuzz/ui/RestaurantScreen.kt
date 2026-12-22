@@ -712,7 +712,8 @@ fun RestaurantScreen(
                                             items(restaurantCoupons, key = { it.code }) { coupon ->
                                                 val headline = when (coupon.type) {
                                                     "percent" -> tr(R.string.msg_1_off, "%1\$s%% OFF", coupon.value) + (coupon.maxDiscountPoisha?.let { tr(R.string.msg_up_to_1_29, " up to %1\$s", formatTaka(it)) } ?: "")
-                                                    "free_delivery" -> tr(R.string.msg_free_delivery_485, "FREE DELIVERY")
+                                                    "free_delivery" -> coupon.maxDiscountPoisha?.let { tr(R.string.msg_free_delivery_up_to, "Free delivery up to %1\$s", formatTaka(it)) }
+                                                        ?: tr(R.string.msg_free_delivery_485, "FREE DELIVERY")
                                                     else -> tr(R.string.msg_1_off_42, "%1\$s OFF", formatTaka(coupon.value))
                                                 }
                                                 Box(
