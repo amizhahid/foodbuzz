@@ -11,6 +11,8 @@ These are planning assumptions in taka, not live pricing or measured results. Na
 
 ## Targets and cash needs
 
+Download the [editable calculator](foodbuzz-launch-calculator.csv) and open it in a spreadsheet with formulas enabled. Replace rows 2–17 with operating figures. The matched ৳60 charge and payout are placeholders. Enter fee waivers once under other subsidies. Break-even assumes per-order revenue and cost stay constant as volume changes.
+
 |30-day month|Active restaurants + groceries|Delivered/day|Delivered/month|First-order offers|Promo cap|Contribution/order|After ৳60,000 fixed costs|
 |---|---:|---:|---:|---:|---:|---:|---:|
 |1|12 + 3|20|600|120|৳4,800|৳19.25|−৳48,450|
