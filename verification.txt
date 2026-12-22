@@ -1,0 +1,12 @@
+Source: da183aa38a5afa9f157bf7e55c85ce257e20b249
+Staging debug APKs. No device verification.
+FoodBuzz-Current-Test34-Staging.apk
+package: name='com.foodbuzz' versionCode='19' versionName='0.10.0' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+Signed with Test 33 certificate SHA-256: 4e7f33a06f2d78857d0ae3e728dce8656574131dc4aa31eacf5c0be0a77476e0
+Staging API + Firebase client verified in DEX; ZIP integrity and alignment passed.
+JVM tests passed: 166
+FoodBuzz-Next-Test34-Staging.apk
+package: name='com.foodbuzz.next' versionCode='27' versionName='0.27.0-next' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+Signed with Test 33 certificate SHA-256: 4e7f33a06f2d78857d0ae3e728dce8656574131dc4aa31eacf5c0be0a77476e0
+Staging API + Firebase client verified in DEX; ZIP integrity and alignment passed.
+JVM tests passed: 166

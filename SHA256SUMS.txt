@@ -1,0 +1,2 @@
+8a56a783a89afa62f29f4eba49f7ed9538e22b6509e92b56428acc1312cb1389  FoodBuzz-Current-Test34-Staging.apk
+e869e79d0dc79fc7bf553262598863277b206ca2471cbfc21f696ed4efdf756c  FoodBuzz-Next-Test34-Staging.apk
