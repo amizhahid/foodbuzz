@@ -1528,7 +1528,7 @@ fun RestaurantMobileScreen(
                                                         FoodBuzzIcon(categoryIconResForText(item.name), tint = Maroon, size = 34.dp)
                                                         item.imageUrl?.let { url ->
                                                             AsyncImage(
-                                                                model = url,
+                                                                model = com.foodbuzz.data.ApiClient.absoluteImageUrl(url),
                                                                 contentDescription = item.name,
                                                                 contentScale = ContentScale.Crop,
                                                                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
@@ -2808,7 +2808,7 @@ private fun MenuItemFormScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             FoodBuzzIcon(FoodBuzzIcons.Biryani, tint = Maroon, size = 60.dp)
-                            val previewModel: Any? = pickedUri ?: imageUrl.ifBlank { null }
+                            val previewModel: Any? = pickedUri ?: com.foodbuzz.data.ApiClient.absoluteImageUrl(imageUrl.ifBlank { null })
                             if (previewModel != null) {
                                 AsyncImage(
                                     model = previewModel,
