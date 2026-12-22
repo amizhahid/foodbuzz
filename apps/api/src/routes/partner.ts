@@ -9,11 +9,11 @@ import { responseStatements } from "../lib/orderRouting";
 import { creditEntryStatement, debitAmountForOrder, ensureWalletAccount } from "../lib/wallet";
 import {
   clampPixabaySearch,
-  isAllowedPixabayImageUrl,
   mapPixabayHit,
   parseImageDimensions,
   type PixabayResultImage,
 } from "../lib/pixabay";
+import { pixabayCandidateUrls } from "../lib/images";
 import { pushInBackground, sendPushToUser } from "../lib/push";
 import { deliveryOtpFailure, verifyDeliveryOtp } from "../lib/deliveryOtp";
 import { purgePublicCaches } from "../lib/cache";
@@ -1083,7 +1083,7 @@ app.post("/images", async (c) => {
   if (!IMAGE_TYPES.includes(file.type)) return c.json({ error: "valid_image_required" }, 422);
   if (file.size === 0 || file.size > MAX_IMAGE_BYTES) return c.json({ error: "image_too_large" }, 422);
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const id = await storeImageBytes(c.env.DB, bytes, file.type);
+  const id = await storeImageBytes(c.env.DB, bytes, file.type, undefined, c.env.IMAGES);
   return c.json({ id, url: `/v1/partner/images/${id}` }, 201);
 });
 
@@ -1227,8 +1227,10 @@ export async function pixabaySelectHandler(c: Context<{ Bindings: Env }>) {
   const hit = Array.isArray(json.hits) ? json.hits[0] : undefined;
   if (!hit) return c.json({ error: "pixabay_image_not_found" }, 404);
 
-  const candidates = [hit.largeImageURL, hit.webformatURL]
-    .filter((v): v is string => typeof v === "string" && isAllowedPixabayImageUrl(v));
+  // Smallest suitable variant first: the ~640px webformat download is
+  // stored (compressed further by the Images binding when present); the
+  // large original is never persisted unless the small variant is unusable.
+  const candidates = pixabayCandidateUrls(hit);
   let sawOversize = false;
   for (const url of candidates) {
     let res: Response;
@@ -1249,7 +1251,7 @@ export async function pixabaySelectHandler(c: Context<{ Bindings: Env }>) {
       pixabayId,
       pageUrl: typeof hit.pageURL === "string" ? hit.pageURL : "",
       contributor: typeof hit.user === "string" ? hit.user : "",
-    });
+    }, c.env.IMAGES);
     return c.json(
       {
         id,

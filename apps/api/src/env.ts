@@ -18,6 +18,8 @@ export interface Env {
   PASSWORD_PEPPER?: string;
   /** Pixabay API key (server-side only; never exposed to clients). */
   PIXABAY_API_KEY?: string;
+  /** Optional Cloudflare Images binding: server-side photo compression when enabled. */
+  IMAGES?: import("./lib/images").ImagesBindingLike;
 }
 
 export interface UserRow {

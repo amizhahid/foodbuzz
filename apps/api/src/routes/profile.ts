@@ -68,7 +68,7 @@ app.post("/photo", async (c) => {
   if (!IMAGE_TYPES.includes(file.type)) return c.json({ error: "valid_image_required" }, 422);
   if (file.size === 0 || file.size > MAX_IMAGE_BYTES) return c.json({ error: "image_too_large" }, 422);
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const path = await saveAvatar(c.env.DB, user.id, bytes, file.type);
+  const path = await saveAvatar(c.env.DB, user.id, bytes, file.type, c.env.IMAGES);
   return c.json({ avatarUrl: `${originOf(c)}${path}` }, 201);
 });
 

@@ -1,5 +1,6 @@
 import type { Env, UserRow } from "../env";
 import { randomId } from "../lib/crypto";
+import { compressImageForStorage, type ImagesBindingLike } from "../lib/images";
 import { isValidPhone } from "../lib/validate";
 import { publicUser } from "../lib/session";
 
@@ -78,20 +79,24 @@ export interface ImageSourceAttribution {
   contributor: string;
 }
 
-/** Stores uploaded image bytes in the shared image store; returns the image id. */
+/** Stores uploaded image bytes in the shared image store; returns the image id.
+ *  The original is compressed server-side (when an Images binding is passed)
+ *  and only the derivative is persisted. */
 export async function storeImageBytes(
   db: D1Database,
   bytes: Uint8Array,
   mimeType: string,
   source?: ImageSourceAttribution,
+  images?: ImagesBindingLike | null,
 ): Promise<string> {
+  const stored = await compressImageForStorage(images ?? null, bytes, mimeType);
   const id = randomId();
   await db
     .prepare(
       "INSERT INTO menu_images (id, mime_type, data, created_at, pixabay_id, pixabay_page_url, pixabay_contributor) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(
-      id, mimeType, bytes, Date.now(),
+      id, stored.mimeType, stored.bytes, Date.now(),
       source?.pixabayId ?? null,
       source?.pageUrl ?? null,
       source?.contributor ?? null,
@@ -247,13 +252,15 @@ export async function saveAvatar(
   userId: string,
   bytes: Uint8Array,
   mimeType: string,
+  images?: ImagesBindingLike | null,
 ): Promise<string> {
+  const stored = await compressImageForStorage(images ?? null, bytes, mimeType);
   await db
     .prepare(
       "INSERT INTO user_avatars (user_id, mime_type, data, updated_at) VALUES (?, ?, ?, ?) " +
         "ON CONFLICT(user_id) DO UPDATE SET mime_type = excluded.mime_type, data = excluded.data, updated_at = excluded.updated_at",
     )
-    .bind(userId, mimeType, bytes, Date.now())
+    .bind(userId, stored.mimeType, stored.bytes, Date.now())
     .run();
   const path = avatarPath(userId);
   await db.prepare("UPDATE users SET avatar_url = ?, updated_at = ? WHERE id = ?").bind(path, Date.now(), userId).run();

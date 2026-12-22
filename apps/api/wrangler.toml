@@ -22,6 +22,9 @@ bindings = [{ name = "TRACKING", class_name = "OrderTracker" }]
 tag = "v1"
 new_sqlite_classes = ["OrderTracker"]
 
+[images]
+binding = "IMAGES"
+
 [triggers]
 crons = ["*/5 * * * *"]
 
@@ -37,6 +40,9 @@ binding = "DB"
 database_name = "foodbuzz-db"
 database_id = "6b1db6ef-5202-419d-b170-490b8bb769fd"
 migrations_dir = "migrations"
+
+[env.production.images]
+binding = "IMAGES"
 
 [env.production.vars]
 ENVIRONMENT = "production"
@@ -62,6 +68,9 @@ binding = "DB"
 database_name = "foodbuzz-db-staging"
 database_id = "24c0ac24-ac14-4427-8fbe-d760d006fe50"
 migrations_dir = "migrations"
+
+[env.staging.images]
+binding = "IMAGES"
 
 [env.staging.vars]
 ENVIRONMENT = "staging"
