@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { onlineMinutes } from "../lib/riderHours";
 import type { Env } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, sha256Hex } from "../lib/crypto";
@@ -348,6 +349,11 @@ app.get("/reports", async (c) => {
   const accepted = offerCounts.accepted ?? 0;
   const decided = accepted + (offerCounts.declined ?? 0);
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const balance = await c.env.DB.prepare(`SELECT collected,deposited,
+    (SELECT COALESCE(SUM(amount_poisha),0) FROM rider_cod_deposits WHERE rider_id=? AND created_at>=? AND created_at<?) AS period
+    FROM rider_cod_balances WHERE id=?`).bind(rider.id,start,end,rider.id)
+    .first<{ collected:number; deposited:number; period:number }>();
+  if (!balance) return c.json({ error: "rider_not_found" }, 404);
   return c.json({
     days,
     start,
@@ -375,7 +381,22 @@ app.get("/reports", async (c) => {
       acceptanceRate: decided ? Math.round((accepted / decided) * 1000) / 10 : null,
     },
     avgDeliveryMinutes: deliveryTimeRow?.minutes != null ? Math.round(num(deliveryTimeRow.minutes) * 10) / 10 : null,
+    codDepositedPoisha: balance.period,
+    codDepositedAllTimePoisha: balance.deposited,
+    codOutstandingPoisha: balance.collected - balance.deposited,
+    onlineMinutes: (await onlineMinutes(c.env.DB, start, now, rider.id)).get(rider.id) ?? 0,
   });
+});
+
+app.get("/cod-deposits", async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const rider = await riderForUser(c.env.DB, user.id);
+  if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const rows = await c.env.DB.prepare(
+    "SELECT id, receipt, amount_poisha AS amountPoisha, note, created_at AS createdAt FROM rider_cod_deposits WHERE rider_id = ? ORDER BY created_at DESC LIMIT 50",
+  ).bind(rider.id).all();
+  return c.json({ items: rows.results });
 });
 
 const ACTION_TO_STATUS: Record<string, string> = {

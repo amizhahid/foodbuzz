@@ -2468,9 +2468,11 @@ app.post("/:id/cancel", async (c) => {
     // its status/payment trail and must NOT be restocked a second time).
     const transitionable = (subRows.results ?? []).filter((r) => r.status === "placed");
     const nowC = Date.now();
+    const cancelBody = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const cancelReason = typeof cancelBody?.reason === "string" && cancelBody.reason.trim() ? cancelBody.reason.trim().slice(0, 200) : null;
     const stmts: D1PreparedStatement[] = [
-      c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', payment_status = ?, updated_at = ? WHERE id = ?")
-        .bind(walletParent ? "refunded" : "unpaid", nowC, parentCancel.id),
+      c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', payment_status = ?, cancel_reason = ?, updated_at = ? WHERE id = ?")
+        .bind(walletParent ? "refunded" : "unpaid", cancelReason, nowC, parentCancel.id),
       // A pending claim on a cancelled parent must never become verifiable:
       // reject it like the single-order cancel path does.
       c.env.DB.prepare(
@@ -2539,9 +2541,11 @@ app.post("/:id/cancel", async (c) => {
     return c.json({ error: "paid_order_needs_support" }, 409);
   }
   const now = Date.now();
+  const cancelBody = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const cancelReason = typeof cancelBody?.reason === "string" && cancelBody.reason.trim() ? cancelBody.reason.trim().slice(0, 200) : null;
   const cancelStmts: D1PreparedStatement[] = [
-    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = ?, updated_at = ? WHERE id = ?")
-      .bind(walletSingle ? "refunded" : "unpaid", now, orderId),
+    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', payment_status = ?, cancel_reason = ?, updated_at = ? WHERE id = ?")
+      .bind(walletSingle ? "refunded" : "unpaid", cancelReason, now, orderId),
     c.env.DB.prepare(
       "UPDATE payment_claims SET status = 'rejected', reject_reason = 'cancelled_by_customer' WHERE order_id = ? AND status = 'pending'",
     ).bind(orderId),

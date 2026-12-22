@@ -1,4 +1,5 @@
 import { fundingAdmin } from "./funding";
+import { onlineMinutes } from "../lib/riderHours";
 import { Hono, type Context } from "hono";
 import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
@@ -288,17 +289,20 @@ app.get("/growth", async (c) => {
     if (r.status === "declined") e.declined += r.n;
     offerMap.set(r.id, e);
   }
-  const riderIds = [...riderMap.keys()];
-  const riderNameRows = riderIds.length
-    ? await db.prepare(`SELECT rd.id AS id, u.display_name AS name FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id IN (${riderIds.map(() => "?").join(",")})`).bind(...riderIds).all<{ id: string; name: string }>()
-    : { results: [] as { id: string; name: string }[] };
-  const riderName = new Map((riderNameRows.results ?? []).map((r) => [r.id, r.name]));
+  const balances = await db.prepare("SELECT * FROM rider_cod_balances")
+    .all<{ id: string; name: string | null; collected: number; deposited: number }>();
+  const hours = await onlineMinutes(db, start, now);
+  const accounts = new Map(balances.results.map(r => [r.id, {
+    id: r.id, name: r.name, onlineMinutes: hours.get(r.id) ?? 0,
+    codDepositedPoisha: r.deposited, codOutstandingPoisha: r.collected - r.deposited,
+  }]));
   const riders = [...riderMap.values()]
+    .filter(e => accounts.has(e.id))
     .map((e) => {
       const offers = offerMap.get(e.id) ?? { accepted: 0, declined: 0 };
       const decided = offers.accepted + offers.declined;
       return {
-        ...e, name: riderName.get(e.id) ?? null,
+        ...e, ...accounts.get(e.id),
         offersAccepted: offers.accepted, offersDeclined: offers.declined,
         acceptanceRate: decided ? Math.round((offers.accepted / decided) * 1000) / 10 : null,
       };
@@ -323,6 +327,13 @@ app.get("/growth", async (c) => {
   });
 
   const memberOrders = num(memberOrderRow?.orders);
+  const reasonRows = await db.prepare(
+      `SELECT reason, COUNT(*) AS n FROM (
+         SELECT COALESCE(cancel_reason, 'Unspecified') AS reason FROM orders WHERE parent_order_id IS NULL AND status='cancelled' AND placed_at >= ? AND placed_at < ?
+         UNION ALL SELECT COALESCE(cancel_reason, 'Unspecified') FROM parent_orders WHERE status='cancelled' AND placed_at >= ? AND placed_at < ?
+       ) GROUP BY reason ORDER BY n DESC LIMIT 10`,
+    ).bind(start, now + 1, start, now + 1).all<{ reason: string; n: number }>();
+  const cancellationReasons = reasonRows.results.map((r) => ({ reason: r.reason, count: r.n }));
   const claimsAging: Record<string, number> = { lt1h: 0, h1_6: 0, h6_24: 0, over24: 0 };
   for (const r of claimsAgingRows.results ?? []) claimsAging[r.bucket] = r.n;
 
@@ -351,6 +362,7 @@ app.get("/growth", async (c) => {
       cancelled: num(byStatus.cancelled),
       cartToOrderPercent: num(cartsRow?.n) ? Math.round((placed / num(cartsRow?.n)) * 1000) / 10 : null,
       deliveredPercent: placed ? Math.round((delivered / placed) * 1000) / 10 : null,
+      cancellationReasons,
       byStatus,
     },
     customers: {
@@ -365,6 +377,7 @@ app.get("/growth", async (c) => {
     zeroOrderBusinesses,
     businessSplit: (grocerySplit.results ?? []).map((r) => ({ kind: r.kind, orders: r.orders, salesPoisha: r.sales })),
     riders,
+    codAccounts: [...accounts.values()].filter(r => r.codOutstandingPoisha || r.codDepositedPoisha),
     inactiveVerifiedRiders: inactiveRiders,
     promos,
     membership: {
@@ -388,6 +401,43 @@ app.get("/growth", async (c) => {
       pendingClaimsAging: claimsAging,
     },
   });
+});
+
+// COD deposits: admin records cash handed over by a rider; rider COD
+// outstanding = delivered COD collected (all time) - deposits (all time).
+app.post("/riders/:id/cod-deposits", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const riderId = c.req.param("id");
+  const rider = await c.env.DB.prepare("SELECT id FROM rider_cod_balances WHERE id = ?").bind(riderId).first();
+  if (!rider) return c.json({ error: "rider_not_found" }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const amountPoisha = typeof body?.amountPoisha === "number" ? body.amountPoisha : NaN;
+  if (!Number.isInteger(amountPoisha) || amountPoisha <= 0 || amountPoisha > 100000000)
+    return c.json({ error: "valid_amount_required" }, 400);
+  const receipt = typeof body.receipt === "string" ? body.receipt.trim().toUpperCase() : "";
+  if (!/^[A-Z0-9][A-Z0-9/-]{2,63}$/.test(receipt)) return c.json({ error: "valid_receipt_required" }, 400);
+  const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 200) : null;
+  const id = randomId();
+  await c.env.DB.prepare(
+    `INSERT INTO rider_cod_deposits (id,rider_id,amount_poisha,receipt,note,recorded_by,created_at)
+     SELECT ?,id,?,?,?,?,? FROM rider_cod_balances WHERE id=? AND collected-deposited >= ?
+     ON CONFLICT(receipt) DO NOTHING`,
+  ).bind(id, amountPoisha, receipt, note, user.id, Date.now(), riderId, amountPoisha).run();
+  const saved = await c.env.DB.prepare("SELECT * FROM rider_cod_deposits WHERE receipt=?").bind(receipt).first();
+  if (!saved) return c.json({ error: "exceeds_cod_balance" }, 409);
+  if (saved.rider_id !== riderId || saved.amount_poisha !== amountPoisha || saved.recorded_by !== user.id || saved.note !== note)
+    return c.json({ error: "receipt_already_used" }, 409);
+  return c.json({ id: saved.id, riderId, amountPoisha, receipt, note }, saved.id === id ? 201 : 200);
+});
+
+app.get("/riders/:id/cod-deposits", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const rows = await c.env.DB.prepare(
+    "SELECT id, receipt, amount_poisha AS amountPoisha, note, recorded_by AS recordedBy, created_at AS createdAt FROM rider_cod_deposits WHERE rider_id = ? ORDER BY created_at DESC LIMIT 100",
+  ).bind(c.req.param("id")).all();
+  return c.json({ items: rows.results });
 });
 
 app.get("/map", async (c) => {
@@ -953,7 +1003,7 @@ app.post("/orders/:id/cancel", async (c) => {
       return c.json({ error: "order_cannot_be_cancelled", detail: "A sub-order is already picked up/on the way", status: parent.status }, 409);
     }
     const stmts: D1PreparedStatement[] = [
-      c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, parent.id),
+      c.env.DB.prepare("UPDATE parent_orders SET status = 'cancelled', cancel_reason = ?, updated_at = ? WHERE id = ?").bind(reason, now, parent.id),
       c.env.DB.prepare(
         "UPDATE payment_claims SET status = 'rejected', reject_reason = 'cancelled_by_admin' WHERE parent_order_id = ? AND status = 'pending'",
       ).bind(parent.id),
@@ -1014,7 +1064,7 @@ app.post("/orders/:id/cancel", async (c) => {
   if (!canTransition(String(order.status), "cancelled")) return c.json({ error: "order_cannot_be_cancelled" }, 409);
   const parentOrderId = (order.parent_order_id as string | null) ?? null;
   const cancelStmts: D1PreparedStatement[] = [
-    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ?").bind(now, targetId),
+    c.env.DB.prepare("UPDATE orders SET status = 'cancelled', cancel_reason = ?, updated_at = ? WHERE id = ?").bind(reason, now, targetId),
     eventStatement(c.env.DB, targetId, "cancelled", reason, "admin", user.id, now),
   ];
   // A cancelled legacy order returns the coupon slot it consumed.

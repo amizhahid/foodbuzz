@@ -129,7 +129,7 @@ describe("admin dashboard", () => {
     expect((await admin.request("/wallet/cust-1/adjustments",{headers,method:"POST",body:"{}"},env)).status).toBe(404);
   });
   it("growth analytics: revenue quality, business/rider boards, funnel and liabilities", async () => {
-    const {raw,db}=openSqlite(42);seed(raw);
+    const {raw,db}=openSqlite(43);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");
     const DAY=86400000, today=Math.floor((Date.now()+21600000)/DAY)*DAY-21600000, yesterday=today-DAY;
     expect((await admin.request("/growth?days=1",{headers:await authHeaders()},env)).status).toBe(403);
@@ -297,7 +297,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(9);
+    expect(applied.size).toBe(10);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -621,7 +621,7 @@ describe("partner and rider reports", () => {
     Math.floor((Date.now() + 21600000) / DAY) * DAY - 21600000 - daysAgo * DAY;
 
   function setupReports() {
-    const { raw, db } = openSqlite(42);
+    const { raw, db } = openSqlite(43);
     seed(raw);
     // Partner owns r1 at 10% commission; a rider user 'driver' exists.
     raw.prepare("INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('owner-1','o@example.test','O','restaurant',1,1,1)").run();
@@ -680,6 +680,49 @@ describe("partner and rider reports", () => {
     expect((await partnerApp.request("/reports?days=1", { headers: await authHeaders() }, env)).status).toBe(404);
   });
 
+  it("rider COD deposits, online minutes and customer cancel reasons", async () => {
+    const { raw, env } = setupReports();
+    const today = dhakaStart(1);
+    const adminHeaders = await authHeaders("admin-1", "admin");
+    const customer = await authHeaders();
+    // One delivered COD order today (৳800 total), placed order to cancel.
+    raw.prepare(`INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,tender_type,payment_status,total_poisha,delivery_fee_poisha,rider_id,placed_at,updated_at)
+      VALUES('cd1','CD1','cust-1','r1','platform','delivered','cod','cod','paid',80000,6000,'rd',?,?)`).run(today + 3600000, today + 3600000);
+    raw.prepare(`INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,payment_method,payment_status,total_poisha,placed_at,updated_at)
+      VALUES('cx1','CX1','cust-1','r1','platform','placed','cod','unpaid',50000,?,?)`).run(today + 3600000, today + 3600000);
+    raw.exec(`UPDATE riders SET is_online=0, updated_at=${today} WHERE id='rd';
+      UPDATE riders SET is_online=1, updated_at=${today + 10 * 3600000} WHERE id='rd';
+      UPDATE riders SET is_online=1, updated_at=${today + 11 * 3600000} WHERE id='rd';
+      UPDATE riders SET is_online=0, updated_at=${today + 12.5 * 3600000} WHERE id='rd'`);
+    expect(raw.prepare("SELECT COUNT(*) n FROM rider_online_events").get()).toMatchObject({ n: 3 });
+    // Admin records a ৳500 deposit; ৳300 COD remains outstanding.
+    const deposit = (receipt: string, amountPoisha: number, headers = adminHeaders) =>
+      admin.request("/riders/rd/cod-deposits", { method: "POST", headers, body: JSON.stringify({ receipt, amountPoisha, note: "cash handover" }) }, env);
+    expect((await deposit("R-1", 50000, customer)).status).toBe(403);
+    expect((await deposit("R-1", 50000)).status).toBe(201);
+    expect((await deposit("r-1", 50000)).status).toBe(200);
+    expect((await deposit("R-1", 100)).status).toBe(409);
+    expect((await deposit("R-2", 30001)).status).toBe(409);
+    expect((await admin.request("/riders/rd/cod-deposits", { method: "POST", headers: adminHeaders, body: JSON.stringify({ amountPoisha: -5 }) }, env)).status).toBe(400);
+    expect((await admin.request("/riders/nope/cod-deposits", { method: "POST", headers: adminHeaders, body: JSON.stringify({ amountPoisha: 100 }) }, env)).status).toBe(404);
+    const riderHeaders = await authHeaders("driver", "rider");
+    const body = (await (await riderApp.request("/reports?days=7", { headers: riderHeaders }, env)).json()) as any;
+    expect(body).toMatchObject({
+      codCollectedPoisha: 80000,
+      codDepositedPoisha: 50000,
+      codOutstandingPoisha: 30000,
+      onlineMinutes: 150,
+    });
+    const mine = (await (await riderApp.request("/cod-deposits", { headers: riderHeaders }, env)).json()) as any;
+    expect(mine.items).toEqual([expect.objectContaining({ amountPoisha: 50000, note: "cash handover" })]);
+    // Customer cancels with a reason; stored and surfaced in admin growth funnel.
+    const cancelRes = await orders.request("/cx1/cancel", { method: "POST", headers: customer, body: JSON.stringify({ reason: "Changed my mind" }) }, env);
+    expect(cancelRes.status).toBe(200);
+    expect(raw.prepare("SELECT cancel_reason FROM orders WHERE id='cx1'").get()).toMatchObject({ cancel_reason: "Changed my mind" });
+    const growth = (await (await admin.request("/growth?days=7", { headers: adminHeaders }, env)).json()) as any;
+    expect(growth.funnel.cancellationReasons).toEqual(expect.arrayContaining([{ reason: "Changed my mind", count: 1 }]));
+    expect(growth.riders).toEqual([expect.objectContaining({ codOutstandingPoisha: 30000, codDepositedPoisha: 50000 })]);
+  });
   it("rider reports: period totals count a multi-store parent once, with offers and deltas", async () => {
     const { raw, env } = setupReports();
     const today = dhakaStart(0);
@@ -727,7 +770,7 @@ describe("partner and rider reports", () => {
 
 describe('wallet funding and delivery rates', () => {
   async function setup() {
-    const { raw, db } = openSqlite(42);
+    const { raw, db } = openSqlite(43);
     seed(raw);
     const env = { ...envFor(db), BKASH_BUSINESS_NUMBER:'01700000000', NAGAD_BUSINESS_NUMBER:'01800000000' };
     const customer = await authHeaders();
