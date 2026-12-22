@@ -28,6 +28,7 @@ import {
   Store,
   Sun,
   Truck,
+  TrendingUp,
   Users,
   Utensils,
   Wallet,
@@ -38,6 +39,7 @@ import { Drawer, useResource } from "./shared";
 import AdminConsole from "./admin/AdminConsole";
 import PartnerDashboard from "./partner/PartnerDashboard";
 import Overview from "./admin/Overview";
+import Growth from "./admin/Growth";
 import Orders, { OrderList, type Order } from "./admin/Orders";
 import Promotions from "./Promotions";
 const DispatchMap = lazy(() => import("./admin/DispatchMap"));
@@ -48,6 +50,7 @@ const admin: Record<string, Entry[]> = {
     ["dashboard", "Dashboard", LayoutDashboard],
     ["orders", "Orders", ShoppingBag],
     ["map", "Live map", Map],
+    ["growth", "Growth reports", TrendingUp],
     ["routing", "Dispatch", Route],
     ["support", "Support", Headset],
   ],
@@ -426,7 +429,7 @@ export default function Workspace({
           </button>
         </header>
         <main className="content" key={`${user.email}:${hash}:${reload}`}>
-          {!["dashboard", "overview", "orders", "routing"].includes(page) && (
+          {!["dashboard", "overview", "orders", "routing", "growth"].includes(page) && (
             <div className="heading">
               <h1>{label}</h1>
             </div>
@@ -441,6 +444,8 @@ export default function Workspace({
             <Suspense fallback={<p>Loading map…</p>}>
               <DispatchMap />
             </Suspense>
+          ) : page === "growth" ? (
+            <Growth />
           ) : page === "promos" || page === "coupons" ? (
             <Promotions staff={staff} />
           ) : staff ? (
