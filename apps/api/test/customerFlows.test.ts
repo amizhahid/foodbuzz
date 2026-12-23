@@ -5,7 +5,7 @@ import { eligibleCoupons, validatePromoEligibility } from '../src/routes/cart';
 import { computePromo } from '../src/lib/pricing';
 import { loyaltyPointsForDelivery } from '../src/lib/loyalty';
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync } from "node:fs";
@@ -107,18 +107,25 @@ async function authHeaders(userId = "cust-1", role = "customer"): Promise<Record
 }
 
 function seed(raw: DatabaseSync): void {
+  const now = Date.now();
   raw.prepare(
     "INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('cust-1','c@example.test','C', 'customer',1,?,?)",
-  ).run(NOW, NOW);
+  ).run(now, now);
   raw.prepare(
     "INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('admin-1','a@example.test','A','admin',1,?,?)",
-  ).run(NOW, NOW);
+  ).run(now, now);
   raw.prepare(
     "INSERT INTO restaurants (id,owner_user_id,name,slug,created_at,updated_at) VALUES ('r1',NULL,'K','k',?,?)",
-  ).run(NOW, NOW);
+  ).run(now, now);
   raw.prepare(
     "INSERT INTO orders (id,order_code,user_id,restaurant_id,delivery_type,status,placed_at,updated_at) VALUES ('o1','FB-O1','cust-1','r1','platform','placed',?,?)",
-  ).run(NOW, NOW);
+  ).run(now, now);
+}
+
+// Dhaka noon, after the early-morning orders in the report fixtures.
+function freezeReportClock(): void {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T12:00:00+06:00"));
+  onTestFinished(() => { clock.mockRestore(); });
 }
 
 describe("admin dashboard", () => {
@@ -133,6 +140,7 @@ describe("admin dashboard", () => {
     expect((await admin.request("/wallet/cust-1/adjustments",{headers,method:"POST",body:"{}"},env)).status).toBe(404);
   });
   it("growth analytics: revenue quality, business/rider boards, funnel and liabilities", async () => {
+    freezeReportClock();
     const {raw,db}=openSqlite(45);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");
     const DAY=86400000, today=Math.floor((Date.now()+21600000)/DAY)*DAY-21600000, yesterday=today-DAY;
@@ -726,6 +734,7 @@ describe("partner and rider reports", () => {
     expect((await get()).account).toMatchObject({kind:"grocery",balance:171000,commission:55000});
   });
   it("partner reports: period totals, previous period, funnel, payment split, prep time", async () => {
+    freezeReportClock();
     const { raw, env } = setupReports();
     const today = dhakaStart(0);
     const yesterday = dhakaStart(1);
@@ -873,6 +882,7 @@ describe("partner and rider reports", () => {
     expect(growth.riders).toEqual([expect.objectContaining({ codOutstandingPoisha: 30000, codDepositedPoisha: 50000 })]);
   });
   it("rider reports: period totals count a multi-store parent once, with offers and deltas", async () => {
+    freezeReportClock();
     const { raw, env } = setupReports();
     const today = dhakaStart(0);
     const yesterday = dhakaStart(1);
