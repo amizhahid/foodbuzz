@@ -200,6 +200,8 @@ fun friendlyError(code: String, attemptsRemaining: Int? = null): String = when (
     "pixabay_image_unusable" -> tr(R.string.msg_that_photo_couldn_t_be_used_try_another_one, "That photo couldn't be used — try another one.")
     "valid_search_query_required" -> tr(R.string.msg_enter_at_least_2_characters_to_search, "Enter at least 2 characters to search.")
     "valid_pixabay_id_required" -> tr(R.string.msg_pick_a_photo_first, "Pick a photo first.")
+    "valid_email_required" -> tr(R.string.msg_valid_email_no_spaces, "Please enter a valid email address without spaces \u2014 e.g. name@gmail.com.")
+    "email_and_password_required" -> tr(R.string.msg_email_password_required, "Please enter your email and password.")
     else -> code.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 

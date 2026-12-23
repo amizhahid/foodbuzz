@@ -246,6 +246,8 @@ app.post("/login/password", async (c) => {
   const b = body as Record<string, unknown>;
   const email = normalizeEmail(b.email);
   const password = typeof b.password === "string" ? b.password : "";
+  const rawEmail = typeof b.email === "string" ? b.email.trim() : "";
+  if (!email && rawEmail) return c.json({ error: "valid_email_required" }, 400);
   if (!email || !password) return c.json({ error: "email_and_password_required" }, 400);
 
   const now = Date.now();

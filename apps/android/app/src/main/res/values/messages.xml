@@ -1711,4 +1711,6 @@
     <string name="promo_sent">"Sent to %1$d customers"</string>
     <string name="promo_already_sent">"Already sent — no duplicate notifications"</string>
     <string name="promo_failed">"Could not send. Check the details and try again."</string>
+    <string name="msg_valid_email_no_spaces">"Please enter a valid email address without spaces \u2014 e.g. name@gmail.com."</string>
+    <string name="msg_email_password_required">"Please enter your email and password."</string>
 </resources>
