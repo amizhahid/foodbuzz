@@ -31,7 +31,7 @@ jobs:
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;35.0.0" "platforms;android-35"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           cat local.properties
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       # Wrapper is committed (Gradle 8.10.2, required by AGP 8.8); this is only a fallback.
       - name: Generate Gradle wrapper if missing
         run: |
