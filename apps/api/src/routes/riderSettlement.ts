@@ -3,7 +3,7 @@ import type { Env } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId } from "../lib/crypto";
 import { normalizeTrxId } from "../lib/paymentClaims";
-import { pushInBackground, sendPushToUser } from "../lib/push";
+import { pushInBackground, sendPushToAdmins, sendPushToUser } from "../lib/push";
 
 type Context = { Bindings: Env; Variables: { actor: string; rider: string } };
 export const riderSettlement = new Hono<Context>();
@@ -75,6 +75,12 @@ riderSettlement.post("/transfers", async c => {
     ON CONFLICT DO NOTHING`).bind(id,method,amount,ref,sender,number,Date.now(),rider,amount,ref,method,ref,method,ref).run();
   const saved=await db.prepare(`SELECT id,status FROM rider_transfers WHERE rider_id=? AND method=? AND reference=?
     AND sender=? AND amount=? AND destination=?`).bind(rider,method,ref,sender,amount,number).first();
+  if (saved && saved.id===id) {
+    const who=await db.prepare("SELECT name FROM rider_net WHERE id=?").bind(rider).first<{name:string}>();
+    pushInBackground(c,sendPushToAdmins(db,c.env,"Deposit awaiting verification",
+      `${who?.name ?? "A rider"} submitted ${method} ${ref} · ৳${amount/100}. Verify the receipt in Rider settlements.`,
+      {type:"rider_settlement",workspace:"admin"}));
+  }
   return saved ? c.json(saved,saved.id===id?201:200) : c.json({error:"transfer_conflict"},409);
 });
 

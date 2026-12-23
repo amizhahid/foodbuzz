@@ -63,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -360,46 +361,19 @@ fun RiderScreen(
     }
 
     if (tab == 4 && rider != null && selectedParent == null) {
-        val current = requireNotNull(rider)
-        var support by remember { mutableStateOf(false) }
-        var type by remember(current.vehicleType) { mutableStateOf(current.vehicleType.orEmpty()) }
-        var number by remember(current.vehicleNumber) { mutableStateOf(current.vehicleNumber.orEmpty()) }
-        var saving by remember { mutableStateOf(false) }
-        var result by remember { mutableStateOf(0) }
-        androidx.activity.compose.BackHandler(enabled = isActive) {
-            if (support) support = false else tab = 0
-        }
-        if (support) SupportCenterScreen(onBack = { support = false }, isActive = isActive)
-        else Column(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(email)
-                Text(stringResource(R.string.rider_vehicle_notice))
-                OutlinedTextField(type, { type = it.take(40) }, enabled = !saving && !current.isOnline,
-                    singleLine = true, label = { Text(stringResource(R.string.vehicle_type)) })
-                OutlinedTextField(number, { number = it.take(20) }, enabled = !saving && !current.isOnline,
-                    singleLine = true, label = { Text(stringResource(R.string.vehicle_id)) })
-                androidx.compose.material3.Button(enabled = !saving && !current.isOnline && type.isNotBlank() &&
-                    (type.trim() != current.vehicleType || number.trim() != current.vehicleNumber.orEmpty()), onClick = {
-                    saving = true
-                    scope.launch {
-                        try {
-                            rider = ApiClient.changeVehicle(type.trim(), number.trim())
-                            result = R.string.pw_saved
-                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                        catch (_: Exception) { result = R.string.net_failed }
-                        finally { saving = false }
-                    }
-                }) { Text(stringResource(R.string.save)) }
-                if (result != 0) Text(stringResource(result))
-                onSwitchWorkspace?.let { FoodBuzzPrimaryButton(stringResource(R.string.msg_switch_workspace), it) }
-                FoodBuzzPrimaryButton(stringResource(R.string.msg_refresh), { scope.launch { loadAll() } })
-                FoodBuzzPrimaryButton(stringResource(R.string.help), { support = true }, iconRes = FoodBuzzIcons.Chat)
-                FoodBuzzPrimaryButton(stringResource(R.string.logout), onLogout)
-                Text(stringResource(R.string.msg_while_a_delivery_is_active_your_location_is_shared_w))
-            }
-            RiderNavigation()
-        }
+        RiderMoreContent(
+            email = email,
+            current = requireNotNull(rider),
+            avatarUrl = unifiedProfile?.avatarUrl,
+            avatarName = unifiedProfile?.displayName,
+            onLogout = onLogout,
+            onSwitchWorkspace = onSwitchWorkspace,
+            onRefresh = { scope.launch { loadAll() } },
+            onSaveVehicle = { type, number -> rider = ApiClient.changeVehicle(type, number) },
+            onBackToHome = { tab = 0 },
+            isActive = isActive,
+            navigation = { RiderNavigation() },
+        )
         return
     }
 
@@ -1777,5 +1751,281 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
                 },
             )
         }
+    }
+}
+
+/** Rider "More" tab: readable cream workspace with vehicle editing and account actions. */
+@Composable
+internal fun RiderMoreContent(
+    email: String,
+    current: RiderInfo,
+    avatarUrl: String? = null,
+    avatarName: String? = null,
+    onLogout: () -> Unit,
+    onSwitchWorkspace: (() -> Unit)? = null,
+    onRefresh: () -> Unit,
+    onSaveVehicle: suspend (String, String) -> Unit,
+    onBackToHome: () -> Unit,
+    isActive: Boolean = true,
+    initialEditing: Boolean = false,
+    modifier: Modifier = Modifier,
+    navigation: (@Composable () -> Unit)? = null,
+) {
+    var support by remember { mutableStateOf(false) }
+    var editing by remember(current.id) { mutableStateOf(initialEditing && !current.isOnline) }
+    var type by remember(current.vehicleType, current.vehicleNumber) {
+        mutableStateOf(current.vehicleType.orEmpty())
+    }
+    var number by remember(current.vehicleType, current.vehicleNumber) {
+        mutableStateOf(current.vehicleNumber.orEmpty())
+    }
+    var saving by remember { mutableStateOf(false) }
+    var result by remember(current.id) { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    androidx.activity.compose.BackHandler(enabled = isActive) {
+        if (support) support = false else onBackToHome()
+    }
+
+    if (support) {
+        SupportCenterScreen(onBack = { support = false }, isActive = isActive)
+        return
+    }
+
+    val changed = type.trim() != current.vehicleType.orEmpty() ||
+        number.trim() != current.vehicleNumber.orEmpty()
+    val canSave = !saving && !current.isOnline && type.isNotBlank() && changed
+
+    Column(modifier = modifier.fillMaxSize().background(CreamBg)) {
+        MaroonHeader(subtitle = stringResource(R.string.more))
+        AccountHeaderCard(
+            email = email,
+            roleLabel = tr(R.string.msg_rider_workspace, "Rider workspace"),
+            avatarIconRes = FoodBuzzIcons.Scooter,
+            avatarUrl = avatarUrl,
+            avatarName = avatarName,
+            avatarBackground = Color(0xFFF59E0B),
+            trailing = {
+                if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace) else LogoutPill(onLogout)
+            },
+        )
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(44.dp).clip(CircleShape).background(Color(0xFFFFF1DE)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color(0xFFD97706), size = 24.dp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.vehicle),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 17.sp,
+                                color = BuzzInk,
+                            )
+                            Text(
+                                if (current.isVerified) stringResource(R.string.msg_verified_346)
+                                else stringResource(R.string.msg_waiting_for_admin),
+                                fontSize = 13.sp,
+                                color = BuzzSecondary,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.clip(Buzz.pill)
+                                .background(if (current.isOnline) Color(0xFFE6F4EA) else Color(0xFFF1ECE6))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                stringResource(if (current.isOnline) R.string.msg_online else R.string.msg_offline),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (current.isOnline) Color(0xFF15803D) else BuzzSecondary,
+                            )
+                        }
+                    }
+
+                    if (!editing) {
+                        ProfileRow(
+                            stringResource(R.string.vehicle_type),
+                            current.vehicleType?.takeIf { it.isNotBlank() }
+                                ?: stringResource(R.string.msg_vehicle),
+                        )
+                        ProfileRow(
+                            stringResource(R.string.vehicle_id),
+                            current.vehicleNumber?.takeIf { it.isNotBlank() } ?: "—",
+                        )
+                        if (current.isOnline) {
+                            Text(
+                                stringResource(R.string.rider_vehicle_notice),
+                                fontSize = 13.sp,
+                                color = BuzzSecondary,
+                            )
+                        } else {
+                            TextButton(onClick = { editing = true; result = 0 }) {
+                                FoodBuzzIcon(FoodBuzzIcons.Edit, tint = Maroon, size = 18.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    stringResource(R.string.rider_edit_vehicle),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Maroon,
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFFFF1DE))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFFD97706), size = 20.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                stringResource(R.string.rider_vehicle_notice),
+                                modifier = Modifier.weight(1f),
+                                fontSize = 13.sp,
+                                color = BuzzInk,
+                            )
+                        }
+                        FoodBuzzTextField(
+                            value = type,
+                            onValueChange = { type = it.take(40) },
+                            placeholder = stringResource(R.string.vehicle_type),
+                            iconRes = FoodBuzzIcons.Scooter,
+                            enabled = !saving,
+                        )
+                        FoodBuzzTextField(
+                            value = number,
+                            onValueChange = { number = it.take(20) },
+                            placeholder = stringResource(R.string.vehicle_id),
+                            iconRes = FoodBuzzIcons.Tag,
+                            enabled = !saving,
+                        )
+                        if (result != 0) {
+                            Text(
+                                stringResource(result),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (result == R.string.pw_saved) Color(0xFF15803D) else Buzz.error,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    type = current.vehicleType.orEmpty()
+                                    number = current.vehicleNumber.orEmpty()
+                                    editing = false
+                                    result = 0
+                                },
+                                enabled = !saving,
+                            ) {
+                                Text(
+                                    stringResource(R.string.cancel),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Maroon,
+                                )
+                            }
+                            FoodBuzzPrimaryButton(
+                                text = stringResource(R.string.save),
+                                onClick = {
+                                    saving = true
+                                    scope.launch {
+                                        try {
+                                            onSaveVehicle(type.trim(), number.trim())
+                                            result = R.string.pw_saved
+                                            editing = false
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            result = R.string.net_failed
+                                        } finally {
+                                            saving = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = canSave,
+                                iconRes = FoodBuzzIcons.Check,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFFFFF1DE))
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FoodBuzzIcon(FoodBuzzIcons.Pin, tint = Color(0xFFD97706), size = 22.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    stringResource(R.string.msg_while_a_delivery_is_active_your_location_is_shared_w),
+                    modifier = Modifier.weight(1f),
+                    fontSize = 13.sp,
+                    color = BuzzInk,
+                )
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
+                Column {
+                    RiderMoreAction(FoodBuzzIcons.Refresh, stringResource(R.string.refresh), onClick = onRefresh)
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF3E8DD)))
+                    onSwitchWorkspace?.let { switch ->
+                        RiderMoreAction(
+                            FoodBuzzIcons.Refresh,
+                            stringResource(R.string.msg_switch_workspace_480),
+                            onClick = switch,
+                        )
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF3E8DD)))
+                    }
+                    RiderMoreAction(
+                        FoodBuzzIcons.Chat,
+                        stringResource(R.string.help),
+                        onClick = { support = true },
+                    )
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF3E8DD)))
+                    RiderMoreAction(FoodBuzzIcons.Logout, stringResource(R.string.logout), Buzz.error, onLogout)
+                }
+            }
+        }
+        navigation?.invoke()
+    }
+}
+
+@Composable
+private fun RiderMoreAction(iconRes: Int, label: String, tint: Color = Maroon, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FoodBuzzIcon(iconRes, tint = tint, size = 21.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = tint)
     }
 }

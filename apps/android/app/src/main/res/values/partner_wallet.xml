@@ -29,5 +29,6 @@
     <string name="cart_days">Days with cart additions</string>
     <string name="browse_cart">Same-day browse to cart</string>
     <string name="rider_vehicle_notice">Go offline and finish active deliveries before editing. Changes require verification again.</string>
+    <string name="rider_edit_vehicle">Edit vehicle</string>
     <string name="pw_hold">Hold transfer. Check balance, ownership and any money already sent.</string>
 </resources>

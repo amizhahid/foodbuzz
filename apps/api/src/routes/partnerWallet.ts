@@ -3,7 +3,7 @@ import type { Env } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId } from "../lib/crypto";
 import { normalizeTrxId, isUniqueConstraintError } from "../lib/paymentClaims";
-import { pushInBackground, sendPushToUser } from "../lib/push";
+import { pushInBackground, sendPushToAdmins, sendPushToUser } from "../lib/push";
 
 type WalletEnv = { Bindings: Env; Variables: { actor: string; store: string } };
 export const partnerWallet = new Hono<WalletEnv>();
@@ -111,6 +111,13 @@ partnerWallet.post("/requests", async c => {
   const saved=await db.prepare(`SELECT id,status FROM partner_requests WHERE restaurant_id=? AND owner=? AND request_key=?
     AND kind=? AND method=? AND amount=? AND account=? AND (reference IS ? OR ? IS NULL)`)
     .bind(store,owner,requestKey,kind,method,amount,details,ref,ref).first();
+  if (saved && saved.id===id) {
+    const who=await db.prepare("SELECT name FROM restaurants WHERE id=?").bind(store).first<{name:string}>();
+    pushInBackground(c,sendPushToAdmins(db,c.env,
+      withdrawal?"Withdrawal awaiting review":"Partner payment awaiting verification",
+      `${who?.name ?? "A partner"} · ${kind} ৳${amount/100} via ${method}. Review it in the partner wallet.`,
+      {type:"partner_wallet",workspace:"admin"}));
+  }
   return saved ? c.json(saved,saved.id===id?201:200) : c.json({error:"balance_or_reference_conflict"},409);
 });
 
