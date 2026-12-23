@@ -1,6 +1,8 @@
 package com.foodbuzz.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,16 +51,20 @@ internal fun GuestCartHandoff(email: String, onReady: (Boolean) -> Unit) {
 
 @Composable
 internal fun GuestPin(onDismiss: () -> Unit) {
-    val state = DeliveryLocationStore.state.value
-    var pin by remember { mutableStateOf(state.guestPin) }
+    // Freeze the preview so a background discovery refresh cannot move a pin under review.
+    var pin by remember { mutableStateOf(DeliveryLocationStore.state.value.guestPickerPin) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.pin)) },
+        title = { Text(stringResource(R.string.delivery_pick_pin)) },
         text = {
-            MapPinPicker(state.effectiveLat ?: 23.239157, state.effectiveLng ?: 90.680671) { lat, lng -> pin = lat to lng }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CurrentLocationButton(pin) { lat, lng -> pin = lat to lng }
+                Text(stringResource(R.string.delivery_map_hint))
+                MapPinPicker(pin) { lat, lng -> pin = lat to lng }
+            }
         },
         confirmButton = {
-            TextButton(enabled = pin != null, onClick = {
+            Button(enabled = pin != null, colors = ButtonDefaults.buttonColors(containerColor = Maroon), onClick = {
                 DeliveryLocationStore.state.value = DeliveryLocationStore.state.value.copy(guestPin = pin)
                 onDismiss()
             }) { Text(stringResource(R.string.guest_use_pin)) }

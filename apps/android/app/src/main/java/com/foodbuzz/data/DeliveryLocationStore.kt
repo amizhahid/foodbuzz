@@ -39,6 +39,10 @@ data class DeliveryLocationState(
     val detecting: Boolean = false,
     val lastUpdatedAtMs: Long = 0L,
 ) {
+    /** Never mix partial coordinates or suggest a saved account address to a guest. */
+    val guestPickerPin: Pair<Double, Double>?
+        get() = guestPin ?: if (deviceLat != null && deviceLng != null) deviceLat to deviceLng else null
+
     /** Saved address coordinates win; device GPS is the fallback. */
     val effectiveLat: Double? get() = selectedAddress?.lat ?: guestPin?.first ?: deviceLat
     val effectiveLng: Double? get() = selectedAddress?.lng ?: guestPin?.second ?: deviceLng
@@ -130,7 +134,7 @@ object DeliveryLocationStore {
         if (!services || !permitted) return
         state.value = state.value.copy(detecting = true)
         try {
-            val fix = freshFix(context)
+            val fix = freshFix(context) ?: deviceLastLocation(context)
             if (fix != null) {
                 state.value = state.value.copy(
                     deviceLat = fix.first,
@@ -145,11 +149,11 @@ object DeliveryLocationStore {
         }
     }
 
-    private suspend fun freshFix(context: Context): Pair<Double, Double>? =
+    // Explicit delivery requests must not silently reuse an old cached position.
+    internal suspend fun freshFix(context: Context): Pair<Double, Double>? =
         withContext(Dispatchers.Main) {
             val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
                 ?: return@withContext null
-            val lastKnown = deviceLastLocation(context)
             var listenerRef: LocationListener? = null
             try {
                 withTimeoutOrNull(8_000) {
@@ -175,12 +179,12 @@ object DeliveryLocationStore {
                             }.getOrDefault(false)
                             if (ok) requested = true
                         }
-                        if (!requested && cont.isActive) cont.resume(lastKnown)
+                        if (!requested && cont.isActive) cont.resume(null)
                         cont.invokeOnCancellation {
                             runCatching { manager.removeUpdates(listener) }
                         }
                     }
-                } ?: lastKnown
+                }
             } finally {
                 listenerRef?.let { runCatching { manager.removeUpdates(it) } }
             }

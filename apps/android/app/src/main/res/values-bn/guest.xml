@@ -7,6 +7,11 @@
     <string name="guest_skip">এই পণ্য বাদ দিয়ে কার্ট দেখুন</string>
     <string name="guest_offline">ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।</string>
     <string name="guest_use_pin">এই স্থান ব্যবহার করুন</string>
+    <string name="delivery_pick_pin">ডেলিভারির স্থান বেছে নিন</string>
+    <string name="delivery_map_hint">পিন বসাতে ম্যাপে ট্যাপ করুন বা ম্যাপ সরান।</string>
+    <string name="delivery_permission_denied">অ্যাপ সেটিংসে অবস্থানের অনুমতি দিন অথবা নিজে স্থান বেছে নিন।</string>
+    <string name="delivery_location_off">ফোনের সেটিংসে লোকেশন চালু করে আবার চেষ্টা করুন অথবা নিজে স্থান বেছে নিন।</string>
+    <string name="delivery_location_failed">অবস্থান পাওয়া যায়নি। আবার চেষ্টা করুন অথবা নিজে স্থান বেছে নিন।</string>
     <string name="guest_pin_set">নির্বাচিত ডেলিভারি স্থান</string>
     <string name="guest_pin_fee">ডেলিভারি ফি জানতে ম্যাপে স্থান বেছে নিন</string>
     <string name="guest_estimate">আনুমানিক ডেলিভারি ফি: %1$s · মোট: %2$s</string>

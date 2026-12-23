@@ -845,12 +845,16 @@ fun HomeScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    if (deliveryState.detecting) tr(R.string.msg_detecting_your_location, "Detecting your location…") else tr(R.string.msg_set_your_delivery_location, "Set your delivery location"),
+                                    when {
+                                        deliveryState.guestPin != null -> stringResource(R.string.guest_pin_set)
+                                        deliveryState.detecting -> tr(R.string.msg_detecting_your_location, "Detecting your location…")
+                                        else -> tr(R.string.msg_set_your_delivery_location, "Set your delivery location")
+                                    },
                                     fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = BuzzInk,
                                 )
                                 Text(stringResource(R.string.msg_see_restaurants_that_can_deliver_to_you_with_real_di), fontSize = 12.5.sp, color = BuzzSecondary, lineHeight = 17.sp)
                             }
-                            Text(stringResource(R.string.msg_add), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
+                            Text(stringResource(if (deliveryState.guestPin != null) R.string.msg_change else R.string.msg_add), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Maroon)
                         }
                     }
                 }

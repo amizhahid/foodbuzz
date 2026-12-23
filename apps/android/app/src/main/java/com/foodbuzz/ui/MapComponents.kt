@@ -27,6 +27,14 @@ import android.widget.FrameLayout
 import com.foodbuzz.BuildConfig
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.Marker
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.key
+import androidx.compose.ui.res.stringResource
+import com.foodbuzz.data.DeliveryLocationStore
 import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
@@ -106,17 +114,46 @@ private fun MapHost(
     AndroidView(factory = { touchFrame }, modifier = modifier)
 }
 
-/**
- * Tap-to-drop-pin address picker for checkout. Tapping anywhere on the map
- * moves the marker and reports the new coordinates.
- */
+/** Changing the manual selection cancels any pending GPS result. */
+@Composable
+internal fun CurrentLocationButton(selection: Pair<*, *>?, onLocated: (Double, Double) -> Unit) = key(selection) {
+    val context = LocalContext.current
+    var locating by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<Int?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (hasLocationPermission(context)) locating = true else message = R.string.delivery_permission_denied
+    }
+    LaunchedEffect(locating) {
+        if (!locating) return@LaunchedEffect
+        if (!isDeviceLocationEnabled(context)) {
+            message = R.string.delivery_location_off
+        } else {
+            val fix = DeliveryLocationStore.freshFix(context)
+            if (fix == null) message = R.string.delivery_location_failed else onLocated(fix.first, fix.second)
+        }
+        locating = false
+    }
+    OutlinedButton(
+        modifier = Modifier.fillMaxWidth(),
+        enabled = !locating,
+        onClick = {
+            message = null
+            if (hasLocationPermission(context)) locating = true
+            else permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+        },
+    ) {
+        Text(stringResource(if (locating) R.string.msg_detecting_location else R.string.current_location))
+    }
+    message?.let { Text(stringResource(it), color = Buzz.error) }
+}
+
+/** The fallback city centers the map but must never masquerade as a delivery pin. */
 @Composable
 fun MapPinPicker(
-    initialLat: Double,
-    initialLng: Double,
+    selection: Pair<Double, Double>?,
     onPinSelected: (lat: Double, lng: Double) -> Unit,
 ) {
-    var marker by remember { mutableStateOf<Marker?>(null) }
+    var ready by remember { mutableStateOf<MapLibreMap?>(null) }
     val currentOnPin by rememberUpdatedState(onPinSelected)
 
     MapHost(
@@ -125,15 +162,32 @@ fun MapPinPicker(
             .height(240.dp)
             .clip(RoundedCornerShape(16.dp)),
     ) { map ->
-        val start = LatLng(initialLat, initialLng)
+        val start = LatLng(selection?.first ?: 23.239157, selection?.second ?: 90.680671)
         map.cameraPosition = CameraPosition.Builder().target(start).zoom(15.0).build()
-        marker = map.addMarker(MarkerOptions().position(start))
+        ready = map
         map.addOnMapClickListener { latLng ->
-            marker?.remove()
-            marker = map.addMarker(MarkerOptions().position(latLng))
             currentOnPin(latLng.latitude, latLng.longitude)
             true
         }
+        var movingByHand = false
+        map.addOnCameraMoveStartedListener { reason ->
+            movingByHand = reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE
+        }
+        map.addOnCameraIdleListener {
+            if (movingByHand) {
+                movingByHand = false
+                map.cameraPosition.target?.let { currentOnPin(it.latitude, it.longitude) }
+            }
+        }
+    }
+    DisposableEffect(ready, selection) {
+        val map = ready
+        val marker = if (map != null && selection != null) {
+            val target = LatLng(selection.first, selection.second)
+            map.cameraPosition = CameraPosition.Builder(map.cameraPosition).target(target).build()
+            map.addMarker(MarkerOptions().position(target))
+        } else null
+        onDispose { marker?.remove() }
     }
 }
 

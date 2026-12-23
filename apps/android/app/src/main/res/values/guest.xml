@@ -7,6 +7,11 @@
     <string name="guest_skip">Skip this item and review cart</string>
     <string name="guest_offline">Check your connection and retry.</string>
     <string name="guest_use_pin">Use this location</string>
+    <string name="delivery_pick_pin">Choose delivery location</string>
+    <string name="delivery_map_hint">Tap the map or move it to place your pin.</string>
+    <string name="delivery_permission_denied">Allow location access in app settings or set your location manually.</string>
+    <string name="delivery_location_off">Turn on Location in your phone settings and try again, or set it manually.</string>
+    <string name="delivery_location_failed">Couldn’t find your location. Try again or set it manually.</string>
     <string name="guest_pin_set">Selected delivery pin</string>
     <string name="guest_pin_fee">Set delivery pin for a fee estimate</string>
     <string name="guest_estimate">Estimated delivery: %1$s · Total: %2$s</string>

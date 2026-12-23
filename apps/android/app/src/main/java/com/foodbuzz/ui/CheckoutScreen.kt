@@ -4,13 +4,7 @@ import androidx.compose.ui.res.stringResource
 import com.foodbuzz.R
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import android.location.LocationManager
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,11 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.foodbuzz.data.Address
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.ApiException
@@ -168,7 +160,6 @@ fun CheckoutScreen(
     // moment the attempt definitively finishes (busy=false in finally).
     BackHandler(enabled = busy) { }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
 
     /**
      * Auto-save a newly typed address exactly once: after this runs the address
@@ -220,44 +211,10 @@ fun CheckoutScreen(
         }
     }
 
-    fun fillFromDeviceLocation() {
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        val best = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER,
-        ).mapNotNull { provider ->
-            runCatching { manager?.getLastKnownLocation(provider) }.getOrNull()
-        }.maxByOrNull { it.time }
-        if (best == null) {
-            error = tr(R.string.msg_couldn_t_get_your_location_turn_on_gps_or_type_coord, "Couldn't get your location. Turn on GPS, or type coordinates (e.g. Chandpur: 23.2392, 90.6807).")
-        } else {
-            latText = "%.6f".format(java.util.Locale.ROOT, best.latitude)
-            lngText = "%.6f".format(java.util.Locale.ROOT, best.longitude)
-            error = null
-        }
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            fillFromDeviceLocation()
-        } else {
-            error = tr(R.string.msg_location_permission_denied_enter_coordinates_manuall_367, "Location permission denied. Enter coordinates manually.")
-        }
-    }
-
-    fun useMyLocation() {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            fillFromDeviceLocation()
-        } else {
-            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
+    fun setPin(lat: Double, lng: Double) {
+        latText = "%.6f".format(java.util.Locale.ROOT, lat)
+        lngText = "%.6f".format(java.util.Locale.ROOT, lng)
+        error = null
     }
 
     LaunchedEffect(Unit) {
@@ -490,18 +447,15 @@ fun CheckoutScreen(
                     modifier = Modifier.weight(1f).bringFocusedIntoView(),
                 )
             }
-            TextButton(onClick = { useMyLocation() }) { Text(stringResource(R.string.current_location)) }
+            CurrentLocationButton(latText to lngText, ::setPin)
             TextButton(onClick = { refreshQuote() }) { Text(stringResource(R.string.check_fee)) }
             Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.pin), fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.delivery_map_hint), fontWeight = FontWeight.Bold)
+            val lat = latText.asciiDigits().trim().toDoubleOrNull()?.takeIf { it in -90.0..90.0 }
+            val lng = lngText.asciiDigits().trim().toDoubleOrNull()?.takeIf { it in -180.0..180.0 }
             MapPinPicker(
-                initialLat = latText.asciiDigits().trim().toDoubleOrNull() ?: 23.239157,
-                initialLng = lngText.asciiDigits().trim().toDoubleOrNull() ?: 90.680671,
-                onPinSelected = { lat, lng ->
-                    latText = "%.6f".format(java.util.Locale.ROOT, lat)
-                    lngText = "%.6f".format(java.util.Locale.ROOT, lng)
-                    error = null
-                },
+                selection = if (lat != null && lng != null) lat to lng else null,
+                onPinSelected = ::setPin,
             )
             Spacer(Modifier.height(8.dp))
         }

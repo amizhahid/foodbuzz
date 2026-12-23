@@ -22,6 +22,21 @@ class DeliveryLocationLabelTest {
     )
 
     @Test
+    fun guestPickerOffersDeviceCoordinatesUntilGuestChoosesAPin() {
+        val device = DeliveryLocationState(deviceLat = 23.21, deviceLng = 90.69)
+        assertEquals(23.21 to 90.69, device.guestPickerPin)
+        val chosen = 23.22 to 90.71
+        assertEquals(chosen, device.copy(guestPin = chosen).guestPickerPin)
+    }
+
+    @Test
+    fun guestPickerNeverConfirmsFallbackCityPartialFixOrAccountAddress() {
+        assertEquals(null, DeliveryLocationState().guestPickerPin)
+        val partial = DeliveryLocationState(deviceLat = 23.21, selectedAddress = address("Home", null, "Road 5"))
+        assertEquals(null, partial.guestPickerPin)
+    }
+
+    @Test
     fun literalNullLabelFallsBackToArea() {
         val state = DeliveryLocationState(selectedAddress = address("null", "Chandpur", "House 12, Road 5"))
         assertEquals("Chandpur", state.label)
