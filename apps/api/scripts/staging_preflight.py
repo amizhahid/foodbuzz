@@ -1,6 +1,7 @@
 """Read-only checks before and after the explicitly dispatched staging release."""
 
 import hashlib
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -35,7 +36,16 @@ def require(ok, message):
 def staging_config():
     config = tomllib.loads(Path("wrangler.toml").read_text())
     stage = config["env"]["staging"]
-    require(stage["name"] == WORKER and stage["vars"] == {"ENVIRONMENT": "staging"},
+    variables = dict(stage["vars"])
+    if "REPORTING_START_BD" in variables:
+        value = variables.pop("REPORTING_START_BD")
+        try:
+            parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M")
+        except (TypeError, ValueError):
+            raise SystemExit("Invalid staging reporting start")
+        require(parsed.strftime("%Y-%m-%dT%H:%M") == value and parsed > datetime(1970, 1, 1, 6),
+                "Invalid staging reporting start")
+    require(stage["name"] == WORKER and variables == {"ENVIRONMENT": "staging"},
             "Incorrect Worker or environment")
     require(stage["d1_databases"] == [dict(binding="DB", database_name=DATABASE,
                                           database_id=DB_ID, migrations_dir="migrations")],

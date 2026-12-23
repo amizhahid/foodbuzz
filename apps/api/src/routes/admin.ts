@@ -1,4 +1,5 @@
 import { fundingAdmin } from "./funding";
+import { reportWindow } from "../lib/reportWindow";
 import { adminSettlement } from "./riderSettlement";
 import { adminPartnerWallet } from "./partnerWallet";
 import { onlineMinutes } from "../lib/riderHours";
@@ -104,8 +105,9 @@ app.get("/dashboard", async (c) => {
   const days = Number(c.req.query("days") ?? 1);
   if (![1, 7, 30].includes(days)) return c.json({error:"invalid_days"},400);
   const day = 86400000, now = Date.now(), offset = 6 * 3600000;
-  const start = Math.floor((now + offset) / day) * day - offset - (days - 1) * day;
+  const { start, prevStart, launchAt, comparable } = reportWindow(c.env, days, now);
   const span = days * day, bucket = days === 1 ? 3600000 : day;
+  const chartStart = Math.floor((start + offset) / bucket) * bucket - offset;
   const db = c.env.DB;
   const checkouts = `WITH checkouts AS (
     SELECT placed_at,status,user_id,total_poisha,payment_status FROM orders
@@ -114,11 +116,11 @@ app.get("/dashboard", async (c) => {
       WHERE placed_at BETWEEN ?1 AND ?2
   ), periods AS (
     SELECT *, placed_at >= ?3 AS current_period,
-      CAST(((placed_at - ?1) % ?4) / ?5 AS INTEGER) AS bucket,
+      CAST(((placed_at - ?7) % ?4) / ?5 AS INTEGER) AS bucket,
       CASE WHEN payment_status='paid' THEN total_poisha ELSE 0 END AS paid
     FROM checkouts WHERE placed_at >= ?3 OR placed_at <= ?6
   )`;
-  const params = [start-span,now,start,span,bucket,now-span];
+  const params = [prevStart,now,start,span,bucket,now-span,chartStart-span];
   const [series,totals,queue,top] = await Promise.all([
     db.prepare(`${checkouts} SELECT current_period AS currentPeriod, bucket,status,count(*) AS orders,
       sum(paid) AS revenue FROM periods GROUP BY current_period,bucket,status ORDER BY bucket`).bind(...params).all(),
@@ -133,7 +135,7 @@ app.get("/dashboard", async (c) => {
       WHERE o.placed_at BETWEEN ? AND ? AND o.status='delivered' AND r.is_active=1
       GROUP BY r.id ORDER BY orders DESC,r.name LIMIT 5`).bind(start,now).all(),
   ]);
-  return c.json({start,now,days,series:series.results,totals:totals.results,queue,top:top.results});
+  return c.json({start:chartStart,reportStart:start,launchAt,comparable,now,days,series:series.results,totals:totals.results,queue,top:top.results});
 });
 
 // Growth analytics for admin: revenue quality, funnel, customers, business
@@ -147,8 +149,7 @@ app.get("/growth", async (c) => {
   const days = Number(c.req.query("days") ?? 30);
   if (![1, 7, 30, 90].includes(days)) return c.json({ error: "invalid_days" }, 400);
   const DAY = 86400000, now = Date.now();
-  const start = Math.floor((now + 21600000) / DAY) * DAY - 21600000 - (days - 1) * DAY;
-  const prevStart = start - days * DAY;
+  const { start, prevStart, launchAt, comparable } = reportWindow(c.env, days, now);
   const db = c.env.DB;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const checkoutCte = `WITH checkouts AS (
@@ -367,7 +368,7 @@ app.get("/growth", async (c) => {
   for (const r of claimsAgingRows.results ?? []) claimsAging[r.bucket] = r.n;
 
   return c.json({
-    days, start, now,
+    days, start, now, launchAt, comparable,
     revenue: {
       gmvPoisha: num(bizAdj.sales),
       subtotalPoisha: num(biz.subtotal),
@@ -493,7 +494,9 @@ app.get("/stats", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const db = c.env.DB;
-  const since = Date.now() - 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const { launchAt } = reportWindow(c.env, 1, now);
+  const since = Math.max(launchAt, now - 24 * 60 * 60 * 1000);
   // Parent deliveries count ONCE (not per sub-order), and money sums use
   // parent totals (which include the single delivery fee) for parents
   // instead of summing subs (which carry fee=0). Legacy orders are the
@@ -505,12 +508,13 @@ app.get("/stats", async (c) => {
     db.prepare("SELECT COUNT(*) AS n FROM orders WHERE parent_order_id IS NULL AND status NOT IN ('delivered','cancelled','rejected')").first<{ n: number }>(),
     db.prepare("SELECT COUNT(*) AS n FROM parent_orders WHERE status NOT IN ('delivered','cancelled','rejected')").first<{ n: number }>(),
     db.prepare("SELECT COUNT(*) AS n FROM riders WHERE is_online = 1 AND is_verified = 1").first<{ n: number }>(),
-    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM orders WHERE parent_order_id IS NULL AND payment_status = 'paid'").first<{ s: number }>(),
-    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM parent_orders WHERE payment_status IN ('paid','refund_due')").first<{ s: number }>(),
+    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM orders WHERE parent_order_id IS NULL AND payment_status = 'paid' AND placed_at >= ?").bind(launchAt).first<{ s: number }>(),
+    db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM parent_orders WHERE payment_status IN ('paid','refund_due') AND placed_at >= ?").bind(launchAt).first<{ s: number }>(),
     db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM orders WHERE parent_order_id IS NULL AND payment_status = 'cod_due'").first<{ s: number }>(),
     db.prepare("SELECT IFNULL(SUM(total_poisha),0) AS s FROM parent_orders WHERE payment_status = 'cod_due'").first<{ s: number }>(),
   ]);
   return c.json({
+    launchAt,
     ordersToday: (ordersTodayL?.n ?? 0) + (ordersTodayP?.n ?? 0),
     pendingClaims: pendingClaims?.n ?? 0,
     activeOrders: (activeL?.n ?? 0) + (activeP?.n ?? 0),

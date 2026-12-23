@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { onlineMinutes } from "../lib/riderHours";
 import { riderSettlement } from "./riderSettlement";
+import { reportWindow } from "../lib/reportWindow";
 import type { Env } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, sha256Hex } from "../lib/crypto";
@@ -273,23 +274,27 @@ app.get("/earnings", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const rider = await riderForUser(c.env.DB, user.id);
   if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
+  const { launchAt, start } = reportWindow(c.env, 1, Date.now());
+  const earnings = `SELECT COUNT(*) AS delivered_count,
+      IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
+      IFNULL(SUM(CASE WHEN COALESCE(tender_type,payment_method)='cod' THEN total_poisha ELSE 0 END),0) AS cod_collected,
+      COUNT(*) FILTER(WHERE placed_at >= ?1) AS today_count,
+      IFNULL(SUM(total_poisha) FILTER(WHERE placed_at >= ?1 AND COALESCE(tender_type,payment_method)='cod'),0) AS today_cod`;
+  type Earnings = { delivered_count:number; fee_total:number; cod_collected:number; today_count:number; today_cod:number };
   const [row, parentRowAgg] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT COUNT(*) AS delivered_count,
-              IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
-              IFNULL(SUM(CASE WHEN payment_method = 'cod' THEN total_poisha ELSE 0 END),0) AS cod_collected
-       FROM orders WHERE rider_id = ? AND status = 'delivered' AND parent_order_id IS NULL`,
-    ).bind(rider.id).first<{ delivered_count: number; fee_total: number; cod_collected: number }>(),
+      `${earnings} FROM orders WHERE rider_id = ?2 AND status = 'delivered' AND parent_order_id IS NULL AND placed_at >= ?3`,
+    ).bind(start,rider.id,launchAt).first<Earnings>(),
     // Multi-vendor parents: the single rider earns the one parent delivery
     // fee (stored on parent_orders); subs carry delivery_fee 0 / no rider.
     c.env.DB.prepare(
-      `SELECT COUNT(*) AS delivered_count,
-              IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
-              IFNULL(SUM(CASE WHEN payment_method = 'cod' THEN total_poisha ELSE 0 END),0) AS cod_collected
-       FROM parent_orders WHERE rider_id = ? AND status = 'delivered'`,
-    ).bind(rider.id).first<{ delivered_count: number; fee_total: number; cod_collected: number }>(),
+      `${earnings} FROM parent_orders WHERE rider_id = ?2 AND status = 'delivered' AND placed_at >= ?3`,
+    ).bind(start,rider.id,launchAt).first<Earnings>(),
   ]);
   return c.json({
+    launchAt,
+    todayDelivered: (row?.today_count ?? 0) + (parentRowAgg?.today_count ?? 0),
+    todayCodPoisha: (row?.today_cod ?? 0) + (parentRowAgg?.today_cod ?? 0),
     deliveredCount: (row?.delivered_count ?? 0) + (parentRowAgg?.delivered_count ?? 0),
     deliveryFeePoisha: (row?.fee_total ?? 0) + (parentRowAgg?.fee_total ?? 0),
     codCollectedPoisha: (row?.cod_collected ?? 0) + (parentRowAgg?.cod_collected ?? 0),
@@ -306,9 +311,8 @@ app.get("/reports", async (c) => {
   if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
   const daysRaw = Math.floor(Number(c.req.query("days") ?? 30));
   const days = [0, 1, 7, 30, 90].includes(daysRaw) ? daysRaw : 30;
-  const DAY = 86_400_000, now = Date.now();
-  const start = days === 0 ? 0 : Math.floor((now + 6 * 3600000) / DAY) * DAY - 6 * 3600000 - (days - 1) * DAY;
-  const prevStart = days === 0 ? 0 : start - days * DAY;
+  const now = Date.now();
+  const { start, prevStart, launchAt, comparable } = reportWindow(c.env, days, now);
   const end = now + 1;
   type Agg = { delivered_count: number; fee_total: number; cod_collected: number; cod_orders: number };
   const aggregate = async (from: number, to: number): Promise<Agg> => {
@@ -383,7 +387,7 @@ app.get("/reports", async (c) => {
   if (!balance) return c.json({ error: "rider_not_found" }, 404);
   return c.json({
     days,
-    start,
+    start, launchAt, comparable,
     deliveredCount: current.delivered_count,
     deliveryFeePoisha: current.fee_total,
     codCollectedPoisha: current.cod_collected,
