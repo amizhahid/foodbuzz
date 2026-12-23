@@ -1,13 +1,7 @@
 /**
  * Server-side image compression for the shared image store.
  *
- * Uploaded/Pixabay originals are NEVER persisted as-is when compression is
- * available: the Worker re-encodes at most 900px wide WebP (quality 78)
- * through the Cloudflare Images binding and only the compressed derivative
- * is written to D1. When the binding is unavailable (local dev, or an
- * account without Images enabled) the caller falls back to storing the
- * already size-limited bytes (≤1MB uploads; Pixabay "webformat" variants
- * are ~640px from Pixabay's CDN) — storage stays bounded either way.
+ * Fail closed: the database only receives the re-encoded WebP derivative.
  */
 
 export interface ImagesBindingLike {
@@ -30,26 +24,32 @@ export const STORED_IMAGE_QUALITY = 78;
 export async function compressImageForStorage(
   images: ImagesBindingLike | undefined | null,
   bytes: Uint8Array,
-  mimeType: string,
+  _mimeType: string,
 ): Promise<CompressedImage> {
   if (!images || typeof images.input !== "function") {
-    return { bytes, mimeType, compressed: false };
+    throw new Error("image_processing_unavailable");
   }
   try {
     const result = await images
-      .input(bytes)
+      .input(new Response(bytes).body!)
       .transform({ width: STORED_IMAGE_MAX_WIDTH, fit: "scale-down" })
       .output({ format: "image/webp", quality: STORED_IMAGE_QUALITY });
     const res = result.response();
-    if (!res.ok) return { bytes, mimeType, compressed: false };
+    if (!res.ok || res.headers.get("content-type")?.split(";")[0] !== "image/webp")
+      throw new Error("invalid_output");
     const out = new Uint8Array(await res.arrayBuffer());
-    // Only keep the derivative when it actually saves space.
-    if (out.length === 0 || out.length >= bytes.length) {
-      return { bytes, mimeType, compressed: false };
-    }
+    if (out.length < 30 || out.length > 1024*1024 ||
+        String.fromCharCode(...out.slice(0,4)) !== "RIFF" ||
+        String.fromCharCode(...out.slice(8,12)) !== "WEBP") throw new Error("invalid_output");
+    const view = new DataView(out.buffer);
+    const chunk = String.fromCharCode(...out.slice(12,16));
+    const width = chunk === "VP8X" ? 1 + (view.getUint32(24,true) & 0xffffff)
+      : chunk === "VP8L" ? 1 + (view.getUint16(21,true) & 0x3fff)
+      : chunk === "VP8 " ? view.getUint16(26,true) & 0x3fff : 0;
+    if (!width || width > STORED_IMAGE_MAX_WIDTH) throw new Error("invalid_output");
     return { bytes: out, mimeType: "image/webp", compressed: true };
   } catch {
-    return { bytes, mimeType, compressed: false };
+    throw new Error("image_processing_unavailable");
   }
 }
 

@@ -80,8 +80,7 @@ export interface ImageSourceAttribution {
 }
 
 /** Stores uploaded image bytes in the shared image store; returns the image id.
- *  The original is compressed server-side (when an Images binding is passed)
- *  and only the derivative is persisted. */
+ *  Only the WebP derivative is persisted; processing failures abort the upload. */
 export async function storeImageBytes(
   db: D1Database,
   bytes: Uint8Array,
