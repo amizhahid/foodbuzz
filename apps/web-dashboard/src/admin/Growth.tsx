@@ -174,7 +174,8 @@ export default function Growth() {
           {data.funnel.cancellationReasons?.map(({ reason, count }: { reason: string; count: number }) =>
             <div key={reason} className="between summary"><span>Cancelled · {reason}</span><b>{count}</b></div>)}
           {[
-            ["Carts created", data.funnel.cartsCreated],
+            ["Signed-in browsing days (per customer)", data.funnel.browseDays ?? "—"],
+            ["Days with cart additions", data.funnel.cartsCreated],
             ["Orders placed", data.funnel.placed],
             ["Delivered", data.funnel.delivered],
             ["Rejected", data.funnel.rejected],
@@ -186,7 +187,7 @@ export default function Growth() {
             </div>
           ))}
           <p className="muted">
-            Cart→order {data.funnel.cartToOrderPercent ?? "—"}% · delivered {data.funnel.deliveredPercent ?? "—"}% of placed
+            Same-day browse→cart {data.funnel.browseToCartPercent ?? "—"}% · cart→order {data.funnel.cartToOrderPercent ?? "—"}% · delivered {data.funnel.deliveredPercent ?? "—"}% of placed
           </p>
         </section>
         <section className="card">

@@ -7,6 +7,7 @@ type Account = {
   earnings:number; collected:number; payments:number; withdrawals:number; reserved:number; pending:number; balance:number;
 };
 type Request = {
+  eligible?:number;
   id:string; name?:string; storeId:string; kind:"payment"|"withdrawal"; amount:number; method:string; account:string;
   reference:string|null; status:string; reason:string|null; createdAt:number; dueAt:number;
 };
@@ -14,7 +15,7 @@ type Entry = {
   reference:string; createdAt:number; kind:string; subtotal:number; commission:number; discount:number;
   delivery:number; collected:number; change:number;
 };
-type Statement = {account:Account; entries:Entry[]; requests:Request[]; bkash?:string; nagad?:string};
+type Statement = {account:Account; entries:Entry[]; requests:Request[]; more:boolean; page:number; bkash?:string; nagad?:string};
 const root="/v1/admin/partner-wallet";
 const partner="/v1/partner/wallet";
 const methods = {bkash:"bKash",nagad:"Nagad",bank:"Bank transfer",cash:"Cash"};
@@ -23,13 +24,14 @@ const amount=(value:string)=>Math.round(Number(value)*100);
 export default function PartnerWallet({admin=false,onChange}:{admin?:boolean;onChange?:()=>void}) {
   const [revision,setRevision]=useState(0);
   const [selected,select]=useState("");
+  const [page,setPage]=useState(0);
   const [busy,setBusy]=useState(false);
   const [message,notify]=useState("");
   const [method,choose]=useState<keyof typeof methods>("cash");
   const retry=useRef({payload:"",key:""});
   const queue=useResource<{accounts:Account[];requests:Request[]}>(admin?root:null,revision);
   const path=admin ? selected ? `${root}/${encodeURIComponent(selected)}` : null : partner;
-  const {data,error}=useResource<Statement>(path,revision);
+  const {data,error}=useResource<Statement>(path?`${path}?page=${page}`:null,revision);
   const a=data?.account;
   const available=a ? Math.max(0,a.balance-a.reserved) : 0;
   const due=a ? Math.max(0,-a.balance-a.pending) : 0;
@@ -40,7 +42,7 @@ export default function PartnerWallet({admin=false,onChange}:{admin?:boolean;onC
     commission:v.commission+b.commission, debt:v.debt+Math.max(0,-b.balance),
     payable:v.payable+Math.max(0,b.balance),
   }),{commission:0,debt:0,payable:0});
-  function refresh(){ setRevision(x=>x+1); }
+  function refresh(){ setPage(0);setRevision(x=>x+1); }
   async function save(action:()=>Promise<unknown>,success:string) {
     if(busy)return;
     setBusy(true);
@@ -76,10 +78,11 @@ export default function PartnerWallet({admin=false,onChange}:{admin?:boolean;onC
       {queue.data.requests.map(r=><div key={r.id} className="summary">
         <b>{r.name} · {r.kind==="payment"?"Partner payment":"Withdrawal"} · {formatTaka(r.amount)}</b>
         <p>{r.storeId} · {r.method} · {r.account} · {r.reference} · Review {formatTime(r.dueAt)}</p>
-        <button disabled={busy} className="btn compact" onClick={()=>review(r,true)}>{r.kind==="payment"?"Verify payment":"Record payout"}</button>{" "}
+        {r.eligible===0 && <p>Hold transfer: check current balance and ownership. Reconcile any money already sent.</p>}
+        <button disabled={busy||r.eligible===0} className="btn compact" onClick={()=>review(r,true)}>{r.kind==="payment"?"Verify payment":"Record payout"}</button>{" "}
         <button disabled={busy} className="danger small" onClick={()=>review(r,false)}>Reject</button>
       </div>)}
-      <select aria-label="Partner wallet business" value={selected} disabled={busy} onChange={e=>{select(e.target.value);notify("");}}>
+      <select aria-label="Partner wallet business" value={selected} disabled={busy} onChange={e=>{setPage(0);select(e.target.value);notify("");}}>
         <option value="">Choose a restaurant or grocery</option>
         {queue.data.accounts.map(b=><option key={b.id} value={b.id}>{b.name} · {b.kind} · {b.balance<0?"Owes":"Payable"} {formatTaka(Math.abs(b.balance))}</option>)}
       </select>
@@ -127,15 +130,20 @@ export default function PartnerWallet({admin=false,onChange}:{admin?:boolean;onC
         {paying && method!=="cash" && <label>Transaction ID<input required name="reference" minLength={6} maxLength={64}/></label>}
         <button disabled={busy || (paying && mobile && !destination)} className="btn compact">Submit request</button>
       </form> : <p>Minimum withdrawal ৳500.</p>}
+      <div className="between">
+        <button className="btn compact" disabled={busy||page===0} onClick={()=>setPage(page-1)}>Previous</button>
+        History · page {page+1}
+        <button className="btn compact" disabled={busy||!data.more} onClick={()=>setPage(page+1)}>Next</button>
+      </div>
       <h3>Requests</h3>
       {data.requests.map(r=><div className="between summary" key={r.id}>
         <span>{r.kind} · {r.method} · {formatTaka(r.amount)}<small>{formatTime(r.createdAt)} · {r.reference || r.id} · {r.reason}</small></span>
         <b>{r.status}</b></div>)}
-      <div className="between"><h3>Statement · latest 100 entries</h3>
-        <button disabled={!data.entries.length} className="btn compact" onClick={()=>exportCSV("partner-wallet",[
+      <div className="between"><h3>Statement</h3>
+        <button disabled={!data.entries.length} className="btn compact" onClick={()=>exportCSV(`partner-wallet-${page+1}`,[
           ["Date UTC","Reference","Type","Sales BDT","Commission","Partner discount","Own delivery","Collected by partner","Wallet change"],
           ...data.entries.map(x=>[new Date(x.createdAt).toISOString(),x.reference,x.kind,x.subtotal/100,x.commission/100,x.discount/100,x.delivery/100,x.collected/100,x.change/100])
-        ])}>Download CSV</button></div>
+        ])}>Download page CSV</button></div>
       {data.entries.map((x,i)=><div className="between summary" key={i}>
         <span>{x.kind} · {x.reference}<small>{formatTime(x.createdAt)} · Commission {formatTaka(x.commission)}</small></span>
         <b>{x.change<0?"−":"+"}{formatTaka(Math.abs(x.change))}</b></div>)}
