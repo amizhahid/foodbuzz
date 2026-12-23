@@ -94,8 +94,8 @@ android {
             dimension = "env"
             applicationId = "com.foodbuzz.next"
             stagingMessaging()
-            versionCode = 31
-            versionName = "0.31.0-next"
+            versionCode = 32
+            versionName = "0.32.0-next"
             // Staging ONLY: unconditional (a -Papi.base.url production value can never leak in).
             buildConfigField("String", "API_BASE_URL", "\"$stagingUrl\"")
             buildConfigField("Boolean", "IS_NEXT", "true")
