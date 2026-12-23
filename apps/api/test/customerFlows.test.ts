@@ -708,6 +708,7 @@ describe("partner and rider reports", () => {
     expect(paymentRes.status).toBe(201);
     const {id}=await paymentRes.json() as any;
     expect((await post(payment)).status).toBe(200);
+    await vi.waitFor(()=>expect(raw.prepare("SELECT count(*) AS n FROM user_notices WHERE user_id='admin-1' AND kind='partner_wallet' AND workspace='admin'").get()).toMatchObject({n:1}));
     expect((await get()).account.balance).toBe(-10000);
     const approval={status:"approved",reference:"REFABC123"};
     const original=raw.prepare("SELECT * FROM partner_balances").all();
@@ -864,6 +865,7 @@ describe("partner and rider reports", () => {
     expect(first.status).toBe(201);
     const {id}=await first.json() as any;
     expect((await transfer("tx123456")).status).toBe(200);
+    await vi.waitFor(()=>expect(raw.prepare("SELECT count(*) AS n FROM user_notices WHERE user_id='admin-1' AND kind='rider_settlement' AND workspace='admin'").get()).toMatchObject({n:2}));
     expect((await transfer("TX123457",100)).status).toBe(409);
     expect((await statement()).balancePoisha).toBe(74000);
     const review=(verifiedReference:string)=>request("/transfers/"+id,{status:"approved",verifiedReference});
