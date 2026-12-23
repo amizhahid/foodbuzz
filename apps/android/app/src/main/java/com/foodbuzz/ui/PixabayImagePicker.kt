@@ -61,6 +61,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
+ * Appends a newly loaded Pixabay page, dropping photos whose ID is already
+ * present. Pixabay occasionally repeats a hit across page boundaries; the
+ * picker grid keys items by photo ID, and a duplicated key crashes the app
+ * ("Key … was already used") — typically a few "See more" taps in.
+ */
+internal fun appendPixabayResults(existing: List<PixabayImage>, incoming: List<PixabayImage>): List<PixabayImage> =
+    (existing + incoming).distinctBy { it.id }
+
+/**
  * Shared Pixabay image picker for partner product/menu photos.
  * Search goes through the backend (key stays server-side, results cached
  * 24h there); selecting imports the photo into permanent FoodBuzz storage
@@ -103,7 +112,7 @@ fun PixabayImagePickerDialog(
                 val res = ApiClient.searchPixabayImages(q, pageToLoad)
                 android.util.Log.d("FBPixabay", "search_ok page=$pageToLoad total=${res.totalHits} returned=${res.results.size}")
                 if (currentCoroutineContext().isActive) {
-                    results = if (append) results + res.results else res.results
+                    results = if (append) appendPixabayResults(results, res.results) else res.results.distinctBy { it.id }
                     totalHits = res.totalHits
                     page = res.page
                     searched = true
@@ -280,7 +289,7 @@ internal fun PixabayPickerContent(
                     verticalArrangement = Arrangement.spacedBy(Buzz.gap),
                     modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
                 ) {
-                    items(results, key = { it.id }) { img ->
+                    items(results.distinctBy { it.id }, key = { it.id }) { img ->
                         val isSel = img.id == selectedId
                         Column {
                             Box(
