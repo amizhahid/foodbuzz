@@ -155,8 +155,8 @@ app.get("/growth", async (c) => {
     SELECT placed_at,status,user_id,total_poisha,payment_status,payment_method,tender_type,promo_id,parent_order_id FROM orders WHERE parent_order_id IS NULL
     UNION ALL SELECT placed_at,status,user_id,total_poisha,payment_status,payment_method,tender_type,promo_id,id FROM parent_orders
   )`;
-  type BizAgg = { sales: number; orders: number; subtotal: number; discounts: number; fees: number; earnings: number; commission: number };
-  const bizAggSql = `SELECT IFNULL(SUM(o.total_poisha),0) AS sales, COUNT(*) AS orders,
+  type BizAgg = { sales: number; standalone: number; subtotal: number; discounts: number; fees: number; earnings: number; commission: number };
+  const bizAggSql = `SELECT IFNULL(SUM(o.total_poisha),0) AS sales, COUNT(*) FILTER (WHERE o.parent_order_id IS NULL) AS standalone,
       IFNULL(SUM(o.subtotal_poisha),0) AS subtotal, IFNULL(SUM(o.discount_poisha),0) AS discounts,
       IFNULL(SUM(o.delivery_fee_poisha),0) AS fees,
       IFNULL(SUM(o.subtotal_poisha-COALESCE(s.commission,ROUND(o.subtotal_poisha*r.commission_percent/100.0))-COALESCE(s.discount,0)+COALESCE(s.delivery,0)),0) AS earnings,
@@ -259,7 +259,7 @@ app.get("/growth", async (c) => {
     // Multi-store parents carry the single delivery fee; suborders carry 0,
     // so add delivered parents' fees to both fees and GMV (customer totals).
     db.prepare("SELECT IFNULL(SUM(delivery_fee_poisha),0) AS fees FROM parent_orders WHERE status='delivered' AND placed_at >= ? AND placed_at < ?").bind(start, now + 1).first<{ fees: number }>(),
-    db.prepare("SELECT IFNULL(SUM(delivery_fee_poisha),0) AS fees FROM parent_orders WHERE status='delivered' AND placed_at >= ? AND placed_at < ?").bind(prevStart, start).first<{ fees: number }>(),
+    db.prepare("SELECT COUNT(*) AS checkouts, IFNULL(SUM(delivery_fee_poisha),0) AS fees FROM parent_orders WHERE status='delivered' AND placed_at >= ? AND placed_at < ?").bind(prevStart, start).first<{ fees: number; checkouts: number }>(),
   ]);
 
   const biz = (bizAgg ?? {}) as BizAgg;
@@ -372,7 +372,7 @@ app.get("/growth", async (c) => {
       paidRevenuePoisha: num(checkoutAgg?.paidRevenue),
       previous: {
         gmvPoisha: num(bizPrevAdj.sales), commissionPoisha: num(bizPrev.commission),
-        partnerEarningsPoisha: num(bizPrev.earnings), orders: num(bizPrev.orders),
+        partnerEarningsPoisha: num(bizPrev.earnings), orders: num(bizPrev.standalone) + num(parentPrevAgg?.checkouts),
       },
       deliveredOrders: delivered,
       takeRatePercent: num(biz.subtotal) ? Math.round((num(biz.commission) / num(biz.subtotal)) * 1000) / 10 : 0,

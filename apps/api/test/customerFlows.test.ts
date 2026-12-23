@@ -174,7 +174,7 @@ describe("admin dashboard", () => {
     const body=await res.json() as any;
     expect(body.revenue).toMatchObject({
       gmvPoisha: 308000, commissionPoisha: 30000, partnerEarningsPoisha: 270000,
-      previous: { gmvPoisha: 54000, commissionPoisha: 5000 },
+      previous: { gmvPoisha: 54000, commissionPoisha: 5000, orders: 1 },
       deliveredOrders: 2,
     });
     expect(body.funnel).toMatchObject({ placed: 4, delivered: 2, rejected: 1 });
@@ -221,6 +221,16 @@ describe("admin dashboard", () => {
     expect(afterGrowth.revenue.deliveryFeesPoisha).toBe(beforeGrowth.revenue.deliveryFeesPoisha + 700);
     expect(afterGrowth.revenue.gmvPoisha).toBe(beforeGrowth.revenue.gmvPoisha + 100700);
     expect(afterGrowth.revenue.deliveredOrders).toBe(beforeGrowth.revenue.deliveredOrders + 1);
+    // Across the Dhaka boundary, count the checkout once but retain both store commissions.
+    raw.exec(`UPDATE parent_orders SET placed_at=${today - 1} WHERE id='pg';
+      UPDATE orders SET placed_at=${today - 1} WHERE parent_order_id='pg'`);
+    const shifted = await growth();
+    expect(shifted.revenue.deliveredOrders).toBe(beforeGrowth.revenue.deliveredOrders);
+    expect(shifted.revenue.previous).toMatchObject({
+      orders: 1, // g4 belongs to an undelivered parent.
+      gmvPoisha: beforeGrowth.revenue.previous.gmvPoisha + 100700,
+      commissionPoisha: beforeGrowth.revenue.previous.commissionPoisha + 10000,
+    });
   });
   it("protects operational data and counts a parent checkout once across Dhaka day boundaries", async () => {
     const {raw,db}=openSqlite(42);seed(raw);
