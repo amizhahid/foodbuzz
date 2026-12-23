@@ -29,5 +29,6 @@
     <string name="cart_days">কার্টে যোগ করার দিন</string>
     <string name="browse_cart">একই দিনে ব্রাউজ থেকে কার্ট</string>
     <string name="rider_vehicle_notice">পরিবর্তনের আগে অফলাইনে যান ও চলমান ডেলিভারি শেষ করুন। পরিবর্তনের পর আবার যাচাই করতে হবে।</string>
+    <string name="rider_edit_vehicle">যানবাহন পরিবর্তন করুন</string>
     <string name="pw_hold">টাকা পাঠানো স্থগিত রাখুন। ব্যালেন্স, মালিকানা ও আগে পাঠানো টাকা যাচাই করুন।</string>
 </resources>
