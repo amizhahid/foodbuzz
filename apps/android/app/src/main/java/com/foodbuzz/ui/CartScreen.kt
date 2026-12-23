@@ -299,7 +299,9 @@ fun CartScreen(
                 }
 
                 Spacer(Modifier.height(8.dp))
-                if (current.promoCode != null) {
+                if (ApiClient.accessToken == null) {
+                    GuestEstimate(current, isActive)
+                } else if (current.promoCode != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier

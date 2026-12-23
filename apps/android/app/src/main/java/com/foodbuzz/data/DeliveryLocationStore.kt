@@ -30,6 +30,7 @@ import kotlin.coroutines.resume
  * accounts); the device fix is device-level and may persist.
  */
 data class DeliveryLocationState(
+    val guestPin: Pair<Double, Double>? = null,
     val selectedAddress: Address? = null,
     val deviceLat: Double? = null,
     val deviceLng: Double? = null,
@@ -39,8 +40,8 @@ data class DeliveryLocationState(
     val lastUpdatedAtMs: Long = 0L,
 ) {
     /** Saved address coordinates win; device GPS is the fallback. */
-    val effectiveLat: Double? get() = selectedAddress?.lat ?: deviceLat
-    val effectiveLng: Double? get() = selectedAddress?.lng ?: deviceLng
+    val effectiveLat: Double? get() = selectedAddress?.lat ?: guestPin?.first ?: deviceLat
+    val effectiveLng: Double? get() = selectedAddress?.lng ?: guestPin?.second ?: deviceLng
 
     /** Null-ish literals ("null"/"undefined" from JSON round-trips) count as absent — never displayable. */
     private fun String?.clean(): String? = this?.takeIf {

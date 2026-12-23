@@ -493,6 +493,16 @@ internal fun AdminGrowthContent(
         GrowthSection(stringResource(R.string.growth_orders), FoodBuzzIcons.Chart, Maroon) {
             val f = g.funnel
             fun share(count: Int, base: Int) = if (base > 0) count.toFloat() / base else null
+            g.guestFunnel?.let { guest ->
+                funnelCard(stringResource(R.string.guest_journey), listOf(
+                    R.string.guest_visits to guest.visits,
+                    R.string.guest_cart to guest.carts,
+                    R.string.guest_started to guest.starts,
+                    R.string.guest_signed_in to guest.signedIn,
+                    R.string.msg_total_orders_placed to guest.placed,
+                    R.string.delivered_orders to guest.delivered,
+                ).map { (label, count) -> Triple(stringResource(label), "$count", share(count, guest.visits)) })
+            }
             funnelCard(stringResource(R.string.growth_browsing), listOf(
                 Triple(stringResource(R.string.browse_days), "${f.browseDays}", share(f.browseDays, f.browseDays)),
                 Triple(stringResource(R.string.cart_days), "${f.cartsCreated}", share(f.cartsCreated, f.browseDays)),

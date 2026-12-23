@@ -1,0 +1,17 @@
+<resources>
+    <string name="guest_checkout">আর এক ধাপ! অর্ডার শেষ করতে সাইন ইন করুন বা অ্যাকাউন্ট খুলুন। আপনার কার্ট সংরক্ষিত আছে।</string>
+    <string name="guest_continue">ব্রাউজ চালিয়ে যান</string>
+    <string name="guest_merging">দাম ও মজুত যাচাই করা হচ্ছে…</string>
+    <string name="guest_skip">এই পণ্য বাদ দিয়ে কার্ট দেখুন</string>
+    <string name="guest_offline">ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।</string>
+    <string name="guest_use_pin">এই স্থান ব্যবহার করুন</string>
+    <string name="guest_pin_set">নির্বাচিত ডেলিভারি স্থান</string>
+    <string name="guest_pin_fee">ডেলিভারি ফি জানতে ম্যাপে স্থান বেছে নিন</string>
+    <string name="guest_estimate">আনুমানিক ডেলিভারি ফি: %1$s · মোট: %2$s</string>
+    <string name="guest_recheck">সাইন ইন করলে দাম ও মজুত যাচাই করা হবে। এরপর কার্টে কুপন ব্যবহার করতে পারবেন।</string>
+    <string name="guest_journey">অতিথি ভিজিট · সাইন ইনের ২৪ ঘণ্টার মধ্যে প্রথম অর্ডার</string>
+    <string name="guest_visits">অতিথি ভিজিট</string>
+    <string name="guest_cart">কার্টে যোগ করেছেন</string>
+    <string name="guest_started">চেকআউট শুরু করেছেন</string>
+    <string name="guest_signed_in">সাইন ইন বা নিবন্ধন করেছেন</string>
+</resources>

@@ -23,7 +23,10 @@ import org.junit.Test
 class BrandScreenshotTest {
     @get:Rule val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_6)
 
-    @Test fun signIn() {
+    @Test fun signIn() = renderSignIn(false)
+    @Test fun guestCheckout() = renderSignIn(true)
+
+    private fun renderSignIn(checkout: Boolean) {
         // Registration's permission launcher is registered even on the login tab.
         val owner = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
@@ -33,8 +36,14 @@ class BrandScreenshotTest {
             }
         }
         paparazzi.snapshot {
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                FoodBuzzTheme { LoginScreen("FoodBuzz") {} }
+            val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+            val back = object : androidx.activity.OnBackPressedDispatcherOwner {
+                override val lifecycle = lifecycle
+                override val onBackPressedDispatcher = androidx.activity.OnBackPressedDispatcher()
+            }
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner,
+                androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides back) {
+                FoodBuzzTheme { LoginScreen("FoodBuzz", checkout, if (checkout) ({}) else null) {} }
             }
         }
     }
