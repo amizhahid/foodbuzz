@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -23,16 +24,28 @@ import org.junit.Test
 
 class GrowthReportScreenshotTest {
     @get:Rule val paparazzi = Paparazzi(
-        deviceConfig = DeviceConfig.PIXEL_6.copy(screenHeight = 2400),
+        deviceConfig = DeviceConfig.PIXEL_6.copy(screenHeight = 2700),
     )
 
-    @Test fun growthReport() {
+    @Test fun growthReport() = renderGrowth(paparazzi)
+}
+
+class BanglaGrowthReportScreenshotTest {
+    @get:Rule val paparazzi = Paparazzi(
+        deviceConfig = DeviceConfig.PIXEL_6.copy(screenWidth = 920, screenHeight = 3000, locale = "bn", fontScale = 1.1f),
+    )
+
+    @Test fun growthReport() = renderGrowth(paparazzi)
+}
+
+private fun renderGrowth(paparazzi: Paparazzi) {
+    try {
         val growth = AdminGrowth(
             days = 1,
             revenue = GrowthRevenue(
-                gmvPoisha = 46610, subtotalPoisha = 46660, discountsPoisha = 50,
+                gmvPoisha = 47310, subtotalPoisha = 46660, discountsPoisha = 50,
                 deliveryFeesPoisha = 700, commissionPoisha = 6999,
-                partnerEarningsPoisha = 39661, paidRevenuePoisha = 46657,
+                partnerEarningsPoisha = 39661, paidRevenuePoisha = 47310,
                 deliveredOrders = 3, takeRatePercent = 15.0,
                 previousGmvPoisha = 350, previousCommissionPoisha = 50,
             ),
@@ -63,6 +76,7 @@ class GrowthReportScreenshotTest {
             pendingClaimsOver24h = 1, zeroOrderBusinesses = 4, inactiveVerifiedRiders = 2,
         )
         paparazzi.snapshot {
+            displayResources = LocalContext.current.resources
             FoodBuzzTheme {
                 Surface(color = CreamBg) {
                     Column(
@@ -78,5 +92,7 @@ class GrowthReportScreenshotTest {
                 }
             }
         }
+    } finally {
+        displayResources = null
     }
 }

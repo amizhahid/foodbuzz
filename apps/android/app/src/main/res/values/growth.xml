@@ -1,0 +1,13 @@
+<resources>
+    <string name="growth_revenue">Revenue &amp; Earnings</string>
+    <string name="growth_orders">Orders &amp; Conversion</string>
+    <string name="growth_businesses">Businesses &amp; Riders</string>
+    <string name="growth_customers">Customers &amp; Promotions</string>
+    <string name="growth_membership">Membership &amp; Liabilities</string>
+    <string name="growth_expanded">Expanded</string>
+    <string name="growth_collapsed">Collapsed</string>
+    <string name="growth_order_status">Order outcomes</string>
+    <string name="growth_activity">Activity gaps</string>
+    <string name="growth_browsing">Browsing &amp; cart activity</string>
+    <string name="growth_delivery_rate">Delivered share of orders</string>
+</resources>
