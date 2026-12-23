@@ -67,6 +67,30 @@ import com.foodbuzz.R
 import com.foodbuzz.ui.profile.FoodBuzzAvatar
 import com.foodbuzz.ui.profile.ProfileRepository
 
+internal enum class GuestAuth { Login, Register, Checkout }
+internal val LocalGuestAuth = androidx.compose.runtime.compositionLocalOf<((GuestAuth) -> Unit)?> { null }
+
+@Composable
+private fun GuestHeaderActions(open: (GuestAuth) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (action in listOf(GuestAuth.Login, GuestAuth.Register)) {
+            Box(
+                modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { open(action) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(if (action == GuestAuth.Login) R.string.guest_login else R.string.guest_registration),
+                    color = MaroonDark,
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    modifier = Modifier.clip(Buzz.pill)
+                        .background(BrandGold)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                )
+            }
+        }
+    }
+}
+
 /** White account strip overlapping the maroon header (avatar, email, action pill). */
 @Composable
 fun AccountHeaderCard(
@@ -399,6 +423,8 @@ fun FoodBuzzAppHeader(
     // the uploaded photo without per-screen network requests.
     val inbox = LocalInbox.current
     val showInbox = inbox?.open ?: onBellClick
+    val guestAuth = LocalGuestAuth.current
+    val guestWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale
     val unread = inbox?.unread ?: bellBadgeCount
     val shellProfile = ProfileRepository.cached
     Box(
@@ -414,15 +440,17 @@ fun FoodBuzzAppHeader(
                     .padding(horizontal = 16.dp, vertical = headerLerp(if (compact) 7f else 11f, if (compact) 5f else 7f, p).dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(
-                    painter = painterResource(R.drawable.logo_cloche),
-                    contentDescription = tr(R.string.msg_foodbuzz_logo, "FoodBuzz logo"),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .height(headerLerp(if (compact) 34f else 40f, 29f, p).dp)
-                        .width(headerLerp(if (compact) 48f else 58f, 40f, p).dp),
-                )
-                Spacer(Modifier.width(10.dp))
+                if (guestAuth == null || guestWidth >= 365) {
+                    Image(
+                        painter = painterResource(R.drawable.logo_cloche),
+                        contentDescription = tr(R.string.msg_foodbuzz_logo, "FoodBuzz logo"),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .height(headerLerp(if (compact) 34f else 40f, 29f, p).dp)
+                            .width(headerLerp(if (compact) 48f else 58f, 40f, p).dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     // Remote branding (both variants, per-environment config):
                     // published theme.brand_name wins; the compiled default
@@ -438,7 +466,8 @@ fun FoodBuzzAppHeader(
                                     androidx.compose.ui.text.SpanStyle(color = BrandOrange, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
                                 ) { append("Buzz") }
                             },
-                            fontSize = headerLerp(if (compact) 20f else 24f, 18f, p).sp,
+                            fontSize = headerLerp(if (compact || (guestAuth != null && guestWidth < 400)) 20f else 24f, 18f, p).sp,
+                            maxLines = 1,
                             fontWeight = FontWeight.ExtraBold,
                         )
                     } else {
@@ -451,7 +480,7 @@ fun FoodBuzzAppHeader(
                             maxLines = 1,
                         )
                     }
-                    if (p < 0.98f && !compact) {
+                    if (p < 0.98f && !compact && (guestAuth == null || guestWidth >= 440)) {
                         Box(
                             modifier = Modifier
                                 .height(headerLerp(16f, 0f, p).dp)
@@ -467,7 +496,8 @@ fun FoodBuzzAppHeader(
                         }
                     }
                 }
-                if (showInbox != null) Box(
+                if (guestAuth != null) GuestHeaderActions(guestAuth)
+                else if (showInbox != null) Box(
                     modifier = Modifier.clickable(onClick = showInbox),
                     contentAlignment = Alignment.TopEnd,
                 ) {
@@ -489,7 +519,7 @@ fun FoodBuzzAppHeader(
                         }
                     }
                 }
-                if (showAvatar) {
+                if (guestAuth == null && showAvatar) {
                     Spacer(Modifier.width(12.dp))
                     FoodBuzzAvatar(
                         avatarUrl = avatarUrl ?: shellProfile?.avatarUrl,
