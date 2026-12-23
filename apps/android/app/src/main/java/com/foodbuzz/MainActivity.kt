@@ -130,7 +130,7 @@ import com.foodbuzz.ui.LoginScreen
 import com.foodbuzz.ui.GuestAuth
 import com.foodbuzz.ui.LocalGuestAuth
 import com.foodbuzz.ui.LocationExplainer
-import com.foodbuzz.ui.LogoMark
+import com.foodbuzz.ui.WorkspaceLoadingScreen
 import com.foodbuzz.ui.BrandLoader
 import com.foodbuzz.ui.OrderDetailScreen
 import com.foodbuzz.ui.OrdersScreen
@@ -514,15 +514,7 @@ private fun UnifiedShell(session: Session, notice: org.json.JSONObject?, consume
             .statusBarsPadding(),
     ) {
     when {
-        probing && workspace == Workspace.Picker -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LogoMark(size = 72.dp)
-                    Spacer(Modifier.height(16.dp))
-                    BrandLoader()
-                }
-            }
-        }
+        probing && workspace == Workspace.Picker -> WorkspaceLoadingScreen()
         workspace == Workspace.Picker -> WorkspacePicker(
             email = session.email,
             probing = probing,
