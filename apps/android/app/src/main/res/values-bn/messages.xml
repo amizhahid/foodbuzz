@@ -1703,4 +1703,6 @@
     <string name="promo_sent">"%1$d জন গ্রাহকের কাছে পাঠানো হয়েছে"</string>
     <string name="promo_already_sent">"ইতিমধ্যে পাঠানো হয়েছে — কোনো ডুপ্লিকেট পাঠানো হয়নি"</string>
     <string name="promo_failed">"পাঠানো যায়নি। তথ্য পরীক্ষা করে আবার চেষ্টা করুন।"</string>
+    <string name="msg_valid_email_no_spaces">"অনুগ্রহ করে স্পেস ছাড়া সঠিক ইমেইল ঠিকানা দিন \u2014 যেমন name@gmail.com।"</string>
+    <string name="msg_email_password_required">"অনুগ্রহ করে আপনার ইমেইল ও পাসওয়ার্ড দিন।"</string>
 </resources>

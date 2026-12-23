@@ -173,6 +173,11 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
         error = null
     }
 
+    fun looksLikeEmail(v: String): Boolean {
+        val at = v.indexOf('@')
+        return v.none { it.isWhitespace() } && at > 0 && v.lastIndexOf('@') == at && v.substringAfter('@').contains('.') && !v.substringAfter('@').startsWith('.') && !v.substringAfter('@').endsWith('.')
+    }
+
     fun failWith(e: Exception) {
         error = (e as? ApiException)?.let { friendlyError(it.code) } ?: e.message ?: tr(R.string.msg_something_went_wrong, "Something went wrong")
     }
@@ -394,6 +399,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     FoodBuzzPrimaryButton(
                             text = stringResource(R.string.login_action),
                             onClick = {
+                            if (!looksLikeEmail(email.trim())) { error = tr(R.string.msg_valid_email_no_spaces, "Please enter a valid email address without spaces \u2014 e.g. name@gmail.com."); return@FoodBuzzPrimaryButton }
                             busy = true
                             error = null
                             scope.launch {
@@ -408,7 +414,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 }
                             }
                         },
-                            enabled = email.contains("@") && password.length >= 8,
+                            enabled = email.isNotBlank() && password.isNotEmpty(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                 }
@@ -455,7 +461,8 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         FoodBuzzPrimaryButton(
                                 text = tr(R.string.msg_verify_sign_in, "Verify & Sign In"),
                                 onClick = {
-                                busy = true
+                                if (!looksLikeEmail(email.trim())) { error = tr(R.string.msg_valid_email_no_spaces, "Please enter a valid email address without spaces \u2014 e.g. name@gmail.com."); return@FoodBuzzPrimaryButton }
+                            busy = true
                                 error = null
                                 scope.launch {
                                     try {
@@ -476,7 +483,8 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                         FoodBuzzPrimaryButton(
                                 text = tr(R.string.msg_send_code, "Send Code"),
                                 onClick = {
-                                busy = true
+                                if (!looksLikeEmail(email.trim())) { error = tr(R.string.msg_valid_email_no_spaces, "Please enter a valid email address without spaces \u2014 e.g. name@gmail.com."); return@FoodBuzzPrimaryButton }
+                            busy = true
                                 error = null
                                 scope.launch {
                                     try {
@@ -489,7 +497,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                     }
                                 }
                             },
-                                enabled = !busy && email.contains("@"),
+                                enabled = !busy && email.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                     }
@@ -696,7 +704,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                             onClick = {
                             when {
                                 name.isBlank() -> error = tr(R.string.msg_please_enter_your_name, "Please enter your name.")
-                                !email.contains("@") -> error = tr(R.string.msg_please_enter_a_valid_email, "Please enter a valid email.")
+                                !looksLikeEmail(email) -> error = tr(R.string.msg_valid_email_no_spaces, "Please enter a valid email address without spaces \u2014 e.g. name@gmail.com.")
                                 password.length < 8 -> error = tr(R.string.msg_password_must_be_at_least_8_characters, "Password must be at least 8 characters.")
                                 password != confirmPassword -> error = tr(R.string.msg_passwords_don_t_match, "Passwords don't match.")
                                 role == RegisterRole.Restaurant && businessKind == null -> error = tr(R.string.msg_please_choose_restaurant_or_grocery_shop, "Please choose Restaurant or Grocery Shop.")
@@ -771,6 +779,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                     FoodBuzzPrimaryButton(
                             text = stringResource(R.string.send_reset),
                             onClick = {
+                            if (!looksLikeEmail(email.trim())) { error = tr(R.string.msg_valid_email_no_spaces, "Please enter a valid email address without spaces \u2014 e.g. name@gmail.com."); return@FoodBuzzPrimaryButton }
                             busy = true
                             error = null
                             scope.launch {
@@ -784,7 +793,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                                 }
                             }
                         },
-                            enabled = !busy && email.contains("@"),
+                            enabled = !busy && email.isNotBlank(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                 } else {
