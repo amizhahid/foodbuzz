@@ -117,66 +117,67 @@ internal fun TransferForm(data: JSONObject, available: Int, refresh: () -> Unit)
 }
 
 @Composable
-internal fun SettlementReview(refresh: () -> Unit) {
-    var queue by remember { mutableStateOf<JSONObject?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
-    var failed by remember { mutableStateOf(false) }
+internal fun SettlementReview(current: JSONObject, refresh: () -> Unit) {
+    var message by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var limit by remember { mutableStateOf("") }
     var confirming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(revision) {
-        try {
-            queue = ApiClient.transferQueue()
-            failed = false
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
-    }
     fun submit(action: suspend () -> Unit) {
+        if (busy) return
         busy = true
         scope.launch {
             try {
                 action()
-                revision++
+                message = R.string.pw_saved
                 refresh()
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
+            catch (e: Exception) { message = financeError(e) }
             finally { busy = false }
         }
     }
-    TextButton(enabled = !busy, onClick = { revision++; refresh() }) { Text(stringResource(R.string.net_refresh)) }
-    if (failed) Text(stringResource(R.string.net_failed))
-    val current = queue ?: return
+    if (message != 0) BuzzNotice(stringResource(message), message == R.string.pw_saved)
     val cap = current.getInt("limitPoisha")
-    Text(stringResource(if (cap == 0) R.string.net_disabled else R.string.net_limit, formatTaka(cap)))
-    OutlinedTextField(limit, { limit = it }, enabled = !busy, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        label = { Text(stringResource(R.string.net_set_limit)) })
-    val newLimit = if (limit.trim() in listOf("0","০")) 0 else depositPoisha(limit)
-    TextButton(enabled = !busy && newLimit != null && newLimit != cap, onClick = { confirming = true }) {
-        Text(stringResource(R.string.net_save))
+    var editing by remember { mutableStateOf(false) }
+    TextButton(onClick = { editing = !editing }) {
+        Text(stringResource(if (cap == 0) R.string.net_disabled else R.string.net_limit, formatTaka(cap)) +
+            " · " + stringResource(if (editing) R.string.msg_cancel else R.string.msg_change))
     }
-    if (confirming && newLimit != null) AlertDialog(
-        onDismissRequest = { confirming = false },
-        title = { Text(stringResource(R.string.net_confirm_limit, formatTaka(newLimit))) },
-        confirmButton = { Button(onClick = {
-            confirming = false
-            submit { ApiClient.updateCodLimit(current.getInt("version"), newLimit); limit = "" }
-        }) { Text(stringResource(R.string.net_save)) } },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.msg_cancel)) } },
-    )
+    if (editing) {
+        OutlinedTextField(limit, { limit = it }, enabled = !busy, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            label = { Text(stringResource(R.string.net_set_limit)) })
+        val newLimit = if (limit.trim() in listOf("0","০")) 0 else depositPoisha(limit)
+        TextButton(enabled = !busy && newLimit != null && newLimit != cap, onClick = { confirming = true }) {
+            Text(stringResource(R.string.net_save))
+        }
+        if (confirming && newLimit != null) AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.net_confirm_limit, formatTaka(newLimit))) },
+            confirmButton = { Button(onClick = {
+                confirming = false
+                submit { ApiClient.updateCodLimit(current.getInt("version"), newLimit); limit = ""; editing = false }
+            }) { Text(stringResource(R.string.net_save)) } },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.msg_cancel)) } },
+        )
+    }
     val pending = current.rows("pending")
     Text(stringResource(R.string.net_queue, pending.size))
     pending.forEach { row -> key(row.getString("id")) {
         var evidence by remember { mutableStateOf("") }
         var reject by remember { mutableStateOf(false) }
-        Text("${row.optString("name")} · ${row.getString("riderId")} · ${formatTaka(row.getInt("amountPoisha"))}\n" +
+        HorizontalDivider()
+        Text("${row.text("name")} · #${row.getString("riderId").takeLast(6)}", style = MaterialTheme.typography.titleMedium)
+        Text("${formatTaka(row.getInt("amountPoisha"))}\n" +
             "${row.getString("method")} · ${row.getString("sender")} → ${row.getString("destination")}\n" +
             "${row.getString("reference")} · ${formatTime(row.getLong("createdAt"))}")
-        OutlinedTextField(evidence, { evidence = it }, enabled = !busy,
-            label = { Text(stringResource(if (reject) R.string.net_reason else R.string.net_verify)) })
+        val mismatch = !reject && evidence.isNotBlank() && evidence.trim().uppercase() != row.getString("reference")
+        OutlinedTextField(evidence, { evidence = it }, enabled = !busy, isError = mismatch,
+            modifier = Modifier.fillMaxWidth().bringFocusedIntoView(),
+            label = { Text(stringResource(if (reject) R.string.net_reason else R.string.net_verify)) },
+            supportingText = { if (mismatch) Text(stringResource(R.string.finance_mismatch)) })
         Row {
-            Button(enabled = !busy && if (reject) evidence.isNotBlank() else evidence.trim().uppercase() == row.getString("reference"),
+            Button(enabled = !busy && evidence.isNotBlank() && !mismatch,
                 onClick = { submit { ApiClient.reviewDeposit(row.getString("id"), !reject, evidence.trim()) } }) {
                 Text(stringResource(if (reject) R.string.net_reject else R.string.net_approve))
             }
