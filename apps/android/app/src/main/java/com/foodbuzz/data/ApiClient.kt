@@ -551,6 +551,7 @@ data class GrowthRevenue(
 )
 
 data class GrowthFunnel(
+    val browseDays: Int = 0, val browseToCartPercent: Double? = null,
     val reasons: List<Pair<String, Int>> = emptyList(),
     val cartsCreated: Int = 0, val placed: Int = 0, val delivered: Int = 0,
     val rejected: Int = 0, val cancelled: Int = 0,
@@ -1313,7 +1314,7 @@ object ApiClient {
 
     private fun cacheTtlMs(path: String): Long {
         val clean = path.substringBefore("?")
-        if (clean.endsWith("/coupons")) return 0
+        if (clean.endsWith("/coupons") || clean == "/v1/partner/wallet" || clean.startsWith("/v1/admin/partner-wallet")) return 0
         if (clean == "/v1/admin/funding" || clean.startsWith("/v1/admin/operations/") || clean == "/v1/admin/order-routing") return 0
         // Always-live operational data: never cache.
         if (clean.contains("/orders") || clean.startsWith("/v1/cart") || clean.contains("payment-claims") || clean.contains("tracking")) return 0
@@ -1636,7 +1637,7 @@ object ApiClient {
 
     suspend fun fetchRestaurants(query: String = ""): List<RestaurantSummary> {
         val path = if (query.isBlank()) "/v1/restaurants" else "/v1/restaurants?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
-        val items = request(path).optJSONArray("items") ?: JSONArray()
+        val items = request(path, auth = accessToken != null).optJSONArray("items") ?: JSONArray()
         // Defense in depth: restaurant surfaces never render grocery shops
         // (backend already enforces business_type server-side).
         return List(items.length()) { i -> parseRestaurant(items.optJSONObject(i) ?: JSONObject()) }
@@ -1745,7 +1746,7 @@ object ApiClient {
             params.add("area=${java.net.URLEncoder.encode(area, "UTF-8")}")
         }
         val path = if (params.isEmpty()) "/v1/discovery/home" else "/v1/discovery/home?" + params.joinToString("&")
-        val sectionsJson = request(path).optJSONArray("sections") ?: JSONArray()
+        val sectionsJson = request(path, auth = accessToken != null).optJSONArray("sections") ?: JSONArray()
         return List(sectionsJson.length()) { i ->
             val sec = sectionsJson.optJSONObject(i) ?: JSONObject()
             val itemsJson = sec.optJSONArray("items") ?: JSONArray()
@@ -1814,7 +1815,7 @@ object ApiClient {
      */
     suspend fun fetchRestaurantSearch(query: String, foodOffset: Int = 0): RestaurantSearchResults {
         val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val json = request("/v1/restaurants?q=$q&limit=50&foodLimit=20&foodOffset=$foodOffset")
+        val json = request("/v1/restaurants?q=$q&limit=50&foodLimit=20&foodOffset=$foodOffset", auth = accessToken != null)
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         val foodsJson = json.optJSONArray("foods") ?: JSONArray()
         return RestaurantSearchResults(
@@ -1939,7 +1940,7 @@ object ApiClient {
         if (freeDelivery) params.add("freeDelivery=1")
         if (openOnly) params.add("openOnly=1")
         if (maxMinOrder != null) params.add("maxMinOrder=$maxMinOrder")
-        val json = request("/v1/restaurants?" + params.joinToString("&"))
+        val json = request("/v1/restaurants?" + params.joinToString("&"), auth = accessToken != null)
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
         val items = List(itemsJson.length()) { i -> parseRestaurant(itemsJson.optJSONObject(i) ?: JSONObject()) }
             .filter { it.businessType != "grocery" }
@@ -2784,7 +2785,7 @@ object ApiClient {
 
     private fun parseRider(json: JSONObject): RiderInfo = RiderInfo(
         id = json.optString("id"),
-        vehicleType = json.optString("vehicleType").ifBlank { null },
+        vehicleType = json.optStr("vehicleType"),
         vehicleNumber = json.optStr("vehicleNumber"),
         isOnline = json.optBoolean("isOnline"),
         isVerified = json.optBoolean("isVerified"),
@@ -2793,6 +2794,10 @@ object ApiClient {
 
     suspend fun fetchRiderMe(): RiderInfo =
         parseRider(request("/v1/rider/me", auth = true).optJSONObject("rider") ?: JSONObject())
+
+    suspend fun changeVehicle(type: String, number: String): RiderInfo =
+        parseRider(request("/v1/rider/vehicle", "POST", JSONObject()
+            .put("vehicleType", type.trim()).put("vehicleNumber", number.trim()), auth = true).getJSONObject("rider"))
 
     suspend fun registerRider(vehicleType: String, vehicleNumber: String): RiderInfo {
         val body = JSONObject()
@@ -3139,13 +3144,13 @@ object ApiClient {
 
     private const val partnerFinance = "/v1/admin/partner-wallet"
 
-    suspend fun partnerWallet(admin: Boolean, store: String? = null): JSONObject {
+    suspend fun partnerWallet(admin: Boolean, store: String? = null, page: Int = 0): JSONObject {
         val path = when {
             !admin -> "/v1/partner/wallet"
             store == null -> partnerFinance
             else -> "$partnerFinance/${java.net.URLEncoder.encode(store, "UTF-8")}"
         }
-        return request(path, auth = true)
+        return request("$path?page=$page", auth = true)
     }
 
     suspend fun partnerWalletRequest(body: JSONObject) =
@@ -3516,6 +3521,8 @@ object ApiClient {
                     row.getString("reason") to row.getInt("count")
                 },
                 cartsCreated = funnel.optInt("cartsCreated"),
+                browseDays = funnel.optInt("browseDays"),
+                browseToCartPercent = if (funnel.isNull("browseToCartPercent")) null else funnel.optDouble("browseToCartPercent"),
                 placed = funnel.optInt("placed"),
                 delivered = funnel.optInt("delivered"),
                 rejected = funnel.optInt("rejected"),

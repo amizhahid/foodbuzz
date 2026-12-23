@@ -24,5 +24,10 @@
     <string name="pw_amount">Amount (৳)</string>
     <string name="pw_sender">Sender number or bank and account</string>
     <string name="pw_recipient">Recipient number or bank and account</string>
-    <string name="pw_csv">Download statement (CSV)</string>
+    <string name="pw_csv">Download this page (CSV)</string>
+    <string name="browse_days">Signed-in browsing days per customer</string>
+    <string name="cart_days">Days with cart additions</string>
+    <string name="browse_cart">Same-day browse to cart</string>
+    <string name="rider_vehicle_notice">Go offline and finish active deliveries before editing. Changes require verification again.</string>
+    <string name="pw_hold">Hold transfer. Check balance, ownership and any money already sent.</string>
 </resources>

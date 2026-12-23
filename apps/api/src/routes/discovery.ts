@@ -398,6 +398,12 @@ async function loadActiveCollections(db: D1Database, now: number): Promise<Colle
   return (rows.results ?? []).filter((c) => isCollectionActive(c, now));
 }
 
+export async function recordBrowse(db:D1Database, customer:string, now:number) {
+  await db.prepare("INSERT OR IGNORE INTO browse_days(day,customer,viewed) VALUES(?,?,?)")
+    .bind(Math.floor((now+21600000)/86400000),customer,now).run()
+    .catch(() => console.warn("browse_record_failed"));
+}
+
 app.get("/home", async (c) => {
   const db = c.env.DB;
   // Personalized promo filtering: an authenticated customer no longer sees
@@ -405,6 +411,7 @@ app.get("/home", async (c) => {
   // keep the public feed (they cannot redeem without signing in).
   const caller = await requireUser(c);
   const userId = caller && caller.role === "customer" ? caller.id : null;
+  if (userId) await recordBrowse(db,userId,Date.now());
   const origin = new URL(c.req.url).origin;
   const now = Date.now();
 
@@ -767,7 +774,7 @@ app.get("/home", async (c) => {
     { sections, generatedAt: now },
     200,
     // Personalized promo filtering must never land in a shared cache.
-    { "Cache-Control": `${userId ? "private" : "public"}, max-age=${cacheMaxAge}` },
+    { "Cache-Control": userId ? "private, no-store" : `public, max-age=${cacheMaxAge}`, Vary:"Authorization" },
   );
 });
 

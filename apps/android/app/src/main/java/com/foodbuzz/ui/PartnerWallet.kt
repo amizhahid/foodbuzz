@@ -30,7 +30,8 @@ internal fun PartnerWalletPanel(admin: Boolean) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableIntStateOf(0) }
     var summary by remember(revision, open) { mutableStateOf<JSONObject?>(null) }
-    var statement by remember(revision, open, selected) { mutableStateOf<JSONObject?>(null) }
+    var page by remember(revision, open, selected) { mutableIntStateOf(0) }
+    var statement by remember(revision, open, selected, page) { mutableStateOf<JSONObject?>(null) }
     val scope = rememberCoroutineScope()
     fun submit(action: suspend () -> Unit) {
         if (busy) return
@@ -45,11 +46,11 @@ internal fun PartnerWalletPanel(admin: Boolean) {
             finally { busy = false }
         }
     }
-    LaunchedEffect(revision, selected, open) {
+    LaunchedEffect(revision, selected, open, page) {
         if (!open) return@LaunchedEffect
         try {
             if (admin && summary == null) summary = ApiClient.partnerWallet(true)
-            if (!admin || selected != null) statement = ApiClient.partnerWallet(admin, selected)
+            if (!admin || selected != null) statement = ApiClient.partnerWallet(admin, selected, page)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { message = R.string.cod_retry }
     }
@@ -89,6 +90,11 @@ internal fun PartnerWalletPanel(admin: Boolean) {
                     WalletReview(row, busy, ::submit)
                 } }
             }
+            if (page > 0 || statement?.optBoolean("more") == true) Row {
+                TextButton(enabled = page > 0 && !busy, onClick = { page-- }) { Text(stringResource(R.string.previous)) }
+                Text("${page + 1}")
+                TextButton(enabled = statement?.optBoolean("more") == true && !busy, onClick = { page++ }) { Text(stringResource(R.string.next)) }
+            }
             val data = statement ?: return@Column
             val a = data.getJSONObject("account")
             val balance = a.getInt("balance")
@@ -120,6 +126,8 @@ private fun WalletReview(row: JSONObject, busy: Boolean, submit: SubmitWallet) {
     var evidence by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     val payment = row.text("kind") == "payment"
+    val eligible = row.optInt("eligible",1) == 1
+    if (!eligible) Text(stringResource(R.string.pw_hold))
     val info = "${row.text("name")} · ${row.text("storeId")}\n${row.text("method")} · ${formatTaka(row.getInt("amount"))}\n" +
         "${row.text("account")} · ${row.text("reference")}\n${formatTime(row.getLong("dueAt"))}"
     Text(stringResource(if (payment) R.string.pw_received else R.string.pw_paid))
@@ -127,7 +135,7 @@ private fun WalletReview(row: JSONObject, busy: Boolean, submit: SubmitWallet) {
     OutlinedTextField(evidence, { evidence = it }, enabled = !busy,
         label = { Text(stringResource(if (reject) R.string.net_reason else R.string.pw_evidence)) })
     Row {
-        Button(enabled = !busy && evidence.isNotBlank(), onClick = { confirm = true }) {
+        Button(enabled = !busy && evidence.isNotBlank() && (reject || eligible), onClick = { confirm = true }) {
             Text(stringResource(if (reject) R.string.net_reject else R.string.pw_confirm))
         }
         TextButton(enabled = !busy, onClick = { reject = !reject; evidence = "" }) {
@@ -227,7 +235,7 @@ private fun WalletHistory(data: JSONObject) {
                 "${java.time.Instant.ofEpochMilli(row.getLong("createdAt"))},${row.text("kind")},\"'$reference\"," +
                     listOf("subtotal","commission","discount","delivery","collected","change").joinToString(",") { row.getLong(it).toString() }
             }
-        export.launch("FoodBuzz-partner.csv")
+        export.launch("FoodBuzz-partner-${data.optInt("page")+1}.csv")
     }) { Text(stringResource(R.string.pw_csv)) }
     if (failed) Text(stringResource(R.string.cod_retry))
     TextButton(onClick = { expanded = !expanded }) { Text(stringResource(R.string.net_entries)) }

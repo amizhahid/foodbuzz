@@ -59,7 +59,9 @@ for n, f in enumerate(files, 1):
         assert verify(43) == ["0044_rider_settlement.sql", *REVIEWED]
     if n == 44:
         assert verify(44) == REVIEWED
-assert verify(45) == []
+    if n == 45:
+        assert verify(45) == REVIEWED[1:]
+assert verify(46) == []
 try:
     verify(44)
 except SystemExit as exc:
@@ -68,7 +70,7 @@ else:
     raise AssertionError("Accepted partial COD migration")
 db.execute("ALTER TABLE support_tickets RENAME COLUMN ticket_code TO other_code")
 try:
-    verify(45)
+    verify(46)
 except SystemExit as exc:
     assert "ticket_code" in str(exc)
 else:

@@ -5,7 +5,7 @@ import { eligibleCoupons, validatePromoEligibility } from '../src/routes/cart';
 import { computePromo } from '../src/lib/pricing';
 import { loyaltyPointsForDelivery } from '../src/lib/loyalty';
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync } from "node:fs";
@@ -19,6 +19,7 @@ import cart from "../src/routes/cart";
 import admin from "../src/routes/admin";
 import orders from "../src/routes/orders";
 import discovery from "../src/routes/discovery";
+import worker from "../src/index";
 import partnerApp from "../src/routes/partner";
 import riderApp from "../src/routes/rider";
 import { cancelActiveOffer, createNextOffer, getAssignmentView, getAssignmentConfig, kickPendingAssignmentsForRider } from "../src/lib/assignment";
@@ -107,18 +108,25 @@ async function authHeaders(userId = "cust-1", role = "customer"): Promise<Record
 }
 
 function seed(raw: DatabaseSync): void {
+  const now = Date.now();
   raw.prepare(
     "INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('cust-1','c@example.test','C', 'customer',1,?,?)",
-  ).run(NOW, NOW);
+  ).run(now, now);
   raw.prepare(
     "INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('admin-1','a@example.test','A','admin',1,?,?)",
-  ).run(NOW, NOW);
+  ).run(now, now);
   raw.prepare(
     "INSERT INTO restaurants (id,owner_user_id,name,slug,created_at,updated_at) VALUES ('r1',NULL,'K','k',?,?)",
-  ).run(NOW, NOW);
+  ).run(now, now);
   raw.prepare(
     "INSERT INTO orders (id,order_code,user_id,restaurant_id,delivery_type,status,placed_at,updated_at) VALUES ('o1','FB-O1','cust-1','r1','platform','placed',?,?)",
-  ).run(NOW, NOW);
+  ).run(now, now);
+}
+
+// Dhaka noon, after the early-morning orders in the report fixtures.
+function freezeReportClock(): void {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T12:00:00+06:00"));
+  onTestFinished(() => { clock.mockRestore(); });
 }
 
 describe("admin dashboard", () => {
@@ -133,7 +141,8 @@ describe("admin dashboard", () => {
     expect((await admin.request("/wallet/cust-1/adjustments",{headers,method:"POST",body:"{}"},env)).status).toBe(404);
   });
   it("growth analytics: revenue quality, business/rider boards, funnel and liabilities", async () => {
-    const {raw,db}=openSqlite(45);seed(raw);
+    freezeReportClock();
+    const {raw,db}=openSqlite(46);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");
     const DAY=86400000, today=Math.floor((Date.now()+21600000)/DAY)*DAY-21600000, yesterday=today-DAY;
     expect((await admin.request("/growth?days=1",{headers:await authHeaders()},env)).status).toBe(403);
@@ -183,6 +192,23 @@ describe("admin dashboard", () => {
       pendingClaimsAging: { lt1h: 1 },
     });
     expect(body.demand.byHour.length).toBeGreaterThan(0);
+    raw.exec(`UPDATE orders SET tender_type='bkash',payment_status='paid' WHERE id='g3';
+      INSERT INTO payment_claims(id,order_id,method,amount_poisha,trx_id,sender_number,status,created_at)
+        VALUES('pc3','g3','bkash',54000,'TRX3','01','verified',1);
+      INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,tender_type,payment_status,status,total_poisha,delivery_fee_poisha,placed_at,created_at,updated_at)
+        VALUES('parent','P1','cust-1','town','bkash','bkash','refund_due','on_the_way',70000,7000,1,1,1);
+      UPDATE orders SET parent_order_id='parent' WHERE id='g4';
+      INSERT INTO payment_claims(id,order_id,parent_order_id,method,amount_poisha,trx_id,sender_number,status,created_at)
+        VALUES('pc4','g4','parent','bkash',75000,'TRX4','01','verified',1)`);
+    const growth=async()=>await (await admin.request("/growth?days=1",{headers},env)).json() as any;
+    expect((await growth()).liabilities).toMatchObject({refundDueCount:2,refundDuePoisha:59000});
+    const browse=()=>discovery.request("/home",{headers:customer},env);
+    const customer=await authHeaders();
+    await browse(); await browse();
+    raw.exec(`INSERT INTO carts(id,user_id,created_at,updated_at) VALUES('cart','cust-1',1,1);
+      INSERT INTO cart_items(id,cart_id,menu_item_id,qty,created_at) VALUES('line','cart','m1',1,${Date.now()})`);
+    order("converted","placed",Date.now(),100000,5000,"cod");
+    expect((await growth()).funnel).toMatchObject({browseDays:1,cartsCreated:1,browseToCartPercent:100,cartToOrderPercent:100});
   });
   it("protects operational data and counts a parent checkout once across Dhaka day boundaries", async () => {
     const {raw,db}=openSqlite(42);seed(raw);
@@ -301,7 +327,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(12);
+    expect(applied.size).toBe(13);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -624,8 +650,8 @@ describe("partner and rider reports", () => {
   const dhakaStart = (daysAgo: number) =>
     Math.floor((Date.now() + 21600000) / DAY) * DAY - 21600000 - daysAgo * DAY;
 
-  function setupReports() {
-    const { raw, db } = openSqlite(45);
+  function setupReports(version=46) {
+    const { raw, db } = openSqlite(version);
     seed(raw);
     // Partner owns r1 at 10% commission; a rider user 'driver' exists.
     raw.prepare("INSERT INTO users (id,email,display_name,role,is_active,created_at,updated_at) VALUES ('owner-1','o@example.test','O','restaurant',1,1,1)").run();
@@ -656,7 +682,7 @@ describe("partner and rider reports", () => {
     expect(await (await change()).json()).toMatchObject({rider:{isVerified:true}});
   });
   it("partner wallet snapshots commissions, separates self-collected COD, reserves withdrawals and gates orders", async () => {
-    const {raw,env}=setupReports();
+    const {raw,env}=setupReports(45);
     env.BKASH_BUSINESS_NUMBER="01700000000";
     const owner=await authHeaders("owner-1","restaurant"), staff=await authHeaders("admin-1","admin");
     const get=async()=>await (await partnerApp.request("/wallet",{headers:owner},env)).json() as any;
@@ -684,6 +710,14 @@ describe("partner and rider reports", () => {
     expect((await post(payment)).status).toBe(200);
     expect((await get()).account.balance).toBe(-10000);
     const approval={status:"approved",reference:"REFABC123"};
+    const original=raw.prepare("SELECT * FROM partner_balances").all();
+    raw.exec(readFileSync(join(MIGRATIONS_DIR,"0046_partner_totals_funnel.sql"),"utf8"));
+    expect(raw.prepare("SELECT * FROM partner_balances").all()).toEqual(original);
+    raw.exec("SAVEPOINT changed_debt; UPDATE restaurants SET partner_limit=0 WHERE id='r1'");
+    place("offset");
+    raw.exec("UPDATE orders SET status='delivered' WHERE id='offset'");
+    expect((await review(id,approval)).status).toBe(409);
+    raw.exec("ROLLBACK TO changed_debt; RELEASE changed_debt");
     expect((await review(id,approval,owner)).status).toBe(403);
     expect((await review(id,{...approval,reference:"WRONGID"})).status).toBe(409);
     expect((await review(id,approval)).status).toBe(200);
@@ -703,6 +737,19 @@ describe("partner and rider reports", () => {
     const payout=await (await post(withdrawal)).json() as any;
     expect((await post({...withdrawal,requestKey:"request-3"})).status).toBe(409);
     expect((await get()).account.reserved).toBe(85000);
+    raw.exec("SAVEPOINT changed_balance");
+    place("extra-cod","restaurant");
+    raw.exec("UPDATE orders SET status='delivered' WHERE id='extra-cod'");
+    expect((await review(payout.id,{status:"approved",reference:"BANK-OVERDRAW"})).status).toBe(409);
+    expect(raw.prepare("SELECT balance,reserved,withdrawals FROM partner_balances WHERE id='r1'").get())
+      .toMatchObject({balance:70000,reserved:85000,withdrawals:0});
+    raw.exec("ROLLBACK TO changed_balance; RELEASE changed_balance");
+    for (const sql of ["UPDATE restaurants SET owner_user_id='cust-1' WHERE id='r1'",
+      "UPDATE users SET deleted_at=1 WHERE id='owner-1'", "UPDATE users SET is_active=0 WHERE id='owner-1'"]) {
+      raw.exec(`SAVEPOINT changed_owner; ${sql}`);
+      expect((await review(payout.id,{status:"approved",reference:"BANK-STALE"})).status).toBe(409);
+      raw.exec("ROLLBACK TO changed_owner; RELEASE changed_owner");
+    }
     expect((await review(payout.id,{status:"rejected",reason:"Check details"})).status).toBe(200);
     expect((await get()).account.reserved).toBe(0);
     const retry=await (await post({...withdrawal,requestKey:"request-4"})).json() as any;
@@ -724,8 +771,19 @@ describe("partner and rider reports", () => {
       VALUES('sub','S1','cust-1','r1','parent','platform','placed','cod','cod','paid',100000,0,95000,5000,'promo',1,1);
       UPDATE orders SET status='delivered' WHERE id='sub'`);
     expect((await get()).account).toMatchObject({kind:"grocery",balance:171000,commission:55000});
+    for(let i=0;i<100;i++) {
+      place(`page-${i}`);
+      raw.prepare("UPDATE orders SET status='delivered' WHERE id=?").run(`page-${i}`);
+    }
+    const first=await get();
+    const second=await (await partnerApp.request("/wallet?page=1",{headers:owner},env)).json() as any;
+    expect(first.more).toBe(true);
+    expect(second.more).toBe(false);
+    expect(new Set([...first.entries,...second.entries].map(e=>e.entryId)).size).toBe(106);
+    expect((await partnerApp.request("/wallet?page=-1",{headers:owner},env)).status).toBe(400);
   });
   it("partner reports: period totals, previous period, funnel, payment split, prep time", async () => {
+    freezeReportClock();
     const { raw, env } = setupReports();
     const today = dhakaStart(0);
     const yesterday = dhakaStart(1);
@@ -873,6 +931,7 @@ describe("partner and rider reports", () => {
     expect(growth.riders).toEqual([expect.objectContaining({ codOutstandingPoisha: 30000, codDepositedPoisha: 50000 })]);
   });
   it("rider reports: period totals count a multi-store parent once, with offers and deltas", async () => {
+    freezeReportClock();
     const { raw, env } = setupReports();
     const today = dhakaStart(0);
     const yesterday = dhakaStart(1);
@@ -919,7 +978,7 @@ describe("partner and rider reports", () => {
 
 describe('wallet funding and delivery rates', () => {
   async function setup() {
-    const { raw, db } = openSqlite(43);
+    const { raw, db } = openSqlite(46);
     seed(raw);
     const env = { ...envFor(db), BKASH_BUSINESS_NUMBER:'01700000000', NAGAD_BUSINESS_NUMBER:'01800000000' };
     const customer = await authHeaders();
@@ -929,6 +988,28 @@ describe('wallet funding and delivery rates', () => {
     const balance = () => (raw.prepare('SELECT coalesce(sum(amount_poisha),0) AS amount FROM wallet_ledger').get() as {amount: number}).amount;
     return {raw,db,env,post,submit,customer,staff,balance};
   }
+  it("bypasses guest restaurant badges and filters for a customer who exhausted the offer",async()=>{
+    const {raw,env,customer}=await setup();
+    raw.exec(`INSERT INTO promos(id,restaurant_id,code,type,created_at,max_per_customer,is_active)
+      VALUES('badge','r1','GUESTONLY','free_delivery',1,1,1);
+      INSERT INTO promo_redemptions(id,promo_id,user_id,created_at) VALUES('taken','badge','cust-1',1)`);
+    const match=vi.fn(async ():Promise<Response|undefined>=>undefined);
+    vi.stubGlobal("caches",{default:{match,put:async()=>{}}});
+    onTestFinished(()=>{vi.unstubAllGlobals();});
+    const cards=(query:string,headers?:Record<string,string>)=>worker.fetch(
+      new Request(`https://test/v1/restaurants${query}`,{headers}),env,{waitUntil:()=>{}} as unknown as ExecutionContext);
+    const guest=await cards("?offersOnly=1");
+    expect(await guest.text()).toContain("GUESTONLY");
+    match.mockResolvedValue(new Response("guest cache"));
+    for(const query of ["","?offersOnly=1","?freeDelivery=1"]){
+      const response=await cards(query,customer);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+      const body=await response.json() as any;
+      expect(body.items).toHaveLength(query?0:1);
+      expect(JSON.stringify(body)).not.toContain("GUESTONLY");
+    }
+    expect(match).toHaveBeenCalledTimes(1);
+  });
   it('only advertises active coupons with remaining redemptions for this customer',async () => {
     const {raw,db} = await setup();
     raw.exec(`INSERT INTO promos(id,code,type,created_at,ends_at,max_per_customer,is_active) VALUES

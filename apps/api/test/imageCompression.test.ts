@@ -6,7 +6,10 @@ import {
 } from "../src/lib/images";
 
 const original = new Uint8Array(1000).fill(7);
-const smaller = new Uint8Array(120).fill(9);
+const smaller = new Uint8Array(120);
+smaller.set(new TextEncoder().encode("RIFF"));
+smaller.set(new TextEncoder().encode("WEBPVP8 "),8);
+smaller[26]=80;
 
 function fakeBinding(output: Uint8Array, seen?: { transform?: unknown; format?: unknown }): ImagesBindingLike {
   return {
@@ -37,22 +40,20 @@ describe("compressImageForStorage", () => {
     expect(seen.format).toMatchObject({ format: "image/webp", quality: 78 });
   });
 
-  it("falls back to the original bytes without a binding", async () => {
-    const out = await compressImageForStorage(undefined, original, "image/png");
-    expect(out).toMatchObject({ mimeType: "image/png", compressed: false });
-    expect(out.bytes).toBe(original);
+  it("refuses missing bindings, invalid WebP and oversized derivatives", async () => {
+    const wide=smaller.slice();
+    new DataView(wide.buffer).setUint16(26,901,true);
+    for(const binding of [undefined,fakeBinding(original),fakeBinding(wide)])
+      await expect(compressImageForStorage(binding,original,"image/png")).rejects.toThrow("image_processing_unavailable");
   });
 
-  it("keeps the original when compression would not save space or fails", async () => {
-    const bigger = await compressImageForStorage(fakeBinding(new Uint8Array(2000)), original, "image/jpeg");
-    expect(bigger).toMatchObject({ compressed: false });
-    expect(bigger.bytes).toBe(original);
+  it("keeps only the derivative even when larger and refuses processing failures", async () => {
+    const bigger = await compressImageForStorage(fakeBinding(smaller), original.slice(0,60), "image/jpeg");
+    expect(bigger.bytes).toEqual(smaller);
     const broken: ImagesBindingLike = {
       input: () => { throw new Error("binding down"); },
     };
-    const failed = await compressImageForStorage(broken, original, "image/jpeg");
-    expect(failed).toMatchObject({ compressed: false });
-    expect(failed.bytes).toBe(original);
+    await expect(compressImageForStorage(broken, original, "image/jpeg")).rejects.toThrow("image_processing_unavailable");
   });
 });
 

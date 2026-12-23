@@ -21,7 +21,7 @@ import passwordAuthApp from "./routes/passwordAuth";
 import devicesApp from "./routes/devices";
 import homeApp from "./routes/home";
 import profileApp, { usersApp } from "./routes/profile";
-import discoveryApp, { cuisinesByRestaurant, discoveryCacheMaxAgeSeconds, offersByRestaurant, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
+import discoveryApp, { cuisinesByRestaurant, discoveryCacheMaxAgeSeconds, offersByRestaurant, recordBrowse, slimRestaurant, type DiscoveryRestaurantRow } from "./routes/discovery";
 import categoriesApp from "./routes/categories";
 import groceryApp from "./routes/grocery";
 import walletApp from "./routes/wallet";
@@ -292,7 +292,11 @@ async function edgeCached(c: Context<{ Bindings: Env }>, produce: () => Promise<
 }
 
 app.get("/v1/restaurants", async (c) => {
-  return edgeCached(c, async () => {
+  const personalized = !!c.req.header("Authorization");
+  const caller = personalized ? await requireUser(c) : null;
+  const userId = caller?.role === "customer" ? caller.id : null;
+  if (userId) await recordBrowse(c.env.DB,userId,Date.now());
+  const produce = async () => {
     const q = (c.req.query("q") ?? "").trim();
     const mode = c.req.query("deliveryMode");
     const sort = c.req.query("sort") ?? "recommended";
@@ -350,11 +354,14 @@ app.get("/v1/restaurants", async (c) => {
     if (offersOnly || freeDelivery) {
       where.push(
         `EXISTS (SELECT 1 FROM promos p WHERE p.restaurant_id = r.id AND p.is_active = 1
-           AND (p.starts_at IS NULL OR p.starts_at <= ?) AND (p.ends_at IS NULL OR p.ends_at > ?)` +
+           AND (p.starts_at IS NULL OR p.starts_at <= ?) AND (p.ends_at IS NULL OR p.ends_at > ?)
+           AND (p.usage_limit IS NULL OR p.usage_limit>p.used_count)
+           AND (? IS NULL OR p.max_per_customer IS NULL OR p.max_per_customer >
+             (SELECT COUNT(*) FROM promo_redemptions pr WHERE pr.promo_id=p.id AND pr.user_id=?))` +
           (freeDelivery ? " AND p.type = 'free_delivery'" : "") +
           ")",
       );
-      binds.push(now, now);
+      binds.push(now, now, userId, userId);
     }
     const whereSql = where.join(" AND ");
     const orderBy =
@@ -379,7 +386,7 @@ app.get("/v1/restaurants", async (c) => {
     const page = rows.results ?? [];
     const ids = page.map((r) => r.id);
     const [offers, cuisines] = await Promise.all([
-      offersByRestaurant(c.env.DB, ids, now),
+      offersByRestaurant(c.env.DB, ids, now, userId),
       cuisinesByRestaurant(c.env.DB, ids),
     ]);
     const origin = new URL(c.req.url).origin;
@@ -446,9 +453,10 @@ app.get("/v1/restaurants", async (c) => {
     return c.json(
       { items, foods, total: totalRow?.n ?? items.length, limit, offset, cuisines: cuisinesList },
       200,
-      { "Cache-Control": `public, max-age=${cacheMaxAge}` },
+      { "Cache-Control": personalized ? "private, no-store" : `public, max-age=${cacheMaxAge}`, Vary:"Authorization" },
     );
-  }, 20);
+  };
+  return personalized ? produce() : edgeCached(c,produce,20);
 });
 
 app.get("/v1/restaurants/:id/menu", async (c) => {
@@ -570,6 +578,7 @@ app.get("/v1/restaurants/:id/coupons", async (c) => {
 
 app.notFound((c) => c.json({ error: "not_found" }, 404));
 app.onError((err, c) => {
+  if (err.message === "image_processing_unavailable") return c.json({error:err.message},503);
   console.error(err);
   return c.json({ error: "internal_error" }, 500);
 });

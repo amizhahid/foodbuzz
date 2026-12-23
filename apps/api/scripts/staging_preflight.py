@@ -20,6 +20,7 @@ CLIENT = {"User-Agent": "FoodBuzz-Staging-Verification/1.0", "Accept": "applicat
 D1_COMPOUND_SELECT_LIMIT = 5
 REVIEWED = [
     "0045_partner_wallet.sql",
+    "0046_partner_totals_funnel.sql",
 ]
 
 
@@ -41,7 +42,7 @@ def staging_config():
     require(json.loads(Path("package-lock.json").read_text())["packages"]["node_modules/wrangler"]["version"] == "3.114.17",
             "Unreviewed Wrangler version")
     files = sorted(Path("migrations").glob("*.sql"))
-    require([f.name[:4] for f in files] == [f"{i:04}" for i in range(1, 46)]
+    require([f.name[:4] for f in files] == [f"{i:04}" for i in range(1, 47)]
             and [f.name for f in files[33:38]] == ["0034_customer_support.sql", "0035_smart_order_routing.sql",
                                                      "0036_atomic_cart_item_identity.sql", "0037_menu_item_favourites.sql", "0038_admin_operations.sql"]
             and files[38].name == "0039_wallet_funding.sql"
@@ -123,7 +124,7 @@ def identity():
 
 def schema(files, rows, read):
     history = [r["name"] for r in rows]
-    require(len(history) in (39, 40, 41, 42, 43, 44, 45), f"Unexpected or partially applied staging migration ledger ({len(history)} rows)")
+    require(len(history) in range(39,47), f"Unexpected or partially applied staging migration ledger ({len(history)} rows)")
     for index, name in enumerate(history):
         require(name == files[index].name, f"Unexpected migration at position {index+1}; expected {files[index].name}")
     pending = [f.name for f in files[len(history):]]
@@ -159,6 +160,26 @@ def schema(files, rows, read):
         conflicts = (final-required) & current
         require(not conflicts, f"Pending schema already present: {sorted(conflicts)}")
     require(not read("PRAGMA foreign_key_check"), "Foreign-key violations found")
+    if len(history) >= 45:
+        rates = read("SELECT COUNT(*) AS n FROM restaurants WHERE business_type='grocery' AND commission_percent!=10")
+        print("Grocery rates differing from default (preserved):", rates[0]["n"])
+    if len(history) >= 46:
+        require(not read("""SELECT r.id FROM restaurants r
+          LEFT JOIN partner_totals t ON t.restaurant_id=r.id
+          LEFT JOIN (SELECT restaurant_id, SUM(subtotal) sales, SUM(commission) commission,
+            SUM(subtotal-commission-discount+delivery) earnings, SUM(collected) collected
+            FROM partner_sales GROUP BY restaurant_id) s ON s.restaurant_id=r.id
+          LEFT JOIN (SELECT restaurant_id,
+            SUM(CASE WHEN status='pending' AND kind='withdrawal' THEN amount ELSE 0 END) reserved,
+            SUM(CASE WHEN status='pending' AND kind='payment' THEN amount ELSE 0 END) pending,
+            SUM(CASE WHEN status='approved' AND kind='withdrawal' THEN amount ELSE 0 END) withdrawals,
+            SUM(CASE WHEN status='approved' AND kind='payment' THEN amount ELSE 0 END) payments
+            FROM partner_requests GROUP BY restaurant_id) p ON p.restaurant_id=r.id
+          WHERE t.restaurant_id IS NULL OR t.sales!=IFNULL(s.sales,0) OR t.commission!=IFNULL(s.commission,0)
+            OR t.earnings!=IFNULL(s.earnings,0) OR t.collected!=IFNULL(s.collected,0)
+            OR t.reserved!=IFNULL(p.reserved,0) OR t.pending!=IFNULL(p.pending,0)
+            OR t.withdrawals!=IFNULL(p.withdrawals,0) OR t.payments!=IFNULL(p.payments,0) LIMIT 1"""),
+            "Partner totals disagree with settlement ledger")
     require(not read("SELECT 1 AS duplicate FROM cart_items GROUP BY cart_id,menu_item_id,"
                      "IFNULL(modifiers_json,'[]'),IFNULL(note,'') HAVING COUNT(*)>1 LIMIT 1"),
             "Duplicate cart identities require review before migration")
@@ -173,7 +194,7 @@ def verify_listing(listing, pending):
     found = re.findall(r"[\w-]+\.sql\b", listing)
     if pending:
         require("Migrations to be applied:" in listing and "No migrations to apply!" not in listing
-                and sorted(found) == pending == REVIEWED,
+                and sorted(found) == pending == REVIEWED[-len(pending):],
                 f"Wrangler and D1 ledger disagree: {found}")
     else:
         require("No migrations to apply!" in listing and not found, "Wrangler did not confirm zero pending migrations")
