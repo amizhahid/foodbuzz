@@ -778,7 +778,7 @@ describe("partner and rider reports", () => {
     expect((await review(id,approval)).status).toBe(409);
     raw.exec("ROLLBACK TO changed_debt; RELEASE changed_debt");
     expect((await review(id,approval,owner)).status).toBe(403);
-    expect((await review(id,{...approval,reference:"WRONGID"})).status).toBe(409);
+    expect(await (await review(id,{...approval,reference:"WRONGID"})).json()).toMatchObject({error:"reference_mismatch"});
     expect((await review(id,approval)).status).toBe(200);
     expect((await review(id,approval)).status).toBe(200);
     expect((await get()).account.balance).toBe(0);
@@ -796,6 +796,19 @@ describe("partner and rider reports", () => {
     const payout=await (await post(withdrawal)).json() as any;
     expect((await post({...withdrawal,requestKey:"request-3"})).status).toBe(409);
     expect((await get()).account.reserved).toBe(85000);
+    raw.exec("UPDATE users SET role='admin' WHERE id='owner-1'");
+    const sameAdmin=await authHeaders("owner-1","admin");
+    const queue=async(headers:typeof staff)=>(await (await admin.request("/partner-wallet",{headers},env)).json() as any).requests;
+    expect(await queue(sameAdmin)).toMatchObject([{id:payout.id,selfReview:1,eligible:0}]);
+    expect(await queue(staff)).toMatchObject([{id:payout.id,selfReview:0,eligible:1}]);
+    for (const body of [{status:"approved",reference:"7990"},{status:"rejected",reason:"Cancel"}]) {
+      const blocked=await review(payout.id,body,sameAdmin);
+      expect(blocked.status).toBe(403);
+      expect(await blocked.json()).toMatchObject({error:"self_review_forbidden"});
+    }
+    expect(raw.prepare("SELECT reserved,withdrawals FROM partner_balances WHERE id='r1'").get())
+      .toMatchObject({reserved:85000,withdrawals:0});
+    raw.exec("UPDATE users SET role='restaurant' WHERE id='owner-1'");
     raw.exec("SAVEPOINT changed_balance");
     place("extra-cod","restaurant");
     raw.exec("UPDATE orders SET status='delivered' WHERE id='extra-cod'");
@@ -814,13 +827,20 @@ describe("partner and rider reports", () => {
     const retry=await (await post({...withdrawal,requestKey:"request-4"})).json() as any;
     expect((await review(retry.id,{status:"approved",reference:"BANK-ABC"})).status).toBe(200);
     expect((await get()).account).toMatchObject({balance:0,withdrawals:85000});
+    place("cash-payout");
+    raw.exec("UPDATE orders SET status='delivered' WHERE id='cash-payout'");
+    const cash=await (await post({...withdrawal,method:"cash",account:"",requestKey:"cash-request"})).json() as any;
+    const receipt={status:"approved",reference:"CASH-1001"};
+    expect((await review(cash.id,receipt)).status).toBe(200);
+    expect((await review(cash.id,receipt)).status).toBe(200);
+    expect((await get()).account).toMatchObject({balance:0,reserved:0,withdrawals:170000});
     place("wallet","restaurant","wallet");
     raw.exec("UPDATE orders SET status='delivered' WHERE id='wallet'");
     expect((await get()).account.balance).toBe(91000);
     const summary=await (await admin.request("/partner-wallet",{headers:staff},env)).json() as any;
-    expect(summary.accounts).toEqual(expect.arrayContaining([expect.objectContaining({id:"r1",commission:40000})]));
+    expect(summary.accounts).toEqual(expect.arrayContaining([expect.objectContaining({id:"r1",commission:55000})]));
     const report=await (await partnerApp.request("/reports?days=7",{headers:owner},env)).json() as any;
-    expect(report.commissionPoisha).toBe(40000);
+    expect(report.commissionPoisha).toBe(55000);
     raw.exec(`UPDATE restaurants SET business_type='grocery' WHERE id='r1';
       INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,tender_type,payment_status,status,total_poisha,delivery_fee_poisha,placed_at,created_at,updated_at)
       VALUES('parent','P1','cust-1','town','cod','cod','paid','on_the_way',200000,7000,1,1,1);
@@ -829,7 +849,7 @@ describe("partner and rider reports", () => {
         subtotal_poisha,delivery_fee_poisha,total_poisha,discount_poisha,promo_id,placed_at,updated_at)
       VALUES('sub','S1','cust-1','r1','parent','platform','placed','cod','cod','paid',100000,0,95000,5000,'promo',1,1);
       UPDATE orders SET status='delivered' WHERE id='sub'`);
-    expect((await get()).account).toMatchObject({kind:"grocery",balance:171000,commission:55000});
+    expect((await get()).account).toMatchObject({kind:"grocery",balance:171000,commission:70000});
     for(let i=0;i<100;i++) {
       place(`page-${i}`);
       raw.prepare("UPDATE orders SET status='delivered' WHERE id=?").run(`page-${i}`);
@@ -838,7 +858,7 @@ describe("partner and rider reports", () => {
     const second=await (await partnerApp.request("/wallet?page=1",{headers:owner},env)).json() as any;
     expect(first.more).toBe(true);
     expect(second.more).toBe(false);
-    expect(new Set([...first.entries,...second.entries].map(e=>e.entryId)).size).toBe(106);
+    expect(new Set([...first.entries,...second.entries].map(e=>e.entryId)).size).toBe(108);
     expect((await partnerApp.request("/wallet?page=-1",{headers:owner},env)).status).toBe(400);
   });
   it("shows the parent rider on multi-store suborders in admin and customer views", async () => {
@@ -918,6 +938,10 @@ describe("partner and rider reports", () => {
              ('three','C3','cust-1','r1','platform','accepted','cod','wallet','paid',50000,4000,NULL,1,2);
       UPDATE orders SET status='delivered' WHERE id='one'`);
     expect(await statement()).toMatchObject({collectedPoisha:80000,balancePoisha:74000,earnedPoisha:6000});
+    expect((await request("?accounts=1",undefined,driver)).status).toBe(403);
+    expect(await (await request("?accounts=1")).json()).toMatchObject({
+      accounts:expect.arrayContaining([expect.objectContaining({id:"rd",codOutstandingPoisha:74000,riderCreditPoisha:0})])
+    });
     const evening = Date.UTC(2026,11,22,14);
     await remindRiders(env,evening);
     await remindRiders(env,evening+300000);

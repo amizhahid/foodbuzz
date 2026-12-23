@@ -31,22 +31,52 @@ internal fun OnlineDuration(minutes: Int) {
 }
 
 @Composable
-internal fun AdminLedger(accounts: List<CodAccount>, refresh: () -> Unit) {
+internal fun AdminLedger(refresh: Int) {
+    var revision by remember { mutableIntStateOf(0) }
+    var queue by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var accounts by remember { mutableStateOf(emptyList<CodAccount>()) }
+    var failed by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var section by rememberSaveable { mutableIntStateOf(0) }
     var riderId by rememberSaveable { mutableStateOf<String?>(null) }
     var choosing by remember { mutableStateOf(false) }
+    LaunchedEffect(revision, refresh) {
+        loading = true
+        failed = false
+        try {
+            val data = ApiClient.transferQueue()
+            accounts = data.optJSONArray("accounts")?.let(ApiClient::codAccounts)
+                ?: ApiClient.fetchAdminGrowth(1).codAccounts
+            queue = data
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+        finally { loading = false }
+    }
     val rider = accounts.firstOrNull { it.id == riderId }
-    Card(Modifier.fillMaxWidth()) {
+    BuzzCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.cod_ledger), style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(stringResource(R.string.net_statement), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(enabled = !loading, onClick = { revision++ }) { Text(stringResource(R.string.net_refresh)) }
+            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (failed) { BuzzNotice(stringResource(R.string.cod_retry)); return@Column }
+            val current = queue ?: return@Column
+            FinanceAmount(R.string.finance_due_riders, accounts.sumOf { it.outstanding.toLong() })
+            FinanceAmount(R.string.finance_pay_riders, accounts.sumOf { it.credit.toLong() })
             Text(stringResource(R.string.cod_prior), style = MaterialTheme.typography.bodySmall)
-            SettlementReview(refresh)
-            OutlinedButton(onClick = { choosing = true }, enabled = accounts.isNotEmpty()) {
-                Text(rider?.let { "${it.name.orEmpty()} · ${it.id}" }
+            FinanceTabs(section, current.rows("pending").size) { section = it }
+            if (section == 0) {
+                SettlementReview(current) { revision++ }
+                return@Column
+            }
+            OutlinedButton(onClick = { choosing = true }, enabled = accounts.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Text(rider?.let { "${it.name.orEmpty()} · #${it.id.takeLast(6)}" }
                     ?: stringResource(if (accounts.isEmpty()) R.string.cod_empty else R.string.cod_choose))
             }
             if (rider != null) key(rider.id) {
-                StatementPanel(rider.id, rider)
-                ReceiptPanel(rider, refresh)
+                StatementPanel(rider.id, rider to (revision to refresh))
+                ReceiptPanel(rider) { revision++ }
             }
         }
     }
@@ -57,7 +87,7 @@ internal fun AdminLedger(accounts: List<CodAccount>, refresh: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 accounts.forEach { account ->
                     TextButton(onClick = { riderId = account.id; choosing = false }) {
-                        Text("${account.name.orEmpty()} · ${account.id}\n" +
+                        Text("${account.name.orEmpty()} · #${account.id.takeLast(6)}\n" +
                             if (account.credit > 0) stringResource(R.string.net_credit, formatTaka(account.credit))
                             else stringResource(R.string.cod_balance, formatTaka(account.outstanding)))
                     }
@@ -113,7 +143,7 @@ internal fun ReceiptPanel(account: CodAccount? = null, refresh: () -> Unit = {})
         if (confirm && valid && poisha != null) AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text(stringResource(if (payout) R.string.net_confirm_paid else R.string.cod_confirm)) },
-            text = { Text("${account.name.orEmpty()} · ${account.id}\n${formatTaka(poisha)} · $receipt") },
+            text = { Text("${account.name.orEmpty()} · #${account.id.takeLast(6)}\n${formatTaka(poisha)} · $receipt") },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.msg_cancel)) } },
             confirmButton = {
                 Button(enabled = !busy, onClick = {
@@ -133,6 +163,7 @@ internal fun ReceiptPanel(account: CodAccount? = null, refresh: () -> Unit = {})
                             result = when ((e as? ApiException)?.code) {
                                 "receipt_already_used" -> R.string.cod_duplicate
                                 "exceeds_cod_balance" -> R.string.cod_excess
+                                "payout_conflict" -> R.string.finance_payout_conflict
                                 else -> if (payout) R.string.net_failed else R.string.cod_uncertain
                             }
                             refresh()

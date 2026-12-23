@@ -1,0 +1,27 @@
+<resources>
+    <string name="finance_businesses">Businesses</string>
+    <string name="finance_business_hint">Withdrawals, payments, commissions and statements</string>
+    <string name="finance_rider_hint">COD deposits, rider payouts, limits and statements</string>
+    <string name="finance_reviews">Review (%1$d)</string>
+    <string name="finance_accounts">Accounts</string>
+    <string name="finance_settled">Commission settled (incl. offsets)</string>
+    <string name="finance_due_riders">Riders owe FoodBuzz</string>
+    <string name="finance_pay_riders">FoodBuzz owes riders</string>
+    <string name="finance_due_partners">Businesses owe FoodBuzz</string>
+    <string name="finance_pay_partners">FoodBuzz owes businesses (including reserved)</string>
+    <string name="finance_available">Available to withdraw</string>
+    <string name="finance_owed">Owed to FoodBuzz</string>
+    <string name="finance_pending_payment">Payments awaiting verification</string>
+    <string name="finance_payment">Commission payment</string>
+    <string name="finance_withdrawal">Withdrawal</string>
+    <string name="finance_empty">No requests awaiting review.</string>
+    <string name="finance_terms">Edit commission and order pause limit</string>
+    <string name="finance_self">This is your own request. A different admin must review it. Switching workspaces does not change your account.</string>
+    <string name="finance_review_date">Review date: %1$s</string>
+    <string name="finance_evidence">Enter the unique receipt number or transaction ID, not the amount. This records a completed payment; it does not send money.</string>
+    <string name="finance_mismatch">The transaction ID does not match this request. Check the receiving account.</string>
+    <string name="finance_reason">Reason shown to the business</string>
+    <string name="finance_changed">Refresh and check the latest balance, request status and reference. Only another admin can review your own request.</string>
+    <string name="finance_invalid">Check the amount, account and transaction details.</string>
+    <string name="finance_payout_conflict">The balance may have changed or the reference is already in use. Check the statement before trying again.</string>
+</resources>

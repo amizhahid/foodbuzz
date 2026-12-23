@@ -1,0 +1,27 @@
+<resources>
+    <string name="finance_businesses">ব্যবসা প্রতিষ্ঠান</string>
+    <string name="finance_business_hint">উত্তোলন, জমা, কমিশন ও হিসাবের বিবরণ</string>
+    <string name="finance_rider_hint">সিওডি জমা, রাইডারের পাওনা, সীমা ও হিসাবের বিবরণ</string>
+    <string name="finance_reviews">যাচাই (%1$d)</string>
+    <string name="finance_accounts">হিসাব</string>
+    <string name="finance_settled">নিষ্পত্তি হওয়া কমিশন (সমন্বয়সহ)</string>
+    <string name="finance_due_riders">রাইডারদের কাছে FoodBuzz-এর পাওনা</string>
+    <string name="finance_pay_riders">FoodBuzz-এর কাছে রাইডারদের পাওনা</string>
+    <string name="finance_due_partners">প্রতিষ্ঠানগুলোর কাছে FoodBuzz-এর পাওনা</string>
+    <string name="finance_pay_partners">প্রতিষ্ঠানগুলোর পাওনা (সংরক্ষিত টাকাসহ)</string>
+    <string name="finance_available">উত্তোলনযোগ্য টাকা</string>
+    <string name="finance_owed">FoodBuzz-কে দিতে হবে</string>
+    <string name="finance_pending_payment">যাচাইয়ের অপেক্ষায় থাকা জমা</string>
+    <string name="finance_payment">কমিশন জমা</string>
+    <string name="finance_withdrawal">টাকা উত্তোলন</string>
+    <string name="finance_empty">যাচাইয়ের জন্য কোনো অনুরোধ নেই।</string>
+    <string name="finance_terms">কমিশন ও অর্ডার বন্ধের সীমা বদলান</string>
+    <string name="finance_self">এটি আপনার নিজের অনুরোধ। অন্য একজন অ্যাডমিনকে যাচাই করতে হবে। ওয়ার্কস্পেস বদলালেও অ্যাকাউন্ট একই থাকে।</string>
+    <string name="finance_review_date">পর্যালোচনার তারিখ: %1$s</string>
+    <string name="finance_evidence">টাকার অঙ্ক নয়, রসিদ নম্বর বা লেনদেনের আইডি দিন। এখানে কেবল পরিশোধের তথ্য নথিভুক্ত হয়, টাকা পাঠানো হয় না।</string>
+    <string name="finance_mismatch">লেনদেনের আইডি মিলছে না। যে অ্যাকাউন্টে টাকা এসেছে সেটি যাচাই করুন।</string>
+    <string name="finance_reason">কারণ (প্রতিষ্ঠান দেখতে পাবে)</string>
+    <string name="finance_changed">রিফ্রেশ করে ব্যালেন্স, অনুরোধের অবস্থা ও রেফারেন্স যাচাই করুন। নিজের অনুরোধ অন্য অ্যাডমিনকে যাচাই করতে হবে।</string>
+    <string name="finance_invalid">টাকার পরিমাণ, অ্যাকাউন্ট ও লেনদেনের তথ্য যাচাই করুন।</string>
+    <string name="finance_payout_conflict">ব্যালেন্স বদলে গেছে বা রেফারেন্স আগেই ব্যবহৃত হয়েছে। আবার চেষ্টা করার আগে হিসাবের বিবরণ দেখুন।</string>
+</resources>

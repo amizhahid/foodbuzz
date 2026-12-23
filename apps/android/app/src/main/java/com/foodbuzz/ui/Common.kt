@@ -53,10 +53,12 @@ import java.util.Date
 import java.util.Locale
 
 /** Money is integer poisha on the wire; render as taka (৳350 or ৳350.50). */
-fun formatTaka(poisha: Int): String {
+fun formatTaka(poisha: Int): String = formatTaka(poisha.toLong())
+
+fun formatTaka(poisha: Long): String {
     val taka = poisha / 100
     val remainder = kotlin.math.abs(poisha % 100)
-    val amount = if (remainder == 0) "৳$taka" else "৳$taka.${remainder.toString().padStart(2, '0')}"
+    val amount = if (remainder == 0L) "৳$taka" else "৳$taka.${remainder.toString().padStart(2, '0')}"
     return if (displayLocale.language == "bn") amount.map {
         if (it in '0'..'9') '০' + (it - '0') else it
     }.joinToString("") else amount

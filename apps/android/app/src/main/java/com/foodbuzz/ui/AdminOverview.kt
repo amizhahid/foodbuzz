@@ -263,6 +263,8 @@ internal fun AdminOverviewContent(
 internal fun AdminManageList(onOpen: (AdminTab) -> Unit) {
     val entries = listOf(
         AdminTab.Reports to FoodBuzzIcons.Chart,
+        AdminTab.BusinessFinance to FoodBuzzIcons.Store,
+        AdminTab.RiderFinance to FoodBuzzIcons.Scooter,
         AdminTab.Support to FoodBuzzIcons.Help,
         AdminTab.Routing to FoodBuzzIcons.Target,
         AdminTab.Intervention to FoodBuzzIcons.Shield,
@@ -294,7 +296,15 @@ internal fun AdminManageList(onOpen: (AdminTab) -> Unit) {
                             FoodBuzzIcon(icon, tint = Maroon, size = 21.dp)
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(tab.displayName(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(tab.displayName(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = BuzzInk)
+                            val hint = when (tab) {
+                                AdminTab.BusinessFinance -> R.string.finance_business_hint
+                                AdminTab.RiderFinance -> R.string.finance_rider_hint
+                                else -> null
+                            }
+                            if (hint != null) Text(stringResource(hint), fontSize = 12.sp, color = BuzzSecondary)
+                        }
                         Text("›", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary)
                     }
                 }
@@ -331,7 +341,6 @@ private fun GrowthSection(
 @Composable
 internal fun AdminGrowthContent(
     growth: com.foodbuzz.data.AdminGrowth?,
-    onRefresh: () -> Unit,
     selectedDays: Int,
     onRangeChange: (Int) -> Unit,
     onOpenBusinesses: () -> Unit,
@@ -609,8 +618,6 @@ internal fun AdminGrowthContent(
                     }
                 }
             }
-            PartnerWalletPanel(admin = true)
-            AdminLedger(g.codAccounts, onRefresh)
         }
         GrowthSection(stringResource(R.string.growth_customers), FoodBuzzIcons.Tag, Color(0xFF603AA0)) {
             growthCard(

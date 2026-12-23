@@ -56,12 +56,13 @@ partnerWallet.get("/", async c => {
 adminPartnerWallet.get("/", async c => {
   const [accounts,queue] = await c.env.DB.batch([
     c.env.DB.prepare(`SELECT b.* ${visible} ORDER BY b.name,b.id`),
-    c.env.DB.prepare(`SELECT ${fields},r.name,
-      CASE WHEN u.is_active=1 AND r.owner_user_id=p.owner AND
+    c.env.DB.prepare(`SELECT ${fields},r.name,p.owner=? AS selfReview,
+      CASE WHEN p.owner!=? AND u.is_active=1 AND r.owner_user_id=p.owner AND
         (CASE p.kind WHEN 'withdrawal' THEN b.balance ELSE -b.balance END)>=p.amount THEN 1 ELSE 0 END AS eligible
       FROM partner_requests p JOIN restaurants r ON r.id=p.restaurant_id
       JOIN partner_balances b ON b.id=p.restaurant_id
-      JOIN users u ON u.id=p.owner WHERE p.status='pending' AND u.deleted_at IS NULL ORDER BY p.due_at,p.created_at LIMIT 100`),
+      JOIN users u ON u.id=p.owner WHERE p.status='pending' AND u.deleted_at IS NULL
+      ORDER BY selfReview,p.due_at,p.created_at LIMIT 100`).bind(c.get("actor"),c.get("actor")),
   ]);
   return c.json({ accounts:accounts.results, requests:queue.results });
 });
@@ -157,7 +158,13 @@ adminPartnerWallet.post("/requests/:id/review",async c=>{
   }
   const saved=await db.prepare(`SELECT owner,kind FROM partner_requests WHERE id=? AND status=? AND admin=?
     AND reason IS ? AND (? IS NULL OR reference=?)`).bind(id,status,admin,note,ref,ref).first<{owner:string;kind:string}>();
-  if (!saved) return c.json({error:"review_conflict"},409);
+  if (!saved) {
+    const pending = await db.prepare(`SELECT owner,reference FROM partner_requests WHERE id=? AND status='pending'`)
+      .bind(id).first<{owner:string;reference:string|null}>();
+    if (pending?.owner === admin) return c.json({error:"self_review_forbidden"},403);
+    if (approved && pending?.reference && pending.reference !== ref) return c.json({error:"reference_mismatch"},409);
+    return c.json({error:"review_conflict"},409);
+  }
   if (changed) pushInBackground(c,sendPushToUser(db,c.env,saved.owner,`Partner ${saved.kind} ${status}`,
     note ?? "Your partner wallet statement has been updated.",{type:"partner_wallet",workspace:"partner"}));
   return c.json({id,status});
