@@ -181,7 +181,6 @@ fun RestaurantMobileScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
-    var deliveredTotal by remember { mutableStateOf(0) }
     var activeOrdersCount by remember { mutableStateOf(0) }
     var editingItem by remember { mutableStateOf<PartnerMenuItem?>(null) }
     var priceText by remember { mutableStateOf("") }
@@ -205,7 +204,9 @@ fun RestaurantMobileScreen(
     // Grocery panel state (only used when business_type == grocery).
     var groceryOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var groceryReports by remember { mutableStateOf<PartnerReports?>(null) }
-    var groceryToday by remember { mutableStateOf<PartnerReports?>(null) }
+    val dhaka = java.time.ZoneId.of("Asia/Dhaka")
+    val today = java.time.LocalDate.now(dhaka)
+    val deliveredToday = groceryReports?.daily?.firstOrNull { it.day == today.toString() }?.orders ?: 0
     var groceryReportDays by remember { mutableStateOf(30) }
     var showGroceryForm by remember { mutableStateOf(false) }
     var groceryEditingItem by remember { mutableStateOf<PartnerMenuItem?>(null) }
@@ -276,7 +277,7 @@ fun RestaurantMobileScreen(
                 filter == if (showHistory) "history" else "active"
             ) {
                 orders = fresh
-                if (filter == "active") activeOrdersCount = fresh.size else deliveredTotal = fresh.size
+                if (filter == "active") activeOrdersCount = fresh.size
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -314,13 +315,11 @@ fun RestaurantMobileScreen(
             coroutineScope {
                 val restD = async { ApiClient.fetchPartnerRestaurant() }
                 val ordersD = async { runCatching { ApiClient.fetchPartnerOrders(filterAtStart) } }
-                val historyD = async { runCatching { ApiClient.fetchPartnerOrders("history") } }
                 val menuD = async { runCatching { ApiClient.fetchPartnerMenu() } }
                 val couponsD = async { runCatching { ApiClient.fetchPartnerCoupons() } }
                 restaurant = restD.await()
                 if (restaurant?.businessType == "grocery") {
                     loadGroceryOrders(supersede = true)
-                    runCatching { groceryToday = ApiClient.fetchPartnerReports(1) }
                 }
                 // Both business types get the full reports screen (the
                 // restaurant tab previously showed only static rows).
@@ -334,9 +333,6 @@ fun RestaurantMobileScreen(
                         orders = fresh
                         if (filterAtStart == "active") activeOrdersCount = fresh.size
                     }
-                }
-                historyD.await().onSuccess { fresh ->
-                    if (ordersGate.isCurrent(boardToken)) deliveredTotal = fresh.size
                 }
                 menuD.await().onSuccess { pm ->
                     menuItems = pm.items
@@ -438,7 +434,11 @@ fun RestaurantMobileScreen(
                     orders = nextOrders
                     if (!wasHistoryView) {
                         activeOrdersCount = orders.size
-                        if (wasPresent && isTerminalOrderStatus(updated.status)) deliveredTotal += 1
+                        if (wasPresent && updated.status == "delivered") {
+                            val days = groceryReportDays
+                            runCatching { ApiClient.fetchPartnerReports(days) }
+                                .onSuccess { if (days == groceryReportDays) groceryReports = it }
+                        }
                     }
                 }
             } catch (e: ApiException) {
@@ -1220,6 +1220,7 @@ fun RestaurantMobileScreen(
                                 ratingAvg = rest.ratingAvg,
                                 ratingCount = rest.ratingCount,
                                 totalProducts = menuItems.size,
+                                deliveredToday = deliveredToday,
                                 orders = groceryOrders,
                                 busyId = busyId,
                                 onOrderAction = { orderId, action -> transition(orderId, action) },
@@ -1396,8 +1397,8 @@ fun RestaurantMobileScreen(
                                     StatTile(
                                         modifier = Modifier.weight(1f),
                                         iconRes = FoodBuzzIcons.Check, iconTint = Color(0xFF15803D),
-                                        value = "$deliveredTotal",
-                                        label = tr(R.string.msg_delivered, "Delivered"),
+                                        value = "$deliveredToday",
+                                        label = stringResource(R.string.msg_delivered_today),
                                         background = Color(0xFFE3F7EC),
                                         iconBackground = Color(0xFFBDEBCB),
                                     )
@@ -1914,7 +1915,7 @@ fun RestaurantMobileScreen(
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         SectionHeading(FoodBuzzIcons.Chart, stringResource(R.string.reports))
                                         ReportRow(tr(R.string.msg_active_orders_255, "Active orders"), "$activeOrdersCount")
-                                        ReportRow(tr(R.string.msg_delivered_all_time, "Delivered (all time)"), "$deliveredTotal")
+                                        ReportRow(stringResource(R.string.msg_delivered_today), "$deliveredToday")
                                         ReportRow(tr(R.string.msg_menu_items, "Menu items"), "${menuItems.size}")
                                         ReportRow(tr(R.string.msg_delivery_1191, "Delivery"), partnerModeLabel(rest.deliveryMode))
                                         ReportRow(tr(R.string.msg_status, "Status"), if (rest.isOpen) tr(R.string.msg_open_now, "Open now") else tr(R.string.msg_closed, "Closed"))

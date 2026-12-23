@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { partnerWallet } from "./partnerWallet";
+import { reportWindow } from "../lib/reportWindow";
 import type { Env, UserRow } from "../env";
 import { requireUser } from "../lib/auth";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
@@ -1017,9 +1018,8 @@ app.get("/reports", async (c) => {
   if (!restaurant) return c.json({ error: "not_a_partner" }, 404);
   const daysRaw = Math.floor(Number(c.req.query("days") ?? 30));
   const days = Number.isFinite(daysRaw) ? Math.min(90, Math.max(1, daysRaw)) : 30;
-  const DAY = 86_400_000, now = Date.now();
-  const start = Math.floor((now + 6 * 3600000) / DAY) * DAY - 6 * 3600000 - (days - 1) * DAY;
-  const prevStart = start - days * DAY;
+  const now = Date.now();
+  const { start, prevStart, launchAt, comparable } = reportWindow(c.env, days, now);
   const commission = restaurant.commission_percent ?? 0;
   const aggSql = `SELECT COUNT(*) AS orders_count, IFNULL(SUM(total_poisha), 0) AS sales,
               IFNULL(SUM(subtotal_poisha-COALESCE(s.commission,ROUND(subtotal_poisha*?/100.0))-COALESCE(s.discount,0)+COALESCE(s.delivery,0)),0) AS earnings,
@@ -1095,7 +1095,7 @@ app.get("/reports", async (c) => {
   const completed = num(a.orders_count);
   return c.json({
     days,
-    start,
+    start, launchAt, comparable,
     totalSalesPoisha: num(a.sales),
     completedOrders: completed,
     earningsPoisha: num(a.earnings),

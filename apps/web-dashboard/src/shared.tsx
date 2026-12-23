@@ -86,6 +86,14 @@ export function Drawer({
     </dialog>
   );
 }
+export function LaunchNotice({ launchAt }: { launchAt?: number }) {
+  if (!launchAt) return null;
+  const time = new Date(launchAt).toLocaleString("en-GB", {
+    timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short",
+  });
+  return <p>Reports exclude activity before {time} (Bangladesh time). Live balances and pending work include earlier records.</p>;
+}
+
 export function exportCSV(name: string, rows: (string | number)[][]) {
   const csv = rows
     .map((row) =>

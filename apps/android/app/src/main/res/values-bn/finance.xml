@@ -1,4 +1,5 @@
 <resources>
+    <string name="report_launch">রিপোর্ট শুরু %1$s (বাংলাদেশ সময়)। ব্যালেন্সে আগের লেনদেনও অন্তর্ভুক্ত।</string>
     <string name="finance_businesses">ব্যবসা প্রতিষ্ঠান</string>
     <string name="finance_business_hint">উত্তোলন, জমা, কমিশন ও হিসাবের বিবরণ</string>
     <string name="finance_rider_hint">সিওডি জমা, রাইডারের পাওনা, সীমা ও হিসাবের বিবরণ</string>

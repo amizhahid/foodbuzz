@@ -2,7 +2,7 @@ import { useState } from "react";
 import PartnerWallet from "../PartnerWallet";
 import { Bike, Download, ShoppingBag, Store, Wallet } from "lucide-react";
 import { api, formatTaka, formatTime } from "../api";
-import { Metric, exportCSV, useResource } from "../shared";
+import { Metric, exportCSV, useResource, LaunchNotice } from "../shared";
 import { humanize } from "../ui";
 
 type Growth = any;
@@ -162,6 +162,7 @@ export default function Growth() {
         </div>
       </div>
 
+      <LaunchNotice launchAt={data.launchAt} />
       <div className="metrics">
         <Metric icon={Wallet} label="GMV (delivered)" value={formatTaka(r.gmvPoisha)} detail={<>{delta(r.gmvPoisha, r.previous?.gmvPoisha)} vs previous</>} />
         <Metric icon={Store} label="Commission earned" value={formatTaka(r.commissionPoisha)} detail={<>{delta(r.commissionPoisha, r.previous?.commissionPoisha)} vs previous</>} />
@@ -225,7 +226,7 @@ export default function Growth() {
             onClick={() =>
               exportCSV("businesses", [
                 ["Business", "Kind", "Sales BDT", "Commission BDT", "Earnings BDT", "Orders", "Commission %", "Rating", "Prev sales BDT"],
-                ...data.businesses.map((b: any) => [b.name, b.kind, b.salesPoisha / 100, b.commissionPoisha / 100, b.earningsPoisha / 100, b.orders, b.commissionPercent, b.ratingAvg, b.previousSalesPoisha / 100]),
+                ...data.businesses.map((b: any) => [b.name, b.kind, b.salesPoisha / 100, b.commissionPoisha / 100, b.earningsPoisha / 100, b.orders, b.commissionPercent, b.ratingAvg, data.comparable === false ? "" : b.previousSalesPoisha / 100]),
               ])
             }
           >

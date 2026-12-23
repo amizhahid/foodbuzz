@@ -722,6 +722,51 @@ describe("partner and rider reports", () => {
     return { raw, env };
   }
 
+  it("cuts analytics at the exact Dhaka launch minute without resetting history or balances", async () => {
+    freezeReportClock();
+    const {raw,env}=setupReports(49);
+    const staff=await authHeaders("admin-1","admin"), owner=await authHeaders("owner-1","restaurant");
+    const driver=await authHeaders("driver","rider");
+    const launch=Date.parse("2026-12-22T09:35:00+06:00");
+    const dashboard=async()=> (await admin.request("/dashboard?days=1",{headers:staff},env)).json();
+    const wallet=async()=> (await partnerApp.request("/wallet",{headers:owner},env)).json();
+    const settlement=async()=> (await riderApp.request("/settlement",{headers:driver},env)).json();
+    raw.exec(`UPDATE orders SET placed_at=${launch-1}, payment_status='cod_due',total_poisha=8000 WHERE id='o1'`);
+    for(const [id,at] of [["before", launch-1],["after",launch]] as const) {
+      raw.prepare(`INSERT INTO orders(id,order_code,user_id,restaurant_id,delivery_type,status,rider_id,payment_method,
+        payment_status,subtotal_poisha,delivery_fee_poisha,total_poisha,placed_at,updated_at)
+        VALUES(?,?,'cust-1','r1','platform','placed','rd','cod','paid',100000,4000,104000,?,?)`).run(id,id,at,at);
+      raw.prepare("UPDATE orders SET status='delivered' WHERE id=?").run(id);
+      raw.prepare("INSERT INTO guest_visits(id,started,stage) VALUES(?,?,1)").run(id,at);
+    }
+    const reserve=await partnerApp.request("/wallet/requests",{headers:owner,method:"POST",
+      body:JSON.stringify({kind:"withdrawal",method:"cash",amount:50000,requestKey:"launch-test"})},env);
+    expect(reserve.status).toBe(201);
+    const beforeWallet=await wallet(),beforeSettlement=await settlement();
+    expect(beforeWallet).toMatchObject({account:{reserved:50000}});
+    expect(await dashboard()).toMatchObject({totals:[{orders:3}]});
+    env.REPORTING_START_BD="2026-12-23T09:35";
+    expect(await dashboard()).toMatchObject({launchAt:0,totals:[{orders:3}]});
+    env.REPORTING_START_BD="2026-12-22T09:35";
+    expect(await dashboard()).toMatchObject({launchAt:launch,reportStart:launch,comparable:false,
+      totals:[{orders:1,revenue:104000}],series:[{bucket:0,orders:1}]});
+    expect(await (await admin.request("/stats",{headers:staff},env)).json()).toMatchObject({
+      ordersToday:1,paidRevenuePoisha:104000,activeOrders:1,codDuePoisha:8000});
+    expect(await (await admin.request("/growth?days=30",{headers:staff},env)).json()).toMatchObject({
+      start:launch,guestFunnel:{visits:1},funnel:{placed:1},revenue:{gmvPoisha:104000,previous:{gmvPoisha:0}},
+      businesses:[{orders:1}],riders:[{deliveries:1}]});
+    expect(await (await partnerApp.request("/reports?days=7",{headers:owner},env)).json()).toMatchObject({
+      completedOrders:1,previous:{completedOrders:0},daily:[{orders:1}]});
+    for(const path of ["/earnings","/reports?days=0","/reports?days=7"]) {
+      expect(await (await riderApp.request(path,{headers:driver},env)).json()).toMatchObject({
+        launchAt:launch,deliveredCount:1,deliveryFeePoisha:4000,codCollectedPoisha:104000});
+    }
+    expect(await wallet()).toEqual(beforeWallet);
+    expect(await settlement()).toEqual(beforeSettlement);
+    delete env.REPORTING_START_BD;
+    expect(await dashboard()).toMatchObject({totals:[{orders:3}]});
+  });
+
   it("allows only idle offline riders to change vehicles and requires fresh verification", async () => {
     const {raw,env}=setupReports();
     const driver=await authHeaders("driver","rider");

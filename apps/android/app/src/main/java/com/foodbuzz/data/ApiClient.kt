@@ -422,6 +422,7 @@ data class TopCategory(
 
 data class PartnerReports(
     val days: Int,
+    val launchAt: Long = 0,
     val totalSalesPoisha: Int,
     val completedOrders: Int,
     val earningsPoisha: Int,
@@ -464,6 +465,7 @@ data class RiderOffers(
 
 data class RiderReports(
     val days: Int,
+    val launchAt: Long = 0,
     val deliveredCount: Int,
     val deliveryFeePoisha: Int,
     val codCollectedPoisha: Int,
@@ -541,6 +543,7 @@ data class AdminStats(
     val ridersOnline: Int,
     val paidRevenuePoisha: Int,
     val codDuePoisha: Int,
+    val launchAt: Long = 0,
 )
 
 data class GrowthRevenue(
@@ -591,6 +594,7 @@ data class GuestFunnel(val visits: Int, val carts: Int, val starts: Int, val sig
 
 data class AdminGrowth(
     val days: Int,
+    val launchAt: Long = 0,
     val guestFunnel: GuestFunnel? = null,
     val codAccounts: List<CodAccount> = emptyList(),
     val revenue: GrowthRevenue = GrowthRevenue(),
@@ -920,6 +924,9 @@ data class RiderEarnings(
     val deliveredCount: Int,
     val deliveryFeePoisha: Int,
     val codCollectedPoisha: Int,
+    val launchAt: Long = 0,
+    val todayDelivered: Int? = null,
+    val todayCodPoisha: Int? = null,
 )
 
 data class ParentSubMeta(
@@ -2919,6 +2926,9 @@ object ApiClient {
     suspend fun fetchRiderEarnings(): RiderEarnings {
         val json = request("/v1/rider/earnings", auth = true)
         return RiderEarnings(
+            launchAt = json.optLong("launchAt"),
+            todayDelivered = json.optInt("todayDelivered").takeIf { json.has("todayDelivered") },
+            todayCodPoisha = json.optInt("todayCodPoisha").takeIf { json.has("todayCodPoisha") },
             deliveredCount = json.optInt("deliveredCount"),
             deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
             codCollectedPoisha = json.optInt("codCollectedPoisha"),
@@ -3115,6 +3125,7 @@ object ApiClient {
         val splitJson = json.optJSONArray("paymentSplit") ?: JSONArray()
         val catJson = json.optJSONArray("topCategories") ?: JSONArray()
         return PartnerReports(
+            launchAt = json.optLong("launchAt"),
             days = json.optInt("days", days),
             totalSalesPoisha = json.optInt("totalSalesPoisha"),
             completedOrders = json.optInt("completedOrders"),
@@ -3249,6 +3260,7 @@ object ApiClient {
         val prevJson = json.optJSONObject("previous") ?: JSONObject()
         val offersJson = json.optJSONObject("offers") ?: JSONObject()
         return RiderReports(
+            launchAt = json.optLong("launchAt"),
             days = json.optInt("days", days),
             deliveredCount = json.optInt("deliveredCount"),
             deliveryFeePoisha = json.optInt("deliveryFeePoisha"),
@@ -3502,6 +3514,7 @@ object ApiClient {
     suspend fun fetchAdminStats(): AdminStats {
         val json = request("/v1/admin/stats", auth = true)
         return AdminStats(
+            launchAt = json.optLong("launchAt"),
             ordersToday = json.optInt("ordersToday"),
             pendingClaims = json.optInt("pendingClaims"),
             activeOrders = json.optInt("activeOrders"),
@@ -3533,6 +3546,7 @@ object ApiClient {
             hourArr.optJSONObject(i)?.optInt("orders") ?: 0
         }?.let { hourArr.optJSONObject(it)?.optInt("hour") }
         return AdminGrowth(
+            launchAt = json.optLong("launchAt"),
             guestFunnel = json.optJSONObject("guestFunnel")?.let {
                 GuestFunnel(it.optInt("visits"),it.optInt("carts"),it.optInt("checkoutStarts"),
                     it.optInt("signedIn"),it.optInt("placed"),it.optInt("delivered"))

@@ -10,7 +10,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { formatTaka } from "../api";
-import { Metric, useResource, exportCSV } from "../shared";
+import { Metric, useResource, exportCSV, LaunchNotice } from "../shared";
 import { OrderList, type Order } from "./Orders";
 import { humanize } from "../ui";
 
@@ -21,6 +21,9 @@ type Totals = {
   customers: number;
 };
 type Report = {
+  launchAt?: number;
+  comparable?: boolean;
+  reportStart?: number;
   start: number;
   now: number;
   days: number;
@@ -58,15 +61,18 @@ function delta(n: number, prior: number) {
   );
 }
 function Chart({
+  comparable,
   values,
   prior,
   labels,
 }: {
+  comparable: boolean;
   values: number[];
   prior: number[];
   labels: string[];
 }) {
-  const [compare, setCompare] = useState(true);
+  const [showPrior, setCompare] = useState(true);
+  const compare = comparable && showPrior;
   const ceiling = Math.max(
     400,
     Math.ceil(Math.max(...values, ...(compare ? prior : [])) / 400) * 400,
@@ -94,6 +100,7 @@ function Chart({
         <button
           className="btn compact"
           aria-pressed={compare}
+          disabled={!comparable}
           onClick={() => setCompare(!compare)}
         >
           {compare ? <Check /> : <Plus />} Compare
@@ -216,6 +223,7 @@ export default function Overview({ name }: { name: string }) {
       </>
     );
   const { queue, totals, series, start, now } = data;
+  const comparable = data.comparable !== false;
   const zero = { orders: 0, revenue: 0, customers: 0 },
     current = totals.find((v) => v.currentPeriod) ?? zero,
     previous = totals.find((v) => !v.currentPeriod) ?? zero;
@@ -223,10 +231,10 @@ export default function Overview({ name }: { name: string }) {
   const points = Array.from(
     { length: 1 + Math.floor((now - start) / step) },
     (_, i) => ({
-      label: new Date(start + i * step).toLocaleString("en-GB", {
+      label: new Date(Math.max(data.reportStart ?? start, start + i * step)).toLocaleString("en-GB", {
         timeZone: "Asia/Dhaka",
         ...(days === 1
-          ? { hour: "numeric", hour12: true }
+          ? { hour: "numeric", minute: "2-digit", hour12: true }
           : { day: "numeric", month: "short" }),
       }),
       revenue: 0,
@@ -282,7 +290,7 @@ export default function Overview({ name }: { name: string }) {
                   p.label,
                   p.orders,
                   p.revenue / 100,
-                  p.prior / 100,
+                  comparable ? p.prior / 100 : "",
                 ]),
               ])
             }
@@ -292,26 +300,27 @@ export default function Overview({ name }: { name: string }) {
           </button>
         </div>
       </div>
+      <LaunchNotice launchAt={data.launchAt} />
       <div className="metrics">
         <Metric
           icon={Wallet}
           label="Paid revenue"
           value={formatTaka(current.revenue)}
           series={revenue}
-          detail={delta(current.revenue, previous.revenue)}
+          detail={comparable ? delta(current.revenue, previous.revenue) : "No full prior period"}
         />
         <Metric
           icon={ShoppingBag}
           label="Total orders"
           value={current.orders}
           series={points.map((p) => p.orders)}
-          detail={delta(current.orders, previous.orders)}
+          detail={comparable ? delta(current.orders, previous.orders) : "No full prior period"}
         />
         <Metric
           icon={Users}
           label="Customers"
           value={current.customers}
-          detail={delta(current.customers, previous.customers)}
+          detail={comparable ? delta(current.customers, previous.customers) : "No full prior period"}
         />
         <Metric
           icon={Bike}
@@ -326,6 +335,7 @@ export default function Overview({ name }: { name: string }) {
       </div>
       <div className="analytics">
         <Chart
+          comparable={comparable}
           values={revenue}
           prior={points.map((p) => p.prior)}
           labels={points.map((p) => p.label)}

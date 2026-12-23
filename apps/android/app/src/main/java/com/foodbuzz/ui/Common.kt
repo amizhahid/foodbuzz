@@ -64,6 +64,15 @@ fun formatTaka(poisha: Long): String {
     }.joinToString("") else amount
 }
 
+@Composable
+internal fun ReportingStart(launchAt: Long) {
+    if (launchAt <= 0) return
+    val date = SimpleDateFormat("dd MMM yyyy, HH:mm", displayLocale).apply {
+        timeZone = java.util.TimeZone.getTimeZone("Asia/Dhaka")
+    }.format(Date(launchAt))
+    Text(androidx.compose.ui.res.stringResource(R.string.report_launch, date), color = BuzzSecondary)
+}
+
 fun formatTime(epochMs: Long): String =
     SimpleDateFormat(if (displayLocale.language == "bn") "dd MMM, HH:mm" else "dd MMM, hh:mm a",
         displayLocale).format(Date(epochMs))
