@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { api, formatTaka, friendlyError } from "./api";
 import { Drawer, useResource } from "./shared";
@@ -172,6 +172,35 @@ export default function Promotions({ staff }: { staff: boolean }) {
     // Partner stores cannot issue free-delivery coupons (API-enforced).
     [createType, setCreateType] = useState<"percent" | "flat" | "free_delivery">("percent");
   const { data, error } = useResource<{ items: Coupon[] }>(path, revision);
+  const [bTitle, setBTitle] = useState("");
+  const [bBody, setBBody] = useState("");
+  const [bAudience, setBAudience] = useState<"offers" | "all">("offers");
+  const [bPromo, setBPromo] = useState("");
+  const [bCount, setBCount] = useState<number | null>(null);
+  const [bMsg, setBMsg] = useState("");
+  const [bBusy, setBBusy] = useState(false);
+  const bRetry = useRef({ payload: "", key: "" });
+  async function bPreview() {
+    try {
+      const r = await api.get<{ recipients: number }>(`/v1/admin/broadcasts/preview?audience=${bAudience}`);
+      setBCount(r.recipients);
+      setBMsg("");
+    } catch { setBMsg("Could not count recipients. Try again."); }
+  }
+  async function bSend() {
+    if (!window.confirm(`Send this notification to ${bCount ?? "…"} customers (${bAudience === "offers" ? "offers opt-in" : "all notifications-on"})?`)) return;
+    const payload = JSON.stringify({ title: bTitle.trim(), body: bBody.trim(), audience: bAudience, promoId: bPromo || null });
+    if (bRetry.current.payload !== payload) bRetry.current = { payload, key: crypto.randomUUID() };
+    setBBusy(true);
+    try {
+      const r = await api.post<{ recipients: number; replayed: boolean }>("/v1/admin/broadcasts",
+        { title: bTitle.trim(), body: bBody.trim(), audience: bAudience, promoId: bPromo || null, requestKey: bRetry.current.key });
+      bRetry.current = { payload: "", key: "" };
+      setBMsg(r.replayed ? "Already sent — no duplicate notifications." : `Sent to ${r.recipients} customers.`);
+      setBTitle(""); setBBody(""); setBPromo(""); setBCount(null);
+    } catch { setBMsg("Could not send. Nothing was charged; check the details and retry with the same values."); }
+    finally { setBBusy(false); }
+  }
   async function save(run: () => Promise<unknown>) {
     setBusy(true);
     setIssue("");
@@ -319,6 +348,34 @@ export default function Promotions({ staff }: { staff: boolean }) {
           </div>
         ))}
       </section>
+      {staff && <section className="card">
+        <h3>Notify customers</h3>
+        <p>Send an offer notification to the FoodBuzz app inbox (and phone push where registered). Customers who turned notifications off are always skipped.</p>
+        {bMsg && <p role="status">{bMsg}</p>}
+        <div className="row" style={{ alignItems: "end" }}>
+          <label>Title<input value={bTitle} onChange={e => setBTitle(e.target.value)} required minLength={3} maxLength={80} placeholder="Eid offer — 20% off" /></label>
+          <label>Audience
+            <select value={bAudience} onChange={e => { setBAudience(e.target.value as "offers" | "all"); setBCount(null); }}>
+              <option value="offers">Customers who enabled offers</option>
+              <option value="all">All customers with notifications on</option>
+            </select>
+          </label>
+          <label>Link coupon (optional)
+            <select value={bPromo} onChange={e => setBPromo(e.target.value)}>
+              <option value="">None</option>
+              {(data?.items ?? []).filter(c => c.isActive).map(c => <option key={c.id} value={c.id}>{c.code}</option>)}
+            </select>
+          </label>
+          <button type="button" className="secondary" disabled={bBusy} onClick={() => void bPreview()}>Preview recipients</button>
+        </div>
+        <label style={{ display: "block", marginTop: 8 }}>Message
+          <textarea value={bBody} onChange={e => setBBody(e.target.value)} required minLength={1} maxLength={240} rows={3} placeholder="Use code EID20 today…" />
+        </label>
+        <p>{bCount === null ? "Preview to see how many customers will receive it." : `${bCount} customers will receive this notification.`}</p>
+        <button disabled={bBusy || bTitle.trim().length < 3 || !bBody.trim() || bCount === 0} onClick={() => void bSend()}>
+          {bBusy ? "Sending…" : "Send notification"}
+        </button>
+      </section>}
       {editing && (
         <EditCoupon
           coupon={editing}

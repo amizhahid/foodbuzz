@@ -1697,4 +1697,18 @@
     <string name="msg_no_requests_yet">"No requests yet."</string>
     <string name="msg_enter_amount">"Enter amount"</string>
     <string name="msg_amount_helper">"Between ৳1 and ৳50,000"</string>
+    <string name="promo_broadcast">"Send offer notification"</string>
+    <string name="promo_broadcast_hint">"Customers receive this in the app inbox and as a phone notification. People who turned notifications off are skipped."</string>
+    <string name="promo_broadcast_title">"Notification title"</string>
+    <string name="promo_broadcast_message">"Notification message"</string>
+    <string name="promo_audience_offers">"Offers opt-in only"</string>
+    <string name="promo_audience_all">"All customers"</string>
+    <string name="promo_link_coupon">"Linked coupon"</string>
+    <string name="promo_none">"None"</string>
+    <string name="promo_preview">"Preview recipients"</string>
+    <string name="promo_recipients">"%1$d customers will receive this"</string>
+    <string name="promo_send">"Send notification"</string>
+    <string name="promo_sent">"Sent to %1$d customers"</string>
+    <string name="promo_already_sent">"Already sent — no duplicate notifications"</string>
+    <string name="promo_failed">"Could not send. Check the details and try again."</string>
 </resources>

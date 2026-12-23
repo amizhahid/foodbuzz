@@ -2604,6 +2604,58 @@ app.post("/promos", async (c) => {
   return c.json({ promo: row ? serializePromo(row) : null }, 201);
 });
 
+// ── Promotional broadcast ────────────────────────────────────────────────────
+// Sends an in-app notice (+ push where a device is registered) to customers.
+// "offers" audience honours the per-user offers opt-in; both audiences honour
+// the master notifications switch. Sending is idempotent by request_key.
+const broadcastRecipients = (audience: string) => `
+  SELECT id FROM users WHERE role='customer' AND is_active=1 AND deleted_at IS NULL
+  AND coalesce(json_extract(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.notificationsEnabled'),1)!=0
+  AND (?='all' OR coalesce(json_extract(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.offersEnabled'),0)!=0)
+  ORDER BY id LIMIT 5000`;
+
+app.get("/broadcasts/preview", async (c) => {
+  const { status } = await requireAdmin(c);
+  if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const audience = c.req.query("audience") === "all" ? "all" : "offers";
+  const row = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM (${broadcastRecipients(audience)})`).bind(audience).first<{ n: number }>();
+  return c.json({ audience, recipients: row?.n ?? 0 });
+});
+
+app.post("/broadcasts", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (status !== 200 || !user) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const title = typeof b.title === "string" ? b.title.trim() : "";
+  const body = typeof b.body === "string" ? b.body.trim() : "";
+  const audience = b.audience === "all" ? "all" : b.audience === "offers" ? "offers" : null;
+  const requestKey = typeof b.requestKey === "string" ? b.requestKey : "";
+  const promoId = typeof b.promoId === "string" && b.promoId ? b.promoId : null;
+  if (title.length < 3 || title.length > 80 || body.length < 1 || body.length > 240 || !audience
+    || !/^[a-zA-Z0-9_-]{8,80}$/.test(requestKey))
+    return c.json({ error: "invalid_broadcast" }, 400);
+  if (promoId) {
+    const promo = await c.env.DB.prepare("SELECT id FROM promos WHERE id=? AND is_active=1").bind(promoId).first();
+    if (!promo) return c.json({ error: "promo_not_found" }, 404);
+  }
+  const db = c.env.DB, id = randomId(), now = Date.now();
+  const recipients = await db.prepare(broadcastRecipients(audience)).bind(audience).all<{ id: string }>();
+  const ids = (recipients.results ?? []).map((r) => r.id);
+  await db.prepare(`INSERT INTO promo_broadcasts(id,admin_id,title,body,audience,promo_id,request_key,recipients,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(request_key) DO NOTHING`)
+    .bind(id, user.id, title, body, audience, promoId, requestKey, ids.length, now).run();
+  const saved = await db.prepare("SELECT id,recipients FROM promo_broadcasts WHERE request_key=?").bind(requestKey).first<{ id: string; recipients: number }>();
+  if (!saved) return c.json({ error: "broadcast_failed" }, 409);
+  if (saved.id === id && ids.length) {
+    const data: Record<string, string> = { type: "promotion", workspace: "customer" };
+    if (promoId) data.promoId = promoId;
+    pushInBackground(c, (async () => {
+      for (const uid of ids) await sendPushToUser(db, c.env, uid, title, body, data).catch(() => undefined);
+    })());
+  }
+  return c.json({ id: saved.id, recipients: saved.recipients, replayed: saved.id !== id }, saved.id === id ? 201 : 200);
+});
+
 app.patch("/promos/:id", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);

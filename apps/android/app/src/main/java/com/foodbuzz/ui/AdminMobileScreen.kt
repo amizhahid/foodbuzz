@@ -65,6 +65,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1251,6 +1252,7 @@ fun AdminMobileScreen(
                     }
                 }
                 AdminTab.Coupons -> {
+                    item { PromoBroadcastPanel(promos) }
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
@@ -2506,6 +2508,108 @@ fun AdminMobileScreen(
     }
 }
 
+
+/** Admin promotional broadcast: notify opted-in customers about an offer. */
+@Composable
+private fun PromoBroadcastPanel(promos: List<AdminPromo>) {
+    var title by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    var audience by remember { mutableStateOf("offers") }
+    var promoId by remember { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf(false) }
+    var count by remember { mutableStateOf<Int?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
+    var message by remember { mutableIntStateOf(0) }
+    var sentTo by remember { mutableIntStateOf(0) }
+    var retryPayload by remember { mutableStateOf("") }
+    var retryKey by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val recipientCount = count ?: 0
+    fun preview() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                count = ApiClient.promoBroadcastPreview(audience)
+                message = 0
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { message = R.string.promo_failed }
+            finally { busy = false }
+        }
+    }
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(Buzz.gap)) {
+            Text(stringResource(R.string.promo_broadcast), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = BuzzInk)
+            Text(stringResource(R.string.promo_broadcast_hint), fontSize = 13.sp, color = BuzzSecondary)
+            OutlinedTextField(value = title, onValueChange = { title = it.take(80) }, enabled = !busy, singleLine = true,
+                label = { Text(stringResource(R.string.promo_broadcast_title)) }, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+            OutlinedTextField(value = body, onValueChange = { body = it.take(240) }, enabled = !busy, minLines = 2, maxLines = 4,
+                label = { Text(stringResource(R.string.promo_broadcast_message)) }, modifier = Modifier.fillMaxWidth().bringFocusedIntoView())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = !busy, onClick = { audience = "offers"; count = null }) {
+                    Text((if (audience == "offers") "✓ " else "") + stringResource(R.string.promo_audience_offers), fontWeight = FontWeight.Bold, color = Maroon)
+                }
+                TextButton(enabled = !busy, onClick = { audience = "all"; count = null }) {
+                    Text((if (audience == "all") "✓ " else "") + stringResource(R.string.promo_audience_all), fontWeight = FontWeight.Bold, color = Maroon)
+                }
+            }
+            OutlinedButton(onClick = { choosing = true }, enabled = !busy) {
+                val linked = promos.firstOrNull { it.id == promoId }
+                Text(stringResource(R.string.promo_link_coupon) + ": " + (linked?.code ?: stringResource(R.string.promo_none)))
+            }
+            if (message == R.string.promo_sent) Text(stringResource(message, sentTo), color = Color(0xFF15803D), fontWeight = FontWeight.SemiBold)
+            else if (message != 0) Text(stringResource(message), color = Buzz.error, fontWeight = FontWeight.SemiBold)
+            count?.let { Text(stringResource(R.string.promo_recipients, it), fontSize = 13.sp, color = BuzzSecondary) }
+            Row(horizontalArrangement = Arrangement.spacedBy(Buzz.gap)) {
+                OutlinedButton(onClick = { preview() }, enabled = !busy) { Text(stringResource(R.string.promo_preview)) }
+                Button(
+                    onClick = { confirming = true },
+                    enabled = !busy && title.trim().length >= 3 && body.isNotBlank() && recipientCount > 0,
+                    colors = ButtonDefaults.buttonColors(containerColor = Maroon),
+                ) { Text(stringResource(R.string.promo_send)) }
+            }
+        }
+    }
+    if (choosing) AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Text(stringResource(R.string.promo_link_coupon)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                TextButton(onClick = { promoId = null; choosing = false }) { Text(stringResource(R.string.promo_none)) }
+                promos.filter { it.isActive }.forEach { promo ->
+                    TextButton(onClick = { promoId = promo.id; choosing = false }) { Text(promo.code) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.msg_cancel)) } },
+    )
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text(stringResource(R.string.promo_send)) },
+        text = { Text("$title\n$body\n" + stringResource(R.string.promo_recipients, recipientCount)) },
+        confirmButton = {
+            Button(onClick = {
+                confirming = false
+                busy = true
+                val payload = "$title|$body|$audience|$promoId"
+                if (retryPayload != payload) { retryPayload = payload; retryKey = java.util.UUID.randomUUID().toString() }
+                scope.launch {
+                    try {
+                        val result = ApiClient.sendPromoBroadcast(title.trim(), body.trim(), audience, promoId, retryKey)
+                        sentTo = result.optInt("recipients")
+                        message = if (result.optBoolean("replayed")) R.string.promo_already_sent else R.string.promo_sent
+                        retryPayload = ""; retryKey = ""
+                        title = ""; body = ""; promoId = null; count = null
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { message = R.string.promo_failed }
+                    finally { busy = false }
+                }
+            }) { Text(stringResource(R.string.promo_send)) }
+        },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.msg_cancel)) } },
+    )
+}
 
 /**
  * Centralized delivery-pricing editor (Android Admin). Edits the same

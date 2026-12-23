@@ -327,7 +327,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(13);
+    expect(applied.size).toBe(14);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -979,8 +979,37 @@ describe("partner and rider reports", () => {
 });
 
 describe('wallet funding and delivery rates', () => {
+  it("broadcasts promotions only to opted-in customers and replays idempotently", async () => {
+    const { raw, db } = openSqlite(47); seed(raw);
+    const env = envFor(db), staff = await authHeaders('admin-1','admin'), customer = await authHeaders();
+    raw.exec(`INSERT INTO users(id,email,display_name,role,is_active,settings_json,created_at,updated_at) VALUES
+        ('cust-2','c2@example.test','C2','customer',1,'{"offersEnabled":false,"notificationsEnabled":true}',1,1),
+        ('cust-3','c3@example.test','C3','customer',1,'{"offersEnabled":true,"notificationsEnabled":false}',1,1);
+      UPDATE users SET settings_json='{"offersEnabled":true,"notificationsEnabled":true}' WHERE id='cust-1';
+      INSERT INTO promos(id,code,type,value,is_active,created_at) VALUES('pr1','EID20','percent',20,1,1)`);
+    const preview = async (audience: string, headers = staff) =>
+      admin.request(`/broadcasts/preview?audience=${audience}`, { headers }, env);
+    expect((await preview("offers", customer)).status).toBe(403);
+    expect(await (await preview("offers")).json()).toMatchObject({ audience: "offers", recipients: 1 });
+    expect(await (await preview("all")).json()).toMatchObject({ audience: "all", recipients: 2 });
+    expect(await (await preview("bogus")).json()).toMatchObject({ audience: "offers" });
+    const send = (body: object, headers = staff) =>
+      admin.request("/broadcasts", { method: "POST", headers, body: JSON.stringify(body) }, env);
+    expect((await send({ title: "Hi", body: "Sale", audience: "offers", requestKey: "bc-test-0001" })).status).toBe(400);
+    expect((await send({ title: "Eid offer", body: "20% off today", audience: "offers", promoId: "missing", requestKey: "bc-test-0001" })).status).toBe(404);
+    const sent = await send({ title: "Eid offer", body: "20% off today", audience: "offers", promoId: "pr1", requestKey: "bc-test-0001" });
+    expect(sent.status).toBe(201);
+    expect(await sent.json()).toMatchObject({ recipients: 1, replayed: false });
+    await vi.waitFor(() => expect(raw.prepare("SELECT count(*) AS n FROM user_notices WHERE user_id='cust-1' AND kind='promotion'").get()).toMatchObject({ n: 1 }));
+    expect(raw.prepare("SELECT count(*) AS n FROM user_notices WHERE kind='promotion'").get()).toMatchObject({ n: 1 });
+    const replay = await send({ title: "Eid offer", body: "20% off today", audience: "offers", promoId: "pr1", requestKey: "bc-test-0001" });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ recipients: 1, replayed: true });
+    expect(raw.prepare("SELECT count(*) AS n FROM user_notices WHERE kind='promotion'").get()).toMatchObject({ n: 1 });
+    expect(raw.prepare("SELECT count(*) AS n FROM promo_broadcasts").get()).toMatchObject({ n: 1 });
+  });
   async function setup() {
-    const { raw, db } = openSqlite(46);
+    const { raw, db } = openSqlite(47);
     seed(raw);
     const env = { ...envFor(db), BKASH_BUSINESS_NUMBER:'01700000000', NAGAD_BUSINESS_NUMBER:'01800000000' };
     const customer = await authHeaders();

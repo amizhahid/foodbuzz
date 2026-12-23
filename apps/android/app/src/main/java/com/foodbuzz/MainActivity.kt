@@ -370,6 +370,10 @@ private fun UnifiedShell(session: Session, notice: org.json.JSONObject?, consume
                 destination = CustomerScreen.OrderDetail(id)
             }
             "assignment_offer", "assignment_cancelled", "rider_reassigned", "delivery_assigned" -> if (hasRider) workspace = Workspace.Rider
+            "promotion" -> {
+                workspace = Workspace.Customer
+                destination = CustomerScreen.Home
+            }
             "order_placed", "partner_cancelled", "order_reminder", "order_manual_reminder" -> if (hasPartner) workspace = Workspace.Partner
             else -> if (isAdmin) workspace = Workspace.Admin
         }
