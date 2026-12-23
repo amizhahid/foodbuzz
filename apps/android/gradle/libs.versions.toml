@@ -9,7 +9,7 @@ okhttp = "4.12.0"
 coroutines = "1.9.0"
 maplibre = "11.8.0"
 coil = "2.7.0"
-firebaseBom = "33.1.2"
+firebaseBom = "35.3.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
