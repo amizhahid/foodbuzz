@@ -177,7 +177,10 @@ app.get("/growth", async (c) => {
         IFNULL(SUM(CASE WHEN payment_status='paid' THEN total_poisha ELSE 0 END),0) AS paidRevenue
       FROM checkouts WHERE placed_at >= ?1 AND placed_at < ?2`).bind(start, now + 1).first<{ placed: number; delivered: number; paidRevenue: number }>(),
     db.prepare(`${checkoutCte} SELECT status, COUNT(*) AS n FROM checkouts WHERE placed_at >= ?1 AND placed_at < ?2 GROUP BY status`).bind(start, now + 1).all<{ status: string; n: number }>(),
-    db.prepare("SELECT COUNT(*) AS n FROM carts WHERE created_at >= ? AND created_at < ?").bind(start, now + 1).first<{ n: number }>().catch(() => ({ n: 0 })),
+    db.prepare(`SELECT COUNT(*) AS views, COUNT(added) AS n, COUNT(ordered) AS converted
+      FROM browse_days WHERE day BETWEEN ? AND ? AND viewed BETWEEN ? AND ?`)
+      .bind(Math.floor((start+21600000)/86400000), Math.floor((now+21600000)/86400000),start,now)
+      .first<{views:number;n:number;converted:number}>(),
     db.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer' AND deleted_at IS NULL AND created_at >= ? AND created_at < ?").bind(start, now + 1).first<{ n: number }>(),
     db.prepare(`${checkoutCte} SELECT COUNT(*) AS n FROM (SELECT user_id FROM checkouts WHERE status='delivered' AND placed_at >= ?1 AND placed_at < ?2 GROUP BY user_id HAVING COUNT(*) >= 2)`).bind(start, now + 1).first<{ n: number }>(),
     // Restaurant sales leaderboard (delivered, with commission/earnings).
@@ -228,9 +231,16 @@ app.get("/growth", async (c) => {
         (SELECT IFNULL(SUM(${WALLET_EFFECT_SQL}),0) FROM wallet_ledger) AS walletOutstanding,
         (SELECT IFNULL(SUM(points),0) FROM loyalty_ledger) AS pointsOutstanding,
         (SELECT IFNULL(SUM(discount_poisha),0) FROM promo_redemptions WHERE created_at >= ? AND created_at < ?) AS promoCost`).bind(start, now + 1).first<{ walletOutstanding: number; pointsOutstanding: number; promoCost: number }>(),
-    db.prepare(`SELECT
-        (SELECT COUNT(*) FROM orders WHERE payment_status='refund_due') + (SELECT COUNT(*) FROM parent_orders WHERE payment_status='refund_due') AS count,
-        (SELECT IFNULL(SUM(total_poisha),0) FROM orders WHERE payment_status='refund_due') + (SELECT IFNULL(SUM(total_poisha),0) FROM parent_orders WHERE payment_status='refund_due') AS amount`).first<{ count: number; amount: number }>(),
+    db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(due),0) AS amount FROM (
+      SELECT (SELECT amount_poisha FROM payment_claims WHERE order_id=o.id AND status='verified'
+              ORDER BY created_at DESC LIMIT 1) AS due
+        FROM orders o WHERE parent_order_id IS NULL AND status IN ('cancelled','rejected')
+          AND payment_status='paid' AND COALESCE(tender_type,payment_method) IN ('bkash','nagad')
+      UNION ALL
+      SELECT MAX(0,(SELECT amount_poisha FROM payment_claims WHERE parent_order_id=p.id AND status='verified'
+              ORDER BY created_at DESC LIMIT 1)-p.total_poisha)
+        FROM parent_orders p WHERE payment_status='refund_due'
+    ) WHERE due>0`).first<{ count: number; amount: number }>(),
     db.prepare(`SELECT CASE WHEN created_at >= ? - 3600000 THEN 'lt1h' WHEN created_at >= ? - 21600000 THEN 'h1_6' WHEN created_at >= ? - 86400000 THEN 'h6_24' ELSE 'over24' END AS bucket, COUNT(*) AS n
       FROM payment_claims WHERE status='pending' GROUP BY bucket`).bind(now, now, now).all<{ bucket: string; n: number }>(),
     db.prepare(`${checkoutCte} SELECT c.user_id AS id, u.email AS email, u.display_name AS name, COUNT(*) AS orders, IFNULL(SUM(c.total_poisha),0) AS sales
@@ -363,11 +373,13 @@ app.get("/growth", async (c) => {
     },
     funnel: {
       cartsCreated: num(cartsRow?.n),
+      browseDays: num(cartsRow?.views),
+      browseToCartPercent: cartsRow?.views ? Math.round(cartsRow.n*1000/cartsRow.views)/10 : null,
       placed,
       delivered,
       rejected: num(byStatus.rejected),
       cancelled: num(byStatus.cancelled),
-      cartToOrderPercent: num(cartsRow?.n) ? Math.round((placed / num(cartsRow?.n)) * 1000) / 10 : null,
+      cartToOrderPercent: cartsRow?.n ? Math.round(cartsRow.converted*1000/cartsRow.n)/10 : null,
       deliveredPercent: placed ? Math.round((delivered / placed) * 1000) / 10 : null,
       cancellationReasons,
       byStatus,

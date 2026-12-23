@@ -31,35 +31,44 @@ const fields = `p.id,p.restaurant_id AS storeId,p.kind,p.method,p.amount,p.accou
 const visible = `FROM partner_balances b JOIN restaurants r ON r.id=b.id
   LEFT JOIN users u ON u.id=r.owner_user_id WHERE u.deleted_at IS NULL`;
 
-async function statement(db: D1Database, store: string, owner: string | null) {
+async function statement(db: D1Database, store: string, owner: string | null, page:number) {
   const [account, requests, entries] = await db.batch([
     db.prepare(`SELECT b.* ${visible} AND b.id=? AND (? IS NULL OR r.owner_user_id=?)`).bind(store,owner,owner),
     db.prepare(`SELECT ${fields} FROM partner_requests p WHERE restaurant_id=? AND (? IS NULL OR owner=?)
-      ORDER BY status='pending' DESC,created_at DESC LIMIT 100`).bind(store,owner,owner),
-    db.prepare(`SELECT code AS reference,created_at AS createdAt,'sale' AS kind,subtotal,commission,discount,delivery,collected,
+      ORDER BY status='pending' DESC,created_at DESC,id LIMIT 101 OFFSET ?`).bind(store,owner,owner,page*100),
+    db.prepare(`SELECT order_id AS entryId,code AS reference,created_at AS createdAt,'sale' AS kind,subtotal,commission,discount,delivery,collected,
         subtotal-commission-discount+delivery-collected AS change FROM partner_sales WHERE restaurant_id=?
-      UNION ALL SELECT reference,reviewed_at,kind,0,0,0,0,0,CASE WHEN kind='payment' THEN amount ELSE -amount END
+      UNION ALL SELECT id,reference,reviewed_at,kind,0,0,0,0,0,CASE WHEN kind='payment' THEN amount ELSE -amount END
         FROM partner_requests WHERE restaurant_id=? AND status='approved'
-      ORDER BY createdAt DESC,reference LIMIT 100`).bind(store,store),
+      ORDER BY createdAt DESC,kind,entryId LIMIT 101 OFFSET ?`).bind(store,store,page*100),
   ]);
-  return account.results[0] ? { account:account.results[0], requests:requests.results, entries:entries.results } : null;
+  return account.results[0] ? { account:account.results[0], page, more:requests.results.length>100 || entries.results.length>100,
+    requests:requests.results.slice(0,100), entries:entries.results.slice(0,100) } : null;
 }
 
 partnerWallet.get("/", async c => {
-  const result = await statement(c.env.DB,c.get("store"),c.get("actor"));
+  const page=Number(c.req.query("page")??0);
+  if(!Number.isSafeInteger(page)||page<0||page>10000) return c.json({error:"invalid_page"},400);
+  const result = await statement(c.env.DB,c.get("store"),c.get("actor"),page);
   if (!result) return c.json({error:"not_a_partner"},403);
   return c.json({ ...result, bkash:c.env.BKASH_BUSINESS_NUMBER?.trim() || null, nagad:c.env.NAGAD_BUSINESS_NUMBER?.trim() || null });
 });
 adminPartnerWallet.get("/", async c => {
   const [accounts,queue] = await c.env.DB.batch([
     c.env.DB.prepare(`SELECT b.* ${visible} ORDER BY b.name,b.id`),
-    c.env.DB.prepare(`SELECT ${fields},r.name FROM partner_requests p JOIN restaurants r ON r.id=p.restaurant_id
+    c.env.DB.prepare(`SELECT ${fields},r.name,
+      CASE WHEN u.is_active=1 AND r.owner_user_id=p.owner AND
+        (CASE p.kind WHEN 'withdrawal' THEN b.balance ELSE -b.balance END)>=p.amount THEN 1 ELSE 0 END AS eligible
+      FROM partner_requests p JOIN restaurants r ON r.id=p.restaurant_id
+      JOIN partner_balances b ON b.id=p.restaurant_id
       JOIN users u ON u.id=p.owner WHERE p.status='pending' AND u.deleted_at IS NULL ORDER BY p.due_at,p.created_at LIMIT 100`),
   ]);
   return c.json({ accounts:accounts.results, requests:queue.results });
 });
 adminPartnerWallet.get("/:id", async c => {
-  const result = await statement(c.env.DB,c.req.param("id"),null);
+  const page=Number(c.req.query("page")??0);
+  if(!Number.isSafeInteger(page)||page<0||page>10000) return c.json({error:"invalid_page"},400);
+  const result = await statement(c.env.DB,c.req.param("id"),null,page);
   return result ? c.json(result) : c.json({error:"business_not_found"},404);
 });
 
@@ -130,7 +139,9 @@ adminPartnerWallet.post("/requests/:id/review",async c=>{
       WHERE id=? AND status='pending' AND owner!=?
       AND (?='rejected' OR ((reference IS NULL OR reference=?) AND EXISTS (
         SELECT 1 FROM restaurants r JOIN users u ON u.id=r.owner_user_id WHERE r.id=partner_requests.restaurant_id
-          AND r.owner_user_id=partner_requests.owner AND u.deleted_at IS NULL)))`)
+          AND r.owner_user_id=partner_requests.owner AND u.deleted_at IS NULL AND u.is_active=1)
+        AND EXISTS (SELECT 1 FROM partner_balances b WHERE b.id=partner_requests.restaurant_id
+          AND CASE partner_requests.kind WHEN 'withdrawal' THEN b.balance ELSE -b.balance END >= partner_requests.amount)))`)
       .bind(status,admin,Date.now(),note,ref,id,admin,status,ref).run();
     changed=!!result.meta.changes;
   } catch (err) {
