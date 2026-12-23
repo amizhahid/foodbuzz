@@ -1340,6 +1340,7 @@ internal fun deltaLabel(current: Int, previous: Int): String? {
     if (previous <= 0) return null
     val pct = (current - previous) * 100.0 / previous
     val rounded = Math.round(pct * 10) / 10.0
+    if (Math.abs(rounded) > 999) return null
     return if (rounded > 0) "+$rounded%" else "$rounded%"
 }
 

@@ -209,6 +209,18 @@ describe("admin dashboard", () => {
       INSERT INTO cart_items(id,cart_id,menu_item_id,qty,created_at) VALUES('line','cart','m1',1,${Date.now()})`);
     order("converted","placed",Date.now(),100000,5000,"cod");
     expect((await growth()).funnel).toMatchObject({browseDays:1,cartsCreated:1,browseToCartPercent:100,cartToOrderPercent:100});
+    // Delivered multi-store parent: its single delivery fee lands in fees
+    // and GMV, and the checkout counts once (not per suborder).
+    const beforeGrowth = await growth();
+    raw.exec(`INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,tender_type,payment_status,status,total_poisha,delivery_fee_poisha,placed_at,created_at,updated_at)
+        VALUES('pg','PG1','cust-1','town','cod','cod','paid','delivered',100700,700,${today + 9000000},${today + 9000000},${today + 9000000});
+      INSERT INTO orders(id,order_code,user_id,restaurant_id,parent_order_id,delivery_type,status,payment_method,tender_type,payment_status,subtotal_poisha,discount_poisha,delivery_fee_poisha,total_poisha,placed_at,updated_at)
+        VALUES('ps1','PG1-1','cust-1','r1','pg','platform','delivered','cod','cod','paid',50000,0,0,50000,${today + 9000000},${today + 9000000}),
+               ('ps2','PG1-2','cust-1','r1','pg','platform','delivered','cod','cod','paid',50000,0,0,50000,${today + 9000000},${today + 9000000})`);
+    const afterGrowth = await growth();
+    expect(afterGrowth.revenue.deliveryFeesPoisha).toBe(beforeGrowth.revenue.deliveryFeesPoisha + 700);
+    expect(afterGrowth.revenue.gmvPoisha).toBe(beforeGrowth.revenue.gmvPoisha + 100700);
+    expect(afterGrowth.revenue.deliveredOrders).toBe(beforeGrowth.revenue.deliveredOrders + 1);
   });
   it("protects operational data and counts a parent checkout once across Dhaka day boundaries", async () => {
     const {raw,db}=openSqlite(42);seed(raw);
