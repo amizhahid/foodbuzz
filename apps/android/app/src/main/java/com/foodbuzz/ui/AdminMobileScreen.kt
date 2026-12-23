@@ -59,6 +59,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,6 +125,7 @@ private fun collDaysText(days: List<Int>): String {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun AdminMobileScreen(
     email: String,
     onLogout: () -> Unit,
@@ -263,6 +268,8 @@ fun AdminMobileScreen(
     var reassignTargetId by remember { mutableStateOf<String?>(null) }
     var reassignReason by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val ptrState = rememberPullToRefreshState()
+    var refreshing by remember { mutableStateOf(false) }
 
     fun applyAnnConfig(cfg: org.json.JSONObject?) {
         val base = cfg ?: return
@@ -385,6 +392,12 @@ fun AdminMobileScreen(
         } finally {
             loading = false
         }
+    }
+
+    fun pullRefresh() {
+        if (refreshing) return
+        refreshing = true
+        scope.launch { try { loadAll() } finally { refreshing = false } }
     }
 
     LaunchedEffect(Unit) { loadAll() }
@@ -572,7 +585,22 @@ fun AdminMobileScreen(
             return@Column
         }
 
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) modules@{
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { pullRefresh() },
+            state = ptrState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = ptrState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = Color.White,
+                    color = Maroon,
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) modules@{
 
         if (bottomTab == 3) {
             SegmentedPills(
@@ -2472,6 +2500,7 @@ fun AdminMobileScreen(
                     TextButton(onClick = { bizDeleteFor = null }) { Text(stringResource(R.string.cancel)) }
                 },
             )
+        }
         }
         AdminBottomBar()
     }

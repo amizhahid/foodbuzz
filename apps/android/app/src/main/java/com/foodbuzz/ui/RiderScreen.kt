@@ -58,6 +58,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -139,6 +143,7 @@ internal fun shouldShowLocationRationale(context: Context): Boolean {
  * snapshot tiles, active/completed orders with live-tracking detail.
  */
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun RiderScreen(
     email: String,
     onLogout: () -> Unit,
@@ -168,6 +173,8 @@ fun RiderScreen(
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
     var tab by androidx.compose.runtime.saveable.rememberSaveable(email) { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
+    val ptrState = rememberPullToRefreshState()
+    var refreshing by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -217,6 +224,12 @@ fun RiderScreen(
         } finally {
             loading = false
         }
+    }
+
+    fun pullRefresh() {
+        if (refreshing) return
+        refreshing = true
+        scope.launch { try { loadAll() } finally { refreshing = false } }
     }
 
     fun setOnline(checked: Boolean) {
@@ -368,7 +381,7 @@ fun RiderScreen(
             avatarName = unifiedProfile?.displayName,
             onLogout = onLogout,
             onSwitchWorkspace = onSwitchWorkspace,
-            onRefresh = { scope.launch { loadAll() } },
+            onRefresh = { loadAll() },
             onSaveVehicle = { type, number -> rider = ApiClient.changeVehicle(type, number) },
             onBackToHome = { tab = 0 },
             isActive = isActive,
@@ -806,9 +819,24 @@ fun RiderScreen(
                     }
                 }
 
+                PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = { pullRefresh() },
+                    state = ptrState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = ptrState,
+                            isRefreshing = refreshing,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                            containerColor = Color.White,
+                            color = Maroon,
+                        )
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
                 LazyColumn(
                     state = headerListState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -942,6 +970,7 @@ fun RiderScreen(
                             }
                         }
                     }
+                }
                 }
 
                 RiderNavigation()
@@ -1756,6 +1785,7 @@ private fun RiderOrderDetail(orderId: String, onBack: () -> Unit, isActive: Bool
 
 /** Rider "More" tab: readable cream workspace with vehicle editing and account actions. */
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 internal fun RiderMoreContent(
     email: String,
     current: RiderInfo,
@@ -1763,7 +1793,7 @@ internal fun RiderMoreContent(
     avatarName: String? = null,
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
-    onRefresh: () -> Unit,
+    onRefresh: suspend () -> Unit,
     onSaveVehicle: suspend (String, String) -> Unit,
     onBackToHome: () -> Unit,
     isActive: Boolean = true,
@@ -1782,6 +1812,13 @@ internal fun RiderMoreContent(
     var saving by remember { mutableStateOf(false) }
     var result by remember(current.id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    val ptrState = rememberPullToRefreshState()
+    var refreshing by remember { mutableStateOf(false) }
+    fun refreshNow() {
+        if (refreshing) return
+        refreshing = true
+        scope.launch { try { onRefresh() } finally { refreshing = false } }
+    }
 
     androidx.activity.compose.BackHandler(enabled = isActive) {
         if (support) support = false else onBackToHome()
@@ -1809,8 +1846,23 @@ internal fun RiderMoreContent(
                 if (onSwitchWorkspace != null) SwitchWorkspacePill(onSwitchWorkspace) else LogoutPill(onLogout)
             },
         )
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { refreshNow() },
+            state = ptrState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = ptrState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = Color.White,
+                    color = Maroon,
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
         Column(
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            modifier = Modifier.fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1993,7 +2045,7 @@ internal fun RiderMoreContent(
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             ) {
                 Column {
-                    RiderMoreAction(FoodBuzzIcons.Refresh, stringResource(R.string.refresh), onClick = onRefresh)
+                    RiderMoreAction(FoodBuzzIcons.Refresh, stringResource(R.string.refresh), onClick = { refreshNow() })
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF3E8DD)))
                     onSwitchWorkspace?.let { switch ->
                         RiderMoreAction(
@@ -2012,6 +2064,7 @@ internal fun RiderMoreContent(
                     RiderMoreAction(FoodBuzzIcons.Logout, stringResource(R.string.logout), Buzz.error, onLogout)
                 }
             }
+        }
         }
         navigation?.invoke()
     }
