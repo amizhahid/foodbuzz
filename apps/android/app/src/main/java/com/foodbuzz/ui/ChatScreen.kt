@@ -63,6 +63,7 @@ internal fun ConversationDialog(
         val dialog = ComponentDialog(context, android.R.style.Theme_Material_Light_NoActionBar)
         val window = requireNotNull(dialog.window)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF4A0015.toInt()))
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.setOnCancelListener { dismiss() }
         dialog.setContentView(ComposeView(dialog.context).apply {

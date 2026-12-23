@@ -783,6 +783,20 @@ describe("partner and rider reports", () => {
     expect(new Set([...first.entries,...second.entries].map(e=>e.entryId)).size).toBe(106);
     expect((await partnerApp.request("/wallet?page=-1",{headers:owner},env)).status).toBe(400);
   });
+  it("shows the parent rider on multi-store suborders in admin and customer views", async () => {
+    const { raw, env } = setupReports();
+    const staff = await authHeaders("admin-1", "admin");
+    const customer = await authHeaders("cust-1", "customer");
+    raw.exec(`INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,tender_type,payment_status,status,total_poisha,delivery_fee_poisha,rider_id,placed_at,created_at,updated_at)
+        VALUES('parent','FB-P1','cust-1','town','cod','cod','paid','delivered',106000,6000,'rd',1,1,1);
+      INSERT INTO orders(id,order_code,user_id,restaurant_id,parent_order_id,delivery_type,status,payment_method,tender_type,payment_status,subtotal_poisha,delivery_fee_poisha,total_poisha,placed_at,updated_at)
+        VALUES('sub','FB-P1-1','cust-1','r1','parent','platform','delivered','cod','cod','paid',100000,0,100000,1,1)`);
+    const list = await (await admin.request("/orders", { headers: staff }, env)).json() as any;
+    expect(list.items.find((o: any) => o.id === "sub"))
+      .toMatchObject({ riderId: "rd", riderName: "D", assignmentStatus: "assigned" });
+    const single = await (await orders.request("/sub", { headers: customer }, env)).json() as any;
+    expect(single.order ?? single).toMatchObject({ riderId: "rd", riderName: "D" });
+  });
   it("partner reports: period totals, previous period, funnel, payment split, prep time", async () => {
     freezeReportClock();
     const { raw, env } = setupReports();
