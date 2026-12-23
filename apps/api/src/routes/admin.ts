@@ -165,11 +165,17 @@ app.get("/growth", async (c) => {
     LEFT JOIN partner_sales s ON s.order_id=o.id
     WHERE o.status = 'delivered' AND o.placed_at >= ? AND o.placed_at < ?`;
   const [
-    bizAgg, bizPrevAgg, checkoutAgg, funnelAgg, cartsRow, newCustRow, repeatRow,
+    guestFunnel, bizAgg, bizPrevAgg, checkoutAgg, funnelAgg, cartsRow, newCustRow, repeatRow,
     bizRows, bizPrevRows, riderLegacyRows, riderParentRows, offerRows,
     promoRows, promoRevenueRows, memberRow, memberOrderRow, grocerySplit,
     hourRows, zoneRows, liabilityRow, refundDueRow, claimsAgingRows, topCustRows, prepByBiz, parentAgg, parentPrevAgg,
   ] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) AS visits, COUNT(*) FILTER(WHERE stage>=2) AS carts,
+        COUNT(*) FILTER(WHERE stage>=3) AS checkoutStarts, COUNT(*) FILTER(WHERE stage=4) AS signedIn,
+        COUNT(v.checkout) AS placed, COUNT(*) FILTER(WHERE COALESCE(p.status,o.status)='delivered') AS delivered
+      FROM guest_visits v LEFT JOIN orders o ON v.multi=0 AND o.id=v.checkout
+      LEFT JOIN parent_orders p ON v.multi=1 AND p.id=v.checkout
+      WHERE v.started BETWEEN ? AND ?`).bind(start,now).first(),
     db.prepare(bizAggSql).bind(start, now + 1).first<BizAgg>(),
     db.prepare(bizAggSql).bind(prevStart, start).first<BizAgg>(),
     db.prepare(`${checkoutCte} SELECT COUNT(*) AS placed,
@@ -377,6 +383,7 @@ app.get("/growth", async (c) => {
       deliveredOrders: delivered,
       takeRatePercent: num(biz.subtotal) ? Math.round((num(biz.commission) / num(biz.subtotal)) * 1000) / 10 : 0,
     },
+    guestFunnel,
     funnel: {
       cartsCreated: num(cartsRow?.n),
       browseDays: num(cartsRow?.views),

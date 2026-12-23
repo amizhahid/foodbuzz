@@ -170,6 +170,13 @@ export default function Growth() {
       </div>
 
       <div className="analytics">
+        {data.guestFunnel && <section className="card">
+          <h2>Guest checkout journey</h2>
+          {Object.entries({visits:"Guest visits", carts:"Added to cart", checkoutStarts:"Started checkout",
+            signedIn:"Signed in or registered", placed:"Placed an order", delivered:"Delivered"}).map(([key,label]) =>
+            <div key={key} className="between summary"><span>{label}</span><b>{data.guestFunnel[key]}</b></div>)}
+          <p className="muted">Visits started in this period. First checkout within 24 hours of sign-in.</p>
+        </section>}
         <section className="card">
           <h2>Order funnel</h2>
           {data.funnel.cancellationReasons?.map(({ reason, count }: { reason: string; count: number }) =>

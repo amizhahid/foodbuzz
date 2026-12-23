@@ -140,9 +140,45 @@ describe("admin dashboard", () => {
     expect((await admin.request("/wallet/cust-1",{headers},env)).status).toBe(404);
     expect((await admin.request("/wallet/cust-1/adjustments",{headers,method:"POST",body:"{}"},env)).status).toBe(404);
   });
+  it("previews public items without an account and attributes only a verified guest checkout", async () => {
+    freezeReportClock();
+    const {raw,db}=openSqlite(49); seed(raw);
+    const env=envFor(db), now=Date.now(), id=crypto.randomUUID();
+    raw.exec(`UPDATE restaurants SET is_open=1 WHERE id='r1';
+      INSERT INTO categories(id,restaurant_id,name,sort_order) VALUES('c','r1','Food',0);
+      INSERT INTO menu_items(id,restaurant_id,category_id,name,price_poisha,created_at,updated_at)
+        VALUES('m','r1','c','Rice',4200,1,1)`);
+    const post=(path:string,body:object,headers={})=>cart.request(path,{method:"POST",headers,body:JSON.stringify(body)},env);
+    const line={menuItemId:"m",qty:2,optionIds:[],unitPricePoisha:1};
+    expect(await (await post("/guest-item",line)).json()).toMatchObject({unitPricePoisha:4200,restaurantId:"r1"});
+    expect((await post("/items",line)).status).toBe(401);
+    expect((await orders.request("/",{method:"POST",body:"{}"},env)).status).toBe(401);
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM carts").get()).toMatchObject({n:0});
+    raw.exec("UPDATE menu_items SET is_hidden=1 WHERE id='m'");
+    expect((await post("/guest-item",line)).status).toBe(404);
+    const customer = await authHeaders();
+    expect((await post("/items",line,customer)).status).toBe(404);
+    raw.exec("UPDATE menu_items SET is_hidden=0 WHERE id='m'");
+    expect((await post("/items",{...line,qty:1},customer)).status).toBe(200);
+    raw.exec("UPDATE menu_items SET price_poisha=4500 WHERE id='m'");
+    const mergeHeaders = new Headers(customer);
+    mergeHeaders.set("Idempotency-Key",`guest:${id}`);
+    for (let attempt=0;attempt<2;attempt++) {
+      const merged = await post("/items",line,mergeHeaders);
+      expect(await merged.json()).toMatchObject({itemCount:3,subtotalPoisha:13500});
+    }
+    for (const stage of [1,2,3,2]) expect((await post("/guest-visit",{id,stage})).status).toBe(200);
+    expect((await post("/guest-visit",{id,stage:4})).status).toBe(401);
+    expect((await post("/guest-visit",{id,stage:4},await authHeaders())).status).toBe(200);
+    raw.exec(`INSERT INTO parent_orders(id,order_code,user_id,address_text,payment_method,total_poisha,payment_status,status,placed_at,created_at,updated_at)
+      VALUES('pg','PG','cust-1','town','cod',10000,'unpaid','placed',${now},${now},${now});
+      UPDATE parent_orders SET status='delivered' WHERE id='pg'`);
+    const res=await admin.request("/growth?days=1",{headers:await authHeaders("admin-1","admin")},env);
+    expect(await res.json()).toMatchObject({guestFunnel:{visits:1,carts:1,checkoutStarts:1,signedIn:1,placed:1,delivered:1}});
+  });
   it("growth analytics: revenue quality, business/rider boards, funnel and liabilities", async () => {
     freezeReportClock();
-    const {raw,db}=openSqlite(46);seed(raw);
+    const {raw,db}=openSqlite(49);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");
     const DAY=86400000, today=Math.floor((Date.now()+21600000)/DAY)*DAY-21600000, yesterday=today-DAY;
     expect((await admin.request("/growth?days=1",{headers:await authHeaders()},env)).status).toBe(403);
@@ -349,7 +385,7 @@ describe("support tickets (real SQLite chain incl. 0034)", () => {
       }
     }
     upgrade();
-    expect(applied.size).toBe(15);
+    expect(applied.size).toBe(16);
     const changes = raw.prepare("SELECT total_changes() AS n").get();
     upgrade();
     expect(raw.prepare("SELECT total_changes() AS n").get()).toEqual(changes);
@@ -926,7 +962,7 @@ describe("partner and rider reports", () => {
     expect(await statement()).toMatchObject({balancePoisha:143000,earnedPoisha:17000});
   });
   it("rider COD deposits, online minutes and customer cancel reasons", async () => {
-    const { raw, env } = setupReports();
+    const { raw, env } = setupReports(49);
     const today = dhakaStart(1);
     const adminHeaders = await authHeaders("admin-1", "admin");
     const customer = await authHeaders();
