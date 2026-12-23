@@ -410,7 +410,9 @@ internal fun AdminGrowthContent(
         growthCard(
             stringResource(R.string.msg_order_funnel),
             listOfNotNull(
-                stringResource(R.string.msg_carts_created) to "${g.funnel.cartsCreated}",
+                stringResource(R.string.browse_days) to "${g.funnel.browseDays}",
+                stringResource(R.string.cart_days) to "${g.funnel.cartsCreated}",
+                g.funnel.browseToCartPercent?.let { stringResource(R.string.browse_cart) to "${formatQty(it)}%" },
                 g.funnel.cartToOrderPercent?.let { stringResource(R.string.msg_cart_to_order) to "${formatQty(it)}%" },
                 tr(R.string.msg_total_orders_placed, "Total orders placed") to "${g.funnel.placed}",
                 stringResource(R.string.delivered_orders) to "${g.funnel.delivered}",

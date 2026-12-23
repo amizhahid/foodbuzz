@@ -165,7 +165,7 @@ fun RiderScreen(
     var selectedOrderId by remember { mutableStateOf<String?>(null) }
     var selectedParentId by remember { mutableStateOf<String?>(null) }
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
-    var tab by remember { mutableStateOf(0) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable(email) { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -337,10 +337,69 @@ fun RiderScreen(
     var unifiedProfile by remember { mutableStateOf<ProfileUi?>(null) }
     LaunchedEffect(Unit) { runCatching { unifiedProfile = ProfileRepository.load(email) } }
 
-    var support by remember { mutableStateOf(false) }
-    if (support) {
-        androidx.activity.compose.BackHandler(enabled = isActive) { support = false }
-        SupportCenterScreen(onBack = { support = false }, isActive = isActive)
+    @Composable
+    fun RiderNavigation() {
+        WorkspaceBottomNav(
+            items = listOf(
+                BottomNavItem(FoodBuzzIcons.Food, stringResource(R.string.home)),
+                BottomNavItem(FoodBuzzIcons.Receipt, stringResource(R.string.orders)),
+                BottomNavItem(FoodBuzzIcons.Coins, stringResource(R.string.earnings)),
+                BottomNavItem(FoodBuzzIcons.Person, stringResource(R.string.profile)),
+                BottomNavItem(FoodBuzzIcons.More, stringResource(R.string.more)),
+            ),
+            selected = tab,
+            onSelect = { idx ->
+                selectedParentId = null
+                tab = idx
+                if (idx == 2) scope.launch {
+                    runCatching { ApiClient.fetchRiderReports(riderReportDays) }
+                        .onSuccess { if (it.days == riderReportDays) riderReports = it }
+                }
+            },
+        )
+    }
+
+    if (tab == 4 && rider != null && selectedParent == null) {
+        val current = requireNotNull(rider)
+        var support by remember { mutableStateOf(false) }
+        var type by remember(current.vehicleType) { mutableStateOf(current.vehicleType.orEmpty()) }
+        var number by remember(current.vehicleNumber) { mutableStateOf(current.vehicleNumber.orEmpty()) }
+        var saving by remember { mutableStateOf(false) }
+        var result by remember { mutableStateOf(0) }
+        androidx.activity.compose.BackHandler(enabled = isActive) {
+            if (support) support = false else tab = 0
+        }
+        if (support) SupportCenterScreen(onBack = { support = false }, isActive = isActive)
+        else Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(email)
+                Text(stringResource(R.string.rider_vehicle_notice))
+                OutlinedTextField(type, { type = it.take(40) }, enabled = !saving && !current.isOnline,
+                    singleLine = true, label = { Text(stringResource(R.string.vehicle_type)) })
+                OutlinedTextField(number, { number = it.take(20) }, enabled = !saving && !current.isOnline,
+                    singleLine = true, label = { Text(stringResource(R.string.vehicle_id)) })
+                androidx.compose.material3.Button(enabled = !saving && !current.isOnline && type.isNotBlank() &&
+                    (type.trim() != current.vehicleType || number.trim() != current.vehicleNumber.orEmpty()), onClick = {
+                    saving = true
+                    scope.launch {
+                        try {
+                            rider = ApiClient.changeVehicle(type.trim(), number.trim())
+                            result = R.string.pw_saved
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { result = R.string.net_failed }
+                        finally { saving = false }
+                    }
+                }) { Text(stringResource(R.string.save)) }
+                if (result != 0) Text(stringResource(result))
+                onSwitchWorkspace?.let { FoodBuzzPrimaryButton(stringResource(R.string.msg_switch_workspace), it) }
+                FoodBuzzPrimaryButton(stringResource(R.string.msg_refresh), { scope.launch { loadAll() } })
+                FoodBuzzPrimaryButton(stringResource(R.string.help), { support = true }, iconRes = FoodBuzzIcons.Chat)
+                FoodBuzzPrimaryButton(stringResource(R.string.logout), onLogout)
+                Text(stringResource(R.string.msg_while_a_delivery_is_active_your_location_is_shared_w))
+            }
+            RiderNavigation()
+        }
         return
     }
 
@@ -908,80 +967,10 @@ fun RiderScreen(
                                 }
                             }
                         }
-                        else -> item {
-                            Column(verticalArrangement = Arrangement.spacedBy(Buzz.inset)) {
-                                if (onSwitchWorkspace != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(Buzz.pill)
-                                            .background(Maroon)
-                                            .clickable(onClick = onSwitchWorkspace)
-                                            .padding(vertical = 14.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(stringResource(R.string.msg_switch_workspace), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(Buzz.pill)
-                                        .background(Color.White)
-                                        .clickable { scope.launch { loading = true; loadAll() } }
-                                        .padding(vertical = 14.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(stringResource(R.string.msg_refresh), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
-                                }
-                                FoodBuzzPrimaryButton(stringResource(R.string.help), { support = true }, iconRes = FoodBuzzIcons.Chat)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(Buzz.pill)
-                                        .background(Color.White)
-                                        .clickable(onClick = onLogout)
-                                        .padding(vertical = 14.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(stringResource(R.string.logout), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(Buzz.card)
-                                        .background(Color(0xFFFFF1DE))
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    FoodBuzzIcon(FoodBuzzIcons.Info, tint = Color(0xFFD97706), size = 22.dp)
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        stringResource(R.string.msg_while_a_delivery_is_active_your_location_is_shared_w),
-                                        fontSize = 13.sp,
-                                        color = BuzzSecondary,
-                                        lineHeight = 18.sp,
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
-                WorkspaceBottomNav(
-                    items = listOf(
-                        BottomNavItem(FoodBuzzIcons.Food, stringResource(R.string.home)),
-                        BottomNavItem(FoodBuzzIcons.Receipt, stringResource(R.string.orders)),
-                        BottomNavItem(FoodBuzzIcons.Coins, stringResource(R.string.earnings)),
-                        BottomNavItem(FoodBuzzIcons.Person, stringResource(R.string.profile)),
-                        BottomNavItem(FoodBuzzIcons.More, stringResource(R.string.more)),
-                    ),
-                    selected = tab,
-                    onSelect = { idx ->
-                        if (selectedParentId != null) selectedParentId = null
-                        tab = idx
-                    },
-                )
+                RiderNavigation()
             }
         }
     }

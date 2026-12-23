@@ -24,5 +24,10 @@
     <string name="pw_amount">টাকার পরিমাণ (৳)</string>
     <string name="pw_sender">প্রেরকের নম্বর অথবা ব্যাংক ও হিসাব নম্বর</string>
     <string name="pw_recipient">প্রাপকের নম্বর অথবা ব্যাংক ও হিসাব নম্বর</string>
-    <string name="pw_csv">হিসাব ডাউনলোড করুন (CSV)</string>
+    <string name="pw_csv">এই পৃষ্ঠা ডাউনলোড করুন (CSV)</string>
+    <string name="browse_days">প্রতি গ্রাহকের লগইন করে ব্রাউজ করার দিন</string>
+    <string name="cart_days">কার্টে যোগ করার দিন</string>
+    <string name="browse_cart">একই দিনে ব্রাউজ থেকে কার্ট</string>
+    <string name="rider_vehicle_notice">পরিবর্তনের আগে অফলাইনে যান ও চলমান ডেলিভারি শেষ করুন। পরিবর্তনের পর আবার যাচাই করতে হবে।</string>
+    <string name="pw_hold">টাকা পাঠানো স্থগিত রাখুন। ব্যালেন্স, মালিকানা ও আগে পাঠানো টাকা যাচাই করুন।</string>
 </resources>

@@ -72,7 +72,7 @@ internal fun StatementPanel(riderId: String?, update: Any) {
 }
 
 @Composable
-private fun TransferForm(data: JSONObject, available: Int, refresh: () -> Unit) {
+internal fun TransferForm(data: JSONObject, available: Int, refresh: () -> Unit) {
     val options = listOf("bkash", "nagad").filter { !data.isNull(it) && data.optString(it).isNotBlank() }
     if (options.isEmpty()) { Text(stringResource(R.string.net_offline)); return }
     var method by remember { mutableStateOf(options.first()) }
