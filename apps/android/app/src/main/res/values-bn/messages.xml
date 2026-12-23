@@ -1689,4 +1689,18 @@
     <string name="admin_save_rates">হার সংরক্ষণ করুন</string>
     <string name="tier_points_per_100">প্রতি ৳১০০-এ %1$d পয়েন্ট</string>
     <string name="tier_active_until">%1$s পর্যন্ত সক্রিয় · %2$s</string>
+    <string name="promo_broadcast">"অফার নোটিফিকেশন পাঠান"</string>
+    <string name="promo_broadcast_hint">"গ্রাহকরা এটি অ্যাপের ইনবক্সে ও ফোন নোটিফিকেশন হিসেবে পাবেন। নোটিফিকেশন বন্ধ রাখা ব্যক্তিদের বাদ দেওয়া হবে।"</string>
+    <string name="promo_broadcast_title">"নোটিফিকেশনের শিরোনাম"</string>
+    <string name="promo_broadcast_message">"নোটিফিকেশনের বার্তা"</string>
+    <string name="promo_audience_offers">"শুধু অফার অপ্ট-ইন"</string>
+    <string name="promo_audience_all">"সকল গ্রাহক"</string>
+    <string name="promo_link_coupon">"সংযুক্ত কুপন"</string>
+    <string name="promo_none">"কোনোটিই নয়"</string>
+    <string name="promo_preview">"প্রাপক দেখুন"</string>
+    <string name="promo_recipients">"%1$d জন গ্রাহক এটি পাবেন"</string>
+    <string name="promo_send">"নোটিফিকেশন পাঠান"</string>
+    <string name="promo_sent">"%1$d জন গ্রাহকের কাছে পাঠানো হয়েছে"</string>
+    <string name="promo_already_sent">"ইতিমধ্যে পাঠানো হয়েছে — কোনো ডুপ্লিকেট পাঠানো হয়নি"</string>
+    <string name="promo_failed">"পাঠানো যায়নি। তথ্য পরীক্ষা করে আবার চেষ্টা করুন।"</string>
 </resources>

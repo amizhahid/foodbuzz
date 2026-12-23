@@ -4047,6 +4047,18 @@ object ApiClient {
         return List(items.length()) { i -> parseAdminPromo(items.optJSONObject(i) ?: JSONObject()) }
     }
 
+    suspend fun promoBroadcastPreview(audience: String): Int =
+        request("/v1/admin/broadcasts/preview?audience=$audience", auth = true).optInt("recipients")
+
+    suspend fun sendPromoBroadcast(
+        title: String, body: String, audience: String, promoId: String?, requestKey: String,
+    ): JSONObject {
+        val payload = JSONObject().put("title", title).put("body", body).put("audience", audience)
+            .put("requestKey", requestKey)
+        if (!promoId.isNullOrBlank()) payload.put("promoId", promoId)
+        return request("/v1/admin/broadcasts", "POST", payload, auth = true)
+    }
+
     suspend fun createAdminPromo(
         code: String,
         description: String?,

@@ -63,6 +63,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -164,6 +168,7 @@ private fun parseDateTime(text: String): Long? {
  * Uses the same /v1/partner APIs as the web dashboard.
  */
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun RestaurantMobileScreen(
     email: String,
     onLogout: () -> Unit,
@@ -250,6 +255,8 @@ fun RestaurantMobileScreen(
     var cActive by remember { mutableStateOf(true) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val ptrState = rememberPullToRefreshState()
+    var refreshing by remember { mutableStateOf(false) }
     // Phase 11: single-flight gate for board loads so the 10s poll, filter
     // switches, and transition follow-ups can never overlap or resurrect
     // stale lists over a newer transition response.
@@ -346,6 +353,12 @@ fun RestaurantMobileScreen(
             ordersGate.finish(boardToken)
             loading = false
         }
+    }
+
+    fun pullRefresh() {
+        if (refreshing) return
+        refreshing = true
+        scope.launch { try { loadAll() } finally { refreshing = false } }
     }
 
     LaunchedEffect(Unit) { loadAll() }
@@ -1173,9 +1186,24 @@ fun RestaurantMobileScreen(
                     couponFilter == "all" || coupon.status == couponFilter
                 }
 
+                PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = { pullRefresh() },
+                    state = ptrState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = ptrState,
+                            isRefreshing = refreshing,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                            containerColor = Color.White,
+                            color = Maroon,
+                        )
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
                 LazyColumn(
                     state = headerListState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -2113,6 +2141,7 @@ fun RestaurantMobileScreen(
                         }
                         }
                     }
+                }
                 }
 
                 WorkspaceBottomNav(
