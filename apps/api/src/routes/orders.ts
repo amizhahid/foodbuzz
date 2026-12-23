@@ -203,12 +203,21 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     .bind(orderId)
     .first<Record<string, unknown>>();
 
+  // Multi-store suborders carry no rider of their own: the rider is
+  // assigned to (and delivers) the parent order.
+  let effectiveRiderId = order.rider_id;
+  const parentOrderId = (order as { parent_order_id?: string | null }).parent_order_id ?? null;
+  if (!effectiveRiderId && parentOrderId) {
+    const parent = await db.prepare("SELECT rider_id FROM parent_orders WHERE id = ?")
+      .bind(parentOrderId).first<{ rider_id: string | null }>().catch(() => null);
+    effectiveRiderId = parent?.rider_id ?? null;
+  }
   let riderAvatarUrl: string | null = null;
   let riderName: string | null = null;
-  if (order.rider_id) {
+  if (effectiveRiderId) {
     const riderRow = await db
       .prepare("SELECT u.avatar_url AS avatar_url, u.display_name AS display_name FROM riders rd JOIN users u ON u.id = rd.user_id WHERE rd.id = ?")
-      .bind(order.rider_id)
+      .bind(effectiveRiderId)
       .first<{ avatar_url: string | null; display_name: string | null }>();
     riderAvatarUrl = riderRow?.avatar_url ?? null;
     riderName = riderRow?.display_name ?? null;
@@ -225,14 +234,14 @@ export async function serializeOrder(db: D1Database, orderId: string) {
     latestOffer = null;
   }
   const dispatchableNow = order.delivery_type === "platform" && ["accepted", "preparing", "ready"].includes(order.status);
-  const assignmentStatus = order.rider_id
+  const assignmentStatus = effectiveRiderId
     ? "assigned"
     : latestOffer?.status === "offered"
       ? "offered"
       : dispatchableNow
         ? "waiting"
         : "none";
-  return composeOrder(order, itemsRes.results ?? [], eventsRes.results ?? [], claim ?? null, riderAvatarUrl, riderName, assignmentStatus);
+  return composeOrder({ ...order, rider_id: effectiveRiderId }, itemsRes.results ?? [], eventsRes.results ?? [], claim ?? null, riderAvatarUrl, riderName, assignmentStatus);
 }
 
 /**
@@ -291,7 +300,20 @@ export async function serializeOrders(db: D1Database, orderIds: string[]) {
   for (const cl of claimsRes.results ?? []) {
     if (!claimBy.has(cl.order_id)) claimBy.set(cl.order_id, cl);
   }
-  const riderIds = [...new Set(uniqueIds.map((id) => byId.get(id)?.rider_id).filter((v): v is string => !!v))];
+  const parentRiderBy = new Map<string, string>();
+  const parentIds = [...new Set(uniqueIds
+    .map((id) => byId.get(id))
+    .filter((o): o is OrderRow => !!o && !o.rider_id && !!(o as { parent_order_id?: string | null }).parent_order_id)
+    .map((o) => (o as { parent_order_id?: string | null }).parent_order_id as string))];
+  if (parentIds.length > 0) {
+    const phP = parentIds.map(() => "?").join(",");
+    const parents = await db.prepare(`SELECT id, rider_id FROM parent_orders WHERE id IN (${phP}) AND rider_id IS NOT NULL`)
+      .bind(...parentIds).all<{ id: string; rider_id: string }>().catch(() => ({ results: [] as { id: string; rider_id: string }[] }));
+    for (const pr of parents.results ?? []) parentRiderBy.set(pr.id, pr.rider_id);
+  }
+  const effectiveRiderOf = (o: OrderRow): string | null =>
+    o.rider_id ?? parentRiderBy.get((o as { parent_order_id?: string | null }).parent_order_id ?? "") ?? null;
+  const riderIds = [...new Set(uniqueIds.map((id) => { const o = byId.get(id); return o ? effectiveRiderOf(o) : null; }).filter((v): v is string => !!v))];
   const avatarBy = new Map<string, string | null>();
   const riderNameBy = new Map<string, string | null>();
   if (riderIds.length > 0) {
@@ -324,7 +346,8 @@ export async function serializeOrders(db: D1Database, orderIds: string[]) {
     const o = byId.get(id);
     if (!o) continue;
     const latest = latestOfferBy.get(id);
-    const assignmentStatus = o.rider_id
+    const effRider = effectiveRiderOf(o);
+    const assignmentStatus = effRider
       ? "assigned"
       : latest === "offered"
         ? "offered"
@@ -332,12 +355,12 @@ export async function serializeOrders(db: D1Database, orderIds: string[]) {
           ? "waiting"
           : "none";
     out.push(composeOrder(
-      o,
+      { ...o, rider_id: effRider },
       itemsBy.get(id) ?? [],
       eventsBy.get(id) ?? [],
       claimBy.get(id) ?? null,
-      o.rider_id ? (avatarBy.get(o.rider_id) ?? null) : null,
-      o.rider_id ? (riderNameBy.get(o.rider_id) ?? null) : null,
+      effRider ? (avatarBy.get(effRider) ?? null) : null,
+      effRider ? (riderNameBy.get(effRider) ?? null) : null,
       assignmentStatus,
     ));
   }
