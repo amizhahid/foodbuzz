@@ -205,7 +205,8 @@ export function parseSettings(raw: unknown): ProfileSettings {
   }
   return {
     notificationsEnabled: parsed.notificationsEnabled !== false,
-    offersEnabled: parsed.offersEnabled === true,
+    // Offers are on by default; only an explicit opt-out disables them.
+    offersEnabled: parsed.offersEnabled !== false,
   };
 }
 
