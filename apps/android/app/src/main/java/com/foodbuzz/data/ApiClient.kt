@@ -3328,7 +3328,7 @@ object ApiClient {
             emailVerified = user.optBoolean("emailVerified"),
             avatarUrl = user.optStr("avatarUrl"),
             notificationsEnabled = settings.optBoolean("notificationsEnabled", true),
-            offersEnabled = settings.optBoolean("offersEnabled", false),
+            offersEnabled = settings.optBoolean("offersEnabled", true),
             canEditPhoto = caps.optBoolean("canEditPhoto", true),
             canChangePassword = caps.optBoolean("canChangePassword", true),
             canEditNotifications = caps.optBoolean("canEditNotifications", true),

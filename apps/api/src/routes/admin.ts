@@ -2611,7 +2611,7 @@ app.post("/promos", async (c) => {
 const broadcastRecipients = (audience: string) => `
   SELECT id FROM users WHERE role='customer' AND is_active=1 AND deleted_at IS NULL
   AND coalesce(json_extract(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.notificationsEnabled'),1)!=0
-  AND (?='all' OR coalesce(json_extract(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.offersEnabled'),0)!=0)
+  AND (?='all' OR coalesce(json_extract(CASE WHEN json_valid(settings_json) THEN settings_json ELSE '{}' END,'$.offersEnabled'),1)!=0)
   ORDER BY id LIMIT 5000`;
 
 app.get("/broadcasts/preview", async (c) => {

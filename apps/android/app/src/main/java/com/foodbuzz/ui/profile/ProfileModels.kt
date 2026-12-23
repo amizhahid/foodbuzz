@@ -107,7 +107,7 @@ data class ProfileUi(
                 emailVerified = me.emailVerified,
                 avatarUrl = null,
                 notificationsEnabled = true,
-                offersEnabled = false,
+                offersEnabled = true,
                 canEditPhoto = true,
                 canChangePassword = true,
                 canEditNotifications = true,
