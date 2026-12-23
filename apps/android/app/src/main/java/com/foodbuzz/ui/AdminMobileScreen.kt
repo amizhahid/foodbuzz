@@ -95,7 +95,7 @@ import kotlinx.coroutines.launch
 internal enum class AdminTab(val label: String? = null) {
     Overview, Payments, Orders, Support(tr(R.string.msg_support_refunds, "Support & Refunds")), Routing(tr(R.string.msg_smart_order_routing_682, "Smart Order Routing")),
     Intervention(tr(R.string.msg_admin_intervention_settings, "Admin Intervention Settings")), Riders, Restaurants, Customers, Banners, Coupons,
-    Merchandising, Categories, Reviews, Announcement, Reports
+    Merchandising, Categories, Reviews, Announcement, Reports, BusinessFinance, RiderFinance
 }
 
 @Composable
@@ -110,6 +110,8 @@ internal fun AdminTab.displayName() = when (this) {
     AdminTab.Orders -> stringResource(R.string.orders)
     AdminTab.Payments -> stringResource(R.string.payments)
     AdminTab.Reports -> stringResource(R.string.reports)
+    AdminTab.BusinessFinance -> stringResource(R.string.finance_businesses)
+    AdminTab.RiderFinance -> stringResource(R.string.riders)
     else -> label ?: name
 }
 
@@ -250,6 +252,7 @@ fun AdminMobileScreen(
     var bottomTab by remember { mutableStateOf(0) }
     var peopleTab by remember { mutableStateOf(AdminTab.Riders) }
     var manageTab by remember { mutableStateOf<AdminTab?>(null) }
+    var financeRevision by remember { mutableStateOf(0) }
     var paymentsSegment by remember { mutableStateOf(0) }
     var paymentPage by remember { mutableStateOf<AdminPaymentPage?>(null) }
     var ordersSearch by remember { mutableStateOf("") }
@@ -396,6 +399,10 @@ fun AdminMobileScreen(
     }
 
     fun pullRefresh() {
+        if (manageTab == AdminTab.BusinessFinance || manageTab == AdminTab.RiderFinance) {
+            financeRevision++
+            return
+        }
         if (refreshing) return
         refreshing = true
         scope.launch { try { loadAll() } finally { refreshing = false } }
@@ -643,6 +650,13 @@ fun AdminMobileScreen(
             }
             Spacer(Modifier.height(8.dp))
         }
+        if (manageTab == AdminTab.BusinessFinance || manageTab == AdminTab.RiderFinance) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                if (manageTab == AdminTab.BusinessFinance) PartnerWalletPanel(admin = true, refresh = financeRevision)
+                else AdminLedger(financeRevision)
+            }
+            return@modules
+        }
         if (operations) {
             androidx.compose.runtime.key(tab) {
                 AdminOperations(tab, isActive, onOrders = { tab = AdminTab.Orders; bottomTab = 1 })
@@ -810,7 +824,6 @@ fun AdminMobileScreen(
                         }
                         AdminGrowthContent(
                             growth = growth,
-                            onRefresh = { growthRevision++ },
                             selectedDays = growthDays,
                             onRangeChange = { growthDays = it },
                             onOpenBusinesses = {
@@ -1136,6 +1149,7 @@ fun AdminMobileScreen(
                         }
                     }
                 }
+                AdminTab.BusinessFinance, AdminTab.RiderFinance,
                 AdminTab.Riders, AdminTab.Customers, AdminTab.Support, AdminTab.Routing, AdminTab.Intervention -> Unit
                 AdminTab.Banners -> {
                     item {

@@ -84,7 +84,7 @@ private fun renderGrowth(paparazzi: Paparazzi) {
                             .background(CreamBg).padding(16.dp),
                     ) {
                         AdminGrowthContent(
-                            growth = growth, onRefresh = {}, selectedDays = 1,
+                            growth = growth, selectedDays = 1,
                             onRangeChange = {}, onOpenBusinesses = {},
                             onOpenRiders = {}, onOpenCustomers = {}, onOpenCoupons = {},
                         )

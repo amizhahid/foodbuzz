@@ -14,10 +14,7 @@ import androidx.compose.foundation.verticalScroll
 
 import androidx.compose.foundation.rememberScrollState
 
-import android.Manifest
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -665,19 +662,7 @@ fun AddressesScreen(onBack: () -> Unit) {
     var lngText by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var menuForId by remember { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            deviceLastLocation(context)?.let { (lat, lng) ->
-                latText = "%.6f".format(java.util.Locale.ROOT, lat)
-                lngText = "%.6f".format(java.util.Locale.ROOT, lng)
-            }
-        } else {
-            error = tr(R.string.msg_location_permission_denied_enter_coordinates_manuall, "Location permission denied — enter coordinates manually.")
-        }
-    }
 
     fun reload() {
         scope.launch {
@@ -938,28 +923,10 @@ fun AddressesScreen(onBack: () -> Unit) {
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFFDEFD3))
-                            .clickable {
-                                if (hasLocationPermission(context)) {
-                                    deviceLastLocation(context)?.let { (lat, lng) ->
-                                        latText = "%.6f".format(java.util.Locale.ROOT, lat)
-                                        lngText = "%.6f".format(java.util.Locale.ROOT, lng)
-                                    } ?: run { error = tr(R.string.msg_couldn_t_get_your_location_turn_on_gps_or_enter_coor, "Couldn't get your location. Turn on GPS or enter coordinates.") }
-                                } else {
-                                    permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                                }
-                            }
-                            .padding(vertical = 13.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FoodBuzzIcon(FoodBuzzIcons.Target, tint = Color(0xFFD97706), size = 18.dp)
-                        Spacer(Modifier.width(7.dp))
-                        Text(stringResource(R.string.current_location), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                    CurrentLocationButton(latText to lngText) { lat, lng ->
+                        latText = "%.6f".format(java.util.Locale.ROOT, lat)
+                        lngText = "%.6f".format(java.util.Locale.ROOT, lng)
+                        error = null
                     }
                     Spacer(Modifier.height(12.dp))
                     Button(

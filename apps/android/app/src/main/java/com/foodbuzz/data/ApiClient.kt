@@ -1318,6 +1318,7 @@ object ApiClient {
 
     private fun cacheTtlMs(path: String): Long {
         val clean = path.substringBefore("?")
+        if (clean.startsWith(settlementAdmin) || clean.contains("/cod-deposits")) return 0
         if (clean.endsWith("/coupons") || clean == "/v1/partner/wallet" || clean.startsWith("/v1/admin/partner-wallet")) return 0
         if (clean == "/v1/admin/funding" || clean.startsWith("/v1/admin/operations/") || clean == "/v1/admin/order-routing") return 0
         // Always-live operational data: never cache.
@@ -3200,7 +3201,13 @@ object ApiClient {
     suspend fun settlement(riderId: String? = null): JSONObject =
         request(riderId?.let { statementPath(it) } ?: settlementRider, auth = true)
 
-    suspend fun transferQueue(): JSONObject = request(settlementAdmin, auth = true)
+    suspend fun transferQueue(): JSONObject = request("$settlementAdmin?accounts=1", auth = true)
+
+    internal fun codAccounts(accounts: JSONArray) = List(accounts.length()) { i ->
+        val row = accounts.getJSONObject(i)
+        CodAccount(row.getString("id"), row.optStr("name"), row.getInt("codDepositedPoisha"),
+            row.getInt("codOutstandingPoisha"), row.optInt("riderCreditPoisha"))
+    }
 
     suspend fun submitDeposit(method: String, sender: String, destination: String, amount: Int, reference: String): String =
         request("$settlementRider/transfers", "POST", JSONObject().put("method", method)
@@ -3530,10 +3537,7 @@ object ApiClient {
                 GuestFunnel(it.optInt("visits"),it.optInt("carts"),it.optInt("checkoutStarts"),
                     it.optInt("signedIn"),it.optInt("placed"),it.optInt("delivered"))
             },
-            codAccounts = List(accounts.length()) { i ->
-                val row = accounts.getJSONObject(i)
-                CodAccount(row.getString("id"), row.optStr("name"), row.getInt("codDepositedPoisha"), row.getInt("codOutstandingPoisha"), row.optInt("riderCreditPoisha"))
-            }.sortedByDescending { it.outstanding },
+            codAccounts = codAccounts(accounts).sortedByDescending { it.outstanding },
             days = json.optInt("days", 30),
             revenue = GrowthRevenue(
                 gmvPoisha = rev.optInt("gmvPoisha"),

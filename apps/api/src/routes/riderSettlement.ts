@@ -89,7 +89,12 @@ adminSettlement.get("/", async c => {
   const policy=await db.prepare("SELECT version,limit_poisha AS limitPoisha FROM rider_cash_policy ORDER BY version DESC LIMIT 1").first();
   const rows=await db.prepare(`SELECT ${transferFields},t.sender,t.destination,t.rider_id AS riderId,n.name
     FROM rider_transfers t JOIN rider_net n ON n.id=t.rider_id WHERE t.status='pending' ORDER BY t.created_at LIMIT 100`).all();
-  return c.json({ ...(policy ?? {version:0, limitPoisha:0}), pending:rows.results });
+  // Keep the all-time account picker independent of period-based Growth reports.
+  const accounts = c.req.query("accounts")==="1" ? (await db.prepare(`
+    SELECT id,name,deposited AS codDepositedPoisha,MAX(0,balance) AS codOutstandingPoisha,
+      MAX(0,-balance) AS riderCreditPoisha FROM rider_net ORDER BY ABS(balance) DESC,name,id
+  `).all()).results : undefined;
+  return c.json({ ...(policy ?? {version:0, limitPoisha:0}), pending:rows.results, accounts });
 });
 adminSettlement.post("/limit", async c => {
   const {version,limitPoisha} = await c.req.json().catch(()=>null) ?? {};
