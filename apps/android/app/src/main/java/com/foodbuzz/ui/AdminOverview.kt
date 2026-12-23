@@ -187,7 +187,7 @@ internal fun AdminOverviewContent(
             SectionHeading(FoodBuzzIcons.Clock, tr(R.string.msg_admin_live_now, "Live now"))
             Spacer(Modifier.height(8.dp))
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -219,7 +219,7 @@ internal fun AdminOverviewContent(
         if (orders.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -369,27 +369,77 @@ internal fun AdminGrowthContent(
         }
 
         @Composable
-        fun growthCard(title: String, rows: List<Pair<String, String>>, onOpen: (() -> Unit)? = null) {
+        fun growthCard(
+            title: String,
+            iconRes: Int = FoodBuzzIcons.Chart, accentBg: Color = Buzz.warm, accentTint: Color = Maroon,
+            rows: List<Pair<String, String>>, onOpen: (() -> Unit)? = null,
+        ) {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(accentBg),
+                            contentAlignment = Alignment.Center,
+                        ) { FoodBuzzIcon(iconRes, tint = accentTint, size = 19.dp) }
+                        Spacer(Modifier.width(10.dp))
                         Text(title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, modifier = Modifier.weight(1f))
                         if (onOpen != null) {
                             Text(
-                                "›", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary,
+                                "\u203a", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary,
                                 modifier = Modifier.clickable { onOpen() }.padding(horizontal = 6.dp),
                             )
                         }
                     }
-                    rows.forEach { (label, value) ->
+                    rows.forEachIndexed { idx, (label, value) ->
+                        if (idx > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFF6EDE3)))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(label, fontSize = 13.sp, color = BuzzInk, modifier = Modifier.weight(1f))
+                            Text(label, fontSize = 13.sp, color = BuzzSecondary, modifier = Modifier.weight(1f))
                             Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                        }
+                    }
+                }
+            }
+        }
+
+        @Composable
+        fun funnelCard(rows: List<Triple<String, String, Float?>>) {
+            Card(
+                modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Buzz.rose),
+                            contentAlignment = Alignment.Center,
+                        ) { FoodBuzzIcon(FoodBuzzIcons.Chart, tint = Maroon, size = 19.dp) }
+                        Spacer(Modifier.width(10.dp))
+                        Text(stringResource(R.string.msg_order_funnel), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                    }
+                    rows.forEach { (label, value, frac) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(label, fontSize = 13.sp, color = BuzzSecondary, modifier = Modifier.weight(1f))
+                                Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BuzzInk)
+                            }
+                            if (frac != null) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(Buzz.pill)
+                                        .background(Color(0xFFF3E8DD)),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).height(6.dp)
+                                            .clip(Buzz.pill).background(Maroon),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -398,6 +448,7 @@ internal fun AdminGrowthContent(
 
         growthCard(
             stringResource(R.string.msg_revenue_quality),
+            FoodBuzzIcons.Coins, Color(0xFFFFF1DE), Color(0xFFD97706),
             listOf(
                 tr(R.string.msg_subtotal, "Subtotal") to formatTaka(rev.subtotalPoisha),
                 stringResource(R.string.msg_discounts_given) to formatTaka(rev.discountsPoisha),
@@ -407,22 +458,27 @@ internal fun AdminGrowthContent(
             ),
         )
 
-        growthCard(
-            stringResource(R.string.msg_order_funnel),
-            listOfNotNull(
-                stringResource(R.string.browse_days) to "${g.funnel.browseDays}",
-                stringResource(R.string.cart_days) to "${g.funnel.cartsCreated}",
-                g.funnel.browseToCartPercent?.let { stringResource(R.string.browse_cart) to "${formatQty(it)}%" },
-                g.funnel.cartToOrderPercent?.let { stringResource(R.string.msg_cart_to_order) to "${formatQty(it)}%" },
-                tr(R.string.msg_total_orders_placed, "Total orders placed") to "${g.funnel.placed}",
-                stringResource(R.string.delivered_orders) to "${g.funnel.delivered}",
-                stringResource(R.string.msg_rejected) to "${g.funnel.rejected}",
-                stringResource(R.string.msg_cancelled) to "${g.funnel.cancelled}",
-            ),
+        funnelCard(
+            run {
+                val maxBase = maxOf(g.funnel.browseDays, g.funnel.cartsCreated, g.funnel.placed, 1)
+                fun frac(v: Int) = v.toFloat() / maxBase
+                listOf(
+                    Triple(stringResource(R.string.browse_days), "${g.funnel.browseDays}", frac(g.funnel.browseDays)),
+                    Triple(stringResource(R.string.cart_days), "${g.funnel.cartsCreated}", frac(g.funnel.cartsCreated)),
+                    Triple(tr(R.string.msg_total_orders_placed, "Total orders placed"), "${g.funnel.placed}", frac(g.funnel.placed)),
+                    Triple(stringResource(R.string.delivered_orders), "${g.funnel.delivered}", frac(g.funnel.delivered)),
+                    Triple(stringResource(R.string.msg_rejected), "${g.funnel.rejected}", frac(g.funnel.rejected)),
+                    Triple(stringResource(R.string.msg_cancelled), "${g.funnel.cancelled}", frac(g.funnel.cancelled)),
+                    Triple(stringResource(R.string.browse_cart), g.funnel.browseToCartPercent?.let { "${formatQty(it)}%" }
+                        ?: "\u2014", null),
+                    Triple(stringResource(R.string.msg_cart_to_order), g.funnel.cartToOrderPercent?.let { "${formatQty(it)}%" }
+                        ?: "\u2014", null),
+                )
+            },
         )
 
         if (g.funnel.reasons.isNotEmpty()) {
-            growthCard(stringResource(R.string.cod_reasons), g.funnel.reasons.map { (reason, count) ->
+            growthCard(stringResource(R.string.cod_reasons), FoodBuzzIcons.Blocked, Buzz.rose, Buzz.error, g.funnel.reasons.map { (reason, count) ->
                 reasonLabel(reason) to count.toString()
             })
         }
@@ -430,13 +486,17 @@ internal fun AdminGrowthContent(
         AdminLedger(g.codAccounts, onRefresh)
         if (g.businesses.isNotEmpty()) {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE3F7EC)), contentAlignment = Alignment.Center) {
+                            FoodBuzzIcon(FoodBuzzIcons.Store, tint = Color(0xFF15803D), size = 19.dp)
+                        }
+                        Spacer(Modifier.width(10.dp))
                         Text(stringResource(R.string.msg_top_businesses), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, modifier = Modifier.weight(1f))
                         Text("›", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary, modifier = Modifier.clickable { onOpenBusinesses() }.padding(horizontal = 6.dp))
                     }
@@ -466,13 +526,17 @@ internal fun AdminGrowthContent(
 
         if (g.riders.isNotEmpty()) {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8F4FF)), contentAlignment = Alignment.Center) {
+                            FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color(0xFF1D4ED8), size = 19.dp)
+                        }
+                        Spacer(Modifier.width(10.dp))
                         Text(stringResource(R.string.msg_top_riders), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, modifier = Modifier.weight(1f))
                         Text("›", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary, modifier = Modifier.clickable { onOpenRiders() }.padding(horizontal = 6.dp))
                     }
@@ -496,27 +560,30 @@ internal fun AdminGrowthContent(
 
         growthCard(
             stringResource(R.string.msg_top_customers),
+            FoodBuzzIcons.Person, Color(0xFFE3F7EC), Color(0xFF15803D),
             listOf(
                 stringResource(R.string.msg_new_customers) to "${g.newCustomers}",
                 stringResource(R.string.msg_repeat_customers) to "${g.repeatCustomers}",
             ) + g.topCustomers.take(5).map { c ->
                 (c.name ?: c.email ?: c.id) to "${c.orders} · ${formatTaka(c.salesPoisha)}"
             },
-            onOpenCustomers,
+            onOpen = onOpenCustomers,
         )
 
         if (g.promos.isNotEmpty()) {
             growthCard(
                 tr(R.string.msg_coupons, "Coupons"),
+                FoodBuzzIcons.Tag, Color(0xFFEFEBFF), Color(0xFF6D28D9),
                 g.promos.take(5).map { p ->
                     "${p.code} (${p.type})" to "${p.redemptions} · −${formatTaka(p.discountGivenPoisha)} → ${formatTaka(p.revenuePoisha)}"
                 },
-                onOpenCoupons,
+                onOpen = onOpenCoupons,
             )
         }
 
         growthCard(
             stringResource(R.string.msg_membership_overview),
+            FoodBuzzIcons.Crown, Color(0xFFFFF3D9), Color(0xFFB45309),
             listOf(
                 stringResource(R.string.msg_active_members) to "${g.membershipActiveNow}",
                 stringResource(R.string.msg_new_members) to "${g.membershipNewInPeriod}",
@@ -529,6 +596,7 @@ internal fun AdminGrowthContent(
 
         growthCard(
             stringResource(R.string.msg_liabilities),
+            FoodBuzzIcons.Shield, Color(0xFFFFE9E4), Buzz.error,
             listOf(
                 stringResource(R.string.msg_wallet_outstanding) to formatTaka(g.walletOutstandingPoisha),
                 stringResource(R.string.msg_points_outstanding) to "${g.pointsOutstanding} (${formatTaka(g.pointsValuePoisha)})",
@@ -544,7 +612,7 @@ internal fun AdminGrowthContent(
         g.businessSplit.forEach { s -> demandRows += (if (s.name == "grocery") "Grocery" else "Restaurant") to "${s.qtySold.toInt()} · ${formatTaka(s.revenuePoisha)}" }
         g.demandZones.take(3).forEach { z -> demandRows += z.name to "${z.qtySold.toInt()} · ${formatTaka(z.revenuePoisha)}" }
         if (demandRows.isNotEmpty()) {
-            growthCard(tr(R.string.msg_demand, "Demand"), demandRows)
+            growthCard(tr(R.string.msg_demand, "Demand"), FoodBuzzIcons.Clock, Color(0xFFE8F4FF), Color(0xFF1D4ED8), demandRows)
         }
     }
 }

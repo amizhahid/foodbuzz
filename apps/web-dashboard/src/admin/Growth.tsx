@@ -124,6 +124,7 @@ function CashLedger({ accounts, revision, refresh }: { accounts: Account[]; revi
 function delta(current: number, previous: number): string {
   if (!previous) return "—";
   const pct = Math.round(((current - previous) / previous) * 1000) / 10;
+  if (Math.abs(pct) > 999) return "—";
   return `${pct > 0 ? "+" : ""}${pct}%`;
 }
 

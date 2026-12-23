@@ -168,7 +168,7 @@ app.get("/growth", async (c) => {
     bizAgg, bizPrevAgg, checkoutAgg, funnelAgg, cartsRow, newCustRow, repeatRow,
     bizRows, bizPrevRows, riderLegacyRows, riderParentRows, offerRows,
     promoRows, promoRevenueRows, memberRow, memberOrderRow, grocerySplit,
-    hourRows, zoneRows, liabilityRow, refundDueRow, claimsAgingRows, topCustRows, prepByBiz,
+    hourRows, zoneRows, liabilityRow, refundDueRow, claimsAgingRows, topCustRows, prepByBiz, parentAgg, parentPrevAgg,
   ] = await Promise.all([
     db.prepare(bizAggSql).bind(start, now + 1).first<BizAgg>(),
     db.prepare(bizAggSql).bind(prevStart, start).first<BizAgg>(),
@@ -256,10 +256,16 @@ app.get("/growth", async (c) => {
         WHERE o.placed_at >= ? AND o.placed_at < ? AND e.status IN ('placed','ready')
         GROUP BY o.id
       ) WHERE placed_at IS NOT NULL AND ready_at IS NOT NULL AND ready_at >= placed_at GROUP BY restaurant_id`).bind(start, now + 1).all<{ id: string; minutes: number }>().catch(() => ({ results: [] as { id: string; minutes: number }[] })),
+    // Multi-store parents carry the single delivery fee; suborders carry 0,
+    // so add delivered parents' fees to both fees and GMV (customer totals).
+    db.prepare("SELECT IFNULL(SUM(delivery_fee_poisha),0) AS fees FROM parent_orders WHERE status='delivered' AND placed_at >= ? AND placed_at < ?").bind(start, now + 1).first<{ fees: number }>(),
+    db.prepare("SELECT IFNULL(SUM(delivery_fee_poisha),0) AS fees FROM parent_orders WHERE status='delivered' AND placed_at >= ? AND placed_at < ?").bind(prevStart, start).first<{ fees: number }>(),
   ]);
 
   const biz = (bizAgg ?? {}) as BizAgg;
   const bizPrev = (bizPrevAgg ?? {}) as BizAgg;
+  const bizAdj = { ...biz, sales: num(biz.sales) + num(parentAgg?.fees), fees: num(biz.fees) + num(parentAgg?.fees) };
+  const bizPrevAdj = { ...bizPrev, sales: num(bizPrev.sales) + num(parentPrevAgg?.fees), fees: num(bizPrev.fees) + num(parentPrevAgg?.fees) };
   const byStatus: Record<string, number> = {};
   for (const r of funnelAgg.results ?? []) byStatus[r.status] = r.n;
   const placed = num(checkoutAgg?.placed);
@@ -357,18 +363,18 @@ app.get("/growth", async (c) => {
   return c.json({
     days, start, now,
     revenue: {
-      gmvPoisha: num(biz.sales),
+      gmvPoisha: num(bizAdj.sales),
       subtotalPoisha: num(biz.subtotal),
       discountsPoisha: num(biz.discounts),
-      deliveryFeesPoisha: num(biz.fees),
+      deliveryFeesPoisha: num(bizAdj.fees),
       commissionPoisha: num(biz.commission),
       partnerEarningsPoisha: num(biz.earnings),
       paidRevenuePoisha: num(checkoutAgg?.paidRevenue),
       previous: {
-        gmvPoisha: num(bizPrev.sales), commissionPoisha: num(bizPrev.commission),
+        gmvPoisha: num(bizPrevAdj.sales), commissionPoisha: num(bizPrev.commission),
         partnerEarningsPoisha: num(bizPrev.earnings), orders: num(bizPrev.orders),
       },
-      deliveredOrders: num(biz.orders),
+      deliveredOrders: delivered,
       takeRatePercent: num(biz.subtotal) ? Math.round((num(biz.commission) / num(biz.subtotal)) * 1000) / 10 : 0,
     },
     funnel: {
