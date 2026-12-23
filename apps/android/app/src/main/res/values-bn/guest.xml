@@ -1,4 +1,6 @@
 <resources>
+    <string name="guest_login">লগইন</string>
+    <string name="guest_registration">নিবন্ধন</string>
     <string name="guest_checkout">আর এক ধাপ! অর্ডার শেষ করতে সাইন ইন করুন বা অ্যাকাউন্ট খুলুন। আপনার কার্ট সংরক্ষিত আছে।</string>
     <string name="guest_continue">ব্রাউজ চালিয়ে যান</string>
     <string name="guest_merging">দাম ও মজুত যাচাই করা হচ্ছে…</string>

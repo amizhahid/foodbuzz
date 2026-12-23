@@ -127,6 +127,8 @@ import com.foodbuzz.ui.CartScreen
 import com.foodbuzz.ui.CheckoutScreen
 import com.foodbuzz.ui.HomeScreen
 import com.foodbuzz.ui.LoginScreen
+import com.foodbuzz.ui.GuestAuth
+import com.foodbuzz.ui.LocalGuestAuth
 import com.foodbuzz.ui.LocationExplainer
 import com.foodbuzz.ui.LogoMark
 import com.foodbuzz.ui.BrandLoader
@@ -308,19 +310,21 @@ class MainActivity : ComponentActivity() {
 
                     val currentSession = session
                     if (currentSession == null) {
-                        var signIn by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) }
+                        var signIn by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<GuestAuth?>(null) }
                         LaunchedEffect(Unit) { ApiClient.trackGuest(1) }
                         Box(Modifier.fillMaxSize()) {
                             Box(Modifier.then(if (signIn == null) Modifier.fillMaxSize() else Modifier.hiddenPreserved)
                                 .background(Maroon).statusBarsPadding()) {
                                 CustomerShell(null, {}, "", "guest", {}, isActive = signIn == null,
-                                    requestLogin = { checkout ->
-                                        if (checkout) ApiClient.trackGuest(3)
-                                        signIn = checkout
+                                    requestLogin = { action ->
+                                        if (action == GuestAuth.Checkout) ApiClient.trackGuest(3)
+                                        signIn = action
                                     })
                             }
-                            signIn?.let { checkout ->
-                                LoginScreen("FoodBuzz", checkout = checkout, onContinueBrowsing = { signIn = null }) { loggedIn ->
+                            signIn?.let { action ->
+                                val checkout = action == GuestAuth.Checkout
+                                LoginScreen("FoodBuzz", checkout = checkout, startRegistration = action == GuestAuth.Register,
+                                    onContinueBrowsing = { signIn = null }) { loggedIn ->
                                     ApiClient.applySession(loggedIn)
                                     if (loggedIn.role == "customer") {
                                         GuestCart.claim(loggedIn.email, checkout)
@@ -841,7 +845,7 @@ private fun CustomerShell(
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
     isActive: Boolean = true,
-    requestLogin: ((Boolean) -> Unit)? = null,
+    requestLogin: ((GuestAuth) -> Unit)? = null,
 ) {
     val guest = requestLogin != null
     var screen by remember { mutableStateOf<CustomerScreen>(destination ?: CustomerScreen.Home) }
@@ -906,12 +910,15 @@ private fun CustomerShell(
         self
     }
     val cartToastContext = LocalContext.current
-    fun openAccountPage(page: CustomerScreen) {
-        if (requestLogin == null) screen = page
-        else cartScope.launch {
+    fun showGuestAuth(action: GuestAuth) {
+        cartScope.launch {
             cartSync.flush()
-            requestLogin(page == CustomerScreen.Checkout)
+            requestLogin?.invoke(action)
         }
+    }
+    fun openAccountPage(page: CustomerScreen) {
+        if (!guest) screen = page
+        else showGuestAuth(if (page == CustomerScreen.Checkout) GuestAuth.Checkout else GuestAuth.Login)
     }
     val favorites = remember(email, cartScope) {
         com.foodbuzz.ui.ProductFavorites(cartScope, onError = { message ->
@@ -1061,7 +1068,10 @@ private fun CustomerShell(
 
         @Composable
         fun ScreenContent(s: CustomerScreen, active: Boolean) {
-            androidx.compose.runtime.CompositionLocalProvider(com.foodbuzz.ui.LocalProductFavorites provides favorites) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.foodbuzz.ui.LocalProductFavorites provides favorites,
+                LocalGuestAuth provides (if (guest) ::showGuestAuth else null),
+            ) {
             when (s) {
         is CustomerScreen.Home -> HomeScreen(
             email = email,

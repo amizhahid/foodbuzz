@@ -115,8 +115,9 @@ private fun BusinessKindSegment(label: String, selected: Boolean, modifier: Modi
 
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-fun LoginScreen(appTitle: String, checkout: Boolean = false, onContinueBrowsing: (() -> Unit)? = null, onLoginSuccess: (Session) -> Unit) {
-    var mode by remember { mutableStateOf(AuthMode.Login) }
+fun LoginScreen(appTitle: String, checkout: Boolean = false, onContinueBrowsing: (() -> Unit)? = null,
+                startRegistration: Boolean = false, onLoginSuccess: (Session) -> Unit) {
+    var mode by remember { mutableStateOf(if (startRegistration) AuthMode.Register else AuthMode.Login) }
     var role by remember { mutableStateOf(RegisterRole.Customer) }
 
     var email by remember { mutableStateOf("") }
