@@ -93,7 +93,13 @@ internal fun OrderChatContent(
     // IME viewport. This dialog alone owns its safe areas.
     Scaffold(
         modifier = Modifier.fillMaxSize().background(MaroonDark).statusBarsPadding()
-            .background(cream).windowInsetsPadding(bottomInsets.union(WindowInsets.displayCutout)),
+            .background(cream).windowInsetsPadding(
+                bottomInsets.union(
+                    WindowInsets.displayCutout.only(
+                        WindowInsetsSides.Bottom + WindowInsetsSides.Start + WindowInsetsSides.End,
+                    ),
+                ),
+            ),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = cream,
         bottomBar = {
