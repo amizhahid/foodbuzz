@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -316,7 +317,20 @@ fun LoginScreen(appTitle: String, checkout: Boolean = false, onContinueBrowsing:
         CompositionLocalProvider(LocalContentColor provides BuzzInk) {
         if (onContinueBrowsing != null) {
             if (checkout) Text(stringResource(R.string.guest_checkout), color = Maroon, fontWeight = FontWeight.Bold)
-            TextButton(onClick = onContinueBrowsing, enabled = !busy) { Text(stringResource(R.string.guest_continue)) }
+            if (checkout) Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onContinueBrowsing,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = Buzz.pill,
+                border = BorderStroke(1.5.dp, if (busy) Buzz.outline else Maroon),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Buzz.rose, contentColor = Maroon),
+            ) {
+                FoodBuzzIcon(FoodBuzzIcons.Back, tint = LocalContentColor.current, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.guest_continue), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+            Spacer(Modifier.height(16.dp))
         }
         // Segmented Sign in / Create account pill tabs (white card)
         Row(
