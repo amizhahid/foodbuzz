@@ -200,15 +200,12 @@ fun RiderScreen(
                 earningsD.await().onSuccess { earnings = it }
                 reportsD.await().onSuccess { if (it.days == riderReportDays) riderReports = it }
                 historyD.await().onSuccess { history ->
-                    val nowCal = java.util.Calendar.getInstance()
-                    val todayItems = history.filter { order ->
-                        val c = java.util.Calendar.getInstance()
-                        c.timeInMillis = order.placedAt
-                        c.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) &&
-                            c.get(java.util.Calendar.DAY_OF_YEAR) == nowCal.get(java.util.Calendar.DAY_OF_YEAR)
-                    }
-                    todayDelivered = todayItems.size
-                    todayCodPoisha = todayItems.filter { it.paymentMethod == "cod" }.sumOf { it.totalPoisha }
+                    val zone = java.time.ZoneId.of("Asia/Dhaka")
+                    val midnight = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+                    val start = maxOf(midnight, earnings?.launchAt ?: 0L)
+                    val todayItems = history.filter { it.status == "delivered" && it.placedAt >= start }
+                    todayDelivered = earnings?.todayDelivered ?: todayItems.size
+                    todayCodPoisha = earnings?.todayCodPoisha ?: todayItems.filter { it.paymentMethod == "cod" }.sumOf { it.totalPoisha }
                     if (showHistory) orders = history
                 }
                 activeD.await().onSuccess { if (!showHistory) orders = it }
@@ -490,6 +487,8 @@ fun RiderScreen(
                             }
                             Spacer(Modifier.height(12.dp))
                             val earn = earnings
+                            val launched = (earn?.launchAt ?: 0) > 0
+                            ReportingStart(earn?.launchAt ?: 0L)
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     StatTile(
@@ -504,7 +503,7 @@ fun RiderScreen(
                                         modifier = Modifier.weight(1f),
                                         iconRes = FoodBuzzIcons.Coins, iconTint = Color(0xFFD97706),
                                         value = formatTaka(earn?.deliveryFeePoisha ?: 0),
-                                        label = tr(R.string.msg_delivery_fees_n_all_time, "Delivery fees\n(all time)"),
+                                        label = stringResource(if (launched) R.string.msg_delivery_fees_collected else R.string.msg_delivery_fees_n_all_time),
                                         background = Buzz.warm,
                                         iconBackground = Color(0xFFFCE3AC),
                                     )
@@ -514,7 +513,7 @@ fun RiderScreen(
                                         modifier = Modifier.weight(1f),
                                         iconRes = FoodBuzzIcons.Wallet,
                                         value = formatTaka(earn?.codCollectedPoisha ?: 0),
-                                        label = tr(R.string.msg_cod_collected_n_all_time, "COD collected\n(all time)"),
+                                        label = stringResource(if (launched) R.string.msg_cod_collected else R.string.msg_cod_collected_n_all_time),
                                         background = Color(0xFFE8F1FD),
                                         iconBackground = Color(0xFFC7DFFB),
                                     )
@@ -565,6 +564,7 @@ fun RiderScreen(
                             }
                         }
                         val r = riderReports?.takeIf { it.days == riderReportDays }
+                        ReportingStart(r?.launchAt ?: 0L)
                         if (r == null) {
                             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = Maroon)

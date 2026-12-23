@@ -1,4 +1,4 @@
-import { Metric, useResource } from "../shared";
+import { LaunchNotice, Metric, useResource } from "../shared";
 import PartnerWallet from "../PartnerWallet";
 import { Wallet, ShoppingBag, Store, Star } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -409,6 +409,7 @@ export default function PartnerDashboard({
         </select>
       )}
       {report.error && <p className="error">{report.error}</p>}
+      {(page === "overview" || page === "earnings") && <LaunchNotice launchAt={report.data?.launchAt} />}
       {page === "earnings" && <PartnerWallet />}
       {data && (
         <div className="metrics">

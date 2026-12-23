@@ -77,7 +77,6 @@ import com.foodbuzz.data.PartnerReports
 import com.foodbuzz.data.PartnerRestaurant
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.util.Calendar
 import kotlin.math.roundToInt
 
 /** Grocery product status pill label derived from stored status + quantity. */
@@ -203,6 +202,7 @@ fun GroceryDashboardScreen(
     ratingAvg: Double = 0.0,
     ratingCount: Int = 0,
     totalProducts: Int = 0,
+    deliveredToday: Int = 0,
     orders: List<Order> = emptyList(),
     busyId: String? = null,
     onOrderAction: (String, String) -> Unit = { _, _ -> },
@@ -217,15 +217,6 @@ fun GroceryDashboardScreen(
 
     val activeOrders = orders.filter { it.status !in setOf("delivered", "cancelled", "rejected") }
     val historyOrders = orders.filter { it.status in setOf("delivered", "cancelled", "rejected") }
-    val deliveredToday = remember(orders) {
-        val now = Calendar.getInstance()
-        orders.count { order ->
-            order.status == "delivered" && Calendar.getInstance().apply { timeInMillis = order.placedAt }.let { cal ->
-                cal.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
-                    cal.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
-            }
-        }
-    }
     val visibleOrders = if (showHistory) historyOrders else activeOrders
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1377,6 +1368,7 @@ fun GroceryReportsScreen(
             }
         } else {
             val r = reports
+            ReportingStart(r?.launchAt ?: 0L)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 StatTile(
                     modifier = Modifier.weight(1f),

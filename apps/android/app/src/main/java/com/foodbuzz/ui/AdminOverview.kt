@@ -62,6 +62,7 @@ internal fun AdminOverviewContent(
         Text(formatTime(System.currentTimeMillis()), fontSize = 12.5.sp, color = BuzzSecondary)
         Spacer(Modifier.height(12.dp))
         stats?.let { s ->
+            ReportingStart(s.launchAt)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Carts, value = "${s.ordersToday}", label = stringResource(R.string.orders_today), background = Buzz.rose, iconBackground = Color(0xFFF8CDD2))
                 StatTile(modifier = Modifier.weight(1f), iconRes = FoodBuzzIcons.Wallet, value = "${s.pendingClaims + (fundingPending ?: 0)}", label = tr(R.string.msg_admin_pending_payments, "Pending payments"), background = Color(0xFFE8F1FD), iconBackground = Color(0xFFC7DFFB))
@@ -378,6 +379,7 @@ internal fun AdminGrowthContent(
             Text(tr(R.string.msg_loading_growth_reports, "Loading growth reports…"), color = BuzzSecondary, fontSize = 13.sp)
             return@Column
         }
+        ReportingStart(g.launchAt)
         val rev = g.revenue
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             StatTile(

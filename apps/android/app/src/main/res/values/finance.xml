@@ -1,4 +1,5 @@
 <resources>
+    <string name="report_launch">Reporting starts %1$s (Bangladesh time). Balances include earlier activity.</string>
     <string name="finance_businesses">Businesses</string>
     <string name="finance_business_hint">Withdrawals, payments, commissions and statements</string>
     <string name="finance_rider_hint">COD deposits, rider payouts, limits and statements</string>
