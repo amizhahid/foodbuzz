@@ -74,17 +74,16 @@ internal val LocalGuestAuth = androidx.compose.runtime.compositionLocalOf<((Gues
 private fun GuestHeaderActions(open: (GuestAuth) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         for (action in listOf(GuestAuth.Login, GuestAuth.Register)) {
-            val login = action == GuestAuth.Login
             Box(
                 modifier = Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { open(action) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    stringResource(if (login) R.string.guest_login else R.string.guest_registration),
-                    color = if (login) Color.White else MaroonDark,
+                    stringResource(if (action == GuestAuth.Login) R.string.guest_login else R.string.guest_registration),
+                    color = MaroonDark,
                     fontWeight = FontWeight.Bold, fontSize = 13.sp,
                     modifier = Modifier.clip(Buzz.pill)
-                        .then(if (login) Modifier.border(1.dp, Color.White, Buzz.pill) else Modifier.background(BrandGold))
+                        .background(BrandGold)
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                 )
             }
