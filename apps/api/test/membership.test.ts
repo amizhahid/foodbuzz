@@ -380,6 +380,17 @@ function seedCart(raw: DatabaseSync, cartId = "cart-1"): void {
 }
 
 describe("membership quote + order integration (real SQLite)", () => {
+  it("guest delivery preview uses public pricing without saved addresses or membership", async () => {
+    const { raw, db } = openSqlite();
+    seedCheckoutScene(raw);
+    const preview = (body: object) => ordersApp.request("/guest-fee", {
+      method: "POST", body: JSON.stringify(body),
+    }, envFor(db));
+    expect((await preview({ ids:["r1"], addressId:"addr-1" })).status).toBe(400);
+    const result = await preview({ids:["r1"],lat:23.82,lng:90.42,deliveryFeePoisha:0});
+    expect(await result.json()).toEqual({deliveryFeePoisha:6000});
+    expect(count(raw, "carts", "1=1")).toBe(0);
+  });
   it("quote previews membership discounts; order consumes delivery allowance and voucher exactly once", async () => {
     const { raw, db } = openSqlite();
     seedCheckoutScene(raw);

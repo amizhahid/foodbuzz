@@ -584,6 +584,56 @@ export async function addLineToCart(
   return { ok: false, status: 409, error: "cart_update_conflict" };
 }
 
+// Read-only guest preview. The guest cart lives on the device; neither this
+// snapshot nor its price is accepted by the authenticated add/checkout routes.
+app.post("/guest-item", async (c) => {
+  const b = await c.req.json().catch(() => null);
+  if (typeof b?.menuItemId !== "string" || !b.menuItemId || b.menuItemId.length > 128 ||
+      !Number.isInteger(b.qty) || b.qty < 1 || b.qty > 20 || !Array.isArray(b.optionIds) ||
+      b.optionIds.length > 50 || b.optionIds.some((id: unknown) => typeof id !== "string" || id.length > 128)) {
+    return c.json({ error: "menu_item_and_valid_qty_required" }, 400);
+  }
+  const result = await resolveAddLine(c.env.DB, "", {
+    menuItemId: b.menuItemId, qty: b.qty, optionIds: b.optionIds, note: null,
+  }, { cartId: "preview", existingByMergeKey: new Map() });
+  if (!result.ok) return c.json({ error: result.error }, result.status as 404 | 409 | 422);
+  const row = await c.env.DB.prepare(`SELECT m.name,m.image_url AS imageUrl,r.id AS restaurantId,
+    r.name AS restaurantName,r.business_type AS businessType,r.delivery_mode AS deliveryMode
+    FROM menu_items m JOIN restaurants r ON r.id=m.restaurant_id
+    WHERE m.id=? AND m.is_hidden=0 AND r.is_active=1`).bind(b.menuItemId).first();
+  if (!row) return c.json({ error: "item_unavailable" }, 404);
+  return c.json({ ...row, menuItemId: b.menuItemId, unitPricePoisha: result.resolved.unitPrice,
+    modifiers: parseModifiers(result.resolved.modifiersJson) });
+});
+
+app.post("/guest-visit", async (c) => {
+  const b = await c.req.json().catch(() => null);
+  if (typeof b?.id !== "string" || !/^[a-f0-9-]{36}$/.test(b.id) || ![1,2,3,4].includes(b.stage))
+    return c.json({ error: "invalid_visit" }, 400);
+  const db = c.env.DB, now = Date.now();
+  if (b.stage === 4) {
+    const user = await requireUser(c);
+    if (!user || user.role !== "customer") return c.json({ error: "unauthorized" }, 401);
+    // Only one pending attribution per account, even across multiple devices.
+    await db.batch([
+      db.prepare(`UPDATE guest_visits SET customer=NULL WHERE customer=? AND checkout IS NULL
+        AND EXISTS (SELECT 1 FROM guest_visits WHERE id=? AND stage=3 AND started>=?)`)
+        .bind(user.id,b.id,now-86400000),
+      db.prepare(`UPDATE guest_visits SET stage=4,customer=?,signed_in=? WHERE id=? AND stage=3 AND started>=?`)
+        .bind(user.id,now,b.id,now-86400000),
+    ]);
+  } else {
+    await db.prepare(`INSERT INTO guest_visits(id,started,stage) VALUES(?,?,?)
+      ON CONFLICT(id) DO UPDATE SET stage=excluded.stage WHERE guest_visits.stage<excluded.stage`)
+      .bind(b.id,now,b.stage).run();
+    if (b.stage === 1 && Math.random() < 0.02) {
+      await db.prepare(`DELETE FROM guest_visits WHERE id IN
+        (SELECT id FROM guest_visits WHERE started<? ORDER BY started LIMIT 100)`).bind(now-92*86400000).run();
+    }
+  }
+  return c.json({ ok: true });
+});
+
 app.post("/items", async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);

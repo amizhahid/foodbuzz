@@ -139,8 +139,9 @@ fun CheckoutScreen(
     var useNewAddress by remember { mutableStateOf(true) }
     var newAddressText by remember { mutableStateOf("") }
     var area by remember { mutableStateOf("") }
-    var latText by remember { mutableStateOf("") }
-    var lngText by remember { mutableStateOf("") }
+    val guestPin = remember { com.foodbuzz.data.DeliveryLocationStore.state.value.guestPin }
+    var latText by remember { mutableStateOf(guestPin?.first?.toString().orEmpty()) }
+    var lngText by remember { mutableStateOf(guestPin?.second?.toString().orEmpty()) }
     var phone by remember { mutableStateOf("") }
     var instructions by remember { mutableStateOf("") }
     var paymentMethod by remember { mutableStateOf("cod") }
@@ -275,7 +276,7 @@ fun CheckoutScreen(
             addrR.await().onSuccess { list ->
                 addresses = list
                 val first = list.firstOrNull()
-                if (first != null) {
+                if (first != null && guestPin == null) {
                     selectedAddressId = first.id
                     useNewAddress = false
                     // The saved-address quote loads via the LaunchedEffect below.
@@ -284,6 +285,11 @@ fun CheckoutScreen(
             configR.await().onSuccess { config = it }
             phoneR.await().onSuccess { phone = it.orEmpty() }
             walletR.await().onSuccess { walletAvailable = it.availablePoisha }
+        }
+        if (guestPin != null) {
+            val location = com.foodbuzz.data.DeliveryLocationStore.state
+            location.value = location.value.copy(guestPin = null)
+            refreshQuote()
         }
     }
 

@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -586,8 +587,11 @@ data class GrowthPromo(
     val discountGivenPoisha: Int, val orders: Int, val revenuePoisha: Int,
 )
 
+data class GuestFunnel(val visits: Int, val carts: Int, val starts: Int, val signedIn: Int, val placed: Int, val delivered: Int)
+
 data class AdminGrowth(
     val days: Int,
+    val guestFunnel: GuestFunnel? = null,
     val codAccounts: List<CodAccount> = emptyList(),
     val revenue: GrowthRevenue = GrowthRevenue(),
     val funnel: GrowthFunnel = GrowthFunnel(),
@@ -1358,7 +1362,7 @@ object ApiClient {
         val owner = if (auth) sessions.current else null
         if (method != "GET") {
             val result = requestInternal(path, method, body, owner, extraHeaders)
-            if (path != "/v1/auth/refresh") responseCache.clear()
+            if (path != "/v1/auth/refresh" && !path.startsWith("/v1/cart/guest-") && path != "/v1/orders/guest-fee") responseCache.clear()
             return result
         }
         val key = cacheKey(path, owner)
@@ -2050,7 +2054,7 @@ object ApiClient {
         }
     }
 
-    private fun parseCart(json: JSONObject): CartState {
+    internal fun parseCart(json: JSONObject): CartState {
         val restaurant = json.optJSONObject("restaurant")
         val promo = json.optJSONObject("promo")
         val itemsJson = json.optJSONArray("items") ?: JSONArray()
@@ -2114,7 +2118,23 @@ object ApiClient {
         )
     }
 
+    fun trackGuest(stage: Int) {
+        val id = GuestCart.visit()
+        if (GuestCart.stage() >= stage) return
+        GuestCart.reached(id,stage)
+        dedupeScope.launch {
+            runCatching {
+                request("/v1/cart/guest-visit", "POST", JSONObject().put("id",id).put("stage",stage), auth = stage == 4)
+            }
+        }
+    }
+
+    suspend fun guestFee(ids: List<String>, lat: Double, lng: Double): Int =
+        request("/v1/orders/guest-fee", "POST", JSONObject().put("ids",JSONArray(ids))
+            .put("lat",lat).put("lng",lng)).getInt("deliveryFeePoisha")
+
     suspend fun fetchCart(): CartState = cartRequestMutex.withLock {
+        if (accessToken == null) return@withLock GuestCart.read()
         parseCart(request("/v1/cart", auth = true))
     }
 
@@ -2130,19 +2150,27 @@ object ApiClient {
             .put("qty", qty)
             .put("optionIds", JSONArray(optionIds))
         if (!note.isNullOrBlank()) body.put("note", note)
+        if (accessToken == null) {
+            val cart = GuestCart.add(body) { request("/v1/cart/guest-item", "POST", it) }
+            trackGuest(2)
+            return@withLock cart
+        }
         val headers = if (idempotencyKey.isNullOrBlank()) emptyMap() else mapOf("Idempotency-Key" to idempotencyKey)
         parseCart(request("/v1/cart/items", "POST", body, auth = true, extraHeaders = headers))
     }
 
     suspend fun patchCartItemNote(itemId: String, note: String?): CartState = cartRequestMutex.withLock {
+        if (accessToken == null) return@withLock GuestCart.edit(itemId, note = note)
         parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("note", note ?: JSONObject.NULL), auth = true))
     }
 
     suspend fun patchCartItem(itemId: String, qty: Int): CartState = cartRequestMutex.withLock {
+        if (accessToken == null) return@withLock GuestCart.edit(itemId, qty)
         parseCart(request("/v1/cart/items/$itemId", "PATCH", JSONObject().put("qty", qty), auth = true))
     }
 
     suspend fun clearCart(): CartState = cartRequestMutex.withLock {
+        if (accessToken == null) return@withLock GuestCart.clear()
         parseCart(request("/v1/cart/clear", "POST", JSONObject(), auth = true))
     }
 
@@ -2169,6 +2197,7 @@ object ApiClient {
     )
 
     suspend fun fetchAddresses(): List<Address> {
+        if (accessToken == null) return emptyList()
         val items = request("/v1/addresses", auth = true).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i -> parseAddress(items.optJSONObject(i) ?: JSONObject()) }
     }
@@ -3497,6 +3526,10 @@ object ApiClient {
             hourArr.optJSONObject(i)?.optInt("orders") ?: 0
         }?.let { hourArr.optJSONObject(it)?.optInt("hour") }
         return AdminGrowth(
+            guestFunnel = json.optJSONObject("guestFunnel")?.let {
+                GuestFunnel(it.optInt("visits"),it.optInt("carts"),it.optInt("checkoutStarts"),
+                    it.optInt("signedIn"),it.optInt("placed"),it.optInt("delivered"))
+            },
             codAccounts = List(accounts.length()) { i ->
                 val row = accounts.getJSONObject(i)
                 CodAccount(row.getString("id"), row.optStr("name"), row.getInt("codDepositedPoisha"), row.getInt("codOutstandingPoisha"), row.optInt("riderCreditPoisha"))
@@ -4144,6 +4177,7 @@ object ApiClient {
     // ── Favourites ──────────────────────────────────────────────────────────
 
     suspend fun fetchFavourites(): List<RestaurantSummary> {
+        if (accessToken == null) return emptyList()
         val items = request("/v1/favourites", auth = true).optJSONArray("items") ?: JSONArray()
         return List(items.length()) { i -> parseRestaurant(items.optJSONObject(i) ?: JSONObject()) }
             .filter { it.businessType != "grocery" }

@@ -418,6 +418,91 @@ async function findZoneAndFee(
 
 const app = new Hono<{ Bindings: Env }>();
 
+// Both preview paths use the same current store rows, route and pricing rules.
+async function previewDelivery(c: Context<{ Bindings: Env }>, ids: string[], lat: number, lng: number, requested: unknown) {
+  const pricing = await getDeliveryPricing(c.env.DB, c.env);
+  const bizRows = await c.env.DB.prepare(
+    `SELECT id, business_type, lat, lng, zone_id, delivery_mode, is_open, is_active FROM restaurants
+     WHERE id IN (${ids.map(() => "?").join(",")})`,
+  )
+    .bind(...ids)
+    .all<{ id: string; business_type: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string; is_open: number; is_active: number }>();
+  const bizById = new Map((bizRows.results ?? []).map((r) => [r.id, r]));
+  if (bizById.size !== ids.length || [...bizById.values()].some((r) => r.is_active !== 1)) {
+    return c.json({ error: "restaurant_unavailable" }, 404);
+  }
+  const businesses = ids.map(restaurantId => ({restaurantId, businessType: bizById.get(restaurantId)!.business_type}));
+  const gateError = multiVendorGateError(pricing, businesses.map((b) => b.businessType));
+  if (gateError) return c.json({ error: gateError }, 409);
+  const restaurant = businesses.length === 1 ? bizById.get(businesses[0].restaurantId)! : null;
+
+  const destLat = lat as number;
+  const destLng = lng as number;
+  let deliveryFeePoisha: number;
+  let distanceKm: number;
+  let deliveryType: string;
+  let routeKmValue: number | null = null;
+  if (businesses.length === 1 && !pricing.enabled) {
+    const zoneFee = await findZoneAndFee(c.env.DB, restaurant!, { lat: destLat, lng: destLng });
+    if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
+    if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
+    deliveryFeePoisha = zoneFee.feePoisha;
+    distanceKm = zoneFee.distanceKm;
+    deliveryType =
+      restaurant!.delivery_mode === "restaurant"
+        ? "restaurant"
+        : restaurant!.delivery_mode === "platform"
+          ? "platform"
+          : requested === "restaurant"
+            ? "restaurant"
+            : "platform";
+  } else {
+    if (!isInBangladesh({ lat: destLat, lng: destLng })) {
+      return c.json({ error: "outside_bangladesh" }, 422);
+    }
+    if (
+      businesses.length > 1 &&
+      businesses.some((biz) => bizById.get(biz.restaurantId)?.delivery_mode === "restaurant")
+    ) {
+      return c.json({ error: "multi_vendor_platform_only" }, 422);
+    }
+    const stops = orderPickupStops(
+      businesses.map((biz) => {
+        const row = bizById.get(biz.restaurantId);
+        return { businessId: biz.restaurantId, lat: row?.lat ?? null, lng: row?.lng ?? null };
+      }),
+      { lat: destLat, lng: destLng },
+    );
+    routeKmValue = routeDistanceKm(stops, { lat: destLat, lng: destLng });
+    const restCount = businesses.filter((biz) => biz.businessType !== "grocery").length;
+    const grocCount = businesses.length - restCount;
+    deliveryFeePoisha = computeDeliveryFee(pricing, routeKmValue, restCount, grocCount);
+    distanceKm = routeKmValue;
+    deliveryType =
+      businesses.length === 1
+        ? restaurant!.delivery_mode === "restaurant"
+          ? "restaurant"
+          : restaurant!.delivery_mode === "platform"
+            ? "platform"
+            : requested === "restaurant"
+              ? "restaurant"
+              : "platform"
+        : "platform";
+  }
+
+  return { deliveryFeePoisha, distanceKm, deliveryType, routeKmValue };
+}
+
+app.post("/guest-fee", async (c) => {
+  const b = await c.req.json().catch(() => null);
+  if (!Array.isArray(b?.ids) || !b.ids.length || b.ids.length > 20 ||
+      b.ids.some((id: unknown) => typeof id !== "string" || !id || id.length > 128) ||
+      new Set(b.ids).size !== b.ids.length || !isValidLatLng(b.lat,b.lng)) return c.json({ error: "invalid_request" },400);
+  const fee = await previewDelivery(c,b.ids,b.lat,b.lng,null);
+  if (fee instanceof Response) return fee;
+  return c.json({deliveryFeePoisha:fee.deliveryFeePoisha});
+});
+
 // POST /v1/orders/quote — fee/total preview for the checkout screen (same math as checkout)
 app.post("/quote", async (c) => {
   const user = await requireUser(c);
@@ -429,21 +514,6 @@ app.post("/quote", async (c) => {
   if (!state.cart || state.items.length === 0 || state.businesses.length === 0) {
     return c.json({ error: "cart_empty" }, 422);
   }
-  const pricing = await getDeliveryPricing(c.env.DB, c.env);
-  const gateError = multiVendorGateError(pricing, state.businesses.map((b) => b.businessType));
-  if (gateError) return c.json({ error: gateError }, 409);
-  const bizRows = await c.env.DB.prepare(
-    `SELECT id, lat, lng, zone_id, delivery_mode, is_open, is_active FROM restaurants
-     WHERE id IN (${state.businesses.map(() => "?").join(",")})`,
-  )
-    .bind(...state.businesses.map((b) => b.restaurantId))
-    .all<{ id: string; lat: number | null; lng: number | null; zone_id: string | null; delivery_mode: string; is_open: number; is_active: number }>();
-  const bizById = new Map((bizRows.results ?? []).map((r) => [r.id, r]));
-  if (bizById.size !== state.businesses.length || [...bizById.values()].some((r) => r.is_active !== 1)) {
-    return c.json({ error: "restaurant_unavailable" }, 404);
-  }
-  const restaurant = state.businesses.length === 1 ? bizById.get(state.businesses[0].restaurantId)! : null;
-
   let lat: number | null = null;
   let lng: number | null = null;
   if (typeof b.addressId === "string" && b.addressId) {
@@ -459,59 +529,9 @@ app.post("/quote", async (c) => {
   }
   if (lat == null || lng == null) return c.json({ error: "address_pin_required" }, 422);
 
-  const destLat = lat as number;
-  const destLng = lng as number;
-  let deliveryFeePoisha: number;
-  let distanceKm: number;
-  let deliveryType: string;
-  let routeKmValue: number | null = null;
-  if (state.businesses.length === 1 && !pricing.enabled) {
-    const zoneFee = await findZoneAndFee(c.env.DB, restaurant!, { lat: destLat, lng: destLng });
-    if (!zoneFee) return c.json({ error: "outside_delivery_zone" }, 422);
-    if ("outsideBangladesh" in zoneFee) return c.json({ error: "outside_bangladesh" }, 422);
-    deliveryFeePoisha = zoneFee.feePoisha;
-    distanceKm = zoneFee.distanceKm;
-    deliveryType =
-      restaurant!.delivery_mode === "restaurant"
-        ? "restaurant"
-        : restaurant!.delivery_mode === "platform"
-          ? "platform"
-          : b.deliveryType === "restaurant"
-            ? "restaurant"
-            : "platform";
-  } else {
-    if (!isInBangladesh({ lat: destLat, lng: destLng })) {
-      return c.json({ error: "outside_bangladesh" }, 422);
-    }
-    if (
-      state.businesses.length > 1 &&
-      state.businesses.some((biz) => bizById.get(biz.restaurantId)?.delivery_mode === "restaurant")
-    ) {
-      return c.json({ error: "multi_vendor_platform_only" }, 422);
-    }
-    const stops = orderPickupStops(
-      state.businesses.map((biz) => {
-        const row = bizById.get(biz.restaurantId);
-        return { businessId: biz.restaurantId, lat: row?.lat ?? null, lng: row?.lng ?? null };
-      }),
-      { lat: destLat, lng: destLng },
-    );
-    routeKmValue = routeDistanceKm(stops, { lat: destLat, lng: destLng });
-    const restCount = state.businesses.filter((biz) => biz.businessType !== "grocery").length;
-    const grocCount = state.businesses.length - restCount;
-    deliveryFeePoisha = computeDeliveryFee(pricing, routeKmValue, restCount, grocCount);
-    distanceKm = routeKmValue;
-    deliveryType =
-      state.businesses.length === 1
-        ? restaurant!.delivery_mode === "restaurant"
-          ? "restaurant"
-          : restaurant!.delivery_mode === "platform"
-            ? "platform"
-            : b.deliveryType === "restaurant"
-              ? "restaurant"
-              : "platform"
-        : "platform";
-  }
+  const fee = await previewDelivery(c,state.businesses.map(biz => biz.restaurantId),lat,lng,b.deliveryType);
+  if (fee instanceof Response) return fee;
+  const { deliveryFeePoisha, distanceKm, deliveryType, routeKmValue } = fee;
 
   let promo: PromoRow | null = null;
   if (state.promo) {

@@ -114,7 +114,7 @@ private fun BusinessKindSegment(label: String, selected: Boolean, modifier: Modi
 
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
+fun LoginScreen(appTitle: String, checkout: Boolean = false, onContinueBrowsing: (() -> Unit)? = null, onLoginSuccess: (Session) -> Unit) {
     var mode by remember { mutableStateOf(AuthMode.Login) }
     var role by remember { mutableStateOf(RegisterRole.Customer) }
 
@@ -147,6 +147,7 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
     var confirmNewPassword by remember { mutableStateOf("") }
 
     var busy by remember { mutableStateOf(false) }
+    if (onContinueBrowsing != null) androidx.activity.compose.BackHandler { if (!busy) onContinueBrowsing() }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -313,6 +314,10 @@ fun LoginScreen(appTitle: String, onLoginSuccess: (Session) -> Unit) {
                 .padding(horizontal = 24.dp, vertical = 20.dp),
         ) {
         CompositionLocalProvider(LocalContentColor provides BuzzInk) {
+        if (onContinueBrowsing != null) {
+            if (checkout) Text(stringResource(R.string.guest_checkout), color = Maroon, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onContinueBrowsing, enabled = !busy) { Text(stringResource(R.string.guest_continue)) }
+        }
         // Segmented Sign in / Create account pill tabs (white card)
         Row(
             modifier = Modifier

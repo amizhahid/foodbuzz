@@ -1,0 +1,13 @@
+<resources>
+    <string name="growth_revenue">বিক্রয় ও আয়</string>
+    <string name="growth_orders">অর্ডার ও রূপান্তর</string>
+    <string name="growth_businesses">ব্যবসা ও রাইডার</string>
+    <string name="growth_customers">গ্রাহক ও প্রচার</string>
+    <string name="growth_membership">সদস্যপদ ও দায়</string>
+    <string name="growth_expanded">খোলা আছে</string>
+    <string name="growth_collapsed">বন্ধ আছে</string>
+    <string name="growth_order_status">অর্ডারের ফলাফল</string>
+    <string name="growth_activity">নিষ্ক্রিয় ব্যবসা ও রাইডার</string>
+    <string name="growth_browsing">ব্রাউজিং ও কার্টের তথ্য</string>
+    <string name="growth_delivery_rate">মোট অর্ডারের মধ্যে ডেলিভারি সম্পন্ন</string>
+</resources>

@@ -259,6 +259,7 @@ fun RestaurantScreen(
     }
 
     fun toggleFavourite() {
+        if (ApiClient.accessToken == null) { onOpenAccount?.invoke(); return }
         scope.launch {
             try {
                 if (isFavourite) {

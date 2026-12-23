@@ -19,11 +19,19 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -298,6 +306,29 @@ internal fun AdminManageList(onOpen: (AdminTab) -> Unit) {
 /** Admin growth reports: revenue quality, funnel, business/rider/customer
  *  boards, promo ROI, membership, demand and liabilities for a period. */
 @Composable
+private fun GrowthSection(
+    title: String, icon: Int, tint: Color, initiallyOpen: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(initiallyOpen) }
+    val state = stringResource(if (open) R.string.growth_expanded else R.string.growth_collapsed)
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(tint.copy(alpha = 0.09f))
+            .semantics { heading(); stateDescription = state }
+            .clickable(role = Role.Button) { open = !open }
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        FoodBuzzIcon(icon, tint = tint, size = 22.dp)
+        Text(title, modifier = Modifier.weight(1f), color = tint, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(if (open) "−" else "+", color = tint, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+    }
+    if (open) content()
+}
+
+@Composable
 internal fun AdminGrowthContent(
     growth: com.foodbuzz.data.AdminGrowth?,
     onRefresh: () -> Unit,
@@ -407,7 +438,7 @@ internal fun AdminGrowthContent(
         }
 
         @Composable
-        fun funnelCard(rows: List<Triple<String, String, Float?>>) {
+        fun funnelCard(title: String, rows: List<Triple<String, String, Float?>>) {
             Card(
                 modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
                 shape = RoundedCornerShape(20.dp),
@@ -421,7 +452,7 @@ internal fun AdminGrowthContent(
                             contentAlignment = Alignment.Center,
                         ) { FoodBuzzIcon(FoodBuzzIcons.Chart, tint = Maroon, size = 19.dp) }
                         Spacer(Modifier.width(10.dp))
-                        Text(stringResource(R.string.msg_order_funnel), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
+                        Text(title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk)
                     }
                     rows.forEach { (label, value, frac) ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -446,173 +477,189 @@ internal fun AdminGrowthContent(
             }
         }
 
-        growthCard(
-            stringResource(R.string.msg_revenue_quality),
-            FoodBuzzIcons.Coins, Color(0xFFFFF1DE), Color(0xFFD97706),
-            listOf(
-                tr(R.string.msg_subtotal, "Subtotal") to formatTaka(rev.subtotalPoisha),
-                stringResource(R.string.msg_discounts_given) to formatTaka(rev.discountsPoisha),
-                tr(R.string.msg_delivery_fees_collected, "Delivery fees") to formatTaka(rev.deliveryFeesPoisha),
-                tr(R.string.msg_paid_revenue_collected, "Paid revenue collected") to formatTaka(rev.paidRevenuePoisha),
-                stringResource(R.string.delivered_orders) to "${rev.deliveredOrders}",
-            ),
-        )
-
-        funnelCard(
-            run {
-                val maxBase = maxOf(g.funnel.browseDays, g.funnel.cartsCreated, g.funnel.placed, 1)
-                fun frac(v: Int) = v.toFloat() / maxBase
-                listOf(
-                    Triple(stringResource(R.string.browse_days), "${g.funnel.browseDays}", frac(g.funnel.browseDays)),
-                    Triple(stringResource(R.string.cart_days), "${g.funnel.cartsCreated}", frac(g.funnel.cartsCreated)),
-                    Triple(tr(R.string.msg_total_orders_placed, "Total orders placed"), "${g.funnel.placed}", frac(g.funnel.placed)),
-                    Triple(stringResource(R.string.delivered_orders), "${g.funnel.delivered}", frac(g.funnel.delivered)),
-                    Triple(stringResource(R.string.msg_rejected), "${g.funnel.rejected}", frac(g.funnel.rejected)),
-                    Triple(stringResource(R.string.msg_cancelled), "${g.funnel.cancelled}", frac(g.funnel.cancelled)),
-                    Triple(stringResource(R.string.browse_cart), g.funnel.browseToCartPercent?.let { "${formatQty(it)}%" }
-                        ?: "\u2014", null),
-                    Triple(stringResource(R.string.msg_cart_to_order), g.funnel.cartToOrderPercent?.let { "${formatQty(it)}%" }
-                        ?: "\u2014", null),
-                )
-            },
-        )
-
-        if (g.funnel.reasons.isNotEmpty()) {
-            growthCard(stringResource(R.string.cod_reasons), FoodBuzzIcons.Blocked, Buzz.rose, Buzz.error, g.funnel.reasons.map { (reason, count) ->
-                reasonLabel(reason) to count.toString()
-            })
-        }
-        PartnerWalletPanel(admin = true)
-        AdminLedger(g.codAccounts, onRefresh)
-        if (g.businesses.isNotEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE3F7EC)), contentAlignment = Alignment.Center) {
-                            FoodBuzzIcon(FoodBuzzIcons.Store, tint = Color(0xFF15803D), size = 19.dp)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Text(stringResource(R.string.msg_top_businesses), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, modifier = Modifier.weight(1f))
-                        Text("›", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary, modifier = Modifier.clickable { onOpenBusinesses() }.padding(horizontal = 6.dp))
-                    }
-                    g.businesses.forEach { b ->
-                        Column {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(b.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BuzzInk, modifier = Modifier.weight(1f))
-                                Text(formatTaka(b.salesPoisha), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
-                            }
-                            Text(
-                                "${b.orders} ${tr(R.string.msg_orders, "orders")} · ${tr(R.string.msg_commission, "Commission")} ${formatTaka(b.commissionPoisha)} · ${tr(R.string.msg_earnings, "Earnings")} ${formatTaka(b.earningsPoisha)}",
-                                fontSize = 12.sp, color = BuzzSecondary,
-                            )
-                            Text(
-                                listOfNotNull(
-                                    "★ ${formatQty(b.ratingAvg)} (${b.ratingCount})",
-                                    deltaLabel(b.salesPoisha, b.previousSalesPoisha)?.let { "GMV $it" },
-                                    b.avgPrepMinutes?.let { "${tr(R.string.msg_prep_avg, "Prep avg")} ${formatQty(it)} min" },
-                                ).joinToString(" · "),
-                                fontSize = 12.sp, color = BuzzSecondary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (g.riders.isNotEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8F4FF)), contentAlignment = Alignment.Center) {
-                            FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color(0xFF1D4ED8), size = 19.dp)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Text(stringResource(R.string.msg_top_riders), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, modifier = Modifier.weight(1f))
-                        Text("›", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary, modifier = Modifier.clickable { onOpenRiders() }.padding(horizontal = 6.dp))
-                    }
-                    g.riders.forEach { r ->
-                        Column {
-                            r.onlineMinutes?.let { OnlineDuration(it) }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(r.name ?: r.id, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BuzzInk, modifier = Modifier.weight(1f))
-                                Text(formatTaka(r.feesPoisha), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
-                            }
-                            Text(
-                                "${r.deliveries} ${stringResource(R.string.delivered_orders)} · COD ${formatTaka(r.codPoisha)} (${r.codOrders})" +
-                                    (r.acceptanceRate?.let { " · ${tr(R.string.msg_acceptance_rate, "Acceptance")} ${formatQty(it)}%" } ?: ""),
-                                fontSize = 12.sp, color = BuzzSecondary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        growthCard(
-            stringResource(R.string.msg_top_customers),
-            FoodBuzzIcons.Person, Color(0xFFE3F7EC), Color(0xFF15803D),
-            listOf(
-                stringResource(R.string.msg_new_customers) to "${g.newCustomers}",
-                stringResource(R.string.msg_repeat_customers) to "${g.repeatCustomers}",
-            ) + g.topCustomers.take(5).map { c ->
-                (c.name ?: c.email ?: c.id) to "${c.orders} · ${formatTaka(c.salesPoisha)}"
-            },
-            onOpen = onOpenCustomers,
-        )
-
-        if (g.promos.isNotEmpty()) {
+        GrowthSection(stringResource(R.string.growth_revenue), FoodBuzzIcons.Coins, Color(0xFF854B08), initiallyOpen = true) {
             growthCard(
-                tr(R.string.msg_coupons, "Coupons"),
-                FoodBuzzIcons.Tag, Color(0xFFEFEBFF), Color(0xFF6D28D9),
-                g.promos.take(5).map { p ->
-                    "${p.code} (${p.type})" to "${p.redemptions} · −${formatTaka(p.discountGivenPoisha)} → ${formatTaka(p.revenuePoisha)}"
-                },
-                onOpen = onOpenCoupons,
+                stringResource(R.string.msg_revenue_quality),
+                FoodBuzzIcons.Coins, Color(0xFFFFF1DE), Color(0xFFD97706),
+                listOf(
+                    tr(R.string.msg_subtotal, "Subtotal") to formatTaka(rev.subtotalPoisha),
+                    stringResource(R.string.msg_discounts_given) to formatTaka(rev.discountsPoisha),
+                    tr(R.string.msg_delivery_fees_collected, "Delivery fees") to formatTaka(rev.deliveryFeesPoisha),
+                    tr(R.string.msg_paid_revenue_collected, "Paid revenue collected") to formatTaka(rev.paidRevenuePoisha),
+                    stringResource(R.string.delivered_orders) to "${rev.deliveredOrders}",
+                ),
             )
         }
+        GrowthSection(stringResource(R.string.growth_orders), FoodBuzzIcons.Chart, Maroon) {
+            val f = g.funnel
+            fun share(count: Int, base: Int) = if (base > 0) count.toFloat() / base else null
+            g.guestFunnel?.let { guest ->
+                funnelCard(stringResource(R.string.guest_journey), listOf(
+                    R.string.guest_visits to guest.visits,
+                    R.string.guest_cart to guest.carts,
+                    R.string.guest_started to guest.starts,
+                    R.string.guest_signed_in to guest.signedIn,
+                    R.string.msg_total_orders_placed to guest.placed,
+                    R.string.delivered_orders to guest.delivered,
+                ).map { (label, count) -> Triple(stringResource(label), "$count", share(count, guest.visits)) })
+            }
+            funnelCard(stringResource(R.string.growth_browsing), listOf(
+                Triple(stringResource(R.string.browse_days), "${f.browseDays}", share(f.browseDays, f.browseDays)),
+                Triple(stringResource(R.string.cart_days), "${f.cartsCreated}", share(f.cartsCreated, f.browseDays)),
+                Triple(stringResource(R.string.browse_cart), f.browseToCartPercent?.let { "${formatQty(it)}%" } ?: "—", null),
+                Triple(stringResource(R.string.msg_cart_to_order), f.cartToOrderPercent?.let { "${formatQty(it)}%" } ?: "—", null),
+            ))
+            funnelCard(stringResource(R.string.growth_order_status), listOf(
+                Triple(stringResource(R.string.msg_total_orders_placed), "${f.placed}", share(f.placed, f.placed)),
+                Triple(stringResource(R.string.delivered_orders), "${f.delivered}", share(f.delivered, f.placed)),
+                Triple(stringResource(R.string.msg_rejected), "${f.rejected}", share(f.rejected, f.placed)),
+                Triple(stringResource(R.string.msg_cancelled), "${f.cancelled}", share(f.cancelled, f.placed)),
+                Triple(stringResource(R.string.growth_delivery_rate), f.deliveredPercent?.let { "${formatQty(it)}%" } ?: "—", null),
+            ))
+            if (g.funnel.reasons.isNotEmpty()) {
+                growthCard(stringResource(R.string.cod_reasons), FoodBuzzIcons.Blocked, Buzz.rose, Buzz.error, g.funnel.reasons.map { (reason, count) ->
+                    reasonLabel(reason) to count.toString()
+                })
+            }
+            val demandRows = mutableListOf<Pair<String, String>>()
+            g.demandPeakHour?.let { demandRows += stringResource(R.string.msg_peak_hour) to "$it:00" }
+            g.businessSplit.forEach { s -> demandRows += stringResource(if (s.name == "grocery") R.string.grocery else R.string.restaurant) to "${s.qtySold.toInt()} · ${formatTaka(s.revenuePoisha)}" }
+            g.demandZones.take(3).forEach { z -> demandRows += z.name to "${z.qtySold.toInt()} · ${formatTaka(z.revenuePoisha)}" }
+            if (demandRows.isNotEmpty()) {
+                growthCard(tr(R.string.msg_demand, "Demand"), FoodBuzzIcons.Clock, Color(0xFFE8F4FF), Color(0xFF1D4ED8), demandRows)
+            }
+        }
+        GrowthSection(stringResource(R.string.growth_businesses), FoodBuzzIcons.Store, Color(0xFF116044)) {
+            growthCard(stringResource(R.string.growth_activity), FoodBuzzIcons.Store, Color(0xFFE3F7EC), Color(0xFF15803D),
+                listOf(
+                    stringResource(R.string.msg_businesses_no_orders) to "${g.zeroOrderBusinesses}",
+                    stringResource(R.string.msg_inactive_verified_riders) to "${g.inactiveVerifiedRiders}",
+                ),
+            )
+            if (g.businesses.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE3F7EC)), contentAlignment = Alignment.Center) {
+                                FoodBuzzIcon(FoodBuzzIcons.Store, tint = Color(0xFF15803D), size = 19.dp)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(stringResource(R.string.msg_top_businesses), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, modifier = Modifier.weight(1f))
+                            Text("›", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary, modifier = Modifier.clickable { onOpenBusinesses() }.padding(horizontal = 6.dp))
+                        }
+                        g.businesses.forEach { b ->
+                            Column {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(b.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BuzzInk, modifier = Modifier.weight(1f))
+                                    Text(formatTaka(b.salesPoisha), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                }
+                                Text(
+                                    "${b.orders} ${tr(R.string.msg_orders, "orders")} · ${tr(R.string.msg_commission, "Commission")} ${formatTaka(b.commissionPoisha)} · ${tr(R.string.msg_earnings, "Earnings")} ${formatTaka(b.earningsPoisha)}",
+                                    fontSize = 12.sp, color = BuzzSecondary,
+                                )
+                                Text(
+                                    listOfNotNull(
+                                        "★ ${formatQty(b.ratingAvg)} (${b.ratingCount})",
+                                        deltaLabel(b.salesPoisha, b.previousSalesPoisha)?.let { "GMV $it" },
+                                        b.avgPrepMinutes?.let { "${tr(R.string.msg_prep_avg, "Prep avg")} ${formatQty(it)} min" },
+                                    ).joinToString(" · "),
+                                    fontSize = 12.sp, color = BuzzSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
-        growthCard(
-            stringResource(R.string.msg_membership_overview),
-            FoodBuzzIcons.Crown, Color(0xFFFFF3D9), Color(0xFFB45309),
-            listOf(
-                stringResource(R.string.msg_active_members) to "${g.membershipActiveNow}",
-                stringResource(R.string.msg_new_members) to "${g.membershipNewInPeriod}",
-                stringResource(R.string.msg_benefit_cost) to formatTaka(g.membershipBenefitCostPoisha),
-                stringResource(R.string.msg_member_orders) to "${g.memberOrdersInPeriod}",
-                g.memberAvgOrderPoisha?.let { stringResource(R.string.msg_avg_order_value) to formatTaka(it) }
-                    ?: (stringResource(R.string.msg_avg_order_value) to "—"),
-            ),
-        )
+            if (g.riders.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().border(1.dp, Buzz.outline, RoundedCornerShape(20.dp)),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8F4FF)), contentAlignment = Alignment.Center) {
+                                FoodBuzzIcon(FoodBuzzIcons.Scooter, tint = Color(0xFF1D4ED8), size = 19.dp)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(stringResource(R.string.msg_top_riders), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = BuzzInk, modifier = Modifier.weight(1f))
+                            Text("›", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BuzzSecondary, modifier = Modifier.clickable { onOpenRiders() }.padding(horizontal = 6.dp))
+                        }
+                        g.riders.forEach { r ->
+                            Column {
+                                r.onlineMinutes?.let { OnlineDuration(it) }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(r.name ?: r.id, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BuzzInk, modifier = Modifier.weight(1f))
+                                    Text(formatTaka(r.feesPoisha), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Maroon)
+                                }
+                                Text(
+                                    "${r.deliveries} ${stringResource(R.string.delivered_orders)} · COD ${formatTaka(r.codPoisha)} (${r.codOrders})" +
+                                        (r.acceptanceRate?.let { " · ${tr(R.string.msg_acceptance_rate, "Acceptance")} ${formatQty(it)}%" } ?: ""),
+                                    fontSize = 12.sp, color = BuzzSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            PartnerWalletPanel(admin = true)
+            AdminLedger(g.codAccounts, onRefresh)
+        }
+        GrowthSection(stringResource(R.string.growth_customers), FoodBuzzIcons.Tag, Color(0xFF603AA0)) {
+            growthCard(
+                stringResource(R.string.msg_top_customers),
+                FoodBuzzIcons.Person, Color(0xFFE3F7EC), Color(0xFF15803D),
+                listOf(
+                    stringResource(R.string.msg_new_customers) to "${g.newCustomers}",
+                    stringResource(R.string.msg_repeat_customers) to "${g.repeatCustomers}",
+                ) + g.topCustomers.take(5).map { c ->
+                    (c.name ?: c.email ?: c.id) to "${c.orders} · ${formatTaka(c.salesPoisha)}"
+                },
+                onOpen = onOpenCustomers,
+            )
 
-        growthCard(
-            stringResource(R.string.msg_liabilities),
-            FoodBuzzIcons.Shield, Color(0xFFFFE9E4), Buzz.error,
-            listOf(
-                stringResource(R.string.msg_wallet_outstanding) to formatTaka(g.walletOutstandingPoisha),
-                stringResource(R.string.msg_points_outstanding) to "${g.pointsOutstanding} (${formatTaka(g.pointsValuePoisha)})",
-                stringResource(R.string.msg_refund_due) to "${g.refundDueCount} · ${formatTaka(g.refundDuePoisha)}",
-                stringResource(R.string.msg_claims_over_24h) to "${g.pendingClaimsOver24h}",
-                stringResource(R.string.msg_businesses_no_orders) to "${g.zeroOrderBusinesses}",
-                stringResource(R.string.msg_inactive_verified_riders) to "${g.inactiveVerifiedRiders}",
-            ),
-        )
+            if (g.promos.isNotEmpty()) {
+                growthCard(
+                    tr(R.string.msg_coupons, "Coupons"),
+                    FoodBuzzIcons.Tag, Color(0xFFEFEBFF), Color(0xFF6D28D9),
+                    g.promos.take(5).map { p ->
+                        "${p.code} (${p.type})" to "${p.redemptions} · −${formatTaka(p.discountGivenPoisha)} → ${formatTaka(p.revenuePoisha)}"
+                    },
+                    onOpen = onOpenCoupons,
+                )
+            }
+        }
+        GrowthSection(stringResource(R.string.growth_membership), FoodBuzzIcons.Crown, Color(0xFF214D8C)) {
+            growthCard(
+                stringResource(R.string.msg_membership_overview),
+                FoodBuzzIcons.Crown, Color(0xFFFFF3D9), Color(0xFFB45309),
+                listOf(
+                    stringResource(R.string.msg_active_members) to "${g.membershipActiveNow}",
+                    stringResource(R.string.msg_new_members) to "${g.membershipNewInPeriod}",
+                    stringResource(R.string.msg_benefit_cost) to formatTaka(g.membershipBenefitCostPoisha),
+                    stringResource(R.string.msg_member_orders) to "${g.memberOrdersInPeriod}",
+                    g.memberAvgOrderPoisha?.let { stringResource(R.string.msg_avg_order_value) to formatTaka(it) }
+                        ?: (stringResource(R.string.msg_avg_order_value) to "—"),
+                ),
+            )
 
-        val demandRows = mutableListOf<Pair<String, String>>()
-        g.demandPeakHour?.let { demandRows += stringResource(R.string.msg_peak_hour) to "$it:00" }
-        g.businessSplit.forEach { s -> demandRows += (if (s.name == "grocery") "Grocery" else "Restaurant") to "${s.qtySold.toInt()} · ${formatTaka(s.revenuePoisha)}" }
-        g.demandZones.take(3).forEach { z -> demandRows += z.name to "${z.qtySold.toInt()} · ${formatTaka(z.revenuePoisha)}" }
-        if (demandRows.isNotEmpty()) {
-            growthCard(tr(R.string.msg_demand, "Demand"), FoodBuzzIcons.Clock, Color(0xFFE8F4FF), Color(0xFF1D4ED8), demandRows)
+            growthCard(
+                stringResource(R.string.msg_liabilities),
+                FoodBuzzIcons.Shield, Color(0xFFFFE9E4), Buzz.error,
+                listOf(
+                    stringResource(R.string.msg_wallet_outstanding) to formatTaka(g.walletOutstandingPoisha),
+                    stringResource(R.string.msg_points_outstanding) to "${g.pointsOutstanding} (${formatTaka(g.pointsValuePoisha)})",
+                    stringResource(R.string.msg_refund_due) to "${g.refundDueCount} · ${formatTaka(g.refundDuePoisha)}",
+                    stringResource(R.string.msg_claims_over_24h) to "${g.pendingClaimsOver24h}",
+                ),
+            )
         }
     }
 }

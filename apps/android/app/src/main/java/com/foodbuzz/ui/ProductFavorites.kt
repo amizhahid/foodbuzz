@@ -22,6 +22,7 @@ internal class ProductFavorites(
         if (saved) ApiClient.addProductFavorite(type, id) else ApiClient.removeProductFavorite(type, id)
     },
 ) {
+    var onGuestLogin: (() -> Unit)? = null
     var data by mutableStateOf<FavoritesData?>(null)
         private set
     var ids by mutableStateOf(emptySet<String>())
@@ -73,6 +74,7 @@ internal class ProductFavorites(
     }
 
     fun toggle(type: String, id: String) {
+        onGuestLogin?.let { it(); return }
         if (data == null) {
             // The first catalogue render can beat the initial favourites GET.
             if (beforeLoad.remove(id) == null) beforeLoad[id] = type

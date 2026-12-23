@@ -209,6 +209,8 @@ fun HomeScreen(
     // GPS; both re-resolve on resume and after address mutations, so Home
     // updates immediately without restarting the app.
     val deliveryState by DeliveryLocationStore.state.collectAsState()
+    var guestPicker by remember { mutableStateOf(false) }
+    if (guestPicker) GuestPin { guestPicker = false }
     val hasDeliveryAddress = deliveryState.selectedAddress != null
     val locationLabel = if (deliveryState.detecting && deliveryState.selectedAddress == null) {
         tr(R.string.msg_detecting_location, "Detecting location…")
@@ -412,6 +414,7 @@ fun HomeScreen(
     }
 
     fun toggleFavourite(restaurant: RestaurantSummary) {
+        if (ApiClient.accessToken == null) { onOpenAccount?.invoke(); return }
         val isFav = restaurant.id in favIds
         scope.launch {
             try {
@@ -510,7 +513,7 @@ fun HomeScreen(
     Column(modifier = Modifier.fillMaxSize().background(themeColor(remoteConfig.theme.creamColor, CreamBg))) {
         // ── Unified global header (location variant + search slot) ───────
         FoodBuzzAppHeader(
-            locationText = locationLabel,
+            locationText = if (deliveryState.guestPin != null && !hasDeliveryAddress) stringResource(R.string.guest_pin_set) else locationLabel,
             onBellClick = { onOpenOrders() },
             onAvatarClick = { onOpenAccount?.invoke() ?: onLogout() },
             onWorkspacesClick = onSwitchWorkspace,
@@ -820,7 +823,9 @@ fun HomeScreen(
             if (!loading && !hasDeliveryAddress) {
                 item(key = "location-prompt") {
                     BuzzCard(
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenAccount?.invoke() },
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            if (ApiClient.accessToken == null) guestPicker = true else onOpenAccount?.invoke()
+                        },
                         shape = Buzz.card,
                     ) {
                         Row(

@@ -120,6 +120,7 @@ import androidx.compose.ui.unit.sp
 import com.foodbuzz.data.ApiClient
 import com.foodbuzz.data.PushRegistrar
 import com.foodbuzz.data.Session
+import com.foodbuzz.data.GuestCart
 import com.foodbuzz.data.SessionStore
 import com.foodbuzz.ui.AdminMobileScreen
 import com.foodbuzz.ui.CartScreen
@@ -233,6 +234,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#4A0015")),
         )
         val sessionStore = SessionStore(this)
+        GuestCart.init(applicationContext)
 
         setContent {
             FoodBuzzTheme() {
@@ -306,18 +308,46 @@ class MainActivity : ComponentActivity() {
 
                     val currentSession = session
                     if (currentSession == null) {
-                        LoginScreen(appTitle = "FoodBuzz") { loggedIn ->
-                            ApiClient.applySession(loggedIn)
-                            sessionStore.save(loggedIn)
-                            session = loggedIn
+                        var signIn by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) }
+                        LaunchedEffect(Unit) { ApiClient.trackGuest(1) }
+                        Box(Modifier.fillMaxSize()) {
+                            Box(Modifier.then(if (signIn == null) Modifier.fillMaxSize() else Modifier.hiddenPreserved)
+                                .background(Maroon).statusBarsPadding()) {
+                                CustomerShell(null, {}, "", "guest", {}, isActive = signIn == null,
+                                    requestLogin = { checkout ->
+                                        if (checkout) ApiClient.trackGuest(3)
+                                        signIn = checkout
+                                    })
+                            }
+                            signIn?.let { checkout ->
+                                LoginScreen("FoodBuzz", checkout = checkout, onContinueBrowsing = { signIn = null }) { loggedIn ->
+                                    ApiClient.applySession(loggedIn)
+                                    if (loggedIn.role == "customer") {
+                                        GuestCart.claim(loggedIn.email, checkout)
+                                        if (checkout) ApiClient.trackGuest(4)
+                                    }
+                                    GuestCart.endVisit()
+                                    sessionStore.save(loggedIn)
+                                    session = loggedIn
+                                }
+                            }
                         }
                     } else {
-                        val requests = remember(currentSession.email) {
-                            com.foodbuzz.ui.PendingRequests(applicationContext, currentSession.email)
-                        }
-                        androidx.compose.runtime.CompositionLocalProvider(com.foodbuzz.ui.LocalRequests provides requests) {
-                            com.foodbuzz.ui.InboxHost(pushId, { pushId = null }) { notice, consumed ->
-                                UnifiedShell(currentSession, notice, consumed) { logout() }
+                        var merging by remember(currentSession.email) { mutableStateOf(GuestCart.pending(currentSession.email)) }
+                        var landing by remember(currentSession.email) { mutableStateOf<CustomerScreen?>(null) }
+                        if (merging) {
+                            com.foodbuzz.ui.GuestCartHandoff(currentSession.email) { checkout ->
+                                landing = if (checkout) CustomerScreen.Checkout else CustomerScreen.Cart
+                                merging = false
+                            }
+                        } else {
+                            val requests = remember(currentSession.email) {
+                                com.foodbuzz.ui.PendingRequests(applicationContext, currentSession.email)
+                            }
+                            androidx.compose.runtime.CompositionLocalProvider(com.foodbuzz.ui.LocalRequests provides requests) {
+                                com.foodbuzz.ui.InboxHost(pushId, { pushId = null }) { notice, consumed ->
+                                    UnifiedShell(currentSession, notice, consumed, landing) { logout() }
+                                }
                             }
                         }
                     }
@@ -342,7 +372,7 @@ private val Modifier.hiddenPreserved: Modifier
     }.alpha(0f).semantics { invisibleToUser() }
 
 @Composable
-private fun UnifiedShell(session: Session, notice: org.json.JSONObject?, consumed: () -> Unit, onLogout: () -> Unit) {
+private fun UnifiedShell(session: Session, notice: org.json.JSONObject?, consumed: () -> Unit, landing: CustomerScreen?, onLogout: () -> Unit) {
     // Pure customer sessions (role known synchronously from login) land in
     // Customer immediately — capability probes still run in the background
     // and light up workspace switching when they resolve. Other roles keep
@@ -354,7 +384,7 @@ private fun UnifiedShell(session: Session, notice: org.json.JSONObject?, consume
     var hasPartner by remember { mutableStateOf(false) }
     var isAdmin by remember { mutableStateOf(session.role == "admin") }
     var probing by remember { mutableStateOf(session.role != "customer") }
-    var destination by remember { mutableStateOf<CustomerScreen?>(null) }
+    var destination by remember { mutableStateOf(landing) }
     var chatNotice by remember { mutableStateOf<org.json.JSONObject?>(null) }
     LaunchedEffect(notice, probing) {
         if (notice == null || probing) return@LaunchedEffect
@@ -811,8 +841,10 @@ private fun CustomerShell(
     onLogout: () -> Unit,
     onSwitchWorkspace: (() -> Unit)? = null,
     isActive: Boolean = true,
+    requestLogin: ((Boolean) -> Unit)? = null,
 ) {
-    var screen by remember { mutableStateOf<CustomerScreen>(CustomerScreen.Home) }
+    val guest = requestLogin != null
+    var screen by remember { mutableStateOf<CustomerScreen>(destination ?: CustomerScreen.Home) }
     LaunchedEffect(destination) {
         if (destination != null) {
             screen = destination
@@ -822,7 +854,8 @@ private fun CustomerShell(
     // Back stack derived from forward `screen` changes (see
     // customerBackStackAfter). System Back pops it; in-app back arrows keep
     // their existing callbacks (they assign `screen`, which re-derives).
-    var backStack by remember { mutableStateOf(listOf<CustomerScreen>(CustomerScreen.Home)) }
+    var backStack by remember { mutableStateOf(if (destination == CustomerScreen.Checkout)
+        listOf<CustomerScreen>(CustomerScreen.Home, CustomerScreen.Cart) else listOf(CustomerScreen.Home)) }
     LaunchedEffect(screen) {
         backStack = customerBackStackAfter(backStack, screen)
     }
@@ -873,15 +906,22 @@ private fun CustomerShell(
         self
     }
     val cartToastContext = LocalContext.current
+    fun openAccountPage(page: CustomerScreen) {
+        if (requestLogin == null) screen = page
+        else cartScope.launch {
+            cartSync.flush()
+            requestLogin(page == CustomerScreen.Checkout)
+        }
+    }
     val favorites = remember(email, cartScope) {
         com.foodbuzz.ui.ProductFavorites(cartScope, onError = { message ->
             android.widget.Toast.makeText(cartToastContext, message, android.widget.Toast.LENGTH_SHORT).show()
-        })
+        }).also { if (guest) it.onGuestLogin = { openAccountPage(CustomerScreen.Account) } }
     }
     val inFavorites = screen == CustomerScreen.Favourites
     val waitingForWrites = inFavorites && favorites.writing
     LaunchedEffect(favorites, isActive, inFavorites, waitingForWrites) {
-        if (isActive && !waitingForWrites && (inFavorites || favorites.data == null)) favorites.refresh()
+        if (!guest && isActive && !waitingForWrites && (inFavorites || favorites.data == null)) favorites.refresh()
     }
     LaunchedEffect(cartOpError) {
         cartOpError?.let { msg ->
@@ -904,7 +944,7 @@ private fun CustomerShell(
         // Deferred off the first composition: SharedPreferences reads are
         // synchronous disk I/O and must not block the first frame on
         // budget storage. The explainer simply appears a frame later.
-        showExplainer = !context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
+        showExplainer = !guest && destination == null && screen == CustomerScreen.Home && !context.getSharedPreferences("fb_onboarding", Context.MODE_PRIVATE)
             .getBoolean("loc_explained", false)
     }
     var showPromo by remember { mutableStateOf(true) }
@@ -961,11 +1001,10 @@ private fun CustomerShell(
                 },
                 cartBadgeCount = derivedCartCount,
                 onSelect = { idx ->
-                    screen = when (idx) {
+                    if (idx == 4) openAccountPage(CustomerScreen.Account) else screen = when (idx) {
                         1 -> CustomerScreen.Grocery
                         2 -> CustomerScreen.Search
                         3 -> CustomerScreen.Cart
-                        4 -> CustomerScreen.Account
                         else -> CustomerScreen.Home
                     }
                 },
@@ -1028,10 +1067,10 @@ private fun CustomerShell(
             email = email,
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             onOpenCart = { screen = CustomerScreen.Cart },
-            onOpenOrders = { screen = CustomerScreen.Orders },
+            onOpenOrders = { openAccountPage(CustomerScreen.Orders) },
             onLogout = onLogout,
             onSwitchWorkspace = onSwitchWorkspace,
-            onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenAccount = { openAccountPage(CustomerScreen.Account) },
             onOpenGrocery = { screen = CustomerScreen.Grocery },
             onOpenExplore = { preset -> screen = CustomerScreen.Explore(preset) },
             cartState = confirmedCart,
@@ -1048,8 +1087,8 @@ private fun CustomerShell(
             restaurantId = s.id,
             onBack = { screen = CustomerScreen.Home },
             onOpenCart = { screen = CustomerScreen.Cart },
-            onOpenOrders = { screen = CustomerScreen.Orders },
-            onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenOrders = { openAccountPage(CustomerScreen.Orders) },
+            onOpenAccount = { openAccountPage(CustomerScreen.Account) },
             cartState = confirmedCart,
             onCartStateChange = { confirmedCart = it },
             sync = cartSync,
@@ -1057,9 +1096,9 @@ private fun CustomerShell(
         is CustomerScreen.Cart -> CartScreen(
             onBack = { screen = CustomerScreen.Home },
             onBrowseRestaurants = { screen = CustomerScreen.Home },
-            onCheckout = { screen = CustomerScreen.Checkout },
-            onOpenOrders = { screen = CustomerScreen.Orders },
-            onOpenAccount = { screen = CustomerScreen.Account },
+            onCheckout = { openAccountPage(CustomerScreen.Checkout) },
+            onOpenOrders = { openAccountPage(CustomerScreen.Orders) },
+            onOpenAccount = { openAccountPage(CustomerScreen.Account) },
             onOpenRestaurant = { id, name -> screen = CustomerScreen.Restaurant(id, name) },
             isActive = active,
             cartState = confirmedCart,
@@ -1073,7 +1112,7 @@ private fun CustomerShell(
                 cartScope.launch { runCatching { ApiClient.fetchCart() }.onSuccess(::acceptCart) }
                 screen = CustomerScreen.OrderDetail(orderId)
             },
-            onOpenOrders = { screen = CustomerScreen.Orders },
+            onOpenOrders = { openAccountPage(CustomerScreen.Orders) },
         )
         is CustomerScreen.Orders -> OrdersScreen(
             onBack = { screen = CustomerScreen.Home },
@@ -1086,23 +1125,23 @@ private fun CustomerShell(
         is CustomerScreen.Search -> com.foodbuzz.ui.SearchScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             onOpenGrocery = { screen = CustomerScreen.Grocery },
-            onOpenOrders = { screen = CustomerScreen.Orders },
-            onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenOrders = { openAccountPage(CustomerScreen.Orders) },
+            onOpenAccount = { openAccountPage(CustomerScreen.Account) },
             pendingSearch = searchHandoff,
         )
         is CustomerScreen.Grocery -> com.foodbuzz.ui.GroceryScreen(
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
             cartState = confirmedCart,
             cartSync = cartSync,
-            onOpenOrders = { screen = CustomerScreen.Orders },
-            onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenOrders = { openAccountPage(CustomerScreen.Orders) },
+            onOpenAccount = { openAccountPage(CustomerScreen.Account) },
             onCartConfirmed = ::acceptCart,
             isActive = active,
         )
         is CustomerScreen.Account -> com.foodbuzz.ui.AccountScreen(
             email = email,
             isActive = active,
-            onOpenOrders = { screen = CustomerScreen.Orders },
+            onOpenOrders = { openAccountPage(CustomerScreen.Orders) },
             onOpenFavourites = { screen = CustomerScreen.Favourites },
             onOpenAddresses = { screen = CustomerScreen.Addresses },
             onLogout = onLogout,
@@ -1152,7 +1191,7 @@ private fun CustomerShell(
             orderId = s.id,
             onBack = { screen = CustomerScreen.Orders },
             onOpenRestaurant = { screen = CustomerScreen.Restaurant(it.id, it.name) },
-            onOpenAccount = { screen = CustomerScreen.Account },
+            onOpenAccount = { openAccountPage(CustomerScreen.Account) },
             onOpenCart = { screen = CustomerScreen.Cart },
             onOpenSupport = { screen = CustomerScreen.Support(s.id) },
             beforeReorder = { cartSync.flush() },
