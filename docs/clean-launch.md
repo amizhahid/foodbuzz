@@ -11,6 +11,12 @@ For a separately approved full start, rehearse with a disposable pair of databas
 3. This temporarily pauses normal Worker traffic and cron. Use an existing admin session or password login to open `#fresh-start`. Check the environment and totals. Resolve outstanding work before switching, including any real liabilities not represented in the system. Type `FULL FRESH START` and confirm. A single conditional audit insert activates the candidate for subsequent requests and cron. Old sessions expire. Verify sign-in, configuration, zero balances, catalog and reports. No orders, support tickets or ledgers are deleted.
 4. After verification, promote the new binding to `DB` and its session secret to `JWT_SECRET` together, remove temporary bindings and retain the old database as an archive. This removes the temporary per-request marker lookup. Before activation, abort by reverting the temporary bindings. After activation, stop writes and reconcile any new activity before an approved rollback; never point users back to a stale database.
 
+## Staging-only rehearsal
+
+The approved staging setup uses `foodbuzz-db-staging-fresh`, never the production launch database. The manual copy workflow creates a new database only and copies staging accounts, catalog, images and settings. Account password hashes stay within staging; tokens, OTPs, devices, activity, support records and ledgers do not transfer. The candidate has a separate session secret. Only `ENVIRONMENT=staging` with `FRESH_TEST_DATA=true` keeps the original staging app live before confirmation. The API checks the candidate at preview and confirmation; changes to account access or catalog data can invalidate the copy. Prepare a new candidate if needed. Stop testing during the actual switch so requests don't straddle the two databases.
+
+No read, preview, deployment or statistics reset activates the candidate. Only confirming **Full fresh start** inserts the switch marker. After a confirmed staging switch preserve the original password pepper when promoting bindings, including the original fallback if it was used. Keep the original staging database for recovery.
+
 ## Offline preparation
 
 Use a **new** database for launch. The optional [reporting date](launch-reporting.md) changes analytics only. It cannot clear balances or support queues.

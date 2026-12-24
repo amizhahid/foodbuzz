@@ -14,8 +14,12 @@ export async function resolveFreshStart(env: Env): Promise<Env> {
     EXISTS(SELECT 1 FROM audit_logs WHERE id=? AND entity_type='report_reset' AND action='full' AND entity_id=?) AS active`)
     .bind(id,env.ENVIRONMENT,`full:${id}`,env.ENVIRONMENT).first<{approved:number;active:number}>();
   if (!marker?.approved) throw new Error("Unexpected fresh start database");
-  if (!marker.active) return {...env, freshState:"maintenance"};
-  return {...env, DB:candidate, JWT_SECRET:secret, freshState:"active"};
+  const rehearsal = env.ENVIRONMENT === "staging" && env.FRESH_TEST_DATA === "true";
+  if (!marker.active) return {...env, freshState:rehearsal ? "prepared" : "maintenance"};
+  // Staging account hashes remain in the same environment. Preserve their original
+  // pepper fallback while rotating only the session identity on the confirmed switch.
+  const credentials = rehearsal ? { PASSWORD_PEPPER: env.PASSWORD_PEPPER || env.OTP_PEPPER || env.JWT_SECRET } : {};
+  return {...env, ...credentials, DB:candidate, JWT_SECRET:secret, freshState:"active"};
 }
 
 // Check individual accounts; e.g. two opposite wallet balances must not cancel out.
@@ -73,9 +77,11 @@ const clean = `${emptyTables.map(t => `NOT EXISTS(SELECT 1 FROM ${t})`).join(" A
 
 // Equal row counts alone would accept a different shop, owner, admin or product price.
 // Compare ordered setup data inside the Worker only, never return identities to the browser.
-async function setupMatches(source: D1Database, candidate: D1Database) {
+async function setupMatches(source: D1Database, candidate: D1Database, rehearsal: boolean) {
   for (const query of [
-    "SELECT id,email,role,is_active,settings_json FROM users WHERE deleted_at IS NULL",
+    rehearsal
+      ? "SELECT id,email,role,is_active,settings_json,access_version,password_hash,deleted_at FROM users"
+      : "SELECT id,email,role,is_active,settings_json FROM users WHERE deleted_at IS NULL",
     "SELECT id,owner_user_id,slug,business_type,commission_percent,partner_limit FROM restaurants",
     "SELECT id,user_id,is_verified,is_active FROM riders",
     "SELECT id,restaurant_id,name FROM categories",
@@ -92,7 +98,7 @@ async function setupMatches(source: D1Database, candidate: D1Database) {
 
 export async function fullStatus(env: Env, user: UserRow, summary: Record<string,number>) {
   if (env.freshState === "active") return "completed";
-  if (env.freshState !== "maintenance" || !env.FRESH_DB) return "unbound";
+  if (!env.FRESH_DB || !["maintenance","prepared"].includes(env.freshState ?? "")) return "unbound";
   if (await env.DB.prepare("SELECT 1 FROM audit_logs WHERE id=?").bind(env.FRESH_START_ID).first())
     return "invalid";
   const testOnly = ["staging","local"].includes(env.ENVIRONMENT ?? "") && env.FRESH_TEST_DATA === "true";
@@ -104,12 +110,13 @@ export async function fullStatus(env: Env, user: UserRow, summary: Record<string
     (SELECT COUNT(*) FROM menu_items) AS products`).bind(user.id,user.email).first<Record<string,number>>();
   if (!target?.ready || ["users","businesses","riders","products"].some(k => target[k] !== summary[k]) ||
       await env.FRESH_DB.prepare("PRAGMA foreign_key_check").first() ||
-      !await setupMatches(env.DB,env.FRESH_DB)) return "invalid";
+      !await setupMatches(env.DB,env.FRESH_DB,env.freshState === "prepared")) return "invalid";
   return testOnly ? "test" : "ready";
 }
 
 export async function activateFresh(env: Env, user: UserRow, now: number) {
-  if (env.freshState !== "maintenance" || !env.FRESH_DB) return false;
+  if (!env.FRESH_DB || (env.freshState !== "maintenance" &&
+      !(env.freshState === "prepared" && env.ENVIRONMENT === "staging" && env.FRESH_TEST_DATA === "true"))) return false;
   // Candidate has no traffic during maintenance. Recheck zero state atomically with activation.
   const result = await env.FRESH_DB.prepare(`INSERT INTO audit_logs
     (id,actor_type,actor_id,action,entity_type,entity_id,metadata_json,created_at)

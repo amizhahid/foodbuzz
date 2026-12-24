@@ -64,7 +64,8 @@ app.get("/fresh-start", async (c) => {
   const state = await reportingState(c.env,now);
   const summary = await openingSummary(c.env.DB,now);
   const full = await fullStatus(c.env,user,summary);
-  return c.json({...state,summary,full,now,candidate:c.env.FRESH_START_ID ?? null});
+  return c.json({...state,summary,full,now,candidate:c.env.FRESH_START_ID ?? null,
+    statisticsAvailable:c.env.freshState !== "maintenance"});
 });
 
 app.post("/fresh-start", async (c) => {
