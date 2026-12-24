@@ -1,4 +1,5 @@
 import { deliveryMap } from "./map.js?v=checkout1";
+import { customerArea } from "./account.js?v=account1";
 
 export function checkout(ui,guest) {
   const {api,node,button,show,dialog,panel,current,t,taka,number,bangla,location} = ui;
@@ -54,10 +55,11 @@ export function checkout(ui,guest) {
   async function request(path,body,method=body ? "POST" : "GET",key,auth=true) {
     const headers = {};
     if (auth) headers.Authorization = `Bearer ${session.accessToken}`;
-    if (body) headers["Content-Type"] = "application/json";
+    const upload = body instanceof FormData;
+    if (body && !upload) headers["Content-Type"] = "application/json";
     if (key) headers["Idempotency-Key"] = key;
     const response = await fetch(`${api}/v1/${path}`,{
-      method,headers,body:JSON.stringify(body),credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(20000),
+      method,headers,body:upload ? body : JSON.stringify(body),credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(20000),
     });
     const data = await response.json();
     if (!response.ok) throw Object.assign(new Error(t("failed")),{status:response.status,code:data.error,data});
@@ -95,7 +97,7 @@ export function checkout(ui,guest) {
       if (dialog.open && old === current()) await action();
       error.remove();
     } catch (e) {
-      if (e.status === 401 && e.code !== "invalid_credentials") {
+      if (e.status === 401 && !["invalid_credentials","invalid_current_password"].includes(e.code)) {
         setSession(null);
         login(false,errorText(e));
       } else if (dialog.open) {
@@ -130,7 +132,7 @@ export function checkout(ui,guest) {
     el.onsubmit = event => {event.preventDefault();run(action);};
     return el;
   }
-  function login(register=false,message="") {
+  function login(register=false,message="",destination=loadAccount) {
     const email = field(tr("Email","ইমেইল"),"email","",254);
     const name = field(tr("Full name","পুরো নাম"));
     const pass = field(tr("Password","পাসওয়ার্ড"),"password","",128);
@@ -148,10 +150,10 @@ export function checkout(ui,guest) {
         if (register) Object.assign(body,{name:name.input.value.trim(),accountType:"customer"});
         await authenticate(register ? "register" : "login/password",body);
         pass.input.value = "";
-        show(accountLabel(),actionButton(t("retry"),loadAccount));
-        await loadAccount();
+        show(t("account"),actionButton(t("retry"),destination));
+        await destination();
       },...(register ? [name.el] : []),email.el,pass.el),
-      button(register ? loginLabel() : create,() => login(!register),"back"));
+      button(register ? loginLabel() : create,() => login(!register,"",destination),"back"));
   }
   function start() {
     if (!signedIn()) return login();
@@ -206,7 +208,7 @@ export function checkout(ui,guest) {
       content.push(money(t("subtotal"),data.subtotalPoisha));
       if (!lines.length) content.push(actionButton(tr("Delivery details","ডেলিভারির তথ্য"),() => delivery(data)));
     } else if (!lines.length) content.push(hint(t("emptyCart")),button(t("keep"),() => dialog.close(),"wine"));
-    content.push(actionButton(recentLabel(),recent,"outline"));
+    content.push(actionButton(t("account"),area.home,"outline"));
     show(accountLabel(),...content);
   }
   async function transfer(previous) {
@@ -238,6 +240,7 @@ export function checkout(ui,guest) {
     const name = field(tr("Recipient","প্রাপকের নাম"),"text",draft.customerName || customer.displayName);
     const address = field(tr("House, road and area","বাড়ি, রাস্তা ও এলাকা"),"text",draft.addressText || location()?.area,300);
     const note = field(tr("Delivery instructions (optional)","ডেলিভারির নির্দেশনা (ঐচ্ছিক)"),"text",draft.deliveryInstructions,300,false);
+    const voucher = field(tr("Member voucher (optional)","সদস্য ভাউচার (ঐচ্ছিক)"),"text",draft.membershipVoucherCode,80,false);
     const picker = await deliveryMap(ui,draft.lat != null ? draft : location(),cart.businesses[0]);
     const choices = saved.map(a => button(`${a.label || "⌖"} · ${a.addressText}`,() => {
       address.input.value = a.addressText;
@@ -248,9 +251,9 @@ export function checkout(ui,guest) {
         const coords = picker.read();
         if (!coords || !address.input.value.trim()) throw new Error(tr("Enter an address and pin your delivery point.","ঠিকানা লিখে ম্যাপে পিন দিন।"));
         draft = {customerPhone:phone.input.value,customerName:name.input.value.trim(),addressText:address.input.value.trim(),
-          deliveryInstructions:note.input.value.trim(),...coords};
+          deliveryInstructions:note.input.value.trim(),membershipVoucherCode:voucher.input.value.trim() || undefined,...coords};
         await review(cart);
-      },name.el,phone.el,...choices,address.el,picker.el,note.el),
+      },name.el,phone.el,...choices,address.el,picker.el,note.el,voucher.el),
       actionButton(accountLabel(),loadAccount,"back"));
     picker.mount();
   }
@@ -263,7 +266,7 @@ export function checkout(ui,guest) {
       account(latest);
       throw new Error(changed());
     }
-    const q = await request("orders/quote",{lat:draft.lat,lng:draft.lng});
+    const q = await request("orders/quote",{lat:draft.lat,lng:draft.lng,membershipVoucherCode:draft.membershipVoucherCode});
     if (q.subtotalPoisha !== cart.subtotalPoisha || q.promoCode !== (cart.promo?.code || null)) throw new Error(changed());
     return q;
   }
@@ -295,7 +298,7 @@ export function checkout(ui,guest) {
           hint([...i.modifiers.map(m => m.name),i.note].filter(Boolean).join(" · "))]))),
       money(t("subtotal"),q.subtotalPoisha),
       money(`${tr("Delivery","ডেলিভারি")} · ${number(q.distanceKm)} ${t("km")}`,q.deliveryFeePoisha),
-      money([tr("Discount","ছাড়"),q.promoCode,q.membershipPreview?.planName].filter(Boolean).join(" · "),-q.discountPoisha),
+      money([tr("Discount","ছাড়"),q.promoCode,q.membershipPreview?.planName,draft.membershipVoucherCode].filter(Boolean).join(" · "),-q.discountPoisha),
       money(tr("Total","মোট"),q.totalPoisha),options,info,confirm,
       actionButton(t("edit"),() => delivery(cart),"outline"),actionButton(accountLabel(),loadAccount,"back"));
   }
@@ -331,15 +334,7 @@ export function checkout(ui,guest) {
     if (navigator.locks) return navigator.locks.request(accountKey(),submit);
     return submit();
   }
-  async function recent() {
-    const data = await request("orders?limit=5");
-    const orders = data.items.map(order => actionButton(`${order.orderCode} · ${taka(order.totalPoisha)}`,async () => {
-      const config = await request("payments/config");
-      const result = await request("orders/"+encodeURIComponent(order.id));
-      receipt(result.order,config);
-    },"outline"));
-    show(recentLabel(),...(orders.length ? orders : [hint(tr("No orders yet.","এখনও কোনো অর্ডার নেই।"))]),actionButton(accountLabel(),loadAccount,"back"));
-  }
+  const recent = () => area.orders();
   function receipt(order,config,placed=false) {
     const method = order.paymentMethod;
     const status = {cod_due:methodName("cod"),paid:tr("Paid","পরিশোধিত"),unpaid:tr("Unpaid","অপরিশোধিত"),
@@ -358,7 +353,16 @@ export function checkout(ui,guest) {
           receipt({...order,paymentStatus:data.paymentStatus},config);
         },sender.el,trx.el));
     }
-    show(placed ? tr("Order placed","অর্ডার সম্পন্ন") : tr("Order details","অর্ডারের তথ্য"),...content,button(t("keep"),() => dialog.close(),"outline"),actionButton(recentLabel(),recent,"back"));
+    show(placed ? tr("Order placed","অর্ডার করা হয়েছে") : tr("Order details","অর্ডারের তথ্য"),...content,
+      actionButton(tr("View order","অর্ডার দেখুন"),() => area.order(order.id),"outline"),
+      button(t("keep"),() => dialog.close(),"outline"),actionButton(recentLabel(),recent,"back"));
   }
+  const area = customerArea(ui,{request,actionButton,field,form,accountBar,loadAccount,money,hint,tr,warning,receipt,
+    user:() => session.user,expires:() => session.expires,
+    sync:user => {setSession({...session,user});draft = {};}});
+  document.querySelector("[data-action=account]").onclick = () => {
+    if (!signedIn()) return login(false,"",area.home);
+    area.home();
+  };
   return {start,entry,signedIn,count:() => accountCount};
 }

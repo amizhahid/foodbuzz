@@ -1,11 +1,12 @@
-import { icon } from "./icons.js?v=cart1";
-import { shopping, cartText } from "./shopping.js?v=checkout1";
+import { icon } from "./icons.js?v=account1";
+import { shopping, cartText } from "./shopping.js?v=account1";
 
 const api = "https://foodbuzz-api-staging.amiz.workers.dev";
 const $ = selector => document.querySelector(selector);
 const $$ = selector => document.querySelectorAll(selector);
 const dialog = $("dialog"), panel = $("#panel"), input = $("#query");
 const text = {
+  account:["My account","আমার অ্যাকাউন্ট"],
   ...cartText,
   deliver:["Deliver to","পৌঁছে দিন"], choose:["Choose location","এলাকা বাছুন"], current:["Current location","বর্তমান অবস্থান"],
   location:["Delivery location","ডেলিভারির স্থান"], locate:["Use current location","বর্তমান অবস্থান ব্যবহার করুন"],
