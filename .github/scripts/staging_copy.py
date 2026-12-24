@@ -12,9 +12,10 @@ from uuid import UUID
 
 sys.path.insert(0, str(Path("scripts").resolve()))
 from staging_preflight import cf, require, staging_config, DB_ID, WORKER
-from launch_database import migrate, opening_checks
+from launch_database import migrate, opening_checks, ZERO_FIELDS
 
 NAME = "foodbuzz-db-staging-fresh"
+CANDIDATE = "1438b6d6-6b4a-4434-a9e7-76ceb1d758ee"
 TABLES = (
     "users", "delivery_zones", "restaurants", "riders", "global_categories",
     "categories", "menu_items", "modifier_groups", "modifier_options", "menu_images",
@@ -59,7 +60,7 @@ def media(source, target, table, key, length):
         require(target(sql, [key])[0]["chunk"] == chunk, "Media transfer mismatch")
 
 
-def copy(source, target, schema):
+def copy(source, target, schema, *, verify_only=False):
     for table in TABLES:
         cols = [col[1] for col in schema.execute(f"PRAGMA table_info({table})")]
         names = ",".join(cols)
@@ -71,6 +72,10 @@ def copy(source, target, schema):
         rows = source(select)
         for row in rows:
             row.update(ZERO.get(table, {}))
+        if verify_only:
+            require(target(select) == rows, f"Stale copy in {table}")
+            print(f"Verified {table}: {len(rows)}", flush=True)
+            continue
         # Bind all values as JSON, including account data. No interpolated customer text.
         expressions = ",".join("X''" if c == "data" else f"json_extract(value,'$.{c}')" for c in cols)
         # Only migration defaults are replaceable in this brand-new, unbound DB.
@@ -87,29 +92,24 @@ def copy(source, target, schema):
         print(f"Verified {table}: {len(rows)}", flush=True)
     require(not target("PRAGMA foreign_key_check"), "Broken foreign keys")
     for table, sql in opening_checks(schema):
-        if table not in TABLES or table in ZERO:
+        if table not in TABLES or table in ZERO_FIELDS:
             require(not target(sql), f"Unexpected activity: {table}")
+    require(not target("SELECT 1 FROM promos WHERE used_count<>0 LIMIT 1"), "Unexpected promo uses")
     require(target("SELECT 1 FROM users WHERE role='admin' AND is_active=1 AND deleted_at IS NULL LIMIT 1"),
             "No active administrator")
 
 
 def prepare(schema):
     existing = cf("/d1/database?per_page=10&page=1")
-    require(len(existing)<10 and not any(db["name"] == NAME for db in existing), "Check capacity or existing copy")
-    new = request("", {"name":NAME, "primary_location_hint":"apac"})
-    uid = str(UUID(new["uuid"]))
-    require(uid not in {db["uuid"] for db in existing} and uid != DB_ID and
-            new["name"] == NAME and cf(f"/d1/database/{uid}")["name"] == NAME, "Unexpected target")
-    print("New unbound staging candidate:", uid, flush=True)
-    with Path("copy.toml").open("x") as out:
-        out.write(f'name = "staging-copy"\n[[d1_databases]]\nbinding = "COPY"\n'
-                  f'database_name = "{NAME}"\ndatabase_id = "{uid}"\nmigrations_dir = "migrations"\n')
-    subprocess.run(["node_modules/.bin/wrangler","d1","migrations","apply",NAME,"--config","copy.toml","--remote"],
-                   check=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL)
+    uid = str(UUID(CANDIDATE))
+    require([db["uuid"] for db in existing if db["name"] == NAME] == [uid] and uid != DB_ID and
+            cf(f"/d1/database/{uid}")["name"] == NAME, "Unexpected target")
     dest = database(uid)
     require([r["name"] for r in dest("SELECT name FROM d1_migrations ORDER BY id")] ==
             [f.name for f in staging_config()], "Unexpected migration ledger")
-    copy(database(DB_ID), dest, schema)
+    # The first run finished every row and verified the media byte-for-byte.
+    # Resume validation only. Never overwrite any copied rows on retry.
+    copy(database(DB_ID), dest, schema, verify_only=True)
     dest("INSERT INTO audit_logs(id,actor_type,actor_id,action,entity_type,entity_id,created_at) "
          "VALUES(?,'operator',?,'approve','fresh_candidate','staging',unixepoch()*1000)",
          [uid,os.environ["GITHUB_ACTOR"]])
@@ -132,7 +132,10 @@ def test(schema):
         "VALUES('r','u','Sample','sample',4,3,1,1)")
     src("INSERT INTO menu_images(id,mime_type,data,created_at) VALUES('img','image/jpeg',randomblob(90001),1)")
     src("INSERT INTO support_tickets(id,created_at,updated_at) VALUES('ticket',1,1)")
+    src("INSERT INTO promos(id,code,type,used_count,created_at) VALUES('p','TEST','flat',7,1)")
     copy(src,dst,schema)
+    copy(src,dst,schema,verify_only=True)
+    assert dst("SELECT used_count FROM promos")[0]["used_count"] == 0
     assert src("SELECT data FROM menu_images") == dst("SELECT data FROM menu_images")
     assert src("SELECT 1 FROM support_tickets") and not dst("SELECT 1 FROM support_tickets")
 
