@@ -1,0 +1,46 @@
+name: Customer storefront preview
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Reviewed storefront commit (full SHA)
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency: customer-storefront-preview
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Extract only the reviewed static site
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          test "$SOURCE" = "$(git rev-parse origin/web/customer-home)"
+          mkdir "$RUNNER_TEMP/storefront"
+          git archive "$SOURCE:apps/web" | tar -x -C "$RUNNER_TEMP/storefront"
+          test -z "$(find "$RUNNER_TEMP/storefront" \( -type l -o -name '_worker.js' -o -name functions \) -print -quit)"
+          test -f "$RUNNER_TEMP/storefront/index.html"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        working-directory: apps/api
+      # This staging preview domain is already allowed by the API's browser CORS policy.
+      - name: Publish only the shop-preview alias
+        working-directory: ${{ runner.temp }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          "$GITHUB_WORKSPACE/apps/api/node_modules/.bin/wrangler" pages deploy storefront \
+            --project-name foodbuzz-web-dashboard --branch shop-preview --commit-dirty=true
