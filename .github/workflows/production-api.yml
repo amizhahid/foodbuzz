@@ -1,0 +1,116 @@
+name: API production launch
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY PRODUCTION API to deploy the reviewed API to the clean launch database"
+        required: true
+        type: string
+      source:
+        description: "Reviewed API commit (full SHA) identical to main under apps/api"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foodbuzz-api-production-launch
+  cancel-in-progress: false
+
+jobs:
+  launch:
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'DEPLOY PRODUCTION API'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.source }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify reviewed source matches current main API
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          git diff --exit-code --quiet "$SOURCE" "$GITHUB_SHA" -- apps/api
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: Verify the clean launch database
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python3 -B ../../.github/scripts/production_check.py
+      - name: Set production worker secrets
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          OTP_PEPPER: ${{ secrets.OTP_PEPPER }}
+          PASSWORD_PEPPER: ${{ secrets.PASSWORD_PEPPER }}
+          FRESH_JWT_SECRET: ${{ secrets.FRESH_JWT_SECRET }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          BREVO_SENDER_EMAIL: ${{ secrets.BREVO_SENDER_EMAIL }}
+          BKASH_BUSINESS_NUMBER: ${{ secrets.BKASH_BUSINESS_NUMBER }}
+          NAGAD_BUSINESS_NUMBER: ${{ secrets.NAGAD_BUSINESS_NUMBER }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib
+          required = ["JWT_SECRET","OTP_PEPPER","PASSWORD_PEPPER","FRESH_JWT_SECRET","BREVO_API_KEY","BREVO_SENDER_EMAIL","BKASH_BUSINESS_NUMBER","NAGAD_BUSINESS_NUMBER"]
+          missing = [k for k in required if not os.environ.get(k)]
+          if missing: raise SystemExit("Missing production secrets: " + ", ".join(missing))
+          pathlib.Path(os.environ["RUNNER_TEMP"] + "/secrets.json").write_text(json.dumps({k: os.environ[k] for k in required}))
+          PY
+          node_modules/.bin/wrangler secret bulk "$RUNNER_TEMP/secrets.json" --env production >/dev/null
+          echo "Production secrets applied."
+      - name: Deploy production API to the launch database
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node_modules/.bin/wrangler deploy --env production
+      - name: Verify production health and public config
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS https://foodbuzz-api.amiz.workers.dev/health | grep -q '"env":"production"'; then break; fi
+            sleep 5
+          done
+          curl -fsS https://foodbuzz-api.amiz.workers.dev/health | grep -q '"env":"production"'
+          curl -fsS https://foodbuzz-api.amiz.workers.dev/v1/restaurants >/dev/null
+          curl -fsS https://foodbuzz-api.amiz.workers.dev/v1/payments/config | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['bkash']['number'] and d['nagad']['number']; print('Manual payment numbers configured.')"
+          echo "Production API healthy."
+      - name: Create the production admin if needed
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          PASSWORD_PEPPER: ${{ secrets.PASSWORD_PEPPER }}
+        run: node_modules/.bin/vite-node ../../.github/scripts/create_production_admin.ts
+      - name: Verify production admin sign-in
+        env:
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          body = json.dumps({"email": "admin@foodbuzz.com.bd", "password": os.environ["ADMIN_PASSWORD"]}).encode()
+          req = urllib.request.Request("https://foodbuzz-api.amiz.workers.dev/v1/auth/login/password", data=body, headers={"Content-Type": "application/json"}, method="POST")
+          with urllib.request.urlopen(req, timeout=30) as r:
+              data = json.load(r)
+          assert data["user"]["role"] == "admin"
+          print("Production admin sign-in verified.")
+          PY
