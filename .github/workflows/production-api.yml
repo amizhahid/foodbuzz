@@ -108,7 +108,7 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.request
           body = json.dumps({"email": "admin@foodbuzz.com.bd", "password": os.environ["ADMIN_PASSWORD"]}).encode()
-          req = urllib.request.Request("https://foodbuzz-api.amiz.workers.dev/v1/auth/login/password", data=body, headers={"Content-Type": "application/json"}, method="POST")
+          req = urllib.request.Request("https://foodbuzz-api.amiz.workers.dev/v1/auth/login/password", data=body, headers={"Content-Type": "application/json", "User-Agent": "FoodBuzzLaunchCheck/1.0"}, method="POST")
           with urllib.request.urlopen(req, timeout=30) as r:
               data = json.load(r)
           assert data["user"]["role"] == "admin"
