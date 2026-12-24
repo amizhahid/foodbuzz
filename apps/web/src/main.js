@@ -1,10 +1,12 @@
 import { icon } from "./icons.js";
+import { shopping, cartText } from "./shopping.js";
 
 const api = "https://foodbuzz-api-staging.amiz.workers.dev";
 const $ = selector => document.querySelector(selector);
 const $$ = selector => document.querySelectorAll(selector);
 const dialog = $("dialog"), panel = $("#panel"), input = $("#query");
 const text = {
+  ...cartText,
   deliver:["Deliver to","পৌঁছে দিন"], choose:["Choose location","এলাকা বাছুন"], current:["Current location","বর্তমান অবস্থান"],
   location:["Delivery location","ডেলিভারির স্থান"], locate:["Use current location","বর্তমান অবস্থান ব্যবহার করুন"],
   area:["Area or neighbourhood","এলাকার নাম"], apply:["Apply","প্রয়োগ করুন"], clear:["Clear","মুছুন"],
@@ -52,7 +54,7 @@ const coupons = () => section("promotional_collections").filter(p => !p.endsAt |
 const fallback = () => grocery() ? "brand/produce.webp" : "brand/buzz_curry.webp";
 const appLink = () => {
   const link = node("a","gold",t("app"));
-  link.href = $(".tools a").href;
+  link.href = $("footer a").href;
   return link;
 };
 function node(tag, className, ...children) {
@@ -106,6 +108,7 @@ dialog.onclick = event => {
   if (event.target === dialog && (event.clientY < rect.top || event.clientX < rect.left || event.clientX > rect.right || event.clientY > rect.bottom)) dialog.close();
 };
 function localize() {
+  basket.update();
   document.documentElement.lang = bn ? "bn" : "en";
   $$("[data-text]").forEach(el => el.textContent = t(el.dataset.text));
   $$("[data-label]").forEach(el => el.setAttribute("aria-label", t(el.dataset.label)));
@@ -164,15 +167,18 @@ function terms(p) {
   return [p.restaurantName, p.minOrderPoisha && `${t("min")} ${taka(p.minOrderPoisha)}`,
     p.maxDiscountPoisha && `${t("cap")} ${taka(p.maxDiscountPoisha)}`].filter(Boolean).join(" · ");
 }
-function offers(code) {
-  const rows = coupons().filter(p => (!code || p.code === code) && (!grocery() || !p.restaurantId)).map(p => {
+function couponRows(list) {
+  const rows = list.map(p => {
     const copy = button(t("copy"), async () => {
       try { await navigator.clipboard.writeText(p.code); copy.textContent = t("copied"); }
       catch { copy.textContent = p.code; }
     });
     return node("div","coupon",node("span","",node("b","",p.code)," · "+discount(p),node("small","",terms(p))),copy);
   });
-  show(t("offers"),...(rows.length ? rows : [node("p","",t("noOffers"))]));
+  return rows.length ? rows : [node("p","",t("noOffers"))];
+}
+function offers(code) {
+  show(t("offers"),...couponRows(coupons().filter(p => (!code || p.code === code) && (!grocery() || !p.restaurantId))));
 }
 function renderHero() {
   const slides = grocery() ? [] : banners.filter(b => b.targetType !== "promo" || coupons().some(p => p.code === b.targetValue));
@@ -263,13 +269,17 @@ function card(r) {
   mark();
   return node("article","shop",open,save);
 }
+function soldOut(item) {
+  return item.is_available === 0 || item.isAvailable === false || [item.stock_status,item.stockStatus].includes("out_of_stock");
+}
 function product(item) {
-  const unavailable = item.is_available === 0 || item.isAvailable === false || [item.stock_status,item.stockStatus].includes("out_of_stock");
   return node("div","product",photo(item.image_url || item.imageUrl,"brand/cloche.webp"),
     node("span","",item.name,node("small","",item.shopName || item.description || item.global_category_name || "")),
-    node("strong","",unavailable ? t("sold") : taka(item.price_poisha ?? item.pricePoisha)));
+    node("strong","",soldOut(item) ? t("sold") : taka(item.price_poisha ?? item.pricePoisha)));
 }
-async function menu(shop) {
+const basket = shopping({api,read,node,button,photo,t,number,taka,show,dialog,panel,icon,
+  get,menu,couponRows,current:() => panelId});
+async function menu(shop,productId) {
   show(shop.name,node("p","",t("loading")));
   const id = panelId;
   try {
@@ -277,11 +287,25 @@ async function menu(shop) {
     const data = await get(shop.businessType === "grocery" ? `grocery/shops/${key}` : `restaurants/${key}/menu`);
     if (id !== panelId || !dialog.open) return;
     const place = data.restaurant || data.shop;
-    $("#dialog-title").textContent = place.name;
-    const content = data.items.map(product);
-    if (place.address_text) content.unshift(node("p","",place.address_text));
-    if (!data.items.length) content.push(node("p","",t("noItems")));
-    panel.replaceChildren(...content,node("p","",t("preview")),appLink());
+    function display(scroll=0) {
+      const content = data.items.map(item => {
+        const row = button(product(item),() => {
+          const offset = dialog.scrollTop;
+          basket.details(item,() => display(offset));
+        },"menu-item");
+        row.disabled = soldOut(item);
+        if (!row.disabled) row.firstChild.append(node("b","plus","+"));
+        return row;
+      });
+      if (place.address_text) content.unshift(node("p","",place.address_text));
+      if (!data.items.length) content.push(node("p","",t("noItems")));
+      const tabs = ["reviews","offers"].map(tab => button(t(tab),() => basket.info(key,tab,display)));
+      show(place.name,node("div","shop-tabs",...tabs),...content,basket.view());
+      dialog.scrollTop = scroll;
+    }
+    const match = productId && data.items.find(item => item.id === productId && !soldOut(item));
+    if (match) basket.details(match,display);
+    else display();
   } catch {
     if (id === panelId) panel.replaceChildren(node("p","",t("failed")),button(t("retry"),() => menu(shop)));
   }
@@ -305,7 +329,7 @@ function renderResults() {
   if (foods.length) {
     const matches = foods.map(f => {
       const shop = items.find(r => r.id === f.shopId);
-      return button(product(f),() => menu(shop),"");
+      return button(product(f),() => menu(shop,f.id),"");
     });
     $("#results").prepend(node("div","matches",...matches));
   }
