@@ -32,6 +32,7 @@ import { updateProfileDetails } from "./services/profile";
 import { runMaintenanceCron } from "./lib/cron";
 import { remindRiders } from "./routes/riderSettlement";
 import { processRestaurantEscalations } from "./lib/orderRouting";
+import { resolveFreshStart } from "./lib/freshStart";
 
 export { OrderTracker } from "./lib/tracking";
 
@@ -60,6 +61,15 @@ app.use(
     },
   }),
 );
+
+app.use("*", async (c,next) => {
+  c.env = await resolveFreshStart(c.env);
+  if (c.env.freshState === "maintenance" && !["/health","/v1/health","/v1/admin/fresh-start",
+      "/v1/auth/login/password","/v1/auth/refresh","/v1/auth/logout"].includes(c.req.path) &&
+      !(c.req.path === "/v1/me" && c.req.method === "GET"))
+    return c.json({error:"maintenance"},503);
+  await next();
+});
 
 app.route("/v1/cart", cartApp);
 app.route("/v1/orders", ordersApp);
@@ -583,9 +593,10 @@ app.onError((err, c) => {
   return c.json({ error: "internal_error" }, 500);
 });
 
-const scheduled = (_event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {
-  ctx.waitUntil(
-    Promise.all([
+const scheduled = (_event: ScheduledEvent, bindings: Env, ctx: ExecutionContext) => {
+  ctx.waitUntil(resolveFreshStart(bindings).then(async env => {
+    if (env.freshState === "maintenance") return;
+    await Promise.all([
       remindRiders(env, _event.scheduledTime),
       // Staging checks restaurant windows each minute; keep the original
       // five-minute cadence for the more expensive maintenance tasks.
@@ -593,8 +604,8 @@ const scheduled = (_event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {
         ? [runMaintenanceCron(env.DB).then((result) => console.log(JSON.stringify({ evt: "maintenance_cron", ...result })))]
         : []),
       processRestaurantEscalations(env.DB, env, { executionCtx: ctx }).then((result) => console.log(JSON.stringify({ evt: "restaurant_escalation_cron", ...result }))),
-    ]).catch((error) => console.error("maintenance cron failed", error instanceof Error ? error.message : String(error))),
-  );
+    ]);
+  }).catch((error) => console.error("maintenance cron failed", error instanceof Error ? error.message : String(error))));
 };
 
 export default { fetch: app.fetch, scheduled };

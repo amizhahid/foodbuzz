@@ -8,6 +8,12 @@ export interface Env {
   ALLOW_DEV_OTP?: string;
   ENVIRONMENT?: string;
   REPORTING_START_BD?: string;
+  /** Bound only during an approved, isolated fresh-start maintenance window. */
+  FRESH_DB?: D1Database;
+  FRESH_JWT_SECRET?: string;
+  FRESH_START_ID?: string;
+  FRESH_TEST_DATA?: string;
+  freshState?: "maintenance" | "active";
   /** Business wallet numbers shown to customers for manual bKash/Nagad payment. */
   BKASH_BUSINESS_NUMBER?: string;
   NAGAD_BUSINESS_NUMBER?: string;

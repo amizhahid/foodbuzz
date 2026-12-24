@@ -1019,7 +1019,7 @@ app.get("/reports", async (c) => {
   const daysRaw = Math.floor(Number(c.req.query("days") ?? 30));
   const days = Number.isFinite(daysRaw) ? Math.min(90, Math.max(1, daysRaw)) : 30;
   const now = Date.now();
-  const { start, prevStart, launchAt, comparable } = reportWindow(c.env, days, now);
+  const { start, prevStart, launchAt, comparable } = await reportWindow(c.env, days, now);
   const commission = restaurant.commission_percent ?? 0;
   const aggSql = `SELECT COUNT(*) AS orders_count, IFNULL(SUM(total_poisha), 0) AS sales,
               IFNULL(SUM(subtotal_poisha-COALESCE(s.commission,ROUND(subtotal_poisha*?/100.0))-COALESCE(s.discount,0)+COALESCE(s.delivery,0)),0) AS earnings,
