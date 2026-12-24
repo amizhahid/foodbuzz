@@ -16,6 +16,8 @@ from urllib.request import Request, urlopen
 WORKER = "foodbuzz-api-staging"
 DATABASE = "foodbuzz-db-staging"
 DB_ID = "24c0ac24-ac14-4427-8fbe-d760d006fe50"
+FRESH_NAME = "foodbuzz-db-staging-fresh"
+FRESH_ID = "1438b6d6-6b4a-4434-a9e7-76ceb1d758ee"
 CLIENT = {"User-Agent": "FoodBuzz-Staging-Verification/1.0", "Accept": "application/json"}
 # https://developers.cloudflare.com/d1/platform/limits/
 D1_COMPOUND_SELECT_LIMIT = 5
@@ -45,10 +47,14 @@ def staging_config():
             raise SystemExit("Invalid staging reporting start")
         require(parsed.strftime("%Y-%m-%dT%H:%M") == value and parsed > datetime(1970, 1, 1, 6),
                 "Invalid staging reporting start")
-    require(stage["name"] == WORKER and variables == {"ENVIRONMENT": "staging"},
+    require(stage["name"] == WORKER and variables == {"ENVIRONMENT": "staging",
+            "FRESH_TEST_DATA": "true", "FRESH_START_ID": FRESH_ID},
             "Incorrect Worker or environment")
-    require(stage["d1_databases"] == [dict(binding="DB", database_name=DATABASE,
-                                          database_id=DB_ID, migrations_dir="migrations")],
+    require(re.fullmatch("[0-9a-f-]{36}", FRESH_ID) and FRESH_ID != DB_ID and
+            stage["d1_databases"] == [dict(binding="DB", database_name=DATABASE,
+                                          database_id=DB_ID, migrations_dir="migrations"),
+                                      dict(binding="FRESH_DB", database_name=FRESH_NAME,
+                                          database_id=FRESH_ID, migrations_dir="migrations")],
             "Unexpected database binding")
     require(stage["durable_objects"]["bindings"] == [dict(name="TRACKING", class_name="OrderTracker")],
             "Tracking must bind to the staging Worker")
@@ -111,15 +117,24 @@ def identity():
     settings = cf(f"/workers/scripts/{WORKER}/settings")
     bindings = settings["bindings"]
     databases = [b for b in bindings if b["type"] == "d1"]
-    require(len(databases) == 1 and databases[0]["name"] == "DB" and databases[0]["id"] == DB_ID,
-            "Live Worker is not bound exclusively to staging D1")
+    current = {b["name"]: b["id"] for b in databases}
+    target = {"DB": DB_ID, "FRESH_DB": FRESH_ID}
+    require(len(current) == len(databases) and (current == target or (
+        current == {"DB":DB_ID} and not os.environ.get("EXPECTED_VERSION"))),
+        "Unexpected staging database binding")
+    fresh = cf(f"/d1/database/{FRESH_ID}")
+    require(fresh["uuid"] == FRESH_ID and fresh["name"] == FRESH_NAME, "Wrong staging candidate")
+    if current == target:
+        values = {b["name"]:b.get("text") for b in bindings}
+        require(values.get("FRESH_START_ID") == FRESH_ID and values.get("FRESH_TEST_DATA") == "true",
+                "Incorrect staging candidate mode")
     require(any(b["name"] == "ENVIRONMENT" and b.get("text") == "staging" for b in bindings),
             "Missing live staging marker")
     require(any(b["name"] == "TRACKING" and b.get("class_name") == "OrderTracker"
                 and b.get("script_name") in (None, WORKER) for b in bindings),
             "Live tracking binding mismatch")
     names = {item["name"] for item in json.loads(wrangler("secret", "list", "--name", WORKER, "--format", "json"))}
-    require("JWT_SECRET" in names and "FIREBASE_SERVICE_ACCOUNT_JSON" in names
+    require("JWT_SECRET" in names and "FRESH_JWT_SECRET" in names and "FIREBASE_SERVICE_ACCOUNT_JSON" in names
             and "ALLOW_DEV_OTP" not in names, "Invalid staging secret configuration")
     deployments = cf(f"/workers/scripts/{WORKER}/deployments")["deployments"]
     versions = deployments[0]["versions"]
@@ -133,6 +148,7 @@ def identity():
         health = json.load(response)
     require(health.get("env") == "staging" and health.get("status") == "ok", "Unexpected health response")
     print("Staging Worker, live DB and tracking bindings, secrets and health verified.")
+    return current == target
 
 
 def schema(files, rows, read):
@@ -217,7 +233,10 @@ if __name__ == "__main__":
     mode, = sys.argv[1:]
     require(mode in ("verify", "before", "after"), "Unknown preflight mode")
     files = staging_config()
-    identity()
+    already_bound = identity()
+    if mode == "before" and not already_bound:
+        subprocess.run(["node_modules/.bin/vite-node", "scripts/check_fresh_staging.ts", "--", DB_ID, FRESH_ID],
+                       check=True)
     pending = schema(files, query("SELECT name FROM d1_migrations ORDER BY id"), query)
     listing = wrangler("d1", "migrations", "list", DATABASE, "--remote", "--env", "staging")
     require(mode != "after" or not pending, "Unexpected pending migrations after apply")
