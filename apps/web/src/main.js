@@ -1,5 +1,5 @@
-import { icon } from "./icons.js";
-import { shopping, cartText } from "./shopping.js";
+import { icon } from "./icons.js?v=cart1";
+import { shopping, cartText } from "./shopping.js?v=cart1";
 
 const api = "https://foodbuzz-api-staging.amiz.workers.dev";
 const $ = selector => document.querySelector(selector);
