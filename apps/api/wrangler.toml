@@ -37,8 +37,8 @@ name = "foodbuzz-api"
 
 [[env.production.d1_databases]]
 binding = "DB"
-database_name = "foodbuzz-db"
-database_id = "6b1db6ef-5202-419d-b170-490b8bb769fd"
+database_name = "foodbuzz-db-launch"
+database_id = "02a2153a-bb5c-4984-a9cb-4933cad273cc"
 migrations_dir = "migrations"
 
 [env.production.images]
