@@ -157,6 +157,32 @@ describe("admin dashboard", () => {
     expect((await read()).summary).toEqual(request.summary);
   });
 
+  it("keeps test staging usable until explicit confirmation and rejects stale account copies", async () => {
+    const source=openSqlite(49), next=openSqlite(49);
+    seed(source.raw); seed(next.raw);
+    next.raw.exec(`DELETE FROM partner_terms; DELETE FROM orders; UPDATE restaurants SET is_open=0;
+      INSERT INTO audit_logs(id,action,entity_type,entity_id,created_at) VALUES('test','approve','fresh_candidate','staging',1)`);
+    const env={...envFor(source.db),ENVIRONMENT:"staging",FRESH_TEST_DATA:"true",
+      FRESH_DB:next.db,FRESH_START_ID:"test",FRESH_JWT_SECRET:"fresh-only"};
+    const headers=await authHeaders("admin-1","admin");
+    const call=(path:string,body?:object)=>worker.fetch(new Request("https://test/v1/admin/"+path,{
+      headers,method:body?"POST":"GET",body:JSON.stringify(body)}),env);
+    const preview=async()=>await (await call("fresh-start")).json() as any;
+    const before=await preview();
+    expect(before).toMatchObject({full:"test",summary:{orders:1,activeOrders:1}});
+    expect((await call("fresh-start",{...before,mode:"full",confirm:""})).status).toBe(422);
+    expect((await call("fresh-start",{...before,mode:"statistics",confirm:"RESET STATISTICS"})).status).toBe(200);
+    expect(await (await call("stats")).json()).toMatchObject({activeOrders:1});
+    expect((await call("fresh-start",{...before,mode:"full",confirm:"FULL FRESH START"})).status).toBe(409);
+    source.raw.exec("UPDATE users SET password_hash='changed' WHERE id='cust-1'");
+    expect((await preview()).full).toBe("invalid");
+    expect(next.raw.prepare("SELECT 1 FROM audit_logs WHERE action='full'").get()).toBeUndefined();
+    next.raw.exec("UPDATE audit_logs SET entity_id='production'");
+    env.ENVIRONMENT="production";
+    expect((await call("stats")).status).toBe(503);
+    expect((await preview()).full).toBe("obligations");
+  });
+
   it("activates a verified fresh database once, retaining the original and rejecting outstanding obligations", async () => {
     const source=openSqlite(49), next=openSqlite(49);
     seed(source.raw); seed(next.raw);

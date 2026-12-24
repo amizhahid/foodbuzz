@@ -10,20 +10,21 @@ const prompts = { statistics: "RESET STATISTICS", full: "FULL FRESH START" };
 const reasons = {
   unbound: ["A separate, approved database must be connected before you can switch.",
     "পরিবর্তনের আগে আলাদা অনুমোদিত ডেটাবেস সংযুক্ত করতে হবে।"],
-  invalid: ["Opening checks failed. Verify the setup, admin access and zero balances.",
-    "যাচাই ব্যর্থ। সেটআপ, অ্যাডমিন অ্যাক্সেস ও শূন্য ব্যালেন্স যাচাই করুন।"],
+  invalid: ["The copy failed verification. Check for account or catalog changes and refresh the copy before switching.",
+    "কপি যাচাই ব্যর্থ। অ্যাকাউন্ট বা ক্যাটালগে পরিবর্তন থাকলে আগে কপি হালনাগাদ করুন।"],
   obligations: ["Resolve outstanding balances, payments, benefits, orders and support cases first.",
     "আগে বকেয়া, পেমেন্ট, সুবিধা, অর্ডার ও সহায়তার বিষয়গুলো নিষ্পত্তি করুন।"],
   completed: ["The new database is active. The previous database is retained.",
     "নতুন ডেটাবেস চালু আছে। আগের ডেটাবেস সংরক্ষিত আছে।"],
   ready: ["Opening checks passed. The new database has zero balances.",
     "যাচাই সফল। নতুন ডেটাবেসে ব্যালেন্স শূন্য।"],
-  test: ["Test data only. The previous database will retain all test balances and requests.",
-    "শুধু পরীক্ষার জন্য। আগের ডেটাবেসে পরীক্ষার ব্যালেন্স ও অনুরোধ থাকবে।"],
+  test: ["Staging copy ready · ৳0.00 opening balances. Test balances and requests stay in the original database.",
+    "স্টেজিং কপি প্রস্তুত · প্রাথমিক ব্যালেন্স ৳০.০০। পরীক্ষার ব্যালেন্স ও অনুরোধ আগের ডেটাবেসে থাকবে।"],
 };
 type Preview = {
   environment: string; now: number; revision: string; launchAt: number;
   candidate: string | null; scheduled: number | null;
+  statisticsAvailable?: boolean;
   full: keyof typeof reasons; summary: Record<string, number>;
 };
 
@@ -66,7 +67,7 @@ export default function FreshStart() {
     <button className="btn" onClick={() => reload(n => n+1)}>Retry</button>}</p>;
   const s = data.summary;
   const canSwitch = data.full === "ready" || data.full === "test";
-  const canReset = data.full === "unbound" || data.full === "completed";
+  const canReset = data.statisticsAvailable ?? (data.full === "unbound" || data.full === "completed");
   const stats = t("Reset statistics","পরিসংখ্যান রিসেট");
   const full = t("Full fresh start","সম্পূর্ণ নতুন শুরু");
   const statsInfo = t("Start reports and statistical CSVs from now. Keep all orders, wallet balances, pending withdrawals and support history.",
