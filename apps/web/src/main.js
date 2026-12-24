@@ -1,5 +1,5 @@
-import { icon } from "./icons.js?v=account1";
-import { shopping, cartText } from "./shopping.js?v=account1";
+import { icon } from "./icons.js?v=pwa1";
+import { shopping, cartText } from "./shopping.js?v=pwa1";
 
 const api = "https://foodbuzz-api-staging.amiz.workers.dev";
 const $ = selector => document.querySelector(selector);
@@ -7,6 +7,7 @@ const $$ = selector => document.querySelectorAll(selector);
 const dialog = $("dialog"), panel = $("#panel"), input = $("#query");
 const text = {
   account:["My account","আমার অ্যাকাউন্ট"],
+  install:["Install app","অ্যাপ ইনস্টল করুন"], installHelp:["To install: tap Share, then \"Add to Home Screen\".","ইনস্টল করতে: শেয়ারে চাপ দিন, তারপর \"হোম স্ক্রিনে যোগ করুন\"।"],
   ...cartText,
   deliver:["Deliver to","পৌঁছে দিন"], choose:["Choose location","এলাকা বাছুন"], current:["Current location","বর্তমান অবস্থান"],
   location:["Delivery location","ডেলিভারির স্থান"], locate:["Use current location","বর্তমান অবস্থান ব্যবহার করুন"],
@@ -423,3 +424,25 @@ input.oninput = () => {
 };
 localize(); renderHero(); load(); loadDiscovery();
 get("home/banners").then(data => { banners = data.items; renderHero(); }).catch(() => {});
+
+// PWA: cache the app shell for fast repeat visits and offline fallback.
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+let installPrompt = null;
+const installBtn = $("#install");
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone) installBtn.hidden = false;
+window.addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  installPrompt = event;
+  installBtn.hidden = false;
+});
+installBtn.onclick = async () => {
+  if (installPrompt) {
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    installPrompt = null;
+    installBtn.hidden = true;
+    return;
+  }
+  show(t("install"), node("p", "", t("installHelp")), appLink());
+};

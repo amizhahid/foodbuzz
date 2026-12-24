@@ -26,4 +26,5 @@
 #panel select{border:1px solid var(--line);border-radius:12px;padding:13px;width:100%;background:white}
 #panel h3{margin-top:8px}
 @media(max-width:920px){.profile-button{width:36px;height:36px}.tools{gap:2px}}
-@media(max-width:480px){.profile-button{width:32px;height:32px}.tools .round{border:none;width:30px}.tools [data-action=saved]{display:none}.tools{gap:2px}.brand img{width:92px}.location b{max-width:23vw}.bar{gap:8px}}
+@media(max-width:480px){.profile-button{width:32px;height:32px}.tools .round{border:none;width:30px}.tools [data-action=saved]{display:none}.tools{gap:2px}.brand img{width:92px}.location b{max-width:23vw}.bar{gap:8px}.mobile button{font-size:10px}}
+@media(max-width:395px){.mobile button{font-size:9px}.mobile svg{width:18px;height:18px}}

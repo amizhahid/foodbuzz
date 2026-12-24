@@ -7,11 +7,18 @@
   <title>FoodBuzz — Restaurants &amp; groceries</title>
   <meta name="description" content="Explore local restaurants, discover offers and browse grocery shops with FoodBuzz.">
   <link rel="icon" href="favicon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FoodBuzz">
+  <link rel="apple-touch-icon" href="brand/apple-touch-icon.png">
+  <link rel="preconnect" href="https://foodbuzz-api-staging.amiz.workers.dev">
+  <link rel="preconnect" href="https://tile.openstreetmap.org">
   <link rel="preload" href="brand/inter.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="src/styles.css?v=account1">
-  <link rel="stylesheet" href="src/checkout.css?v=account1">
-  <link rel="stylesheet" href="src/account.css?v=account1">
-  <script type="module" src="src/main.js?v=account1"></script>
+  <link rel="stylesheet" href="src/styles.css?v=pwa1">
+  <link rel="stylesheet" href="src/checkout.css?v=pwa1">
+  <link rel="stylesheet" href="src/account.css?v=pwa1">
+  <script type="module" src="src/main.js?v=pwa1"></script>
 </head>
 <body>
   <header>
@@ -78,6 +85,7 @@
       <a href="https://github.com/amizhahid/foodbuzz/releases" data-text="app">Get the app</a>
       <a href="https://foodbuzz-web-dashboard.pages.dev" data-text="partner">Partner sign in</a>
       <button id="about" data-text="about">How it works</button>
+      <button id="install" data-text="install" hidden>Install app</button>
       <small data-text="preview">Staging preview · Test orders only</small>
     </div>
   </footer>
@@ -87,6 +95,7 @@
     <button data-action="search"><i data-icon="search"></i><span data-text="search">Search</span></button>
     <button data-action="saved"><i data-icon="heart"></i><span data-text="saved">Saved</span></button>
     <button data-action="cart"><i data-icon="cart"></i><span data-text="cart">Cart</span><b class="count">0</b></button>
+    <button data-action="account"><i data-icon="person"></i><span data-text="account">My account</span></button>
   </nav>
   <dialog aria-labelledby="dialog-title">
     <div class="dialog-head"><h2 id="dialog-title"></h2><button class="round" id="close" data-label="close"><i data-icon="close"></i></button></div>

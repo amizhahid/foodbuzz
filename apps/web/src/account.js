@@ -1,4 +1,4 @@
-import { deliveryMap } from "./map.js?v=checkout1";
+import { deliveryMap } from "./map.js?v=pwa1";
 
 export function customerArea(ui, deps) {
   const { node, button, photo, show, dialog, panel, icon, t, number, taka, bangla, location } = ui;

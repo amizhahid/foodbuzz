@@ -1,5 +1,5 @@
-import { deliveryMap } from "./map.js?v=checkout1";
-import { customerArea } from "./account.js?v=account1";
+import { deliveryMap } from "./map.js?v=pwa1";
+import { customerArea } from "./account.js?v=pwa1";
 
 export function checkout(ui,guest) {
   const {api,node,button,show,dialog,panel,current,t,taka,number,bangla,location} = ui;
@@ -360,9 +360,9 @@ export function checkout(ui,guest) {
   const area = customerArea(ui,{request,actionButton,field,form,accountBar,loadAccount,money,hint,tr,warning,receipt,
     user:() => session.user,expires:() => session.expires,
     sync:user => {setSession({...session,user});draft = {};}});
-  document.querySelector("[data-action=account]").onclick = () => {
+  document.querySelectorAll("[data-action=account]").forEach(el => el.onclick = () => {
     if (!signedIn()) return login(false,"",area.home);
     area.home();
-  };
+  });
   return {start,entry,signedIn,count:() => accountCount};
 }
