@@ -1,5 +1,5 @@
-import { deliveryMap } from "./map.js?v=pwa1";
-import { customerArea } from "./account.js?v=pwa1";
+import { deliveryMap } from "./map.js?v=prod1";
+import { customerArea } from "./account.js?v=prod1";
 
 export function checkout(ui,guest) {
   const {api,node,button,show,dialog,panel,current,t,taka,number,bangla,location} = ui;
@@ -26,7 +26,7 @@ export function checkout(ui,guest) {
   const loginLabel = () => tr("Sign in","লগইন");
   const accountLabel = () => tr("Account cart","অ্যাকাউন্টের কার্ট");
   const recentLabel = () => tr("Recent orders","সাম্প্রতিক অর্ডার");
-  const warning = () => node("p","test-warning",tr("Staging only · Use test data. Do not send money.","শুধু পরীক্ষার জন্য · টেস্ট তথ্য দিন। টাকা পাঠাবেন না।"));
+  const warning = () => node("p","test-warning",tr("Live store · Double-check your delivery pin and payment before ordering.","লাইভ স্টোর · অর্ডারের আগে ডেলিভারির পিন ও পেমেন্ট যাচাই করুন।"));
   const money = (label,value) => node("div","bill",node("span","",label),node("strong","",value<0 ? "−"+taka(-value) : taka(value)));
   const hint = value => node("p","estimate",value);
   const changed = () => tr("Cart or charges changed. Review again before ordering.","কার্ট বা খরচ বদলেছে। অর্ডারের আগে আবার দেখুন।");
@@ -275,7 +275,7 @@ export function checkout(ui,guest) {
     const [config,wallet] = await Promise.all([request("payments/config"),request("wallet").catch(() => null)]);
     const options = node("fieldset","options",node("legend","",tr("Payment method","পেমেন্ট পদ্ধতি")));
     const info = hint("");
-    const confirm = actionButton(`${tr("Place test order","টেস্ট অর্ডার করুন")} · ${taka(q.totalPoisha)}`,async () => {
+    const confirm = actionButton(`${tr("Place order","অর্ডার করুন")} · ${taka(q.totalPoisha)}`,async () => {
       const paymentMethod = options.querySelector("input:checked").value;
       await place(cart,{...draft,deliveryType:q.deliveryType,paymentMethod},q,config);
     });
@@ -286,7 +286,7 @@ export function checkout(ui,guest) {
         : !config.methods.includes(method) || (manual(method) && !config[method]?.number);
       radio.onchange = () => {
         info.textContent = manual(method) ? tr("After ordering, submit a test transaction ID for verification.","অর্ডারের পরে যাচাইয়ের জন্য টেস্ট ট্রানজ্যাকশন আইডি দিন।")
-          : method === "wallet" ? tr("This will debit your staging wallet.","স্টেজিং ওয়ালেট থেকে টাকা কাটা হবে।") : "";
+          : method === "wallet" ? tr("This will debit your FoodBuzz Wallet.","FoodBuzz ওয়ালেট থেকে টাকা কাটা হবে।") : "";
       };
       const balance = method==="wallet" && wallet ? taka(wallet.availablePoisha) : "";
       options.append(node("label","",radio,methodName(method),node("small","",balance || (radio.disabled ? t("sold") : ""))));

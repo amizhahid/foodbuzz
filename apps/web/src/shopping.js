@@ -1,4 +1,4 @@
-import { checkout } from "./checkout.js?v=pwa1";
+import { checkout } from "./checkout.js?v=prod1";
 export const cartText = {
   cart:["Cart","কার্ট"], view:["View cart","কার্ট দেখুন"], add:["Add to cart","কার্টে যোগ করুন"],
   back:["Back to menu","মেনুতে ফিরুন"], keep:["Continue shopping","কেনাকাটা চালিয়ে যান"],

@@ -1,4 +1,4 @@
-const CACHE = "foodbuzz-pwa1";
+const CACHE = "foodbuzz-prod1";
 const TILES = "foodbuzz-tiles-v1";
 const PRECACHE = [
   "./",
@@ -6,15 +6,15 @@ const PRECACHE = [
   "offline.html",
   "manifest.webmanifest",
   "favicon.png",
-  "src/styles.css?v=pwa1",
-  "src/checkout.css?v=pwa1",
-  "src/account.css?v=pwa1",
-  "src/main.js?v=pwa1",
-  "src/icons.js?v=pwa1",
-  "src/shopping.js?v=pwa1",
-  "src/checkout.js?v=pwa1",
-  "src/account.js?v=pwa1",
-  "src/map.js?v=pwa1",
+  "src/styles.css?v=prod1",
+  "src/checkout.css?v=prod1",
+  "src/account.css?v=prod1",
+  "src/main.js?v=prod1",
+  "src/icons.js?v=prod1",
+  "src/shopping.js?v=prod1",
+  "src/checkout.js?v=prod1",
+  "src/account.js?v=prod1",
+  "src/map.js?v=prod1",
   "brand/inter.woff2",
   "brand/noto-sans-bengali.woff2",
   "brand/wordmark.webp",

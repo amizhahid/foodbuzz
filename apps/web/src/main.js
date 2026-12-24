@@ -1,7 +1,7 @@
-import { icon } from "./icons.js?v=pwa1";
-import { shopping, cartText } from "./shopping.js?v=pwa1";
+import { icon } from "./icons.js?v=prod1";
+import { shopping, cartText } from "./shopping.js?v=prod1";
 
-const api = "https://foodbuzz-api-staging.amiz.workers.dev";
+const api = "https://foodbuzz-api.amiz.workers.dev";
 const $ = selector => document.querySelector(selector);
 const $$ = selector => document.querySelectorAll(selector);
 const dialog = $("dialog"), panel = $("#panel"), input = $("#query");
@@ -15,8 +15,8 @@ const text = {
   geoError:["Location unavailable. Enter your area instead.","অবস্থান পাওয়া যায়নি। এলাকা লিখুন।"],
   geoHelp:["We use your area to prioritise nearby restaurants. Delivery availability is checked in the app.","কাছের রেস্তোরাঁ আগে দেখাতে আপনার এলাকা ব্যবহার করা হয়। ডেলিভারি সুবিধা অ্যাপে যাচাই করুন।"],
   food:["Food","খাবার"], grocery:["Grocery","মুদিপণ্য"], app:["Get the app","অ্যাপ নিন"], partner:["Partner sign in","পার্টনার লগইন"],
-  preview:["Staging preview · Test orders only","পরীক্ষামূলক সংস্করণ · শুধু টেস্ট অর্ডার"],
-  about:["How it works","কীভাবে কাজ করে"], help:["Add items, open Cart and sign in at checkout. Review your delivery pin, fees and payment method before placing a test order. Never send real money on staging.","পণ্য যোগ করে কার্ট খুলুন। চেকআউটে লগইন করে ডেলিভারির পিন, ফি ও পেমেন্ট যাচাই করুন। পরীক্ষার সময় আসল টাকা পাঠাবেন না।"],
+  preview:["FoodBuzz on the web · Order online","FoodBuzz ওয়েব · অনলাইনে অর্ডার করুন"],
+  about:["How it works","কীভাবে কাজ করে"], help:["Add items, open Cart and sign in at checkout. Review your delivery pin, fees and payment method before placing your order.","পণ্য যোগ করে কার্ট খুলুন। চেকআউটে লগইন করে ডেলিভারির পিন, ফি ও পেমেন্ট যাচাই করুন। অর্ডার করার আগে যাচাই করুন।"],
   prev:["Previous banner","আগের ব্যানার"], next:["Next banner","পরের ব্যানার"], close:["Close","বন্ধ করুন"],
   picks:["FoodBuzz picks","ফুডবাজের পছন্দ"], explore:["Explore restaurants","রেস্তোরাঁ দেখুন"], shops:["Grocery shops","মুদি দোকান"],
   headline:["Local favourites","স্থানীয় পছন্দ"], sub:["Discover your next meal from local kitchens.","স্থানীয় রেস্তোরাঁর পছন্দের খাবার খুঁজে নিন।"],
