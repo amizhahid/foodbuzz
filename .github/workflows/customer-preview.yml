@@ -30,7 +30,7 @@ jobs:
           git archive "$SOURCE:apps/web" | tar -x -C "$RUNNER_TEMP/storefront"
           test -z "$(find "$RUNNER_TEMP/storefront" \( -type l -o -name '_worker.js' -o -name functions \) -print -quit)"
           test -f "$RUNNER_TEMP/storefront/index.html"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
