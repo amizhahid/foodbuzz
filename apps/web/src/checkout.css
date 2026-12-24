@@ -1,0 +1,30 @@
+@import url("../vendor/leaflet/leaflet.css");
+.checkout-form,.map-picker,.transfer{display:grid;grid-template-columns:minmax(0,1fr);gap:13px}
+#panel .checkout-form .field{display:grid;gap:6px;font-size:14px;font-weight:630}
+#panel .checkout-form .field input{font-weight:450;font-size:16px}
+.checkout-form>button{width:100%;height:auto;white-space:normal;min-height:46px}
+.checkout-form .outline{width:100%}
+.transfer,#panel .test-warning{padding:14px;border-radius:16px;background:#fff4e0;color:#662823;font-size:14px}
+.transfer small{font-size:14px}
+.account-bar,.bill{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px}
+.account-bar span{color:var(--muted);min-width:0}
+.account-bar button,.bill strong{flex-shrink:0}
+.bill strong{color:var(--wine)}
+.cart-store .bill{padding:10px 0;font-weight:600}
+.cart-store .bill:first-child{background:var(--soft);border-radius:12px;padding:12px}
+.cart-store .cart-actions{margin-top:9px}
+.checkout-status{position:sticky;bottom:0;background:white;padding:12px;z-index:3}
+#panel button.saved-address{padding:10px 14px;text-align:left;border-radius:12px;justify-content:flex-start;background:var(--soft);color:var(--wine);font-size:14px}
+.delivery-map{height:230px;border-radius:15px;isolation:isolate}
+.delivery-map a{display:block}
+.delivery-map .leaflet-control-attribution a{display:inline-block}
+.delivery-map .leaflet-overlay-pane svg{width:auto;height:auto}
+.delivery-map .leaflet-control-attribution{font-size:10px}
+.delivery-map .leaflet-control-attribution svg{display:inline-block;height:9px;width:13px}
+.map-picker{gap:8px}
+.map-picker small{color:var(--muted)}
+.map-picker .back{padding:0}
+#panel .options label:has(input:disabled){color:var(--muted);cursor:default}
+#panel .options input[type=radio]{accent-color:var(--wine)}
+.estimate:empty{display:none}
+dialog[aria-busy=true]{cursor:progress}
