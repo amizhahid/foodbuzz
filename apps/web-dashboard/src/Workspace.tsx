@@ -20,6 +20,7 @@ import {
   Route,
   Search,
   Settings,
+  CalendarClock,
   ShieldCheck,
   ShoppingBag,
   ShoppingBasket,
@@ -40,6 +41,7 @@ import AdminConsole from "./admin/AdminConsole";
 import PartnerDashboard from "./partner/PartnerDashboard";
 import Overview from "./admin/Overview";
 import Growth from "./admin/Growth";
+import FreshStart from "./admin/FreshStart";
 import Orders, { OrderList, type Order } from "./admin/Orders";
 import Promotions from "./Promotions";
 const DispatchMap = lazy(() => import("./admin/DispatchMap"));
@@ -72,6 +74,9 @@ const admin: Record<string, Entry[]> = {
     ["announcements", "Announcements", Megaphone],
     ["membership", "Membership", Star],
     ["pricing", "Delivery pricing", Truck],
+  ],
+  Settings: [
+    ["fresh-start", "Fresh start", CalendarClock],
     ["dispatch-settings", "Routing settings", Settings],
     ["config", "Configuration", SlidersHorizontal],
   ],
@@ -446,6 +451,8 @@ export default function Workspace({
             </Suspense>
           ) : page === "growth" ? (
             <Growth />
+          ) : staff && page === "fresh-start" ? (
+            <FreshStart />
           ) : page === "promos" || page === "coupons" ? (
             <Promotions staff={staff} />
           ) : staff ? (
