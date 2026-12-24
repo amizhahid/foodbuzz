@@ -1,8 +1,9 @@
+import { checkout } from "./checkout.js?v=checkout1";
 export const cartText = {
   cart:["Cart","কার্ট"], view:["View cart","কার্ট দেখুন"], add:["Add to cart","কার্টে যোগ করুন"],
   back:["Back to menu","মেনুতে ফিরুন"], keep:["Continue shopping","কেনাকাটা চালিয়ে যান"],
   emptyCart:["Your cart is empty","আপনার কার্ট খালি"], emptyHelp:["Choose items from one or more stores to get started.","এক বা একাধিক দোকান থেকে পণ্য বাছুন।"],
-  subtotal:["Items subtotal","পণ্যের মোট মূল্য"], estimate:["Saved in this browser. Prices may change. Delivery fees and discounts are not included. Web checkout is not available yet.","এই ব্রাউজারে সংরক্ষিত। দাম পরিবর্তন হতে পারে। ডেলিভারি ফি ও ছাড় অন্তর্ভুক্ত নয়। ওয়েব চেকআউট এখনো চালু হয়নি।"],
+  subtotal:["Items subtotal","পণ্যের মোট মূল্য"], estimate:["Saved in this browser. Sign in to combine with your account cart and check delivery fees and discounts.","এই ব্রাউজারে সংরক্ষিত। অ্যাকাউন্টের কার্টে যোগ করে ডেলিভারি ফি ও ছাড় দেখতে লগইন করুন।"],
   instructions:["Special instructions (optional)","বিশেষ নির্দেশনা (ঐচ্ছিক)"], edit:["Edit","সম্পাদনা"], update:["Update cart","কার্ট হালনাগাদ করুন"],
   increase:["Increase quantity","পরিমাণ বাড়ান"], decrease:["Decrease quantity","পরিমাণ কমান"],
   chooseOptions:["Select","বাছুন"], limit:["Maximum 20 per selection.","প্রতি নির্বাচনে সর্বোচ্চ ২০টি।"],
@@ -16,10 +17,20 @@ export const cartText = {
   clearCart:["Clear cart","কার্ট খালি করুন"], confirmClear:["Remove all items?","সব পণ্য সরাবেন?"], cancel:["Cancel","বাতিল"],
 };
 
-export function shopping({api,read,node,button,photo,t,number,taka,show,dialog,panel,icon,get,menu,couponRows,current}) {
+export function shopping(helpers) {
+  const {api,read,node,button,photo,t,number,taka,show,dialog,panel,icon,get,menu,couponRows,current} = helpers;
   const key = "guest-cart-v1";
   const load = () => read(key,[]);
   let rows = load();
+  const account = checkout(helpers,{
+    load,cart,refresh:update,
+    replace(previous,next) {
+      if (JSON.stringify(previous) !== JSON.stringify(load())) throw new Error(t("conflict"));
+      localStorage.setItem("foodbuzz:"+key,JSON.stringify(next));
+      rows = next;
+      update();
+    },
+  });
   const count = () => number(rows.reduce((sum,r) => sum+r.qty,0));
   const total = list => list.reduce((sum,r) => sum+r.qty*r.unitPricePoisha,0);
   const selected = row => row.modifiers.map(m => m.optionId).sort();
@@ -32,8 +43,8 @@ export function shopping({api,read,node,button,photo,t,number,taka,show,dialog,p
   };
   function update() {
     document.querySelectorAll(".count").forEach(el => {
-      el.textContent = count();
-      el.hidden = !rows.length;
+      el.textContent = number(account.count()+rows.reduce((sum,r) => sum+r.qty,0));
+      el.hidden = !rows.length && !account.count();
     });
   }
   function view() {
@@ -189,7 +200,8 @@ export function shopping({api,read,node,button,photo,t,number,taka,show,dialog,p
     update();
     const keep = button(t("keep"),() => dialog.close(),"wine");
     if (!rows.length) {
-      show(t("cart"),node("div","empty-cart",icon("cart"),node("h3","",t("emptyCart")),node("p","",t("emptyHelp"))),keep);
+      if (account.signedIn()) return account.start();
+      show(t("cart"),node("div","empty-cart",icon("cart"),node("h3","",t("emptyCart")),node("p","",t("emptyHelp"))),keep,account.entry(false));
       return;
     }
     const groups = new Map();
@@ -223,7 +235,7 @@ export function shopping({api,read,node,button,photo,t,number,taka,show,dialog,p
       show(t("confirmClear"),button(t("cancel"),cart),button(t("clearCart"),() => commit([],error),"wine"),error);
     },"back");
     show(`${t("cart")} · ${count()}`,...content,node("div","cart-total",node("span","",t("subtotal")),node("strong","",taka(total(rows)))),
-      node("p","estimate",t("estimate")),keep,clear);
+      node("p","estimate",t("estimate")),account.entry(true),button(t("keep"),() => dialog.close()),clear);
   }
   async function info(id,tab,back) {
     const returnButton = button(t("back"),() => back(),"back");

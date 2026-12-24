@@ -1,5 +1,5 @@
 import { icon } from "./icons.js?v=cart1";
-import { shopping, cartText } from "./shopping.js?v=cart1";
+import { shopping, cartText } from "./shopping.js?v=checkout1";
 
 const api = "https://foodbuzz-api-staging.amiz.workers.dev";
 const $ = selector => document.querySelector(selector);
@@ -13,8 +13,8 @@ const text = {
   geoError:["Location unavailable. Enter your area instead.","অবস্থান পাওয়া যায়নি। এলাকা লিখুন।"],
   geoHelp:["We use your area to prioritise nearby restaurants. Delivery availability is checked in the app.","কাছের রেস্তোরাঁ আগে দেখাতে আপনার এলাকা ব্যবহার করা হয়। ডেলিভারি সুবিধা অ্যাপে যাচাই করুন।"],
   food:["Food","খাবার"], grocery:["Grocery","মুদিপণ্য"], app:["Get the app","অ্যাপ নিন"], partner:["Partner sign in","পার্টনার লগইন"],
-  preview:["Staging preview · Order in the Android app","পরীক্ষামূলক সংস্করণ · অ্যান্ড্রয়েড অ্যাপে অর্ডার করুন"],
-  about:["How it works","কীভাবে কাজ করে"], help:["Browse menus here, then use the FoodBuzz Android app to order, pay and track delivery. Riders can register in the app.","এখানে মেনু দেখুন। অর্ডার, পেমেন্ট ও ডেলিভারি ট্র্যাক করতে FoodBuzz অ্যান্ড্রয়েড অ্যাপ ব্যবহার করুন। রাইডাররাও অ্যাপে নিবন্ধন করতে পারবেন।"],
+  preview:["Staging preview · Test orders only","পরীক্ষামূলক সংস্করণ · শুধু টেস্ট অর্ডার"],
+  about:["How it works","কীভাবে কাজ করে"], help:["Add items, open Cart and sign in at checkout. Review your delivery pin, fees and payment method before placing a test order. Never send real money on staging.","পণ্য যোগ করে কার্ট খুলুন। চেকআউটে লগইন করে ডেলিভারির পিন, ফি ও পেমেন্ট যাচাই করুন। পরীক্ষার সময় আসল টাকা পাঠাবেন না।"],
   prev:["Previous banner","আগের ব্যানার"], next:["Next banner","পরের ব্যানার"], close:["Close","বন্ধ করুন"],
   picks:["FoodBuzz picks","ফুডবাজের পছন্দ"], explore:["Explore restaurants","রেস্তোরাঁ দেখুন"], shops:["Grocery shops","মুদি দোকান"],
   headline:["Local favourites","স্থানীয় পছন্দ"], sub:["Discover your next meal from local kitchens.","স্থানীয় রেস্তোরাঁর পছন্দের খাবার খুঁজে নিন।"],
@@ -278,7 +278,7 @@ function product(item) {
     node("strong","",soldOut(item) ? t("sold") : taka(item.price_poisha ?? item.pricePoisha)));
 }
 const basket = shopping({api,read,node,button,photo,t,number,taka,show,dialog,panel,icon,
-  get,menu,couponRows,current:() => panelId});
+  get,menu,couponRows,current:() => panelId,location:() => place,bangla:() => bn});
 async function menu(shop,productId) {
   show(shop.name,node("p","",t("loading")));
   const id = panelId;
