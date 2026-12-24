@@ -130,6 +130,65 @@ function freezeReportClock(): void {
 }
 
 describe("admin dashboard", () => {
+  it("resets statistics only, with confirmation, access checks and replay protection", async () => {
+    const {raw,db}=openSqlite(49);
+    seed(raw);
+    const env=envFor(db), headers=await authHeaders("admin-1","admin");
+    const guest=await authHeaders();
+    const read=async()=>await (await admin.request("/fresh-start",{headers},env)).json() as any;
+    const save=(data:object,auth=headers)=>admin.request("/fresh-start",{
+      headers:auth,method:"POST",body:JSON.stringify(data)},env);
+    raw.exec("INSERT INTO support_tickets(id,created_at,updated_at) VALUES('open',1,1)");
+    raw.exec("UPDATE orders SET placed_at=placed_at-1000");
+    const request={...await read(),mode:"statistics",confirm:"RESET STATISTICS"};
+    expect(request).toMatchObject({full:"unbound",summary:{orders:1,tickets:1,activeOrders:1}});
+    expect((await admin.request("/fresh-start",{headers:guest},env)).status).toBe(403);
+    expect((await save(request,guest)).status).toBe(403);
+    expect((await save({...request,confirm:""})).status).toBe(422);
+    expect((await save({...request,environment:"production"})).status).toBe(422);
+    expect((await save({...request,now:0})).status).toBe(409);
+    expect((await save({...request,mode:"full",confirm:"FULL FRESH START"})).status).toBe(409);
+    const stats=async()=>await (await admin.request("/stats",{headers},env)).json();
+    expect(await stats()).toMatchObject({launchAt:0,ordersToday:1});
+    const saved=await (await save(request)).json() as any;
+    expect(saved.launchAt).toBeGreaterThan(0);
+    expect(await stats()).toMatchObject({launchAt:saved.launchAt,ordersToday:0,activeOrders:1});
+    expect((await save(request)).status).toBe(409);
+    expect((await read()).summary).toEqual(request.summary);
+  });
+
+  it("activates a verified fresh database once, retaining the original and rejecting outstanding obligations", async () => {
+    const source=openSqlite(49), next=openSqlite(49);
+    seed(source.raw); seed(next.raw);
+    source.raw.exec("INSERT INTO support_tickets(id,created_at,updated_at) VALUES('open',1,1)");
+    next.raw.exec(`DELETE FROM partner_terms; DELETE FROM orders; UPDATE restaurants SET is_open=0;
+      INSERT INTO audit_logs(id,action,entity_type,entity_id,created_at) VALUES('test','approve','fresh_candidate','local',1)`);
+    const env={...envFor(source.db),FRESH_DB:next.db,FRESH_START_ID:"test",FRESH_JWT_SECRET:"next-secret"};
+    const headers=await authHeaders("admin-1","admin");
+    const call=async(path:string,data?:object,auth=headers)=>worker.fetch(new Request("https://test/v1/admin/"+path,{
+      headers:auth,method:data?"POST":"GET",body:JSON.stringify(data)}),env);
+    const review=async()=>({...await (await call("fresh-start")).json() as any,mode:"full",confirm:"FULL FRESH START"});
+    expect((await call("stats")).status).toBe(503);
+    const blocked=await review();
+    expect(blocked.full).toBe("obligations");
+    expect((await call("fresh-start",blocked)).status).toBe(409);
+    source.raw.exec("UPDATE orders SET status='cancelled'; UPDATE support_tickets SET status='closed'");
+    next.raw.exec("UPDATE users SET role='admin' WHERE id='cust-1'");
+    expect((await review()).full).toBe("invalid");
+    next.raw.exec("UPDATE users SET role='customer' WHERE id='cust-1'");
+    const request=await review();
+    expect(request.full).toBe("ready");
+    next.raw.exec("INSERT INTO support_tickets(id,created_at,updated_at) VALUES('unexpected',1,1)");
+    expect((await call("fresh-start",request)).status).toBe(409);
+    next.raw.exec("DELETE FROM support_tickets");
+    expect((await call("fresh-start",request)).status).toBe(200);
+    expect((await call("fresh-start",request)).status).toBe(401);
+    const token=await signAccessToken(env.FRESH_JWT_SECRET,{sub:"admin-1",email:"a@example.test",role:"admin"});
+    const result=await call("fresh-start",undefined,{Authorization:`Bearer ${token}`});
+    expect(await result.json()).toMatchObject({full:"completed",summary:{orders:0,tickets:0,users:2,businesses:1}});
+    expect(source.raw.prepare("SELECT id FROM orders").get()).toMatchObject({id:"o1"});
+    expect(source.raw.prepare("SELECT id FROM support_tickets").get()).toMatchObject({id:"open"});
+  });
   it("keeps deleted accounts out of wallet lookup, adjustment and search", async () => {
     const {raw,db}=openSqlite(42);seed(raw);
     const env=envFor(db),headers=await authHeaders("admin-1","admin");

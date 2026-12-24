@@ -274,7 +274,7 @@ app.get("/earnings", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const rider = await riderForUser(c.env.DB, user.id);
   if (!rider) return c.json({ error: "not_registered_as_rider" }, 404);
-  const { launchAt, start } = reportWindow(c.env, 1, Date.now());
+  const { launchAt, start } = await reportWindow(c.env, 1, Date.now());
   const earnings = `SELECT COUNT(*) AS delivered_count,
       IFNULL(SUM(delivery_fee_poisha),0) AS fee_total,
       IFNULL(SUM(CASE WHEN COALESCE(tender_type,payment_method)='cod' THEN total_poisha ELSE 0 END),0) AS cod_collected,
@@ -312,7 +312,7 @@ app.get("/reports", async (c) => {
   const daysRaw = Math.floor(Number(c.req.query("days") ?? 30));
   const days = [0, 1, 7, 30, 90].includes(daysRaw) ? daysRaw : 30;
   const now = Date.now();
-  const { start, prevStart, launchAt, comparable } = reportWindow(c.env, days, now);
+  const { start, prevStart, launchAt, comparable } = await reportWindow(c.env, days, now);
   const end = now + 1;
   type Agg = { delivered_count: number; fee_total: number; cod_collected: number; cod_orders: number };
   const aggregate = async (from: number, to: number): Promise<Agg> => {

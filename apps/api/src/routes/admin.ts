@@ -1,5 +1,6 @@
 import { fundingAdmin } from "./funding";
-import { reportWindow } from "../lib/reportWindow";
+import { reportingState, reportWindow, resetStatistics } from "../lib/reportWindow";
+import { activateFresh, fullStatus, openingSummary } from "../lib/freshStart";
 import { adminSettlement } from "./riderSettlement";
 import { adminPartnerWallet } from "./partnerWallet";
 import { onlineMinutes } from "../lib/riderHours";
@@ -55,6 +56,40 @@ app.route("/funding", fundingAdmin);
 app.route("/rider-settlement", adminSettlement);
 app.route("/partner-wallet", adminPartnerWallet);
 app.route("/operations", operations);
+app.get("/fresh-start", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (!user || status !== 200) return c.json({error: status === 401 ? "unauthorized" : "admin_only"}, status);
+  c.header("Cache-Control","no-store");
+  const now = Date.now();
+  const state = await reportingState(c.env,now);
+  const summary = await openingSummary(c.env.DB,now);
+  const full = await fullStatus(c.env,user,summary);
+  return c.json({...state,summary,full,now,candidate:c.env.FRESH_START_ID ?? null});
+});
+
+app.post("/fresh-start", async (c) => {
+  const { user, status } = await requireAdmin(c);
+  if (!user || status !== 200) return c.json({error: status === 401 ? "unauthorized" : "admin_only"}, status);
+  const body = await c.req.json().catch(() => null);
+  const now = Date.now();
+  const current = await reportingState(c.env,now);
+  if (!["statistics","full"].includes(body?.mode) || body.environment !== current.environment ||
+      body.confirm !== (body.mode === "full" ? "FULL FRESH START" : "RESET STATISTICS"))
+    return c.json({error:"confirmation_required"},422);
+  if (current.scheduled || body.revision !== current.revision || !Number.isSafeInteger(body.now) ||
+      body.now > now || now - body.now > 300000) return c.json({error:"reset_changed"},409);
+  if (body.mode === "statistics") {
+    if (c.env.freshState === "maintenance" || !await resetStatistics(c.env,user.id,current.revision,now))
+      return c.json({error:"reset_changed"},409);
+  } else {
+    const summary = await openingSummary(c.env.DB,now);
+    const status = await fullStatus(c.env,user,summary);
+    if (!["ready","test"].includes(status) || body.candidate !== c.env.FRESH_START_ID ||
+        body.full !== status || Object.keys(summary).some(k => body.summary?.[k] !== summary[k]) ||
+        !await activateFresh(c.env,user,now)) return c.json({error:"reset_changed"},409);
+  }
+  return c.json({launchAt:now,mode:body.mode});
+});
 app.get("/order-routing", async (c) => {
   const { status } = await requireAdmin(c);
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
@@ -105,7 +140,7 @@ app.get("/dashboard", async (c) => {
   const days = Number(c.req.query("days") ?? 1);
   if (![1, 7, 30].includes(days)) return c.json({error:"invalid_days"},400);
   const day = 86400000, now = Date.now(), offset = 6 * 3600000;
-  const { start, prevStart, launchAt, comparable } = reportWindow(c.env, days, now);
+  const { start, prevStart, launchAt, comparable } = await reportWindow(c.env, days, now);
   const span = days * day, bucket = days === 1 ? 3600000 : day;
   const chartStart = Math.floor((start + offset) / bucket) * bucket - offset;
   const db = c.env.DB;
@@ -149,7 +184,7 @@ app.get("/growth", async (c) => {
   const days = Number(c.req.query("days") ?? 30);
   if (![1, 7, 30, 90].includes(days)) return c.json({ error: "invalid_days" }, 400);
   const DAY = 86400000, now = Date.now();
-  const { start, prevStart, launchAt, comparable } = reportWindow(c.env, days, now);
+  const { start, prevStart, launchAt, comparable } = await reportWindow(c.env, days, now);
   const db = c.env.DB;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const checkoutCte = `WITH checkouts AS (
@@ -495,7 +530,7 @@ app.get("/stats", async (c) => {
   if (status !== 200) return c.json({ error: status === 401 ? "unauthorized" : "admin_only" }, status);
   const db = c.env.DB;
   const now = Date.now();
-  const { launchAt } = reportWindow(c.env, 1, now);
+  const { launchAt } = await reportWindow(c.env, 1, now);
   const since = Math.max(launchAt, now - 24 * 60 * 60 * 1000);
   // Parent deliveries count ONCE (not per sub-order), and money sums use
   // parent totals (which include the single delivery fee) for parents
